@@ -545,38 +545,80 @@ fn a_takeover_refuses_the_renewal_it_overtook() {
     assert!(!control.accepted);
 }
 
-/// The run's own model, found by execution while the run is open and not the user's (Node `offPeak.selection`).
+/// Node reads the session's current selection every time (turn-model.ts, subagent.ts): after a takeover, the user's next
+/// model replaces the first one, with no second `user_takeover`.
 #[test]
-fn the_run_s_model_is_found_by_execution_until_the_user_takes_over_or_it_ends() {
+fn the_latest_selection_of_a_taken_over_run_wins() {
+    let runs = OffPeakRuns::default();
+    open_run(&runs);
+    let mut b = rust_cli_kernel_api::testing::selection();
+    b.model = "model-b".to_owned();
+    let mut c = rust_cli_kernel_api::testing::selection();
+    c.model = "model-c".to_owned();
+    assert_eq!(
+        kinds(&runs.take_over("sess_1", b.clone())),
+        ["user_takeover", "state:running_user"]
+    );
+    assert_eq!(runs.user_selection("sess_1", "exe_1"), Some(b));
+    assert!(runs.take_over("sess_1", c.clone()).is_empty());
+    assert_eq!(runs.user_selection("sess_1", "exe_1"), Some(c));
+}
+
+/// Node `runExploreAgent` + `createChildBinding`: the child's model and ticket are one step. Before a takeover a child
+/// gets the run's model and a ticket (and holds a round); after it, the user's latest model and no ticket; an ended run
+/// binds nothing.
+#[test]
+fn a_child_is_bound_to_the_models_and_ticket_of_one_snapshot() {
     let runs = OffPeakRuns::default();
     let run_model = rust_cli_kernel_api::testing::selection();
     let mut queued = pending("sess_1", "exe_1");
     queued.selection = Some(run_model.clone());
     runs.admit("sess_1", "cmd_1", queued).unwrap();
-    assert_eq!(runs.run_selection_of("exe_1"), None, "not open yet");
+    assert!(runs.bind_child("exe_1").is_none(), "not open yet");
     runs.turn_started("sess_1", "turn_1", Some("cmd_1"));
-    assert_eq!(runs.run_selection_of("exe_1"), Some(run_model));
-    assert_eq!(runs.run_selection_of("exe_other"), None);
-    let _ = runs.take_over("sess_1", rust_cli_kernel_api::testing::selection());
-    assert_eq!(runs.run_selection_of("exe_1"), None);
+    assert!(runs.bind_child("exe_other").is_none());
+    let before = runs.bind_child("exe_1").expect("an open run binds");
+    assert!(before.ticketed);
+    assert_eq!(before.selection, Some(run_model));
+    let mut user = rust_cli_kernel_api::testing::selection();
+    user.model = "user-model".to_owned();
+    let _ = runs.take_over("sess_1", user.clone());
+    let after = runs.bind_child("exe_1").expect("a user-owned run binds");
+    assert!(!after.ticketed);
+    assert_eq!(after.selection, Some(user));
 }
 
-/// The port answers the user's model by execution, from any session, only once the run was taken over.
+/// The child that was bound before a takeover keeps its ticket through it (it holds a round of the run), and the ticket
+/// is released with the child's last round.
 #[test]
-fn the_user_s_model_is_found_by_execution_once_the_run_was_taken_over() {
+fn a_child_bound_before_a_takeover_keeps_its_ticket_until_it_ends() {
     let runs = OffPeakRuns::default();
     open_run(&runs);
-    assert_eq!(runs.user_selection_of("exe_1"), None);
-    let user = rust_cli_kernel_api::testing::selection();
-    let _ = runs.take_over("sess_1", user.clone());
-    assert_eq!(runs.user_selection_of("exe_1"), Some(user));
-    assert_eq!(runs.user_selection_of("exe_other"), None);
-    // Node `runExploreAgent` overrides a child's model only while the run is not terminal (and then with the session's
-    // selection, over a pinned profile model). A completed run leaves a later child on its own definition.
-    let _ = runs.turn_finished("sess_1", "turn_1", &TurnOutcome::Success);
-    let _ = runs.apply_work("sess_1", "exe_1", work(false, false), false);
-    assert!(!runs.has_open_run("sess_1"));
-    assert_eq!(runs.user_selection_of("exe_1"), None);
+    assert!(runs.bind_child("exe_1").expect("bound").ticketed);
+    let _ = runs.take_over("sess_1", rust_cli_kernel_api::testing::selection());
+    // The main turn ends and releases its own round; the child's round keeps the ticket.
+    let notes = runs.turn_finished("sess_1", "turn_1", &TurnOutcome::Success);
+    assert!(kinds(&notes).is_empty(), "{notes:?}");
+    assert!(matches!(
+        runs.poll_ticket("sess_1", "exe_1"),
+        Poll::Ready(_)
+    ));
+    // The child is a background agent of the run, so the run is still waiting when its round is released.
+    let _ = runs.apply_work("sess_1", "exe_1", work(true, false), false);
+    let notes = runs.release_child_round("sess_1", "exe_1");
+    assert_eq!(kinds(&notes), ["ticket_released"]);
+    assert!(matches!(runs.poll_ticket("sess_1", "exe_1"), Poll::Ended));
+}
+
+#[test]
+fn an_ended_run_binds_no_child() {
+    let runs = OffPeakRuns::default();
+    open_run(&runs);
+    let _ = runs.control(
+        "sess_1",
+        &json!({"sessionId": "sess_1", "executionId": "exe_1", "action": "cancel"}),
+    );
+    assert!(runs.bind_child("exe_1").is_none());
 }
 
 /// A subagent of a user-owned run is sent on no ticket (Node `createChildBinding`).

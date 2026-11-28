@@ -353,7 +353,10 @@ pub(crate) async fn run(
     let mut state = LoopState::new(scope.parts.limits.stop_continuations);
     loop {
         // Fork (slice 3 layer B): the user took the off-peak run over; this turn goes on with their model and no ticket.
-        if let Some(selection) = scope.user_took_over() {
+        // Only the main turn moves (Node `refreshOffPeakTurnAfterTakeover`); a subagent keeps the binding it started with.
+        if matches!(inputs.source, QuerySource::MainThread)
+            && let Some(selection) = scope.user_took_over()
+        {
             inputs.selection = selection;
             step = StepTools::refresh(&scope, &inputs.selection).await;
         }

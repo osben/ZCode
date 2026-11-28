@@ -48,6 +48,14 @@ pub struct PendingRun {
     pub selection: Option<rust_cli_kernel_api::model::ModelSelection>,
 }
 
+/// What [`OffPeakRuns::bind_child`] chose for one subagent.
+pub(crate) struct ChildChoice {
+    pub session: String,
+    pub selection: Option<rust_cli_kernel_api::model::ModelSelection>,
+    /// Whether the child gets a ticket (and so holds a round of the run).
+    pub ticketed: bool,
+}
+
 /// One run of a session.
 struct Run {
     session: String,
@@ -516,10 +524,12 @@ impl OffPeakRuns {
         let mut runs = self.lock();
         let Some(run) = runs
             .get_mut(session)
-            .filter(|run| !run.lifecycle.terminal() && !run.lifecycle.owned_by_user())
+            .filter(|run| !run.lifecycle.terminal())
         else {
             return Vec::new();
         };
+        // The latest accepted selection wins (Node reads the session's current selection every time); the takeover
+        // itself, with its notifications, happens once.
         run.user_selection = Some(selection);
         let work = run.work();
         run.lifecycle.take_over(work);
@@ -540,34 +550,46 @@ impl OffPeakRuns {
             .and_then(|run| run.user_selection.clone())
     }
 
-    /// [`Self::user_selection`] for run `execution` of whichever session holds it.
-    pub(crate) fn user_selection_of(
-        &self,
-        execution: &str,
-    ) -> Option<rust_cli_kernel_api::model::ModelSelection> {
-        self.lock()
-            .values()
-            .find(|run| {
-                run.execution_id == execution
-                    && run.lifecycle.owned_by_user()
-                    && !run.lifecycle.terminal()
-            })
-            .and_then(|run| run.user_selection.clone())
+    /// Node `createChildBinding` with the choice of the child's model, in one step under the run's lock, so a takeover
+    /// cannot land between the two: a run that is not the user's hands out its model and a ticket (a round is held for
+    /// the child's life, [`Self::release_child_round`]); the user's run hands out the user's model and no ticket; an
+    /// ended or unknown run binds nothing.
+    pub(crate) fn bind_child(&self, execution: &str) -> Option<ChildChoice> {
+        let mut runs = self.lock();
+        let run = runs
+            .values_mut()
+            .find(|run| run.execution_id == execution && !run.lifecycle.terminal())?;
+        if run.lifecycle.owned_by_user() {
+            return Some(ChildChoice {
+                session: run.session.clone(),
+                selection: run.user_selection.clone(),
+                ticketed: false,
+            });
+        }
+        if !run.lifecycle.retain_idle_model_round() {
+            return None;
+        }
+        Some(ChildChoice {
+            session: run.session.clone(),
+            selection: run.selection.clone(),
+            ticketed: true,
+        })
     }
 
-    /// The model of open run `execution` while the user has not taken it over (Node `offPeak.selection`).
-    pub(crate) fn run_selection_of(
-        &self,
-        execution: &str,
-    ) -> Option<rust_cli_kernel_api::model::ModelSelection> {
-        self.lock()
-            .values()
-            .find(|run| {
-                run.execution_id == execution
-                    && !run.lifecycle.terminal()
-                    && !run.lifecycle.owned_by_user()
-            })
-            .and_then(|run| run.selection.clone())
+    /// The child that held a round of run `execution` ended: the round is released, and with it the ticket of a run the
+    /// user took over. Returns the notifications that caused.
+    pub(crate) fn release_child_round(&self, session: &str, execution: &str) -> Vec<Value> {
+        let mut runs = self.lock();
+        let Some(run) = runs
+            .get_mut(session)
+            .filter(|run| run.execution_id == execution)
+        else {
+            return Vec::new();
+        };
+        let work = run.work();
+        run.lifecycle.release_idle_model_round(work);
+        self.changed.notify_waiters();
+        notifications(run)
     }
 
     fn open_execution(&self, session: &str) -> Option<String> {

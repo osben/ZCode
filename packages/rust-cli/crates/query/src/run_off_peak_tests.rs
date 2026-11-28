@@ -128,34 +128,17 @@ async fn a_run_nobody_took_over_keeps_its_model_and_ticket() {
     }
 }
 
-/// A port whose run was taken over by the user: it still names the run's ticket, but also the user's model.
-struct TakenOver {
-    user: ModelSelection,
-    taken: bool,
-    run: Option<ModelSelection>,
-}
+/// A port that answers every child binding with one fixed snapshot (the choice of model and ticket are one answer).
+struct Binds(Option<rust_cli_kernel_api::off_peak::ChildBinding>);
 
 #[async_trait]
-impl rust_cli_kernel_api::off_peak::OffPeakPort for TakenOver {
-    fn ticket(
+impl rust_cli_kernel_api::off_peak::OffPeakPort for Binds {
+    fn child_binding(
         &self,
-        _session: &rust_cli_kernel_api::ids::SessionId,
-        _execution: &str,
-    ) -> Option<TicketSource> {
-        Some(TicketSource(Arc::new(Takeover {
-            polls: AtomicUsize::new(0),
-            user: self.user.clone(),
-        })))
-    }
-
-    fn user_selection(&self, execution: &str) -> Option<ModelSelection> {
-        (self.taken && execution == "exe_1").then(|| self.user.clone())
-    }
-
-    fn run_selection(&self, execution: &str) -> Option<ModelSelection> {
-        (!self.taken && execution == "exe_1")
-            .then(|| self.run.clone())
-            .flatten()
+        execution: &str,
+    ) -> Option<rust_cli_kernel_api::off_peak::ChildBinding> {
+        assert_eq!(execution, "exe_1");
+        self.0.clone()
     }
 
     async fn request(
@@ -168,64 +151,103 @@ impl rust_cli_kernel_api::off_peak::OffPeakPort for TakenOver {
     }
 }
 
-/// Node `subagentModelOverride` is cleared at the takeover: a subagent that starts (or resumes) after it runs on the
-/// user's model and on no ticket, never on the run's model without one (that would bill the plan quota).
-#[tokio::test]
-async fn a_subagent_started_after_a_takeover_uses_the_users_model_and_no_ticket() {
-    use rust_cli_kernel_api::model::QuerySource;
-    use rust_cli_kernel_api::orchestration::QueryRunner;
-    for taken in [true, false] {
-        let model = Arc::new(ScriptedModel::new(vec![text_response(&["done"])]));
-        let mut child = request("go");
-        child.source = QuerySource::Subagent("general-purpose".to_owned());
-        child.off_peak_execution = Some("exe_1".to_owned());
-        let run_model = child.selection.clone();
-        let user = user_model();
-        let port = Arc::new(TakenOver {
-            user: user.clone(),
-            taken,
-            run: None,
-        });
-        let runner =
-            crate::QueryLoop::new(parts(model.clone(), Vec::new())).with_off_peak(Some(port));
-        let sink = Arc::new(rust_cli_kernel_api::testing::RecordingSink::default());
-        runner.run(child, sink, Abort::new()).await.unwrap();
-        let seen = model.requests();
-        assert_eq!(seen.len(), 1);
-        if taken {
-            assert_eq!(seen[0].selection, user);
-            assert!(seen[0].options.off_peak_ticket.is_none());
-        } else {
-            assert_eq!(seen[0].selection, run_model);
-            assert!(seen[0].options.off_peak_ticket.is_some());
-        }
-    }
-}
-
-/// Node `runExploreAgent`: while the run is open and not the user's, every child is forced onto the run's model, over a
-/// model its definition pins, so a child never runs on a model the run's ticket was not issued for. It keeps the ticket.
-#[tokio::test]
-async fn a_subagent_of_an_open_run_is_forced_onto_the_run_s_model_over_a_pinned_one() {
+/// Runs a subagent request of execution `exe_1`, whose definition pins `pinned`, against a port that answers `binding`.
+async fn child_requests(
+    binding: Option<rust_cli_kernel_api::off_peak::ChildBinding>,
+    pinned: ModelSelection,
+) -> Vec<rust_cli_kernel_api::model::ModelRequest> {
     use rust_cli_kernel_api::model::QuerySource;
     use rust_cli_kernel_api::orchestration::QueryRunner;
     let model = Arc::new(ScriptedModel::new(vec![text_response(&["done"])]));
     let mut child = request("go");
     child.source = QuerySource::Subagent("general-purpose".to_owned());
     child.off_peak_execution = Some("exe_1".to_owned());
-    let mut pinned = rust_cli_kernel_api::testing::selection();
-    pinned.model = "pinned-model".to_owned();
-    child.selection = pinned.clone();
-    let mut run_model = rust_cli_kernel_api::testing::selection();
-    run_model.model = "run-model".to_owned();
-    let port = Arc::new(TakenOver {
-        user: user_model(),
-        taken: false,
-        run: Some(run_model.clone()),
-    });
-    let runner = crate::QueryLoop::new(parts(model.clone(), Vec::new())).with_off_peak(Some(port));
+    child.selection = pinned;
+    let runner = crate::QueryLoop::new(parts(model.clone(), Vec::new()))
+        .with_off_peak(Some(Arc::new(Binds(binding))));
     let sink = Arc::new(rust_cli_kernel_api::testing::RecordingSink::default());
     runner.run(child, sink, Abort::new()).await.unwrap();
-    let seen = model.requests();
+    model.requests()
+}
+
+fn pinned_model() -> ModelSelection {
+    let mut pinned = rust_cli_kernel_api::testing::selection();
+    pinned.model = "pinned-model".to_owned();
+    pinned
+}
+
+fn a_ticket() -> TicketSource {
+    TicketSource(Arc::new(Takeover {
+        polls: AtomicUsize::new(0),
+        user: user_model(),
+    }))
+}
+
+/// Node `runExploreAgent`: while the run is open, a child is forced onto the model and the ticket of one binding, over a
+/// model its definition pins. The model and the ticket come from one answer, so a child never sends the run's model
+/// without the ticket that goes with it.
+#[tokio::test]
+async fn a_subagent_of_an_open_run_gets_the_models_and_ticket_of_one_binding() {
+    let mut run_model = rust_cli_kernel_api::testing::selection();
+    run_model.model = "run-model".to_owned();
+    let seen = child_requests(
+        Some(rust_cli_kernel_api::off_peak::ChildBinding {
+            selection: Some(run_model.clone()),
+            ticket: Some(a_ticket()),
+        }),
+        pinned_model(),
+    )
+    .await;
     assert_eq!(seen[0].selection, run_model);
     assert!(seen[0].options.off_peak_ticket.is_some());
+}
+
+/// After a takeover the binding is the user's model and no ticket.
+#[tokio::test]
+async fn a_subagent_bound_after_a_takeover_uses_the_users_model_and_no_ticket() {
+    let user = user_model();
+    let seen = child_requests(
+        Some(rust_cli_kernel_api::off_peak::ChildBinding {
+            selection: Some(user.clone()),
+            ticket: None,
+        }),
+        pinned_model(),
+    )
+    .await;
+    assert_eq!(seen[0].selection, user);
+    assert!(seen[0].options.off_peak_ticket.is_none());
+}
+
+/// A run that ended (no binding) leaves the child on its definition's model and on no ticket.
+#[tokio::test]
+async fn a_subagent_of_an_ended_run_keeps_its_own_model_and_no_ticket() {
+    let seen = child_requests(None, pinned_model()).await;
+    assert_eq!(seen[0].selection, pinned_model());
+    assert!(seen[0].options.off_peak_ticket.is_none());
+}
+
+/// Node `refreshOffPeakTurnAfterTakeover` is called by the main turn only; a child keeps the binding it started with.
+#[tokio::test]
+async fn a_running_subagent_keeps_its_model_and_ticket_through_a_takeover() {
+    use rust_cli_kernel_api::model::QuerySource;
+    let model = Arc::new(ScriptedModel::new(vec![
+        tool_use_response("toolu_1", "Read", &json!({"file_path": "a"})),
+        text_response(&["done"]),
+    ]));
+    let mut child = request("go");
+    child.source = QuerySource::Subagent("general-purpose".to_owned());
+    let run_model = child.selection.clone();
+    let sink = Arc::new(rust_cli_kernel_api::testing::RecordingSink::default());
+    let mut scope = RunScope::new(&child, sink, parts(model.clone(), Vec::new()), Abort::new());
+    scope.off_peak_ticket = Some(TicketSource(Arc::new(Takeover {
+        polls: AtomicUsize::new(0),
+        user: user_model(),
+    })));
+    crate::run::run(Arc::new(scope), child).await.unwrap();
+    let seen = model.requests();
+    assert_eq!(seen.len(), 2);
+    for request in &seen {
+        assert_eq!(request.selection, run_model);
+        assert!(request.options.off_peak_ticket.is_some());
+    }
 }

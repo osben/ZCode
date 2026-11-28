@@ -29,6 +29,15 @@ impl OffPeakError {
     }
 }
 
+/// The model and ticket of one subagent of an off-peak run (see [`OffPeakPort::child_binding`]). A ticket is always the
+/// ticket of `selection`'s run: the two are never chosen separately.
+#[derive(Debug, Clone)]
+pub struct ChildBinding {
+    /// None when the run's input named no model: the child keeps its own.
+    pub selection: Option<crate::model::ModelSelection>,
+    pub ticket: Option<crate::off_peak_ticket::TicketSource>,
+}
+
 #[async_trait]
 pub trait OffPeakPort: Send + Sync {
     /// Fork (slice 3 layer B): the ticket source of the open run `execution`, whichever session asks: the requests of
@@ -41,15 +50,11 @@ pub trait OffPeakPort: Send + Sync {
         None
     }
 
-    /// Fork (slice 3 layer B): the model the user took run `execution` over with, once they did. A subagent that starts
-    /// after that runs on it and on no ticket (Node clears the subagent model override at the takeover).
-    fn user_selection(&self, _execution: &str) -> Option<crate::model::ModelSelection> {
-        None
-    }
-
-    /// Fork (slice 3 layer B): the model of open run `execution` while the user has not taken it over. A subagent of the
-    /// run is forced onto it, over a model its definition pins (Node `runExploreAgent`).
-    fn run_selection(&self, _execution: &str) -> Option<crate::model::ModelSelection> {
+    /// Fork (slice 3 layer B, Node `runExploreAgent` with `createChildBinding`): the model and the ticket a subagent of
+    /// open run `execution` is started with, taken in one step. Before a takeover: the run's model and a ticket for it.
+    /// After: the user's model and no ticket. None when the run ended or is unknown. The subagent keeps the binding it
+    /// got; it never switches to another model later.
+    fn child_binding(&self, _execution: &str) -> Option<ChildBinding> {
         None
     }
 

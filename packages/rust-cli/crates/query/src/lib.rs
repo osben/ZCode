@@ -219,29 +219,40 @@ impl QueryRunner for QueryLoop {
         abort: Abort,
     ) -> Result<QueryStop, QueryError> {
         let mut request = request;
-        // Fork (slice 3 layer B, Node `runExploreAgent`): while the run is open, every subagent is forced onto one model
-        // over a model its definition pins. After the user took the run over it is the user's model and the child is
-        // sent on no ticket (its own run model without one would bill the plan quota); before, it is the run's model and
-        // the child keeps the ticket, which was issued for that model.
-        if matches!(
+        // Fork (slice 3 layer B, Node `runExploreAgent`): while the run is open, every subagent is bound once, at its
+        // start, to the model and the ticket of one answer (`OffPeakPort::child_binding`), over a model its definition
+        // pins. Before a takeover that is the run's model with its ticket; after it, the user's model with none. A run
+        // that ended binds nothing. The child keeps its binding: only the main turn moves at a takeover.
+        let subagent = matches!(
             request.source,
             rust_cli_kernel_api::model::QuerySource::Subagent(_)
-        ) && let Some(execution) = request.off_peak_execution.clone()
-            && let Some(port) = self.off_peak.as_ref()
-        {
-            if let Some(user) = port.user_selection(&execution) {
-                request.selection = user;
+        );
+        let mut child_ticket = None;
+        if subagent && let Some(execution) = request.off_peak_execution.clone() {
+            if let Some(binding) = self
+                .off_peak
+                .as_ref()
+                .and_then(|port| port.child_binding(&execution))
+            {
+                if let Some(selection) = binding.selection {
+                    request.selection = selection;
+                }
+                child_ticket = binding.ticket;
+            }
+            if child_ticket.is_none() {
                 request.off_peak_execution = None;
-            } else if let Some(run) = port.run_selection(&execution) {
-                request.selection = run;
             }
         }
         let mut scope = RunScope::new(&request, sink, self.parts.clone(), abort);
-        // Fork (slice 3 layer B): only the off-peak run's own turn is sent on its ticket.
-        scope.off_peak_ticket = request
-            .off_peak_execution
-            .as_deref()
-            .and_then(|execution| self.off_peak.as_ref()?.ticket(&request.session, execution));
+        // Fork (slice 3 layer B): the main turn of an off-peak run is sent on its ticket.
+        scope.off_peak_ticket = if subagent {
+            child_ticket
+        } else {
+            request
+                .off_peak_execution
+                .as_deref()
+                .and_then(|execution| self.off_peak.as_ref()?.ticket(&request.session, execution))
+        };
         run::run(Arc::new(scope), request).await
     }
 
