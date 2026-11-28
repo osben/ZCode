@@ -73,7 +73,12 @@ fn assembler() -> PromptAssembler {
 
 fn request(source: QuerySource) -> ContextRequest {
     ContextRequest {
-        tool_names: vec!["Read".to_owned(), "Agent".to_owned(), "Skill".to_owned()],
+        tool_names: vec![
+            "Read".to_owned(),
+            "Agent".to_owned(),
+            "Skill".to_owned(),
+            "ToolSearch".to_owned(),
+        ],
         ..ContextRequest::new(
             SessionId::new("s"),
             WorkspaceRef {

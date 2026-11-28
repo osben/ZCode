@@ -238,6 +238,25 @@ pub(crate) fn is_local(request: &ContextRequest) -> bool {
         .any(|name| name == DEFERRED_TOOL_CALL)
 }
 
+/// The deferred listing for a request. Node announces nothing in an off mode (`buildToolSearchAnnouncement` returns early
+/// without the controls): a request without the search tool, which is what a session whose Host mode is off sends, gets
+/// no listing, so names a local session announced earlier are not reported as removed.
+pub(crate) fn deferred_for_request(
+    history: &[Message],
+    current: &[ListingEntry],
+    request: &ContextRequest,
+) -> Option<(String, Value)> {
+    if !request.tool_names.iter().any(|name| name == TOOL_SEARCH) {
+        return None;
+    }
+    deferred_tools_for(
+        history,
+        current,
+        pending_servers(request).as_deref(),
+        is_local(request),
+    )
+}
+
 /// The announcement of the off mode (the tests of the shared text).
 #[cfg(test)]
 pub(crate) fn deferred_tools(

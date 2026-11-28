@@ -28,13 +28,8 @@ impl PromptAssembler {
     ) -> Vec<AttachmentMessage> {
         let mut out = Vec::new();
         out.extend(
-            listings::deferred_tools_for(
-                history,
-                &listings.deferred_tools,
-                listings::pending_servers(request).as_deref(),
-                listings::is_local(request),
-            )
-            .map(|found| self.attachment(listings::DEFERRED_TOOLS, found)),
+            listings::deferred_for_request(history, &listings.deferred_tools, request)
+                .map(|found| self.attachment(listings::DEFERRED_TOOLS, found)),
         );
         // 环境段的主工作目录是子会话的当前目录（与工具轮的 `turn_group` 同一来源）：子代理在派生时
         // 复制父会话的 cwd，子代理的 `cd` 不保留，所以它的当前目录一直是派生时的目录

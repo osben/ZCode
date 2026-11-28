@@ -66,6 +66,8 @@ const ASYNC_ALLOWED: &[&str] = &[
     tool_names::SKILL,
     "StructuredOutput",
     tool_names::TOOL_SEARCH,
+    // The wrapper of the local tool-search mode goes with the search tool (Node `explore-tools.ts`).
+    tool_names::DEFERRED_TOOL_CALL,
     tool_names::ENTER_WORKTREE,
     tool_names::EXIT_WORKTREE,
     tool_names::SEND_MESSAGE,
@@ -154,13 +156,25 @@ pub(crate) struct ToolRule {
     mcp_servers: Option<Vec<String>>,
 }
 
+/// Fork (specs/fork-rust-tool-search-mode.md, Node `explore-tools.ts`): the wrapper travels with the search tool. A list that
+/// names `ToolSearch` also offers `DeferredToolCall`, or the local mode would hide the child's deferred tools behind a
+/// wrapper it cannot call.
+fn with_wrapper(mut tools: Vec<String>) -> Vec<String> {
+    let has = |name: &str, tools: &[String]| tools.iter().any(|tool| tool == name);
+    if has(tool_names::TOOL_SEARCH, &tools) && !has(tool_names::DEFERRED_TOOL_CALL, &tools) {
+        tools.push(tool_names::DEFERRED_TOOL_CALL.to_owned());
+    }
+    tools
+}
+
 impl ToolRule {
     pub(crate) fn new(definition: &AgentDefinition, background: bool, depth: u32) -> Self {
         Self {
             allow: definition
                 .tools
                 .clone()
-                .filter(|tools| !tools.iter().any(|tool| tool == "*")),
+                .filter(|tools| !tools.iter().any(|tool| tool == "*"))
+                .map(with_wrapper),
             deny: definition.disallowed_tools.clone(),
             background,
             depth,

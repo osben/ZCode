@@ -27,6 +27,8 @@ impl UsageAnalyzer {
         history: &[Message],
     ) -> Result<Breakdown, KernelError> {
         let capabilities = self.model.capabilities(selection).await;
+        // The session's Host mode is in before the tool snapshot (Node `preview.ts`).
+        self.load_mode(session).await;
         let registered = self.tools.snapshot(session).tools;
         let tools = visible_tools(registered, capabilities.as_ref());
         let tool_names: Vec<String> = tools.iter().map(|tool| tool.name().to_owned()).collect();

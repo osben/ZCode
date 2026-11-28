@@ -107,6 +107,17 @@ pub fn search_applies(tools: &[Arc<dyn Tool>]) -> bool {
         && tools.iter().any(|tool| is_deferred(tool.as_ref()))
 }
 
+/// Fork (specs/fork-rust-tool-search-mode.md, Node `controlsAvailable`): tool search applies in a mode when the tools have its
+/// controls. The local mode also needs `DeferredToolCall`; without it the mode is off for these tools (a child whose
+/// allowlist lacks the wrapper keeps every tool inline instead of hiding them behind a wrapper it cannot call).
+pub fn search_applies_in(tools: &[Arc<dyn Tool>], local: bool) -> bool {
+    search_applies(tools)
+        && (!local
+            || tools
+                .iter()
+                .any(|tool| tool.name() == crate::tool_names::DEFERRED_TOOL_CALL))
+}
+
 /// 发给模型的工具顺序：内置在前、MCP 在后，同组按名字（[`compare_names`]）。工具顺序模型
 /// 可见；主循环（注册表不要求保持顺序时）、`system/init` 与 `/context` 共用这一份（工作线 F131）。
 pub fn model_order(left: &dyn Tool, right: &dyn Tool) -> Ordering {

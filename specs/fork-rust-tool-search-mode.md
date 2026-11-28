@@ -92,7 +92,12 @@ otherwise. Per provider, what Node's `auto` does and what Rust does:
 2. Host `local`, and `auto` on a tool-calling model: the request carries `LocalToolSearch` (Node's local description and
    schema, `prompts/tools/LocalToolSearch.json`) and `DeferredToolCall` (`prompts/tools/DeferredToolCall.json`) when the
    session has a deferred tool; no deferred tool is in the list; there is no `defer_loading`, no placeholder tool, no beta.
-   Both control tools are dropped when nothing is deferred.
+   Both control tools are dropped when nothing is deferred. The local mode needs both controls (Node `controlsAvailable`):
+   a toolset with `ToolSearch` but without `DeferredToolCall` runs with the mode off and every tool inline
+   (`search_applies_in`).
+   Subagent toolsets: the background allowlist and any `tools` list that names `ToolSearch` also offer `DeferredToolCall`
+   (Node `explore-tools.ts` lists the pair); a list that names neither has neither; Explore and general-purpose, which use
+   disallow lists, have both.
 3. A tool a compaction boundary carried over is resident (in the list, not deferred, no first-load reminder).
 4. `LocalToolSearch` is an alias of `ToolSearch` (`LEGACY_TOOL_NAMES`): a deny rule, an allowlist or a hook matcher naming it
    means the search tool.
@@ -110,8 +115,15 @@ removed - tools no longer available]`); a successful search result adds the load
    other). There is no `Tool loaded.` note and no `Tool loaded: <name>` text in the local shape.
 7. Notices: the deferred listing uses Node's local added-tools notice (`prompts/context/deferred_tools_local.txt`) and
    `LocalToolSearch` in the readded, removed and connecting-server paragraphs.
-8. A session's mode never changes while it runs; changing the Setting affects new and reopened sessions only; two sessions
-   with different modes in one process do not affect each other.
+8. An off mode announces nothing: a request without the search tool gets no deferred listing, and the deferred listings a
+   session wrote under local are not sent while the setting is off (the stored history keeps them). A session reopened with
+   the Host mode now off therefore sees no "no longer available" notice for names it announced earlier.
+9. `/context` and the composition draft read the Host's mode before they take the tool snapshot (Node `preview.ts`).
+10. The unwrapped target goes through the same `execute` path as a direct call: permission rules, deny rules,
+    PreToolUse and PermissionRequest hooks, metering. A deny rule on the target blocks it through the wrapper with the
+    direct call's result (`runtime/tests/deferred_call_permissions.rs`).
+11. A session's mode never changes while it runs; changing the Setting affects new and reopened sessions only; two sessions
+    with different modes in one process do not affect each other.
 
 Generated from Node: `crates/prompts/tests/golden/tool_search_local.json` holds the output of Node's real functions
 (`LOCAL_TOOL_SEARCH_DESCRIPTION`, `renderToolSearchAnnouncement`, `localToolsLoadedReminder`, the `DeferredToolCall` contract
@@ -132,6 +144,8 @@ and the local definition renderer). The tests compare Rust against it byte for b
 - A malformed `DeferredToolCall` input is refused with one text; Node returns the schema validator's text for a shape error.
 - Node also counts connecting MCP servers as a reason to keep `LocalToolSearch` when nothing is deferred; Rust drops the
   control tools when nothing is deferred (its existing rule).
+- A `tools` allowlist that names `DeferredToolCall` without `ToolSearch` keeps the wrapper in the list, but the mode is off
+  for it, so the wrapper is not sent.
 - `prompts/tools/ToolSearch.json` (the native description) is unchanged and used by the native shape that only a debug-build
   test declaration reaches.
 

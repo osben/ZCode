@@ -186,6 +186,19 @@ async fn assemble(
         &scope.default_machine,
     );
     step.declare(scope, source);
+    // Node `projectToolReferences(hideAnnouncements)`: with the requested mode off (the Host's `off`, or the process setting
+    // off) the deferred listings a session wrote earlier are not sent. The stored history is not touched.
+    let active: Vec<_> = if setting == models::ToolSearchSetting::Off {
+        active
+            .into_iter()
+            .filter(|message| {
+                !matches!(message.as_ref(), Message::Attachment(found)
+                    if found.source == "deferred_tools_delta")
+            })
+            .collect()
+    } else {
+        active
+    };
     let active: Vec<_> = if wired.mode == ToolSearchMode::Local {
         // Node's local projection: definitions instead of references, the local search name, the reminders.
         let refs: Vec<&Message> = active.iter().map(AsRef::as_ref).collect();

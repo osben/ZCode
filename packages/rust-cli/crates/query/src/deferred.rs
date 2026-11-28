@@ -19,7 +19,7 @@ use rust_cli_kernel_api::tool::{PromptContext, Tool};
 use rust_cli_kernel_api::tool_names::{DEFERRED_TOOL_CALL, LOCAL_TOOL_SEARCH, TOOL_SEARCH};
 use rust_cli_kernel_api::tool_search::{
     PLACEHOLDER, PLACEHOLDER_DESCRIPTION, carried as boundary_carried, is_deferred, loaded,
-    model_order, search_applies,
+    model_order, search_applies_in,
 };
 use rust_cli_prompts::models::{self, ToolSearchMode, ToolSearchSetting};
 use rust_cli_prompts::tool_search_local as local;
@@ -351,7 +351,7 @@ pub(crate) fn wire_tools<'a>(
     if order == ToolOrder::ByName {
         sorted.sort_by(|left, right| model_order(left.as_ref(), right.as_ref()));
     }
-    let active = mode.is_on() && search_applies(tools);
+    let active = mode.is_on() && search_applies_in(tools, mode == ToolSearchMode::Local);
     let mode = if active { mode } else { ToolSearchMode::Off };
     // 本地 ToolSearch（工作线 F84，tools-more.md §3.2.2）：已加载的工具以普通定义发出，不带 `defer_loading`，也没有
     // 占位工具——端点不认这两样（F52 的起因：网关后面的 Bedrock 拒绝随之生成的 `advanced-tool-use` beta）。

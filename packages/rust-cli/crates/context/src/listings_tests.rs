@@ -190,3 +190,16 @@ fn connecting_servers_are_announced_only_with_tool_search_and_a_snapshot() {
         ["alpha", "zeta"]
     );
 }
+
+/// Node `exposure.ts` (an off mode announces nothing): a request without the search tool (a session whose Host mode is off)
+/// gets no deferred listing, so names a local session announced earlier are not reported as "no longer available".
+#[test]
+fn a_request_without_the_search_tool_announces_nothing() {
+    let mut history = Vec::new();
+    let with_search = request("m", &["Read", "ToolSearch", "DeferredToolCall"], None);
+    let (text, data) = deferred_for_request(&history, &[entry("WebFetch")], &with_search).unwrap();
+    assert!(text.contains("WebFetch"));
+    history.push(recorded(DEFERRED_TOOLS, (text, data)));
+    let off = request("m", &["Read"], None);
+    assert!(deferred_for_request(&history, &[], &off).is_none());
+}

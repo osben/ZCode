@@ -28,9 +28,7 @@ use rust_cli_kernel_api::permission::PermissionMode;
 use rust_cli_kernel_api::session_api::KernelError;
 use rust_cli_kernel_api::tool::{PromptContext, Tool};
 use rust_cli_kernel_api::tool_names::{DEFERRED_TOOL_CALL, LOCAL_TOOL_SEARCH, TOOL_SEARCH};
-use rust_cli_kernel_api::tool_search::{
-    is_deferred, is_mcp, loaded, model_order, search_applies, visible_tools,
-};
+use rust_cli_kernel_api::tool_search::{is_deferred, is_mcp, loaded, model_order, visible_tools};
 use rust_cli_prompts::models::{self, ToolSearchSetting};
 
 use self::arith::{McpTool, Measured, Messages};
@@ -56,14 +54,20 @@ impl UsageAnalyzer {
     /// The step's tool-search setting for `session` (the main loop's rule, `rust_cli_query::session_setting`). The Host's
     /// answer is read here too when the session has not run yet, so `/context` does not count a mode the first request
     /// will not use; a failed read leaves the session off, as before its first run.
+    /// Reads the Host's answer for the session when it is not in yet. A failed read leaves the session off, as before its
+    /// first run.
+    pub(super) async fn load_mode(&self, session: &SessionId) {
+        if let Some(modes) = &self.tool_search_modes {
+            let _ = modes.ensure(session).await;
+        }
+    }
+
     async fn setting(
         &self,
         session: &SessionId,
         capabilities: Option<&rust_cli_kernel_api::provider::ModelCapabilities>,
     ) -> ToolSearchSetting {
-        if let Some(modes) = &self.tool_search_modes {
-            let _ = modes.ensure(session).await;
-        }
+        self.load_mode(session).await;
         rust_cli_query::session_setting(
             self.tool_search_modes.as_deref(),
             self.tool_search,
@@ -113,7 +117,11 @@ fn wire(
     use rust_cli_prompts::models::ToolSearchMode;
     let mut sorted: Vec<&Arc<dyn Tool>> = tools.iter().collect();
     sorted.sort_by(|left, right| model_order(left.as_ref(), right.as_ref()));
-    let search = step.is_on() && search_applies(tools);
+    let search = step.is_on()
+        && rust_cli_kernel_api::tool_search::search_applies_in(
+            tools,
+            step == ToolSearchMode::Local,
+        );
     let local = search && step == ToolSearchMode::Local;
     let carried: BTreeSet<String> = match (search, local) {
         (false, _) => BTreeSet::new(),
@@ -210,6 +218,11 @@ impl UsageAnalyzer {
         // 与主循环同一个能力来源（model.md §11，修复线 F23）：WebSearch 的去留、对话中间的 system。工具的取舍是主循环的
         // 同一个函数（kernel-api `tool_search::visible_tools`，工作线 F131）。
         let capabilities = self.model.capabilities(&query.selection).await;
+        // Fork (specs/fork-rust-tool-search-mode.md, Node `preview.ts`): the session's Host mode is in before the tool
+        // snapshot, which hides the tool-search tools of a session that is still off.
+        if let Some(session) = &query.session {
+            self.load_mode(session).await;
+        }
         // Fork: a session's tools are its snapshot (the main loop's list), so an incognito session does not count the
         // tools its profile removes. Without a session there is no profile.
         let registered = match &query.session {

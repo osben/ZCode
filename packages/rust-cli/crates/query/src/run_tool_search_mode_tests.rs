@@ -286,3 +286,39 @@ async fn a_deferred_tool_call_is_refused_when_the_mode_is_off() {
             if format!("{content:?}").contains("not available for this request")
     ));
 }
+
+/// Node `exposure.ts` (an off mode has no announcement) and `history.ts` (`hideAnnouncements`): a session reopened with the
+/// Host mode off keeps the announcements it wrote under local, but the request does not carry them.
+#[tokio::test]
+async fn a_stored_deferred_listing_is_hidden_when_the_mode_is_off() {
+    use rust_cli_kernel_api::ids::MessageId;
+    use rust_cli_kernel_api::message::AttachmentMessage;
+    let sent = |host: HostToolSearchMode| async move {
+        let model = Arc::new(ScriptedModel::new(vec![text_response(&["ok"])]));
+        let mut request = request("hi");
+        request.messages.insert(
+            0,
+            Message::Attachment(AttachmentMessage {
+                id: MessageId::new("att_1"),
+                source: "deferred_tools_delta".to_owned(),
+                text: "STORED-DEFERRED-LISTING".to_owned(),
+                data: json!({"addedNames": ["WebFetch"], "removedNames": []}),
+            }),
+        );
+        let mut parts = parts(model.clone(), pool());
+        parts.tool_search_modes = Some(modes(Ok(host)));
+        let (scope, _sink) = scope(parts, &request, Abort::new());
+        super::run(scope, request).await.unwrap();
+        format!("{:?}", model.requests()[0].messages)
+    };
+    assert!(
+        sent(HostToolSearchMode::Local)
+            .await
+            .contains("STORED-DEFERRED-LISTING")
+    );
+    assert!(
+        !sent(HostToolSearchMode::Off)
+            .await
+            .contains("STORED-DEFERRED-LISTING")
+    );
+}

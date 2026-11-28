@@ -382,6 +382,31 @@ fn local_tool_search_sends_the_local_name_the_wrapper_and_no_deferred_tool() {
     assert!(names(&wire).contains(&"WebFetch"));
 }
 
+/// Node `controlsAvailable` (exposure.ts): the local mode needs `DeferredToolCall` as well as the search tool. A child
+/// that has the search tool but not the wrapper would otherwise lose its deferred tools; the mode is off for it and every
+/// tool is inline.
+#[test]
+fn the_local_mode_needs_the_wrapper_or_it_is_off() {
+    let wire = wire_tools(
+        &pool(),
+        &[],
+        &prompt(),
+        (ToolSearchMode::Local, ToolOrder::ByName),
+    );
+    assert_eq!(wire.mode, ToolSearchMode::Off);
+    assert_eq!(
+        names(&wire),
+        [
+            "Bash",
+            "NotebookEdit",
+            "Read",
+            "WebFetch",
+            "Write",
+            "mcp__srv__ping"
+        ]
+    );
+}
+
 fn assistant_calling(id: &str, call: &str, name: &str) -> Message {
     Message::Assistant(AssistantMessage {
         id: MessageId::new(id),

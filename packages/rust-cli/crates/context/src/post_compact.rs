@@ -44,13 +44,8 @@ impl PromptAssembler {
             );
         }
         out.extend(
-            listings::deferred_tools_for(
-                kept,
-                &current.deferred_tools,
-                listings::pending_servers(&request).as_deref(),
-                listings::is_local(&request),
-            )
-            .map(|found| self.attachment(listings::DEFERRED_TOOLS, found)),
+            listings::deferred_for_request(kept, &current.deferred_tools, &request)
+                .map(|found| self.attachment(listings::DEFERRED_TOOLS, found)),
         );
         if request.tool_names.iter().any(|tool| tool == AGENT_TOOL) {
             out.extend(
