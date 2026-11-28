@@ -10,6 +10,7 @@ fn builtin_tools_carry_the_levels_of_node_s_handlers() {
         (names::READ, "low", Some("none")),
         (names::EDIT, "medium", Some("workspace")),
         (names::WRITE, "medium", Some("workspace")),
+        (names::WAIT_FOR_MCP_SERVERS, "low", Some("none")),
         (names::WEB_FETCH, "medium", Some("network")),
         (names::WEB_SEARCH, "low", Some("network")),
         (names::AGENT, "low", Some("session")),

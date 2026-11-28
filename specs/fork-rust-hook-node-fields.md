@@ -51,9 +51,9 @@ script.
 
 ## Known differences
 
-- A Bash call Node judges read-only at permission time gets `low` and `none` there; the hook input of such a call
-  reaches PreToolUse with the entry's static `high` and `system` in Node too, and PermissionRequest never fires for it,
-  so there is no difference in what a script sees.
+- Bash: the PermissionRequest input uses the capability resolved for the call, as Node does (`low` and `none` for a
+  read-only command such as `pwd`, else `high` and `system`). PreToolUse keeps the static `high` and `system` in both
+  (`hook-flow.ts` reads `entry.metadata`). Only Bash resolves a per-call capability in Node.
 - zcode-rs-only tools (Task\*, Monitor, ScheduleWakeup and others) have no Node value; see rules 4 and 5.
 - `traceId` is derived, not random (rule 3).
 

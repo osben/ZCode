@@ -38,6 +38,10 @@ impl Tool for Echo {
     fn description(&self, _context: &PromptContext) -> String {
         String::new()
     }
+    /// Node's Bash classifies the command: `pwd` is read-only.
+    fn is_read_only(&self, input: &Value) -> bool {
+        input["command"] == "pwd"
+    }
     async fn call(
         &self,
         input: Value,
@@ -1175,5 +1179,49 @@ async fn under_node_hooks_the_tool_events_name_the_risk_and_scope() {
         }) {
             assert_eq!(event.context.node.risk_level, None);
         }
+    }
+}
+
+/// Fork: Node's Bash resolves a read-only command to `low` and `none` for the permission decision
+/// (`resolveBashPermissionCapability`, `PermissionService.resolveCapability`), so the PermissionRequest input carries
+/// them; the PreToolUse input keeps the entry's static `high` and `system` (`hook-flow.ts` reads `entry.metadata`).
+#[tokio::test]
+async fn a_read_only_bash_command_is_low_and_none_for_the_permission_request_only() {
+    for (command, request, pre) in [
+        ("pwd", ("low", "none"), ("high", "system")),
+        ("ls", ("high", "system"), ("high", "system")),
+    ] {
+        let hooks = Arc::new(Hooks::default());
+        let pipeline = Pipeline::new(ask_gate(), hooks.clone()).with_node_hooks(true);
+        let (progress, _updates) = mpsc::channel(4);
+        pipeline
+            .execute(
+                Arc::new(Echo),
+                json!({"command": command}),
+                context(Arc::new(ScriptedInteractions::allowing())),
+                progress,
+                no_tool_start(),
+            )
+            .await;
+        let events = hooks.seen.lock().unwrap().clone();
+        let pair = |name: HookEventName| {
+            let node = &events
+                .iter()
+                .find(|event| event.name == name)
+                .unwrap_or_else(|| panic!("{name:?} ran"))
+                .context
+                .node;
+            (
+                node.risk_level.clone().unwrap_or_default(),
+                node.side_effect_scope.clone().unwrap_or_default(),
+            )
+        };
+        let owned = |(risk, scope): (&str, &str)| (risk.to_owned(), scope.to_owned());
+        assert_eq!(
+            pair(HookEventName::PermissionRequest),
+            owned(request),
+            "{command}"
+        );
+        assert_eq!(pair(HookEventName::PreToolUse), owned(pre), "{command}");
     }
 }

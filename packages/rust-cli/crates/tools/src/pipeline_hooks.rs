@@ -11,6 +11,7 @@ use rust_cli_kernel_api::orchestration::ToolExecution;
 use rust_cli_kernel_api::permission::PermissionRule;
 use rust_cli_kernel_api::side_effect;
 use rust_cli_kernel_api::tool::{Tool, ToolOutput, ToolUseContext};
+use rust_cli_kernel_api::tool_names::BASH;
 use serde_json::{Value, json};
 
 /// 一次调用里 hook 产生的消息（排在 tool_result 前后）。
@@ -109,6 +110,13 @@ pub(crate) fn with_risk(event: &mut HookEvent, tool: &dyn Tool, input: &Value) {
         }
         _ => side_effect::declared_scope(tool.name()).map(str::to_owned),
     };
+    // Node's permission decision uses the capability the tool resolves for the call: only Bash has one, and a
+    // read-only command resolves to `low` and `none` (`resolveBashPermissionCapability`). PreToolUse reads the static
+    // `entry.metadata` (`hook-flow.ts`) and keeps `high` and `system`.
+    if event.name == HookEventName::PermissionRequest && tool.name() == BASH && read_only {
+        node.risk_level = Some("low".to_owned());
+        node.side_effect_scope = Some("none".to_owned());
+    }
 }
 
 pub(crate) fn pre_tool_use(tool: &str, input: &Value, context: &ToolUseContext) -> Value {

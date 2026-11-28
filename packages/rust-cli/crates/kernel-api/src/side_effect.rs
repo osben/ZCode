@@ -90,7 +90,7 @@ const TABLE: &[(&str, Option<Scope>)] = &[
     (names::TASK_UPDATE, None),
     (names::TODO_WRITE, Some(Scope::Session)),
     (names::TOOL_SEARCH, Some(Scope::None)),
-    (names::WAIT_FOR_MCP_SERVERS, None),
+    (names::WAIT_FOR_MCP_SERVERS, Some(Scope::None)),
     (names::WEB_FETCH, Some(Scope::Network)),
     (names::WEB_SEARCH, Some(Scope::Network)),
     (names::WRITE, Some(Scope::Workspace)),
