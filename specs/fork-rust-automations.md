@@ -375,23 +375,41 @@ already the user's only stores the latest selection and sends nothing), as Node 
 every time. A request that waits for a ticket when the takeover happens ends as cancelled, where Node refreshes the turn
 onto the user's model and retries.
 
-Subagent binding, as Node `runExploreAgent` with `createChildBinding` and `resolveSubagentSelection`. A subagent is bound
-once, when its run starts, by one call: `OffPeakPort::child_binding(execution)` answers the model and the ticket together,
-taken in one step under the run's lock (`OffPeakRuns::bind_child`). A takeover cannot land between the choice of the
-model and the ticket, so a child never sends the run's model without the ticket that goes with it.
+Subagent binding, as Node `getOffPeakExecution(this)`, `runExploreAgent` with `createChildBinding`, and
+`resolveSubagentSelection`. Every start of a subagent, a resume included, reads the session's current open run; the run the
+child was spawned in does not matter. `spawn::run_loop` makes one call, `OffPeakPort::child_binding(root session)`, which
+answers the run's execution, the child's model and its ticket together, taken in one step under the run's lock
+(`OffPeakRuns::bind_child`). A takeover cannot land between the choice of the model and the ticket, so a child never sends
+the run's model without the ticket that goes with it. The binding sets `QueryRequest.off_peak_execution`,
+`QueryRequest.off_peak_ticket` and the selection, and `LiveAgent.off_peak_execution` (so the child counts in the run's
+work from its start, also when a normal-turn child is resumed inside a run).
 
 | Run when the child starts | Child's model                              | Child's ticket                      |
 | ------------------------- | ------------------------------------------ | ----------------------------------- |
 | open, not the user's      | the run's model, over a pinned one         | yes, and a round of the run is held |
 | open, taken over          | the user's latest model, over a pinned one | none                                |
-| ended or unknown          | its definition's model                     | none                                |
+| none (ended or never)     | its definition's model, else the session's | none, and it counts for no run      |
+
+With no open run the child runs on `LiveAgent.selection`, which is chosen at spawn and refresh from the session's own
+selection and the definition, never from the model of the off-peak turn it was spawned in (the Agent tool and a desktop
+resume read `RunView.selection` when the parent run is an off-peak run). So a child resumed after its run ended cannot
+keep the run's model. A workflow actor is never bound.
 
 The held round (`RunTickets::holding_a_round`, released when the child's source is dropped) is what lets a child bound
-before a takeover keep its ticket through it, as Node's binding does; the ticket is released with the last round.
-`QueryLoop::run` applies the binding to every subagent request, so fresh spawns, resumes and nested children are covered.
+before a takeover keep its ticket through it, as Node's binding does; the ticket is released with the last round. A child
+keeps its binding: only the main turn moves at a takeover.
+
+Other sources. A request carries a ticket only when its owner bound it (`QueryRequest.off_peak_ticket`) or when it is a
+main turn that names its execution (the port resolves the ticket). `QueryLoop::run` never looks a ticket up for a
+subagent. Compaction runs on the turn's model, so the main loop hands the summary request the turn's ticket
+(`CompactRequest.off_peak_ticket`, `RunScope::ticket_now`), as Node compacts on the turn's bound model; after a takeover the
+turn has none and the summary goes on the user's model. Title generation, side requests and the workflow engine do not
+carry an off-peak execution here: Node's title sidecar uses the run's selection with a binding, which zcode-rs does not
+do (a known difference, below).
 
 Divergences kept: the turn's context prefix is not rebuilt for the new model (Node rebuilds the harness reminder text when
-the selection changed); `ticket_released` for the main turn comes when the turn ends, not at the switch.
+the selection changed); `ticket_released` for the main turn comes when the turn ends, not at the switch; the title sidecar of an off-peak turn
+is not bound to the run's ticket.
 
 Divergences kept (earlier layers): the renewal is also shown to the model transport as a `Retrying` notice.
 
@@ -495,10 +513,9 @@ request's error; each renewal logs `model.attempt.failed` with the refused send'
 while the `Retrying` notice keeps its attempt number. A queued
 off-peak input whose edit leaves the model unset keeps the run's model.
 
-Subagents: a child run inherits its parent run's off-peak execution (`RunInfo.off_peak_execution` recorded from the
-request, `LiveAgent.off_peak_execution` set by the Agent tool, `QueryRequest.off_peak_execution` on the child), nested
-children included. The port resolves the open run by execution from any session, so a child is sent on the run's ticket
-(through `child_binding`, see "Subagent binding"); an ended run gives none.
+Subagents: a child is bound to the session's current run at every start, not to the run its parent was in (see
+"Subagent binding"). `RunInfo.off_peak_execution` records what the child's start bound, so a nested child's parent run
+shows the run it counts for.
 
 Selection: an off-peak input's model travels in its turn limits (`TurnLimits.off_peak_selection`) and becomes that turn's
 request selection (`main_request`). `submitted_execution` persists no selection for an off-peak input, so the session's

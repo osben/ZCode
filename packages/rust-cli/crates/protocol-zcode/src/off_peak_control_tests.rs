@@ -574,16 +574,17 @@ fn a_child_is_bound_to_the_models_and_ticket_of_one_snapshot() {
     let mut queued = pending("sess_1", "exe_1");
     queued.selection = Some(run_model.clone());
     runs.admit("sess_1", "cmd_1", queued).unwrap();
-    assert!(runs.bind_child("exe_1").is_none(), "not open yet");
+    assert!(runs.bind_child("sess_1").is_none(), "not open yet");
     runs.turn_started("sess_1", "turn_1", Some("cmd_1"));
-    assert!(runs.bind_child("exe_other").is_none());
-    let before = runs.bind_child("exe_1").expect("an open run binds");
+    assert!(runs.bind_child("sess_other").is_none());
+    let before = runs.bind_child("sess_1").expect("an open run binds");
     assert!(before.ticketed);
+    assert_eq!(before.execution, "exe_1");
     assert_eq!(before.selection, Some(run_model));
     let mut user = rust_cli_kernel_api::testing::selection();
     user.model = "user-model".to_owned();
     let _ = runs.take_over("sess_1", user.clone());
-    let after = runs.bind_child("exe_1").expect("a user-owned run binds");
+    let after = runs.bind_child("sess_1").expect("a user-owned run binds");
     assert!(!after.ticketed);
     assert_eq!(after.selection, Some(user));
 }
@@ -594,7 +595,7 @@ fn a_child_is_bound_to_the_models_and_ticket_of_one_snapshot() {
 fn a_child_bound_before_a_takeover_keeps_its_ticket_until_it_ends() {
     let runs = OffPeakRuns::default();
     open_run(&runs);
-    assert!(runs.bind_child("exe_1").expect("bound").ticketed);
+    assert!(runs.bind_child("sess_1").expect("bound").ticketed);
     let _ = runs.take_over("sess_1", rust_cli_kernel_api::testing::selection());
     // The main turn ends and releases its own round; the child's round keeps the ticket.
     let notes = runs.turn_finished("sess_1", "turn_1", &TurnOutcome::Success);
@@ -618,7 +619,7 @@ fn an_ended_run_binds_no_child() {
         "sess_1",
         &json!({"sessionId": "sess_1", "executionId": "exe_1", "action": "cancel"}),
     );
-    assert!(runs.bind_child("exe_1").is_none());
+    assert!(runs.bind_child("sess_1").is_none());
 }
 
 /// A subagent of a user-owned run is sent on no ticket (Node `createChildBinding`).

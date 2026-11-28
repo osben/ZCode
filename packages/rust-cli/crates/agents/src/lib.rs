@@ -128,6 +128,9 @@ pub struct AgentsPorts {
     pub sessions: rust_cli_kernel_api::workspace_key::SessionWorkspaces,
     /// Fork (rule 17): the skill catalog's grants for the subagent runs (`skills` in a profile).
     pub skill_grants: Arc<dyn rust_cli_kernel_api::subagent_config::SubagentSkillGrants>,
+    /// Fork (slice 3 layer B): the Host's off-peak port. Every start of a subagent, a resume included, binds it to the
+    /// session's current open run through it (`OffPeakPort::child_binding`). None outside the desktop Host.
+    pub off_peak: Option<Arc<dyn rust_cli_kernel_api::off_peak::OffPeakPort>>,
 }
 
 /// Task v2 四个工具开不开（[`task_tools_enabled`]）。

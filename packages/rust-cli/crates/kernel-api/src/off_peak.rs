@@ -33,6 +33,8 @@ impl OffPeakError {
 /// ticket of `selection`'s run: the two are never chosen separately.
 #[derive(Debug, Clone)]
 pub struct ChildBinding {
+    /// The run the child's work counts for (Node `offPeakExecutionId` on its tasks).
+    pub execution: String,
     /// None when the run's input named no model: the child keeps its own.
     pub selection: Option<crate::model::ModelSelection>,
     pub ticket: Option<crate::off_peak_ticket::TicketSource>,
@@ -50,11 +52,12 @@ pub trait OffPeakPort: Send + Sync {
         None
     }
 
-    /// Fork (slice 3 layer B, Node `runExploreAgent` with `createChildBinding`): the model and the ticket a subagent of
-    /// open run `execution` is started with, taken in one step. Before a takeover: the run's model and a ticket for it.
-    /// After: the user's model and no ticket. None when the run ended or is unknown. The subagent keeps the binding it
-    /// got; it never switches to another model later.
-    fn child_binding(&self, _execution: &str) -> Option<ChildBinding> {
+    /// Fork (slice 3 layer B, Node `runExploreAgent` with `createChildBinding`): what a subagent of top-level `session` is
+    /// started with, read on every start (a resume included) from the session's current open run, in one step: the run's
+    /// execution, its model and a ticket for it, or, once the user took the run over, the user's model and no ticket.
+    /// None when the session has no open run: the child then runs on the model Node picks without one. The subagent keeps
+    /// the binding it got; it never switches to another model later.
+    fn child_binding(&self, _session: &SessionId) -> Option<ChildBinding> {
         None
     }
 

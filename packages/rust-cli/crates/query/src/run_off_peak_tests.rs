@@ -128,17 +128,17 @@ async fn a_run_nobody_took_over_keeps_its_model_and_ticket() {
     }
 }
 
-/// A port that answers every child binding with one fixed snapshot (the choice of model and ticket are one answer).
-struct Binds(Option<rust_cli_kernel_api::off_peak::ChildBinding>);
+/// A port that must not be asked for a ticket: a subagent's model and ticket were chosen together at its start.
+struct NoLookup;
 
 #[async_trait]
-impl rust_cli_kernel_api::off_peak::OffPeakPort for Binds {
-    fn child_binding(
+impl rust_cli_kernel_api::off_peak::OffPeakPort for NoLookup {
+    fn ticket(
         &self,
-        execution: &str,
-    ) -> Option<rust_cli_kernel_api::off_peak::ChildBinding> {
-        assert_eq!(execution, "exe_1");
-        self.0.clone()
+        _session: &rust_cli_kernel_api::ids::SessionId,
+        _execution: &str,
+    ) -> Option<TicketSource> {
+        panic!("a subagent's ticket is never looked up by its execution")
     }
 
     async fn request(
@@ -151,29 +151,48 @@ impl rust_cli_kernel_api::off_peak::OffPeakPort for Binds {
     }
 }
 
-/// Runs a subagent request of execution `exe_1`, whose definition pins `pinned`, against a port that answers `binding`.
-async fn child_requests(
-    binding: Option<rust_cli_kernel_api::off_peak::ChildBinding>,
-    pinned: ModelSelection,
+async fn requests_of(
+    source: rust_cli_kernel_api::model::QuerySource,
+    ticket: Option<TicketSource>,
 ) -> Vec<rust_cli_kernel_api::model::ModelRequest> {
-    use rust_cli_kernel_api::model::QuerySource;
     use rust_cli_kernel_api::orchestration::QueryRunner;
     let model = Arc::new(ScriptedModel::new(vec![text_response(&["done"])]));
-    let mut child = request("go");
-    child.source = QuerySource::Subagent("general-purpose".to_owned());
-    child.off_peak_execution = Some("exe_1".to_owned());
-    child.selection = pinned;
+    let mut bound = request("go");
+    bound.source = source;
+    bound.off_peak_execution = Some("exe_1".to_owned());
+    bound.off_peak_ticket = ticket;
     let runner = crate::QueryLoop::new(parts(model.clone(), Vec::new()))
-        .with_off_peak(Some(Arc::new(Binds(binding))));
+        .with_off_peak(Some(Arc::new(NoLookup)));
     let sink = Arc::new(rust_cli_kernel_api::testing::RecordingSink::default());
-    runner.run(child, sink, Abort::new()).await.unwrap();
+    runner.run(bound, sink, Abort::new()).await.unwrap();
     model.requests()
 }
 
-fn pinned_model() -> ModelSelection {
-    let mut pinned = rust_cli_kernel_api::testing::selection();
-    pinned.model = "pinned-model".to_owned();
-    pinned
+/// A subagent or a compaction request that its owner bound carries its ticket and uses no other.
+#[tokio::test]
+async fn a_request_bound_by_its_owner_is_sent_on_its_ticket() {
+    use rust_cli_kernel_api::model::QuerySource;
+    for source in [
+        QuerySource::Subagent("general-purpose".to_owned()),
+        QuerySource::Compact,
+    ] {
+        let seen = requests_of(source, Some(a_ticket())).await;
+        assert!(seen[0].options.off_peak_ticket.is_some());
+    }
+}
+
+/// An execution alone puts a subagent or a compaction request on no ticket (and asks the port for none): a child
+/// bound to the user's run, or to no run, carries none.
+#[tokio::test]
+async fn a_subagent_without_a_bound_ticket_is_sent_on_none() {
+    use rust_cli_kernel_api::model::QuerySource;
+    for source in [
+        QuerySource::Subagent("general-purpose".to_owned()),
+        QuerySource::Compact,
+    ] {
+        let seen = requests_of(source, None).await;
+        assert!(seen[0].options.off_peak_ticket.is_none());
+    }
 }
 
 fn a_ticket() -> TicketSource {
@@ -181,49 +200,6 @@ fn a_ticket() -> TicketSource {
         polls: AtomicUsize::new(0),
         user: user_model(),
     }))
-}
-
-/// Node `runExploreAgent`: while the run is open, a child is forced onto the model and the ticket of one binding, over a
-/// model its definition pins. The model and the ticket come from one answer, so a child never sends the run's model
-/// without the ticket that goes with it.
-#[tokio::test]
-async fn a_subagent_of_an_open_run_gets_the_models_and_ticket_of_one_binding() {
-    let mut run_model = rust_cli_kernel_api::testing::selection();
-    run_model.model = "run-model".to_owned();
-    let seen = child_requests(
-        Some(rust_cli_kernel_api::off_peak::ChildBinding {
-            selection: Some(run_model.clone()),
-            ticket: Some(a_ticket()),
-        }),
-        pinned_model(),
-    )
-    .await;
-    assert_eq!(seen[0].selection, run_model);
-    assert!(seen[0].options.off_peak_ticket.is_some());
-}
-
-/// After a takeover the binding is the user's model and no ticket.
-#[tokio::test]
-async fn a_subagent_bound_after_a_takeover_uses_the_users_model_and_no_ticket() {
-    let user = user_model();
-    let seen = child_requests(
-        Some(rust_cli_kernel_api::off_peak::ChildBinding {
-            selection: Some(user.clone()),
-            ticket: None,
-        }),
-        pinned_model(),
-    )
-    .await;
-    assert_eq!(seen[0].selection, user);
-    assert!(seen[0].options.off_peak_ticket.is_none());
-}
-
-/// A run that ended (no binding) leaves the child on its definition's model and on no ticket.
-#[tokio::test]
-async fn a_subagent_of_an_ended_run_keeps_its_own_model_and_no_ticket() {
-    let seen = child_requests(None, pinned_model()).await;
-    assert_eq!(seen[0].selection, pinned_model());
-    assert!(seen[0].options.off_peak_ticket.is_none());
 }
 
 /// Node `refreshOffPeakTurnAfterTakeover` is called by the main turn only; a child keeps the binding it started with.

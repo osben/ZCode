@@ -259,11 +259,21 @@ impl Tool for AgentTool {
             .map_or(1, |owner| owner.depth + 1);
         let (agent, child) = spawn::ids(core);
         // Fork: the child runs in the same workspace, so a deleted execution worktree refuses its tools too.
-        let execution_worktree = context
-            .session_ops
-            .view()
-            .await
-            .and_then(|view| view.execution_worktree);
+        let session_view = context.session_ops.view().await;
+        let execution_worktree = session_view
+            .as_ref()
+            .and_then(|view| view.execution_worktree.clone());
+        // Fork (slice 3 layer B): inside an off-peak run the parent's own model is the run's. A child's model without a
+        // run is the one Node picks from the session's selection (`getSessionModelSelection`), so a child that is
+        // resumed after the run ended does not keep the run's model. The run's own model is applied at each start
+        // (`spawn::run_loop`, `OffPeakPort::child_binding`).
+        let base_selection = match (&parent.off_peak_execution, &session_view) {
+            (Some(_), Some(view)) => view
+                .selection
+                .clone()
+                .unwrap_or_else(|| parent.selection.clone()),
+            _ => parent.selection.clone(),
+        };
         let entry = LiveAgent {
             off_peak_execution: parent.off_peak_execution.clone(),
             admission_run: None,
@@ -280,10 +290,10 @@ impl Tool for AgentTool {
             description: input.description.clone(),
             // fork 总用父运行的模型与档位（`effort` 参数忽略）。
             selection: if fork {
-                parent.selection.clone()
+                base_selection.clone()
             } else {
                 spawn::selection(
-                    &parent.selection,
+                    &base_selection,
                     definition.selection.as_ref(),
                     definition.model.as_deref(),
                     input.effort.clone().or_else(|| definition.effort.clone()),

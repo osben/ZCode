@@ -155,6 +155,16 @@ impl RunScope {
         }
     }
 
+    /// The ticket this run's requests go on right now: its own, unless the user took the run over and the run moved to
+    /// their model.
+    pub(crate) fn ticket_now(&self) -> Option<rust_cli_kernel_api::off_peak_ticket::TicketSource> {
+        self.off_peak_ticket.clone().filter(|_| {
+            !self
+                .off_peak_left
+                .load(std::sync::atomic::Ordering::Acquire)
+        })
+    }
+
     /// Fork (slice 3 layer B, Node `refreshOffPeakTurnAfterTakeover`): the model the user took this run's off-peak
     /// run over with, the first time it is asked after they did. From then on the run's requests carry no ticket.
     /// Called once per request round, so the new model applies at a request boundary, never inside a request.
@@ -218,41 +228,19 @@ impl QueryRunner for QueryLoop {
         sink: Arc<dyn RunSink>,
         abort: Abort,
     ) -> Result<QueryStop, QueryError> {
-        let mut request = request;
-        // Fork (slice 3 layer B, Node `runExploreAgent`): while the run is open, every subagent is bound once, at its
-        // start, to the model and the ticket of one answer (`OffPeakPort::child_binding`), over a model its definition
-        // pins. Before a takeover that is the run's model with its ticket; after it, the user's model with none. A run
-        // that ended binds nothing. The child keeps its binding: only the main turn moves at a takeover.
-        let subagent = matches!(
-            request.source,
-            rust_cli_kernel_api::model::QuerySource::Subagent(_)
-        );
-        let mut child_ticket = None;
-        if subagent && let Some(execution) = request.off_peak_execution.clone() {
-            if let Some(binding) = self
-                .off_peak
-                .as_ref()
-                .and_then(|port| port.child_binding(&execution))
-            {
-                if let Some(selection) = binding.selection {
-                    request.selection = selection;
-                }
-                child_ticket = binding.ticket;
-            }
-            if child_ticket.is_none() {
-                request.off_peak_execution = None;
-            }
-        }
         let mut scope = RunScope::new(&request, sink, self.parts.clone(), abort);
-        // Fork (slice 3 layer B): the main turn of an off-peak run is sent on its ticket.
-        scope.off_peak_ticket = if subagent {
-            child_ticket
-        } else {
-            request
-                .off_peak_execution
-                .as_deref()
-                .and_then(|execution| self.off_peak.as_ref()?.ticket(&request.session, execution))
-        };
+        // Fork (slice 3 layer B): a request that was bound by its owner carries its ticket (a subagent's binding, the
+        // main turn's compaction); the main turn of an off-peak run finds its own by its execution. Nothing else is on
+        // a ticket, and a subagent never looks one up here: its model and ticket were chosen together at its start.
+        scope.off_peak_ticket = request.off_peak_ticket.clone().or_else(|| {
+            matches!(
+                request.source,
+                rust_cli_kernel_api::model::QuerySource::MainThread
+            )
+            .then(|| request.off_peak_execution.as_deref())
+            .flatten()
+            .and_then(|execution| self.off_peak.as_ref()?.ticket(&request.session, execution))
+        });
         run::run(Arc::new(scope), request).await
     }
 

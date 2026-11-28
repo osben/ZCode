@@ -61,9 +61,10 @@ impl OffPeakPort for HostOffPeak {
 
     fn child_binding(
         &self,
-        execution: &str,
+        session: &SessionId,
     ) -> Option<rust_cli_kernel_api::off_peak::ChildBinding> {
-        let choice = self.context.off_peak.bind_child(execution)?;
+        let choice = self.context.off_peak.bind_child(session.as_str())?;
+        let execution = choice.execution.clone();
         let ticket = choice.ticketed.then(|| {
             let sink: Arc<dyn LifecycleSink> = Arc::new(PeerLifecycle {
                 context: self.context.clone(),
@@ -72,13 +73,14 @@ impl OffPeakPort for HostOffPeak {
                 RunTickets::new(
                     self.context.off_peak.clone(),
                     choice.session,
-                    execution,
+                    execution.clone(),
                     sink,
                 )
                 .holding_a_round(),
             ))
         });
         Some(rust_cli_kernel_api::off_peak::ChildBinding {
+            execution,
             selection: choice.selection,
             ticket,
         })

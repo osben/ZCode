@@ -51,6 +51,7 @@ pub struct PendingRun {
 /// What [`OffPeakRuns::bind_child`] chose for one subagent.
 pub(crate) struct ChildChoice {
     pub session: String,
+    pub execution: String,
     pub selection: Option<rust_cli_kernel_api::model::ModelSelection>,
     /// Whether the child gets a ticket (and so holds a round of the run).
     pub ticketed: bool,
@@ -550,18 +551,20 @@ impl OffPeakRuns {
             .and_then(|run| run.user_selection.clone())
     }
 
-    /// Node `createChildBinding` with the choice of the child's model, in one step under the run's lock, so a takeover
+    /// Node `getOffPeakExecution(this)` with `createChildBinding` and the choice of the child's model, for the session's
+    /// current run (a start or a resume alike), in one step under the run's lock, so a takeover
     /// cannot land between the two: a run that is not the user's hands out its model and a ticket (a round is held for
     /// the child's life, [`Self::release_child_round`]); the user's run hands out the user's model and no ticket; an
     /// ended or unknown run binds nothing.
-    pub(crate) fn bind_child(&self, execution: &str) -> Option<ChildChoice> {
+    pub(crate) fn bind_child(&self, session: &str) -> Option<ChildChoice> {
         let mut runs = self.lock();
         let run = runs
-            .values_mut()
-            .find(|run| run.execution_id == execution && !run.lifecycle.terminal())?;
+            .get_mut(session)
+            .filter(|run| !run.lifecycle.terminal())?;
         if run.lifecycle.owned_by_user() {
             return Some(ChildChoice {
                 session: run.session.clone(),
+                execution: run.execution_id.clone(),
                 selection: run.user_selection.clone(),
                 ticketed: false,
             });
@@ -571,6 +574,7 @@ impl OffPeakRuns {
         }
         Some(ChildChoice {
             session: run.session.clone(),
+            execution: run.execution_id.clone(),
             selection: run.selection.clone(),
             ticketed: true,
         })

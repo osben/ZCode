@@ -133,6 +133,17 @@ impl Messaging {
         }
         // The parent run's current model and mode, as Node reads the session's selection when the child starts.
         let (parent_selection, parent_mode) = match self.core.runs.get(&context.run) {
+            // Fork (slice 3 layer B): inside an off-peak run the parent run's model is the run's; the child's own model is
+            // chosen from the session's selection, and the run's model is applied at each start (`child_binding`).
+            Some(parent) if parent.off_peak_execution.is_some() => (
+                context
+                    .session_ops
+                    .view()
+                    .await
+                    .and_then(|view| view.selection)
+                    .unwrap_or_else(|| parent.selection.clone()),
+                parent.mode,
+            ),
             Some(parent) => (parent.selection.clone(), parent.mode),
             None => (agent.selection.clone(), agent.mode),
         };

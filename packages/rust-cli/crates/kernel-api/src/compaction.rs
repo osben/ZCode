@@ -44,6 +44,10 @@ pub struct CompactRequest {
         skip_serializing_if = "crate::orchestration::is_injected"
     )]
     pub inject_agents_md: bool,
+    /// Fork (slice 3 layer B): the off-peak ticket of the compacted turn, so the summary request is sent on it with the
+    /// turn's model (Node compacts on the turn's bound model). Not serialised.
+    #[serde(skip)]
+    pub off_peak_ticket: Option<crate::off_peak_ticket::TicketSource>,
 }
 
 /// 上下文超限错误文本里的 token 差，认两种句式（docs/specs/rust-cli/compact.md §3.1）：
