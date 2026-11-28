@@ -205,6 +205,10 @@ pub struct RequestOptions {
     /// every other request.
     #[serde(skip)]
     pub admission_run: Option<crate::ids::WorkflowRunId>,
+    /// Fork: send this request without `stream: true` and read the whole message (Node's `generateText`). Set only by
+    /// the compact summary's fallback after its streaming leg failed before any content block finished.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub non_streaming: bool,
 }
 
 /// 模型输出的格式约束（Anthropic `output_config.format`）。

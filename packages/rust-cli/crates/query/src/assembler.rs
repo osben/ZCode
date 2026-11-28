@@ -132,6 +132,14 @@ impl Assembler {
     /// 修 bug（工作线 F90，query.md §1.9）：以前空槽（这个序号的块从没开始，例如模型适配器跳过的块，或序号乱序时还没
     /// 到的块）也算没结束，GLM 的回复里只要有被跳过的块就报 `stream ended with an unfinished block`。只有开始了、没收到
     /// 结束的块才算。
+    /// Fork: whether a content block has finished (Node `committedContentBlock`); a failed compact stream is replayed
+    /// without streaming only while none has.
+    pub(crate) fn has_finished_block(&self) -> bool {
+        self.blocks
+            .iter()
+            .any(|block| matches!(block, Some(Partial::Done(_))))
+    }
+
     pub(crate) fn incomplete(&self) -> Option<ModelError> {
         if !self.stopped {
             return Some(protocol("stream ended before message_stop"));

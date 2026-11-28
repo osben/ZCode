@@ -221,6 +221,20 @@ async fn interrupted(
     Ok(Responded::Aborted)
 }
 
+/// Fork: a streaming failure the compact summary answers with one non-streaming request. Node rethrows cancellation, a
+/// context overflow, oversized media and a model-setup failure instead.
+fn replayable(error: &ModelError) -> bool {
+    !matches!(
+        error.peel(),
+        ModelError::Cancelled
+            | ModelError::PromptTooLong { .. }
+            | ModelError::RequestTooLarge { .. }
+            | ModelError::CurrentAttachmentsTooLarge
+            | ModelError::Unsupported { .. }
+            | ModelError::FallbackTriggered { .. }
+    )
+}
+
 /// 流式阶段的结果：组装器、已开工的调用、流还开着时已交出待提交的结果、流内的错误与计时。
 struct Streamed {
     assembler: Assembler,
@@ -251,12 +265,33 @@ pub(crate) async fn respond(
     response: usize,
 ) -> Result<Responded, QueryError> {
     let assistant_id = scope.parts.ids.message();
+    // Fork: the compact summary's streaming leg may be replayed once without streaming.
+    let replay = (request.source == rust_cli_kernel_api::model::QuerySource::Compact)
+        .then(|| (request.clone(), composition.clone()));
     let mut streamed = stream(scope, request, composition, response, &assistant_id).await;
-    let aborted_streaming = scope.abort.is_aborted();
+    let mut aborted_streaming = scope.abort.is_aborted();
     // 流读完却没有正常收尾（没有 `message_stop`、有没结束的块）：与流中途出错同样处理（R5-1，原来用 `?` 提前
     // 返回，丢下已经开工的工具）。
     if streamed.failure.is_none() && !aborted_streaming {
         streamed.failure = streamed.assembler.incomplete();
+    }
+    if let Some((mut request, composition)) = replay
+        && !aborted_streaming
+        && streamed.failure.as_ref().is_some_and(replayable)
+        && !streamed.assembler.has_finished_block()
+    {
+        tracing::warn!(
+            event = "compact.summary.stream_to_non_stream_fallback",
+            session = %scope.session,
+            error = ?streamed.failure,
+            "compact summary stream failed; falling back to non-streaming"
+        );
+        request.options.non_streaming = true;
+        streamed = stream(scope, request, composition, response, &assistant_id).await;
+        aborted_streaming = scope.abort.is_aborted();
+        if streamed.failure.is_none() && !aborted_streaming {
+            streamed.failure = streamed.assembler.incomplete();
+        }
     }
     // 流结束：读一次时钟，日志与用量行都用它（usage.md §1）。
     let completed = scope.parts.clock.now_ms();
@@ -708,3 +743,7 @@ mod order_tests;
 #[cfg(test)]
 #[path = "respond_server_tests.rs"]
 mod server_tests;
+
+#[cfg(test)]
+#[path = "respond_compact_fallback_tests.rs"]
+mod compact_fallback_tests;

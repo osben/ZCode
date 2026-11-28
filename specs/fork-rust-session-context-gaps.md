@@ -73,3 +73,22 @@ Not ported in this round, with the reason:
 - 3. `traceId`, `turnId` and `riskLevel` on tool hook input. Rust has no per-turn trace id on the hook path, and Node's
      `riskLevel` comes from each tool's metadata (PreToolUse) and from the permission decision (PermissionRequest), which
      Rust does not compute. It needs a product decision on the trace id and a table of risk levels.
+
+## 5. Compact summary: stream first, one non-streaming replay
+
+Node: `runCompactSummaryModelRequest` and `handleCompactSummaryStreamFailure` (`core/runtime/methods/compact-summary-model-request.ts`).
+The summary request streams first. When the stream fails before any content block finished, the deltas are dropped and the
+request is sent once more through `generateText` (no `stream` key). Cancellation, a context overflow, oversized media and a
+model-setup failure are rethrown instead. E2E gate: `conversation-session-compact-stream-fallback` (the first leg gets a 400, the
+second must carry no `stream: true` and gets the 200 reply).
+
+Rust owner: `query/src/respond.rs` `respond`. For `QuerySource::Compact` it keeps a copy of the request; if the streamed
+attempt fails with a `replayable` error and `Assembler::has_finished_block` is false, it logs
+`compact.summary.stream_to_non_stream_fallback` and streams again with `RequestOptions::non_streaming` set (the Anthropic,
+Chat and Responses encoders then leave out `stream`, and `stream_options` on Chat). The reply body is read by the existing
+whole-message path of the stream decoders. One replay only; the replay is not metered separately. Before: the summary failed
+with the first leg's error and the manual compact showed `Context compression failed`.
+
+Tests: `query/src/respond_compact_fallback_tests.rs` (replay once, second failure surfaces, no replay after a finished block, no
+replay for prompt-too-long, main requests never replayed); `model` encoder tests `a_non_streaming_request_sends_no_stream_key` and
+`a_non_streaming_request_sends_neither_stream_key`.
