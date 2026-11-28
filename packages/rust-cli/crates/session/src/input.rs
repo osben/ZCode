@@ -109,35 +109,38 @@ impl Actor {
                             if source == rust_cli_kernel_api::shared_context::SOURCE))
                 });
                 if !present {
-                    match store.shared_context(&session_id, &context).await {
-                        Ok(Some(found)) if !found.text.trim().is_empty() => {
-                            inputs.messages.insert(
-                                0,
-                                Message::User(UserMessage {
-                                    stall_execution: None,
-                                    workflow_meta: None,
-                                    epilogue_start: None,
-                                    intent: None,
-                                    id: found.message,
-                                    content: vec![ContentBlock::Text {
-                                        text: found.text.trim().to_owned(),
-                                    }],
-                                    origin: UserOrigin::Meta {
-                                        source: rust_cli_kernel_api::shared_context::SOURCE
-                                            .to_owned(),
-                                    },
-                                }),
+                    // Node `turn.ts` throws when the text is missing or unreadable: the turn fails before the input
+                    // is stored or the model is called.
+                    let found = match store.shared_context(&session_id, &context).await {
+                        Ok(Some(found)) if !found.text.trim().is_empty() => found,
+                        other => {
+                            tracing::warn!(
+                                event = "session.shared_context.unavailable",
+                                session = %session_id,
+                                found = other.as_ref().is_ok_and(Option::is_some),
+                                "the shared context text is not available for the turn"
                             );
+                            return Ok(QueryStop::Blocked {
+                                message: "shared context content is unavailable".to_owned(),
+                            });
                         }
-                        // Node fails the turn ("shared context content is unavailable"); the stored text can only
-                        // be missing when its rows were removed, and the input is still worth sending.
-                        other => tracing::warn!(
-                            event = "session.shared_context.unavailable",
-                            session = %session_id,
-                            found = other.as_ref().is_ok_and(Option::is_some),
-                            "the shared context text is not available for the turn"
-                        ),
-                    }
+                    };
+                    inputs.messages.insert(
+                        0,
+                        Message::User(UserMessage {
+                            stall_execution: None,
+                            workflow_meta: None,
+                            epilogue_start: None,
+                            intent: None,
+                            id: found.message,
+                            content: vec![ContentBlock::Text {
+                                text: found.text.trim().to_owned(),
+                            }],
+                            origin: UserOrigin::Meta {
+                                source: rust_cli_kernel_api::shared_context::SOURCE.to_owned(),
+                            },
+                        }),
+                    );
                 }
             }
             // 普通输入的 `@` 提及（在 UPS 之前）：attachment 排在输入之后提交

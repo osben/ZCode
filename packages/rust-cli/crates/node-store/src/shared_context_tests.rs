@@ -527,3 +527,20 @@ async fn the_snapshot_field_follows_node() {
             .is_none()
     );
 }
+
+/// Node reads the context message through the active conversation branch: a revert that no longer keeps it hides the
+/// field (`cold-event-merge.ts` `selectActiveConversationBranch`).
+#[tokio::test]
+async fn a_rewound_context_is_not_in_the_snapshot_field() {
+    let t = TestStore::new();
+    let (id, _) = imported(&t).await;
+    assert!(t.store.shared_context_state(&id).await.unwrap().is_some());
+    let conn = t.connection();
+    conn.execute(
+        "update session set revert = ? where id = 'sess_ctx1'",
+        [r#"{"targetMessageID":"msg_sess_ctx1_shared_context","keptMessageIDs":[]}"#],
+    )
+    .unwrap();
+    drop(conn);
+    assert!(t.store.shared_context_state(&id).await.unwrap().is_none());
+}

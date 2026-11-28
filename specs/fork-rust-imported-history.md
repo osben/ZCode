@@ -143,10 +143,11 @@ Node reference (all under `apps/zcode-cli/packages`):
    a `shared_context` message is already in the history). The message is a `UserOrigin::Meta` one with source
    `shared_context` and the stored message's id, so the rows never draw it and the store does not write it again. A cold
    open of an `attached` session loads the stored message the same way, in its stored place (before the first input).
-   When the text cannot be read the turn goes on without it and a warning is logged (Node fails the turn with "shared
-   context content is unavailable"; the rows can only be missing when someone deleted them).
+   When the text cannot be read (no such message, a blank text, a store error) the turn fails before the input is stored
+   or the model is called, with Node's message `shared context content is unavailable`.
 9. Snapshot: `sharedContextImport` is `{contextId, title, shareUrl, status}` when the entry has a `contextId`, a
-   `shareUrl` and a known status, `{title}` for an older entry, absent when the session has no shared context message.
+   `shareUrl` and a known status, `{title}` for an older entry, absent when the session has no shared context message in the active conversation branch (a
+   revert that does not keep it hides the field, as in Node's `selectActiveConversationBranch`).
    Deltas `state.updated {sharedContextImport}` follow reserve, attach (the turn start of the input with the ref, from
    `pending` or `reserved`) and discard, and carry the same object.
 
@@ -182,8 +183,6 @@ create(sharedContext) --> entry pending, message status pending (hidden, not in 
 
 - Node publishes the reserve and discard state only when the entry has a share URL and the session a title; the same
   rule shows here as "only the full shape is published".
-- Node reads the snapshot field through the active conversation branch (a rewound branch does not count); this agent
-  reads the stored context message whatever the branch.
 - The rows `a draft's` import writes use the session's own model, as the `claudeCode` import does.
 
 ### Acceptance cases
