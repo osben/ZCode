@@ -78,6 +78,9 @@ struct State {
     runs_watcher: Option<rust_cli_base::Task<()>>,
     /// Fork: an event that can change the background ledger was projected; the next flush re-reads it.
     shells_dirty: bool,
+    /// Fork (slice 3 layer B): a turn edge happened while the session had an off-peak run; the next flush re-reads the
+    /// run's work (`OffPeakRuns::refresh_work`).
+    off_peak_dirty: bool,
     /// Fork: the conversation telemetry facts (crate::telemetry); None for a subagent's child session, whose facts
     /// the parent reports from the child's live run.
     telemetry: Option<Telemetry>,
@@ -244,6 +247,7 @@ impl Live {
                 watcher: None,
                 runs_watcher: None,
                 shells_dirty: false,
+                off_peak_dirty: false,
                 telemetry,
                 child_runs: crate::child_runs::ChildRuns::default(),
                 watches: std::collections::HashMap::new(),
@@ -885,6 +889,27 @@ impl Live {
         spawned.extend(plan.open);
         self.watch_children(spawned);
         self.write(outgoing).await;
+        // A background agent of an off-peak run started, ended or woke: the run's work changed.
+        self.refresh_off_peak_work().await;
+    }
+
+    /// Fork (slice 3 layer B): re-reads the work of the session's off-peak run (its background agents, their notices,
+    /// the session's queue) and sends what the lifecycle says. Without an open run nothing is read.
+    async fn refresh_off_peak_work(&self) {
+        if !self.context.off_peak.has_open_run(self.session.as_str()) {
+            return;
+        }
+        let notes = self
+            .context
+            .off_peak
+            .refresh_work(self.session.as_str(), self.handle.as_ref())
+            .await;
+        for note in &notes {
+            self.context
+                .peer
+                .notify(crate::off_peak_control::LIFECYCLE, note)
+                .await;
+        }
     }
 
     /// Fork (specs/fork-rust-completed-activity-count.md): the store reads of the success total's seed; the open sets
@@ -1485,6 +1510,15 @@ impl SessionSink for Live {
                 .peer
                 .try_notify(crate::off_peak_control::LIFECYCLE, note);
         }
+        // A turn edge changes what the open run is waiting for (its own end, a notification turn, a queued input): the
+        // work is read once the event batch is flushed, when the session's answers are current.
+        if matches!(
+            event.event,
+            KernelEvent::TurnStarted { .. } | KernelEvent::TurnFinished { .. }
+        ) && self.context.off_peak.has_open_run(self.session.as_str())
+        {
+            state.off_peak_dirty = true;
+        }
         // F4b: the helper's broker runs turnEnded once per finished turn, after the turn's own calls answered.
         if let KernelEvent::TurnFinished { turn, outcome, .. } = &event.event
             && let Some(helper) = self.context.node_helper()
@@ -1541,6 +1575,10 @@ impl SessionSink for Live {
             self.collect(&mut state)
         };
         self.write(outgoing).await;
+        let off_peak = std::mem::take(&mut self.state().off_peak_dirty);
+        if off_peak {
+            self.refresh_off_peak_work().await;
+        }
     }
 }
 

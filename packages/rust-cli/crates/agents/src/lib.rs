@@ -566,6 +566,24 @@ impl AgentSignals for Signals {
         agents
     }
 
+    /// Fork (slice 3 layer B): same sources as `background_agents` (live background agents, notices not acked), kept to
+    /// the agents that inherited `execution`. The state is read before the notices, as there.
+    async fn off_peak_work(
+        &self,
+        session: &SessionId,
+        execution: &str,
+    ) -> rust_cli_kernel_api::agents::OffPeakAgentWork {
+        let ours = |agent: &live::LiveAgent| agent.off_peak_execution.as_deref() == Some(execution);
+        let running = self.0.live.background_in(session).iter().any(ours);
+        let notifying = self
+            .0
+            .hub
+            .pending(session)
+            .iter()
+            .any(|agent| self.0.live.get(agent).is_some_and(|agent| ours(&agent)));
+        rust_cli_kernel_api::agents::OffPeakAgentWork { running, notifying }
+    }
+
     async fn background_entries(
         &self,
         session: &SessionId,

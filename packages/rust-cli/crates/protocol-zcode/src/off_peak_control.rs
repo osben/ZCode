@@ -11,6 +11,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rust_cli_base::secret::RedactedString;
+use rust_cli_kernel_api::agents::OffPeakAgentWork;
 use rust_cli_kernel_api::model::ModelError;
 use rust_cli_kernel_api::off_peak_ticket::Ticket;
 use rust_cli_kernel_api::provider::SuppliedAuth;
@@ -58,6 +59,22 @@ struct Run {
     request_auth: Option<SuppliedAuth>,
     /// The turn the run's input started (Node's `ownsTurn`): the turn whose end releases the run's idle round.
     turn: Option<String>,
+    /// The last read of the run's background agents and of the session's busy answer (`refresh_work`).
+    agents: OffPeakAgentWork,
+    busy: bool,
+}
+
+impl Run {
+    /// The facts the lifecycle judges the run by (Node `readWork`): the run's turn or any other work of the session,
+    /// the run's background agents, and their notices not yet committed. Queued inputs are in `busy`.
+    fn work(&self) -> WorkSnapshot {
+        WorkSnapshot {
+            main_running: self.turn.is_some() || self.busy,
+            background_running: self.agents.running,
+            pending_notifications: self.agents.notifying,
+            pending_inputs: false,
+        }
+    }
 }
 
 /// The answer to one control request: whether the Host's request matched a run, and the notifications it caused.
@@ -101,6 +118,8 @@ pub struct OffPeakRuns {
     policy: AtomicBool,
     /// `offPeakToolEnabled` of the sessions created or resumed with one (Node records it on the session at create).
     session_flags: Mutex<HashMap<String, bool>>,
+    /// Held across one read of a run's work and its application (`refresh_work`).
+    refresh_gate: tokio::sync::Mutex<()>,
 }
 
 impl OffPeakRuns {
@@ -133,6 +152,8 @@ impl OffPeakRuns {
                 lifecycle: OffPeakLifecycle::new(ticket_id),
                 request_auth: None,
                 turn: None,
+                agents: OffPeakAgentWork::default(),
+                busy: false,
             },
         );
         // The admitted input keeps the run open until its turn ends (Node: pending inputs count as work).
@@ -173,11 +194,8 @@ impl OffPeakRuns {
                 let auth = &params["requestAuth"];
                 let accepted = match (params["renewalId"].as_u64(), params["ticketId"].as_str()) {
                     (Some(renewal), Some(ticket)) => {
-                        // The runtime's facts now (Node `readWork`): the turn is open only while `turn` is set.
-                        let work = WorkSnapshot {
-                            main_running: run.turn.is_some(),
-                            ..WorkSnapshot::default()
-                        };
+                        // The runtime's facts now (Node `readWork`): the last read of the run's work.
+                        let work = run.work();
                         // A repeat of the applied answer is accepted with no effect: only a renewal that installs a
                         // new ticket may install its credentials.
                         let installs = run.lifecycle.ticket_id() != Some(ticket);
@@ -337,9 +355,15 @@ impl OffPeakRuns {
         }
         run.turn = None;
         run.lifecycle.main_ended(lifecycle_outcome(outcome));
-        // Background tasks and queued notifications of the run are not observed yet (divergence: specs slice 3).
-        run.lifecycle
-            .release_idle_model_round(WorkSnapshot::default());
+        // The turn is still counted as running here: this runs inside the event of its end, before the agents' work
+        // and the session's queue are read. The read that follows (`refresh_work`) completes the run or leaves it
+        // waiting, as Node's `refreshWork` does after the binding's release.
+        run.busy = false;
+        let work = WorkSnapshot {
+            main_running: true,
+            ..WorkSnapshot::default()
+        };
+        run.lifecycle.release_idle_model_round(work);
         self.changed.notify_waiters();
         notifications(run)
     }
@@ -407,6 +431,56 @@ impl OffPeakRuns {
         };
         run.provider_id == provider
             && (failure.code == run.provider_error_code || is_expired_code(&failure.code))
+    }
+
+    /// Node `refreshWork`: reads the facts the run is judged by and applies them. The agents' work of the run comes
+    /// first and the session's busy answer (Node `hasActiveOrQueuedTurnWork`) after it: a notice committed between the
+    /// two reads shows up as a running turn, so the run is never seen with neither. One read at a time, so an older
+    /// read cannot be applied after a newer one and leave the run waiting for a change that already happened.
+    pub(crate) async fn refresh_work(
+        &self,
+        session: &str,
+        handle: &dyn rust_cli_kernel_api::session_api::SessionHandle,
+    ) -> Vec<Value> {
+        let _one_at_a_time = self.refresh_gate.lock().await;
+        let Some(execution) = self.open_execution(session) else {
+            return Vec::new();
+        };
+        let agents = handle.off_peak_work(&execution).await;
+        // Unknown must not mean idle: a failed read keeps the run open until the next turn or agent event reads again.
+        let busy = handle.busy().await.unwrap_or(true);
+        self.apply_work(session, &execution, agents, busy)
+    }
+
+    /// Node `lifecycle.workChanged` with the facts of a read. A run that is gone, ended, or another execution's is left
+    /// alone. Returns the notifications the change caused.
+    pub(crate) fn apply_work(
+        &self,
+        session: &str,
+        execution: &str,
+        agents: OffPeakAgentWork,
+        busy: bool,
+    ) -> Vec<Value> {
+        let mut runs = self.lock();
+        let Some(run) = runs
+            .get_mut(session)
+            .filter(|run| run.execution_id == execution)
+        else {
+            return Vec::new();
+        };
+        run.agents = agents;
+        run.busy = busy;
+        let work = run.work();
+        run.lifecycle.work_changed(work);
+        self.changed.notify_waiters();
+        notifications(run)
+    }
+
+    fn open_execution(&self, session: &str) -> Option<String> {
+        self.lock()
+            .get(session)
+            .filter(|run| !run.lifecycle.terminal())
+            .map(|run| run.execution_id.clone())
     }
 
     /// Whether `session` has a run that has not ended (Node `activeOffPeakTaskId` is set for the run's turns).

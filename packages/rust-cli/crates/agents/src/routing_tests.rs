@@ -439,3 +439,67 @@ async fn a_subagent_of_an_ordinary_run_is_not_sent_on_a_ticket() {
     harness.started(1).await;
     assert_eq!(harness.seen()[0].request.off_peak_execution, None);
 }
+
+/// Fork (slice 3 layer B, Node `readWork`): the work of an off-peak run is its own background subagents, running and
+/// then until their notice is committed. An agent of another run, or of no run, is not the run's work.
+#[tokio::test]
+async fn the_off_peak_work_of_a_run_is_its_own_agents_and_their_uncommitted_notices() {
+    use rust_cli_kernel_api::agents::OffPeakAgentWork;
+    let gates = Gates::default();
+    let harness = held(&gates, true);
+    let signals = harness.agents.signals();
+    let root = SessionId::new(ROOT);
+    let mut notices = signals.signals(&root);
+    let launched = harness
+        .call_as_in(
+            ROOT,
+            "Agent",
+            json!({"description": "Ours", "prompt": "Go."}),
+            None,
+            "run_off_peak_root",
+            Some("exe_1"),
+        )
+        .await
+        .0;
+    let ours = spawned(&text(&launched));
+    harness.started(1).await;
+    let launched = harness
+        .call(
+            ROOT,
+            "Agent",
+            json!({"description": "Plain", "prompt": "Go."}),
+        )
+        .await;
+    let plain = spawned(&text(&launched));
+    harness.started(2).await;
+    let running = OffPeakAgentWork {
+        running: true,
+        notifying: false,
+    };
+    assert_eq!(signals.off_peak_work(&root, "exe_1").await, running);
+    assert_eq!(
+        signals.off_peak_work(&root, "exe_2").await,
+        OffPeakAgentWork::default(),
+        "another run's execution has no work here"
+    );
+    // The ordinary agent ends: its notice does not count for the run.
+    gates.release(&plain.session);
+    let _ = next_notice(&mut notices).await;
+    assert_eq!(signals.off_peak_work(&root, "exe_1").await, running);
+    // The run's agent ends: until its notice is committed (acked) the run still has work.
+    gates.release(&ours.session);
+    let notice = next_notice(&mut notices).await;
+    assert_eq!(notice.agent.as_str(), ours.id);
+    assert_eq!(
+        signals.off_peak_work(&root, "exe_1").await,
+        OffPeakAgentWork {
+            running: false,
+            notifying: true
+        }
+    );
+    signals.ack(&root, notice.seq).await;
+    assert_eq!(
+        signals.off_peak_work(&root, "exe_1").await,
+        OffPeakAgentWork::default()
+    );
+}

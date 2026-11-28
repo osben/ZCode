@@ -47,6 +47,16 @@ pub trait SubagentQueries: Send + Sync {
     ) -> Arc<dyn QueryRunner>;
 }
 
+/// Fork (slice 3 layer B): the subagent work that belongs to one off-peak run (Node `readWork`: the run's background tasks
+/// and their notifications, `core/src/runtime/off-peak/runtime.ts`). The run stays open while either is true.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OffPeakAgentWork {
+    /// A background subagent of the run is running (or parked).
+    pub running: bool,
+    /// A background subagent of the run ended and its notification is not committed to the session yet.
+    pub notifying: bool,
+}
+
 /// 后台子代理的终态通知（排队优先级 `later`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentNotice {
@@ -158,6 +168,12 @@ pub trait AgentSignals: Send + Sync {
     /// tui-display.md §2.7，F118）。[`AgentSignals::background`] 另外还算子代理子会话里的后台命令（要问执行环境）。
     async fn background_agents(&self, _session: &SessionId) -> Vec<AgentId> {
         Vec::new()
+    }
+
+    /// Fork (slice 3 layer B): the subagent work of off-peak run `execution` in top-level `session`, read as one
+    /// snapshot. The default (no agents) has none.
+    async fn off_peak_work(&self, _session: &SessionId, _execution: &str) -> OffPeakAgentWork {
+        OffPeakAgentWork::default()
     }
 
     /// 顶层会话里还在跑的后台子代理的描述与状态（`/tasks`，docs/specs/rust-cli/tui-display.md §3.1）。

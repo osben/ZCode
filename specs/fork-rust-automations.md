@@ -345,9 +345,52 @@ the run's model, and its edited provider the run's provider (`set_pending_provid
 
 Takeover is removed: no Rust caller existed, so the lifecycle has no `user_owned` state and no `UserTakeover` event.
 
-Divergences kept: the run's background tasks and queued notifications are not observed (the work snapshot is empty at
-turn end); the run opens at admission, not at turn start; the renewal is a `Retrying` notice (Node emits
-`waiting_ticket`).
+**Background work (layer B, rest).** A run is open while it has work (Node `readWork`, `lifecycle.workChanged`). The
+facts are read after every turn edge of the session and every change of its subagent table, never kept as a copy:
+
+| Fact                   | Source                                                                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `mainRunning`          | the run's own turn, or `SessionHandle::busy` (a turn, a queued input, a pending interaction: Node `hasActiveOrQueuedTurnWork`) |
+| `backgroundRunning`    | `AgentSignals::off_peak_work(session, execution).running`: a live background agent that inherited the execution                |
+| `pendingNotifications` | `off_peak_work(...).notifying`: such an agent ended and its notice is not acked (not committed) yet                            |
+
+Event order for a run whose main turn ends with a background agent still running:
+
+```mermaid
+sequenceDiagram
+  participant T as Run's turn
+  participant R as OffPeakRuns (lifecycle)
+  participant L as Live (flush, subagent table)
+  participant A as Agents (live table, notices)
+  participant H as Host
+  T->>R: turn_finished: main_ended(outcome), idle round released, still counted as running
+  L->>A: off_peak_work(execution), then busy()
+  L->>R: apply_work(running, busy=false)
+  R-->>H: state_changed waiting_background
+  A-->>L: the agent ended, notice waits for its ack
+  L->>R: apply_work(notifying)
+  Note over R: no event, the state is unchanged
+  A-->>L: notice acked (committed), the session starts a turn for it
+  L->>R: apply_work(busy=true)
+  R-->>H: state_changed running_idle
+  L->>R: apply_work(nothing left)
+  R-->>H: state_changed completed, ticket_released, completed
+```
+
+With no background work the run goes running_idle, completed, ticket_released, completed at the read that follows the
+turn's end. The read order is agents first, then `busy`, so a notice committed between the two shows up as a running
+turn. Reads are serialised (`OffPeakRuns::refresh_work`), so an older read is never applied after a newer one.
+
+`replace_ticket` is judged by the last read (Node `readWork` at the answer), so a renewal answered while an agent runs
+keeps the run open. An unreadable busy answer counts as busy, never as idle.
+
+The renewal's wait state is `waiting_ticket`, sent before `ticket_needed` (`an_expired_ticket_puts_the_run_in_waiting_ticket_until_the_host_answers`).
+The transport's `Retrying` notice for a renewal is an extra, not a replacement.
+
+Divergences kept: background shell commands of the run are not part of the work (the agents table knows the execution of
+a subagent, the shell ledger does not know the run), and `pendingInputs` is only what `busy` covers. A notification turn
+that a finished agent causes after the run's own turn runs on the session's model, not on the run's ticket (Node keeps
+the run's selection on the session until the run completes).
 
 **Scoped renewal, event order (2026-11-27).** The run owns the ticket and its credentials (`OffPeakRuns`); the Host owns the
 account token. Each send of a scoped ticket asks the Host first, so a rotated token is never resent.
