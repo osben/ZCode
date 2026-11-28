@@ -268,13 +268,39 @@ impl StreamDecoder for ResponsesStream {
         self.finished
     }
 
-    /// Fork: a whole JSON body is not read for this protocol (it stays a truncated stream).
+    /// Fork: a whole `response` object (the reply of a request sent without `stream`) is read as the events it stands
+    /// for: created, each output item added and done, then completed. A failed response goes through the stream's
+    /// error classification; any other JSON stays a truncated stream.
     fn whole(
         &mut self,
-        _body: serde_json::Value,
-        _out: &mut VecDeque<ModelEvent>,
+        mut body: serde_json::Value,
+        out: &mut VecDeque<ModelEvent>,
     ) -> Result<bool, crate::errors::Verdict> {
-        Ok(false)
+        if self.started {
+            return Ok(false);
+        }
+        // A top-level `{"error": {...}}` envelope is the stream's `error` event in a whole body.
+        if body.get("object").is_none() && body.get("error").is_some_and(|error| !error.is_null()) {
+            return Err(self.error(&body));
+        }
+        if body.get("object").and_then(Value::as_str) != Some("response") {
+            return Ok(false);
+        }
+        if body.get("status").and_then(Value::as_str) == Some("failed") {
+            let error = body["error"].take();
+            return Err(self.error(&json!({ "error": error })));
+        }
+        let output = match body.get_mut("output").map(Value::take) {
+            Some(Value::Array(output)) => output,
+            _ => Vec::new(),
+        };
+        self.start(&mut json!({ "response": body.clone() }), out);
+        for (index, item) in output.into_iter().enumerate() {
+            self.added(json!({ "output_index": index, "item": item.clone() }), out)?;
+            self.done(json!({ "output_index": index, "item": item }), out)?;
+        }
+        self.completed(&json!({ "response": body }), out)?;
+        Ok(true)
     }
 }
 

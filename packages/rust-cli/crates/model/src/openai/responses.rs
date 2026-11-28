@@ -56,6 +56,7 @@ pub(crate) fn body(
         tool_choice,
         max_tokens,
         temperature,
+        options,
         ..
     } = request;
     // OpenAI SDK `getOpenAILanguageModelCapabilities` 的推理模型判断（决定 system 用 developer 角色）。
@@ -70,7 +71,10 @@ pub(crate) fn body(
     }
     let mut body = Map::new();
     body.insert("model".into(), Value::String(model.to_owned()));
-    body.insert("stream".into(), Value::Bool(true));
+    // Fork: the compact summary's non-streaming fallback sends no `stream` key.
+    if !options.non_streaming {
+        body.insert("stream".into(), Value::Bool(true));
+    }
     body.insert("store".into(), Value::Bool(false));
     body.insert("include".into(), json!(["reasoning.encrypted_content"]));
     body.insert("max_output_tokens".into(), Value::from(max_tokens));

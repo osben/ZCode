@@ -476,3 +476,95 @@ async fn an_imported_history_is_loaded_when_the_session_opens_again() {
     );
     assert_eq!(view.meta.title, "Imported chat");
 }
+
+/// Fork (specs/fork-rust-imported-history.md, Shared context): an imported conversation share. The import persists the
+/// draft; while the context is pending the reopened session's model history does not hold it, and its snapshot state
+/// says `pending`. Once an input attaches it, a reopen loads it as a hidden model message before that input.
+#[tokio::test]
+async fn a_shared_context_reaches_the_history_only_once_attached() {
+    use rust_cli_kernel_api::ids::MessageId;
+    use rust_cli_kernel_api::message::{ContentBlock, Message, UserMessage, UserOrigin};
+    use rust_cli_kernel_api::store::{Fact, SharedContextImport};
+
+    let sandbox = Sandbox::new();
+    let (kernel, store) = sandbox.kernel();
+    let id = sandbox.create(&kernel).await;
+    let provenance = serde_json::json!({
+        "shareId": "share1", "contextId": "ctx-1", "shareUrl": "https://example.com/cn/share/a",
+    });
+    store
+        .import_shared_context(
+            &id,
+            &SharedContextImport {
+                title: "Shared chat".to_owned(),
+                created_at: Some(1000),
+                markdown: "the context".to_owned(),
+                provenance: provenance.as_object().cloned().unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!store.is_draft(&id).await.unwrap());
+    let before = kernel.open_session(&id).await.unwrap();
+    let view = before.view().await.unwrap();
+    assert!(view.messages.is_empty());
+    before.close(EndReason::Other).await;
+    let reopened = kernel.open_session(&id).await.unwrap();
+    let view = reopened.view().await.unwrap();
+    assert!(view.messages.is_empty(), "a pending context is not history");
+    assert_eq!(view.meta.title, "Shared chat");
+    reopened.close(EndReason::Other).await;
+    let state = store.shared_context_state(&id).await.unwrap().unwrap();
+    assert_eq!(state["status"], "pending");
+
+    let intent: rust_cli_kernel_api::input_intent::InputIntent =
+        serde_json::from_value(serde_json::json!({
+            "text": "hi",
+            "sharedContextRefs": [{"kind": "shared_context_import", "context_id": "ctx-1"}],
+        }))
+        .unwrap();
+    store
+        .commit(
+            &id,
+            rust_cli_kernel_api::store::FactBatch {
+                owner_epoch: rust_cli_kernel_api::ids::OwnerEpoch::LOCAL,
+                command: Some(rust_cli_kernel_api::ids::CommandId::new("c1")),
+                facts: vec![Fact::MessageAppended {
+                    message: Message::User(UserMessage {
+                        stall_execution: None,
+                        workflow_meta: None,
+                        epilogue_start: None,
+                        intent: Some(Box::new(intent)),
+                        id: MessageId::new("msg_user1"),
+                        content: vec![ContentBlock::Text { text: "hi".into() }],
+                        origin: UserOrigin::Human,
+                    }),
+                }],
+                turn: None,
+            },
+        )
+        .await
+        .unwrap();
+    let after = kernel.open_session(&id).await.unwrap();
+    let view = after.view().await.unwrap();
+    let origins: Vec<&UserOrigin> = view
+        .messages
+        .iter()
+        .filter_map(|message| match message {
+            Message::User(user) => Some(&user.origin),
+            // The resume sentinel after a last user message.
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        origins,
+        [
+            &UserOrigin::Meta {
+                source: "shared_context".to_owned()
+            },
+            &UserOrigin::Human
+        ]
+    );
+    let state = store.shared_context_state(&id).await.unwrap().unwrap();
+    assert_eq!(state["status"], "attached");
+}

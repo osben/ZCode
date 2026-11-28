@@ -57,6 +57,7 @@ pub(crate) fn body(
         tool_choice,
         max_tokens,
         temperature,
+        options,
         ..
     } = request;
     let mut body = Map::new();
@@ -72,8 +73,11 @@ pub(crate) fn body(
         let choice = tool_choice.map_or_else(|| Value::String("auto".to_owned()), self::choice);
         body.insert("tool_choice".into(), choice);
     }
-    body.insert("stream".into(), Value::Bool(true));
-    body.insert("stream_options".into(), json!({"include_usage": true}));
+    // Fork: the compact summary's non-streaming fallback sends neither key.
+    if !options.non_streaming {
+        body.insert("stream".into(), Value::Bool(true));
+        body.insert("stream_options".into(), json!({"include_usage": true}));
+    }
     body.insert("max_tokens".into(), Value::from(max_tokens));
     if let Some(temperature) = temperature {
         body.insert("temperature".into(), crate::wire::number(temperature)?);

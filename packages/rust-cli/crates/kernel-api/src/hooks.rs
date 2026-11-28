@@ -10,7 +10,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::env::{EnvPath, WorkspaceRef};
-use crate::ids::{AgentId, MessageId, RunId, SessionId};
+use crate::ids::{AgentId, MessageId, RunId, SessionId, TurnId};
 use crate::message::Message;
 use crate::permission::{PermissionDecision, PermissionMode};
 
@@ -90,6 +90,28 @@ pub const NODE_EVENTS: [HookEventName; 10] = [
     HookEventName::SessionEnd,
 ];
 
+/// Fork: fields of Node's command hook stdin that the Claude Code input has no key for (`traceId`, `turnId`,
+/// `riskLevel`, `sideEffectScope`, the compact token counts; specs/fork-rust-hook-node-fields.md). Only the
+/// Node-compatible stdin reads them; every one may be absent.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeHookFields {
+    /// The turn the event fires in. `turnId` is this id, and `traceId` its uuid part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<TurnId>,
+    /// PreToolUse and PermissionRequest: Node's `riskLevel` of the tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_level: Option<String>,
+    /// PreToolUse and PermissionRequest: Node's `sideEffectScope` of the tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side_effect_scope: Option<String>,
+    /// PreCompact and PostCompact: `preCompactTokenCount`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_compact_tokens: Option<u64>,
+    /// PostCompact: `postCompactTokenCount`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_compact_tokens: Option<u64>,
+}
+
 /// hook 输入的公共字段与命令 hook 的执行上下文。全部可缺省。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HookContext {
@@ -117,6 +139,9 @@ pub struct HookContext {
     /// specs/fork-rust-agent-parity.md "Command hook stdin").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_mode: Option<PermissionMode>,
+    /// Fork: the Node-only stdin fields.
+    #[serde(default)]
+    pub node: NodeHookFields,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -81,6 +81,11 @@ pub(crate) struct Input {
     /// Gen UI widget state (`genUiContext`): checked by the inbound schema and `gen_ui_context::validate`, kept on the
     /// intent as sent (`[]` included, like Node's `!== undefined`) and rendered by the request normalizer.
     gen_ui_context: Option<Value>,
+    /// Fork: the shared context this input attaches (`context_refs`, snake_case in the v4 payload; at most one
+    /// `shared_context_import` ref). It goes on the intent as `sharedContextRefs` (Node `inputIntentMetadata`) and
+    /// attaches the context when the input's message is stored (specs/fork-rust-imported-history.md).
+    #[serde(rename = "context_refs")]
+    context_refs: Option<Vec<Value>>,
     /// Fork: the scheduled automation that dispatched this input (specs/fork-rust-automations.md, slice 1). With
     /// `toolDisallowlist` it limits the turn the input opens ([`TurnLimits`]), never the session.
     automation_id: Option<String>,
@@ -1602,6 +1607,10 @@ fn input_intent(
     if !input.attachments.is_empty() {
         fields.insert("attachmentRefs".into(), json!(input.attachments));
     }
+    // Node `inputIntentMetadata`: the shared context refs follow the Gen UI state, as sent (`[]` stays).
+    if let Some(refs) = input.context_refs.as_ref() {
+        fields.insert("sharedContextRefs".into(), json!(refs));
+    }
     // B4: Node `inputIntentMetadata` puts `source` last and only when the command carries one; zod rebuilds it in
     // the schema's key order, so the stored object does too.
     if let Some(source) = input.source.as_ref().filter(|source| !source.is_null()) {
@@ -2014,6 +2023,19 @@ async fn send_text(
     };
     let command = envelope.command_id.as_str();
     input.off_peak_task_id = resolve_off_peak_task_id(input.off_peak_task_id.as_deref(), command);
+    let input = {
+        let mut input = input;
+        if let Err(reason) = normalize_context_refs(&mut input) {
+            return Ack::refused(
+                command,
+                Status::Rejected,
+                "proto.invalidPayload",
+                reason,
+                revision,
+            );
+        }
+        input
+    };
     // Fork: Node's `guard.planGoalMutuallyExclusive` (plan cannot create a goal).
     if kind == QueuedKind::Goal && input.plan_enabled == Some(true) {
         return Ack::refused(
@@ -2118,6 +2140,28 @@ async fn send_text(
             .discard(handle.id().as_str(), command);
         return *ack;
     }
+    // Fork: a queued input reserves its shared context before it is admitted (Node `admitInputCommand`).
+    let reserved = match reserve_shared_context(server, handle, &input, command, admitted).await {
+        Ok(reserved) => {
+            if reserved.is_some() {
+                publish_shared_context(server, bridged);
+            }
+            reserved
+        }
+        Err(refused) => {
+            server
+                .context
+                .off_peak
+                .discard(handle.id().as_str(), command);
+            return Ack::refused(
+                command,
+                Status::Failed,
+                "fault.command.executionFailed",
+                refused,
+                revision,
+            );
+        }
+    };
     let requested = requested.unwrap_or(Requested::StartNow).as_str();
     live.remember_input(command, input_meta(envelope, &input, requested, admitted));
     let intent = input_intent(
@@ -2152,6 +2196,11 @@ async fn send_text(
             .context
             .off_peak
             .discard(handle.id().as_str(), command);
+        // So does its reservation of the shared context (Node `cancelInputCommand`).
+        if let Some(context) = &reserved {
+            release_shared_context(server, handle, context, command).await;
+            publish_shared_context(server, bridged);
+        }
     } else {
         take_over_off_peak_run(server, handle.id().as_str(), &input).await;
     }
@@ -2180,6 +2229,120 @@ async fn send_text(
             )
         },
     )
+}
+
+/// Node `sharedContextRefSchema`: `kind` is the literal and `context_id` is `z.string().trim().min(1)`. The ids are
+/// trimmed in place, so the intent stores and the store looks up the trimmed value; a blank id or another kind is an
+/// invalid payload.
+fn normalize_context_refs(input: &mut Input) -> Result<(), String> {
+    for reference in input.context_refs.iter_mut().flatten() {
+        let id = reference["context_id"]
+            .as_str()
+            .map(|id| rust_cli_base::js::string::trim(id).to_owned())
+            .filter(|id| !id.is_empty());
+        let (true, Some(id)) = (
+            reference["kind"] == rust_cli_kernel_api::shared_context::REF_KIND,
+            id,
+        ) else {
+            return Err(
+                "context_refs: a shared_context_import ref needs a non-blank context_id".to_owned(),
+            );
+        };
+        reference["context_id"] = json!(id);
+    }
+    Ok(())
+}
+
+/// The context id of an input's first `shared_context_import` ref.
+fn shared_context_of(input: &Input) -> Option<String> {
+    let reference = input.context_refs.as_ref()?.first()?;
+    (reference["kind"] == rust_cli_kernel_api::shared_context::REF_KIND)
+        .then(|| reference["context_id"].as_str().map(str::to_owned))
+        .flatten()
+}
+
+/// Fork: Node `admitInputCommand` for an input that is not started at once: the shared context goes `pending` to
+/// `reserved` with the queue item as `sourceId`. The context id when it was reserved; `Err` with Node's error text when
+/// it cannot be (the thrown `fault.command.sharedContextNotAttachable`), so nothing is admitted.
+async fn reserve_shared_context(
+    server: &Server,
+    handle: &dyn SessionHandle,
+    input: &Input,
+    command: &str,
+    admitted: &str,
+) -> Result<Option<String>, &'static str> {
+    let Some(context) = shared_context_of(input).filter(|_| admitted != "startNow") else {
+        return Ok(None);
+    };
+    let moved = server
+        .kernel
+        .queries()
+        .transition_shared_context(
+            handle.id(),
+            &rust_cli_kernel_api::store::SharedContextTransition {
+                context_id: context.clone(),
+                expected: vec!["pending".to_owned()],
+                status: "reserved".to_owned(),
+                source_id: Some(format!("queue_{command}")),
+            },
+        )
+        .await;
+    match moved {
+        Ok(true) => Ok(Some(context)),
+        Ok(false) => Err("fault.command.sharedContextNotAttachable"),
+        Err(error) => {
+            // No error text: a storage error can name the storage path.
+            tracing::warn!(event = "protocol.shared_context.reserve_failed", error = %error, "reserving the shared context failed");
+            Err("fault.command.sharedContextNotAttachable")
+        }
+    }
+}
+
+/// Fork: Node `updateSharedContextImport`: the store's state of the share goes to the session's subscribers (in its pump
+/// task, after the events already received). Only the full shape is published (Node needs the share URL and the title).
+pub(crate) fn publish_shared_context(
+    server: &Server,
+    bridged: &rust_cli_protocol_core::sessions::Bridged<crate::live::Live>,
+) {
+    let queries = server.kernel.queries();
+    let session = bridged.handle.id().clone();
+    let sink = bridged.sink.clone();
+    bridged.run(Box::pin(async move {
+        match queries.shared_context_state(&session).await {
+            Ok(Some(state)) if state.get("contextId").is_some() => {
+                sink.shared_context_changed(state).await;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(event = "protocol.shared_context.state_failed", error = %error, "reading the shared context state failed");
+            }
+        }
+    }));
+}
+
+/// Fork: Node `cancelInputCommand`: the reservation of a refused input goes back to `pending`.
+async fn release_shared_context(
+    server: &Server,
+    handle: &dyn SessionHandle,
+    context: &str,
+    command: &str,
+) {
+    let released = server
+        .kernel
+        .queries()
+        .transition_shared_context(
+            handle.id(),
+            &rust_cli_kernel_api::store::SharedContextTransition {
+                context_id: context.to_owned(),
+                expected: vec!["reserved".to_owned()],
+                status: "pending".to_owned(),
+                source_id: Some(format!("queue_{command}")),
+            },
+        )
+        .await;
+    if let Err(error) = released {
+        tracing::warn!(event = "protocol.shared_context.release_failed", error = %error, "releasing the shared context failed");
+    }
 }
 
 async fn resolve(

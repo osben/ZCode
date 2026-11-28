@@ -184,6 +184,11 @@ pub enum ToolError {
     /// of a tool whose decision-time refusals carry it too. It reaches the model as `Failed` does.
     #[error("{message}")]
     FailedWithCode { message: String, code: i32 },
+    /// Fork: the Host refused a `CronCreate` because the retained-automation limit was reached (Node
+    /// `AutomationCreateLimitError`). The message is the raw Host error: failure hooks see it, the model gets
+    /// [`crate::automation::CREATE_LIMIT_MODEL_MESSAGE`], and the turn goes on without tools.
+    #[error("{message}")]
+    AutomationCreateLimit { message: String },
     #[error("not implemented: {what}")]
     Unsupported { what: String },
 }

@@ -272,12 +272,23 @@ impl Messaging {
                 });
             }
         };
-        spawn::background(&self.core, running, opening);
-        Ok(rust_cli_kernel_api::tool::text(resumed_text(
+        spawn::background(&self.core, running.clone(), opening);
+        let mut output = rust_cli_kernel_api::tool::text(resumed_text(
             self.core.node_desktop,
             &input.to,
             status,
-        )))
+        ));
+        // The link the store writes into this call's part, as for an Agent call: the cold cut test of a rewind keeps
+        // a child whose launch was cut when a later SendMessage resumed it (Node's resumed row carries this call).
+        // A refused or steered message returns none: Node registers no resumed row for them.
+        output.display = serde_json::json!({
+            (rust_cli_kernel_api::agents::DISPLAY_KEY): {
+                "agentId": running.agent.as_str(),
+                "childSessionId": running.child.as_str(),
+                "agentType": running.definition.agent_type.as_str(),
+            }
+        });
+        Ok(output)
     }
 }
 

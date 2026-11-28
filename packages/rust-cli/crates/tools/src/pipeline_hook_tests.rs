@@ -38,6 +38,10 @@ impl Tool for Echo {
     fn description(&self, _context: &PromptContext) -> String {
         String::new()
     }
+    /// Node's Bash classifies the command: `pwd` is read-only.
+    fn is_read_only(&self, input: &Value) -> bool {
+        input["command"] == "pwd"
+    }
     async fn call(
         &self,
         input: Value,
@@ -1089,4 +1093,135 @@ async fn a_hook_allow_does_not_skip_an_always_ask_in_the_pipeline() {
     assert_eq!(prompts, ["Confirm the always-ask tool"]);
     assert_eq!(ran, 0);
     assert!(execution.output.is_error);
+}
+
+/// Fork: the Host's automation create limit reaches the failure hooks raw, the model as Node's fixed text (no
+/// `<tool_use_error>` wrapper), and the loop as a flag (Node `withAutomationCreateLimitTurnStop`).
+#[tokio::test]
+async fn an_automation_create_limit_gives_the_model_the_fixed_text_and_sets_the_flag() {
+    let raw = "[AUTOMATION_CREATE_LIMIT_REACHED] At most 20 automations may be retained. Delete an existing automation.";
+    let hooks = Arc::new(Hooks::default());
+    let pipeline = Pipeline::new(
+        Gate::new(
+            PermissionDecision::Allow {
+                updated_input: None,
+            },
+            None,
+        ),
+        hooks.clone(),
+    )
+    .with_node_hooks(true);
+    let (progress, _updates) = mpsc::channel(4);
+    let tool = Arc::new(Failing(Mutex::new(Some(
+        ToolError::AutomationCreateLimit {
+            message: raw.to_owned(),
+        },
+    ))));
+    let executed = pipeline
+        .execute(
+            tool,
+            json!({}),
+            context(Arc::new(ScriptedInteractions::allowing())),
+            progress,
+            no_tool_start(),
+        )
+        .await;
+    assert!(executed.automation_limit);
+    assert!(executed.output.is_error);
+    assert_eq!(
+        serde_json::to_string(&executed.output.content).unwrap(),
+        serde_json::to_string(&[rust_cli_kernel_api::message::ToolResultContent::Text {
+            text: rust_cli_kernel_api::automation::CREATE_LIMIT_MODEL_MESSAGE.to_owned()
+        }])
+        .unwrap()
+    );
+    let events = hooks.seen.lock().unwrap().clone();
+    let payload = &events
+        .iter()
+        .find(|event| event.name == HookEventName::PostToolUseFailure)
+        .expect("the failure hook ran")
+        .payload;
+    assert_eq!(payload["error"], raw);
+}
+
+/// Fork: under Node hooks the PreToolUse and PermissionRequest events carry Node's `riskLevel` and
+/// `sideEffectScope` of the tool (`tool/executor/hook-flow.ts`); the Claude Code path leaves them off.
+#[tokio::test]
+async fn under_node_hooks_the_tool_events_name_the_risk_and_scope() {
+    for node_hooks in [true, false] {
+        let ran = run_ordered(ask_gate(), &[], node_hooks).await;
+        for name in [HookEventName::PreToolUse, HookEventName::PermissionRequest] {
+            let event = ran
+                .events
+                .iter()
+                .find(|event| event.name == name)
+                .unwrap_or_else(|| panic!("{name:?} ran"));
+            let node = &event.context.node;
+            if node_hooks {
+                // The tool is named Bash: Node's handler says high risk, system scope.
+                assert_eq!(node.risk_level.as_deref(), Some("high"), "{name:?}");
+                assert_eq!(
+                    node.side_effect_scope.as_deref(),
+                    Some("system"),
+                    "{name:?}"
+                );
+            } else {
+                assert_eq!(node.risk_level, None, "{name:?}");
+                assert_eq!(node.side_effect_scope, None, "{name:?}");
+            }
+        }
+        // The post events carry no risk fields in Node.
+        for event in ran.events.iter().filter(|event| {
+            matches!(
+                event.name,
+                HookEventName::PostToolUse | HookEventName::PostToolUseFailure
+            )
+        }) {
+            assert_eq!(event.context.node.risk_level, None);
+        }
+    }
+}
+
+/// Fork: Node's Bash resolves a read-only command to `low` and `none` for the permission decision
+/// (`resolveBashPermissionCapability`, `PermissionService.resolveCapability`), so the PermissionRequest input carries
+/// them; the PreToolUse input keeps the entry's static `high` and `system` (`hook-flow.ts` reads `entry.metadata`).
+#[tokio::test]
+async fn a_read_only_bash_command_is_low_and_none_for_the_permission_request_only() {
+    for (command, request, pre) in [
+        ("pwd", ("low", "none"), ("high", "system")),
+        ("ls", ("high", "system"), ("high", "system")),
+    ] {
+        let hooks = Arc::new(Hooks::default());
+        let pipeline = Pipeline::new(ask_gate(), hooks.clone()).with_node_hooks(true);
+        let (progress, _updates) = mpsc::channel(4);
+        pipeline
+            .execute(
+                Arc::new(Echo),
+                json!({"command": command}),
+                context(Arc::new(ScriptedInteractions::allowing())),
+                progress,
+                no_tool_start(),
+            )
+            .await;
+        let events = hooks.seen.lock().unwrap().clone();
+        let pair = |name: HookEventName| {
+            let node = &events
+                .iter()
+                .find(|event| event.name == name)
+                .unwrap_or_else(|| panic!("{name:?} ran"))
+                .context
+                .node;
+            (
+                node.risk_level.clone().unwrap_or_default(),
+                node.side_effect_scope.clone().unwrap_or_default(),
+            )
+        };
+        let owned = |(risk, scope): (&str, &str)| (risk.to_owned(), scope.to_owned());
+        assert_eq!(
+            pair(HookEventName::PermissionRequest),
+            owned(request),
+            "{command}"
+        );
+        assert_eq!(pair(HookEventName::PreToolUse), owned(pre), "{command}");
+    }
 }

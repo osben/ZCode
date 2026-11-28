@@ -181,6 +181,7 @@ pub(crate) fn request(messages: Vec<Message>, trigger: CompactTrigger) -> Compac
         initial_token_gap: None,
         inject_agents_md: true,
         off_peak_ticket: None,
+        turn: None,
     }
 }
 

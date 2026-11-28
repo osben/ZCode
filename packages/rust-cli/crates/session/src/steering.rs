@@ -87,7 +87,10 @@ impl Actor {
                     if is_slash(&input.text) {
                         continue;
                     }
-                    let event = self.user_prompt_submit(&input.text);
+                    let event = self.user_prompt_submit(
+                        &input.text,
+                        self.running.as_ref().map(|running| running.turn.clone()),
+                    );
                     items.push(ClaimedItem::Prompt(
                         input.command.clone(),
                         (input.text.clone(), input.intent.clone()),

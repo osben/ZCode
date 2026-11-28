@@ -73,3 +73,50 @@ Not ported in this round, with the reason:
 - 3. `traceId`, `turnId` and `riskLevel` on tool hook input. Rust has no per-turn trace id on the hook path, and Node's
      `riskLevel` comes from each tool's metadata (PreToolUse) and from the permission decision (PermissionRequest), which
      Rust does not compute. It needs a product decision on the trace id and a table of risk levels.
+
+## 5. Compact summary: stream first, one non-streaming replay
+
+Node: `runCompactSummaryModelRequest` and `handleCompactSummaryStreamFailure` (`core/runtime/methods/compact-summary-model-request.ts`).
+The summary request streams first. When the stream fails before any content block finished, the deltas are dropped and the
+request is sent once more through `generateText` (no `stream` key). Node rethrows instead (the original error stands):
+cancellation, a context overflow, oversized media, and a setup failure (`isCompactSummarySetupFailure`). The phase comes from
+`classifyStreamFailurePhase` (`adapters/src/model/runner-stream.ts`), which compact asks for with
+`preserveProviderStreamBoundaries`:
+
+| Phase of the failed leg                                                                     | Replay                                                                                                                                                                              |
+| ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `response_body` (2xx opened, or an error chunk)                                             | yes, whatever the error class                                                                                                                                                       |
+| `request_setup` with a non-2xx HTTP status                                                  | only for 404                                                                                                                                                                        |
+| `request_setup` with no status (before the request was sent: endpoint refresh, local error) | no                                                                                                                                                                                  |
+| unknown (the request went out, no response: network)                                        | yes, unless the error is a setup code (invalid request, unsupported). A credential failure (`Authentication`) is replayed: Node's `ModelRequestAuthMissing` is not in its setup set |
+
+E2E gate: `conversation-session-compact-stream-fallback`. Its first leg is a 404 `invalid_request_error` (a 404 so the adapter
+does not retry it); the second request must carry no `stream: true` and gets the 200 reply.
+
+Rust owner: `query/src/respond.rs` `respond`. For `QuerySource::Compact` it puts a `FailureProbe`
+(`kernel-api/src/failure_probe.rs`, on `RequestOptions`, never serialized) on the request. The transport (`model/src/transport/mod.rs`
+`Connect::attempt`) resets it to `SetupNoStatus` at the start of every attempt, so an earlier attempt's phase never survives, and then writes: `Body` when a 2xx response opened, `Setup {status}` for a non-2xx answer,
+`Unknown` for a failure after the request went out with no response. After a failed streaming leg, `replayable(error, phase)` applies the table above and
+refuses cancellation, prompt-too-long, request-too-large and attachment-too-large errors; `Assembler::has_finished_block` must be
+false. Then it logs `compact.summary.stream_to_non_stream_fallback` and streams again with `RequestOptions::non_streaming` set
+and no probe. One replay only; the replay is not metered separately.
+
+Wire: with `non_streaming` the Anthropic, Chat and Responses encoders leave out `stream` (and `stream_options` on Chat). The
+reply is a whole JSON body, which the transport reads through `StreamDecoder::whole` when no SSE frame arrives. All three
+decoders implement it by feeding the body through their own stream handlers: Anthropic a `message`, Chat a `chat.completion`
+(its `message` becomes the one chunk's `delta`, then the end), Responses a `response` object (created, each output item added
+and done, then completed). An error body (Chat `error`, Responses `status: failed`) goes through the stream's error
+classification; other JSON stays a truncated stream. Before: the Chat and Responses decoders answered `Ok(false)`, so a replay
+on GLM or OpenAI would have ended with a protocol error replacing the original one.
+
+Tests: `query/src/respond_compact_fallback_tests.rs` (the table, replay once, second failure surfaces, no replay after a
+finished block, none for prompt-too-long, main requests never replayed); `model` encoder tests
+`a_non_streaming_request_sends_no_stream_key` and `a_non_streaming_request_sends_neither_stream_key`; decoder tests
+`a_whole_chat_completion_decodes_like_its_stream` and `a_whole_response_decodes_like_its_stream` (the whole body gives the same
+events as the equivalent stream) plus the error and not-a-response cases.
+
+Known differences (kept):
+
+- A 401 whose credential renewal fails inside `Connect::fail` leaves the phase at `Setup {401}`. It is refused, like Node's `request_setup` rejection.
+- A failure while waiting for admission is written as `SetupNoStatus` and is refused.
+- A local encode error happens before any attempt, so the probe stays `Unknown`; the InvalidRequest and Unsupported rule refuses it, which gives the same result as Node.

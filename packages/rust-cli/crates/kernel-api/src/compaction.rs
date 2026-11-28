@@ -48,6 +48,10 @@ pub struct CompactRequest {
     /// turn's model (Node compacts on the turn's bound model). Not serialised.
     #[serde(skip)]
     pub off_peak_ticket: Option<crate::off_peak_ticket::TicketSource>,
+    /// Fork: the turn the compaction runs in, for the `turnId` and `traceId` of its hook inputs (Node's
+    /// `turnTraceContext`; specs/fork-rust-hook-node-fields.md). None outside a turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<crate::ids::TurnId>,
 }
 
 /// 上下文超限错误文本里的 token 差，认两种句式（docs/specs/rust-cli/compact.md §3.1）：

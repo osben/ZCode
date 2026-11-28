@@ -126,6 +126,9 @@ impl Engine<'_> {
         let active = history::active(&request.messages);
         let refs: Vec<&Message> = active.iter().map(AsRef::as_ref).collect();
         let pre_tokens = rust_cli_kernel_api::compaction::context_tokens(&refs);
+        // Fork: Node's PreCompact `preCompactTokenCount` is the plain estimate of the active entries
+        // (`estimateRuntimeEntryTokens`), not the usage-anchored count the boundary keeps.
+        let pre_estimate = tokens::messages(refs.iter().copied());
         let messages: Vec<&Message> = refs
             .iter()
             .copied()
@@ -142,8 +145,14 @@ impl Engine<'_> {
         // Fork: the dispatches the compaction's hooks ran travel out in the result (HK-UP-01); the caller reports
         // them, the engine having no sink.
         let mut dispatches = Vec::new();
-        let instructions =
-            hooks::pre_compact(self.ports.hooks.as_ref(), request, cancel, &mut dispatches).await?;
+        let instructions = hooks::pre_compact(
+            self.ports.hooks.as_ref(),
+            request,
+            pre_estimate,
+            cancel,
+            &mut dispatches,
+        )
+        .await?;
         let groups = groups::group(&messages);
         if groups.len() < groups::MIN_GROUPS {
             return Err(Failure::NotEnough);
@@ -154,7 +163,7 @@ impl Engine<'_> {
             started: AtomicBool::new(false),
         };
         let summarized = async {
-            let (raw, split) = self
+            let (raw, split, post_tokens) = self
                 .ladder(
                     request,
                     &messages,
@@ -165,7 +174,12 @@ impl Engine<'_> {
                     &announce,
                 )
                 .await?;
-            self.finalize(request, pre_tokens, raw, split, cancel, &mut dispatches)
+            let counts = Counts {
+                pre: pre_tokens,
+                pre_estimate,
+                post: post_tokens,
+            };
+            self.finalize(request, counts, raw, split, cancel, &mut dispatches)
                 .await
         }
         .await;
@@ -252,7 +266,7 @@ impl Engine<'_> {
         fallback: bool,
         cancel: &CancellationToken,
         announce: &Announce<'_>,
-    ) -> Result<(String, Split<'m>), Failure> {
+    ) -> Result<(String, Split<'m>, u64), Failure> {
         let total = groups.len();
         let preservable = preservable(&request.messages, groups);
         let group_tokens: Vec<u64> = groups
@@ -324,7 +338,7 @@ impl Engine<'_> {
             announce.start().await;
             attempts += 1;
             match self.attempt(request, &split, instructions, cancel).await {
-                Attempt::Summary { text, .. } => return Ok((text, split)),
+                Attempt::Summary { text, usage } => return Ok((text, split, usage_total(usage))),
                 Attempt::Aborted => return Err(Failure::Aborted),
                 Attempt::Failed { detail } => return Err(Failure::Error(detail)),
                 Attempt::PromptTooLong { gap } => match &mut all {
@@ -400,7 +414,7 @@ impl Engine<'_> {
     async fn finalize(
         &self,
         request: &CompactRequest,
-        pre_tokens: u64,
+        counts: Counts,
         raw: String,
         split: Split<'_>,
         cancel: &CancellationToken,
@@ -476,12 +490,20 @@ impl Engine<'_> {
         if !duplicate {
             restored.extend(started);
         }
-        hooks::post_compact(self.ports.hooks.as_ref(), request, &raw, cancel, dispatches).await;
+        hooks::post_compact(
+            self.ports.hooks.as_ref(),
+            request,
+            &raw,
+            (counts.pre_estimate, counts.post),
+            cancel,
+            dispatches,
+        )
+        .await;
         Ok(CompactResult {
             boundary: CompactBoundary {
                 id: boundary_id,
                 trigger: request.trigger,
-                pre_tokens,
+                pre_tokens: counts.pre,
                 summary: summary_id,
                 preserved,
                 discovered_tools: Vec::new(),
@@ -492,6 +514,25 @@ impl Engine<'_> {
             hook_invocations: Vec::new(),
         })
     }
+}
+
+/// The token counts of one compaction: the usage-anchored count the boundary keeps, and the two Node's compact hook
+/// inputs carry (`preCompactTokenCount`: the plain estimate of the history; `postCompactTokenCount`: the summary
+/// request's usage total).
+struct Counts {
+    pre: u64,
+    pre_estimate: u64,
+    post: u64,
+}
+
+/// Node `getUsageTotalTokens` of the summary response: input (cache included) plus output, 0 without usage.
+fn usage_total(usage: Option<rust_cli_kernel_api::message::Usage>) -> u64 {
+    usage.map_or(0, |usage| {
+        usage.input_tokens
+            + usage.cache_creation_input_tokens
+            + usage.cache_read_input_tokens
+            + usage.output_tokens
+    })
 }
 
 #[cfg(test)]

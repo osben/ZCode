@@ -584,3 +584,35 @@ mod refresh;
 
 #[path = "fold_returned_tests.rs"]
 mod returned;
+
+/// A SendMessage that resumed an agent carries the child link in its display too (the store needs it), but the
+/// transcript links a child only to its Agent call: otherwise `spawned_by` could answer the SendMessage id and the
+/// SendMessage row would draw subagent figures.
+#[test]
+fn a_send_message_result_does_not_link_the_child_in_the_transcript() {
+    let link = json!({"agent": {"agentId": "agent_1", "childSessionId": "sess_child", "agentType": "Explore"}});
+    let done = |id: &str| KernelEvent::ToolDone {
+        tool_use: ToolUseId::new(id),
+        output: ToolOutput {
+            content: vec![ToolResultContent::Text { text: "ok".into() }],
+            is_error: false,
+            display: link.clone(),
+        },
+    };
+    let mut feed = Feed::new();
+    feed.push(started())
+        .push(KernelEvent::MessageDone {
+            message: assistant(
+                "a1",
+                vec![
+                    tool_use("tu_agent", "Agent"),
+                    tool_use("tu_send", "SendMessage"),
+                ],
+            ),
+        })
+        .push(done("tu_send"))
+        .push(done("tu_agent"));
+    let child = SessionId::new("sess_child");
+    assert_eq!(feed.view.spawned_by(&child), Some("tu_agent"));
+    assert!(!feed.view.subagents.contains_key("tu_send"));
+}
