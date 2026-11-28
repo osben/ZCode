@@ -209,6 +209,10 @@ pub struct RequestOptions {
     /// the compact summary's fallback after its streaming leg failed before any content block finished.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub non_streaming: bool,
+    /// Fork: where the transport writes how far the last attempt got (the compact summary's replay gate). Never
+    /// serialized; `None` for every ordinary request.
+    #[serde(skip)]
+    pub failure_probe: Option<crate::failure_probe::FailureProbe>,
 }
 
 /// 模型输出的格式约束（Anthropic `output_config.format`）。

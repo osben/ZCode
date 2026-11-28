@@ -15,6 +15,8 @@ use rust_cli_kernel_api::model::{
 };
 use rust_cli_kernel_api::orchestration::{QueryError, QueryEvent};
 
+use rust_cli_kernel_api::failure_probe::{FailurePhase, FailureProbe};
+
 use crate::RunScope;
 use crate::assembler::{Assembled, Assembler};
 use crate::defaults;
@@ -221,18 +223,31 @@ async fn interrupted(
     Ok(Responded::Aborted)
 }
 
-/// Fork: a streaming failure the compact summary answers with one non-streaming request. Node rethrows cancellation, a
-/// context overflow, oversized media and a model-setup failure instead.
-fn replayable(error: &ModelError) -> bool {
-    !matches!(
+/// Fork: a streaming failure the compact summary answers with one non-streaming request (Node
+/// `handleCompactSummaryStreamFailure`). Node rethrows cancellation, a context overflow and oversized media, and a
+/// setup failure (`isCompactSummarySetupFailure`): an HTTP rejection before the body started, except 404, or, when the
+/// phase is unknown, a local setup error. A failure after the body started is always replayed.
+fn replayable(error: &ModelError, phase: FailurePhase) -> bool {
+    if matches!(
         error.peel(),
         ModelError::Cancelled
             | ModelError::PromptTooLong { .. }
             | ModelError::RequestTooLarge { .. }
             | ModelError::CurrentAttachmentsTooLarge
-            | ModelError::Unsupported { .. }
             | ModelError::FallbackTriggered { .. }
-    )
+    ) {
+        return false;
+    }
+    match phase {
+        FailurePhase::Body => true,
+        FailurePhase::Setup { status } => status == 404,
+        FailurePhase::Unknown => !matches!(
+            error.peel(),
+            ModelError::InvalidRequest { .. }
+                | ModelError::Authentication { .. }
+                | ModelError::Unsupported { .. }
+        ),
+    }
 }
 
 /// 流式阶段的结果：组装器、已开工的调用、流还开着时已交出待提交的结果、流内的错误与计时。
@@ -266,8 +281,12 @@ pub(crate) async fn respond(
 ) -> Result<Responded, QueryError> {
     let assistant_id = scope.parts.ids.message();
     // Fork: the compact summary's streaming leg may be replayed once without streaming.
-    let replay = (request.source == rust_cli_kernel_api::model::QuerySource::Compact)
-        .then(|| (request.clone(), composition.clone()));
+    let mut request = request;
+    let replay = (request.source == rust_cli_kernel_api::model::QuerySource::Compact).then(|| {
+        let probe = FailureProbe::new();
+        request.options.failure_probe = Some(probe.clone());
+        (request.clone(), composition.clone(), probe)
+    });
     let mut streamed = stream(scope, request, composition, response, &assistant_id).await;
     let mut aborted_streaming = scope.abort.is_aborted();
     // 流读完却没有正常收尾（没有 `message_stop`、有没结束的块）：与流中途出错同样处理（R5-1，原来用 `?` 提前
@@ -275,9 +294,12 @@ pub(crate) async fn respond(
     if streamed.failure.is_none() && !aborted_streaming {
         streamed.failure = streamed.assembler.incomplete();
     }
-    if let Some((mut request, composition)) = replay
+    if let Some((mut request, composition, probe)) = replay
         && !aborted_streaming
-        && streamed.failure.as_ref().is_some_and(replayable)
+        && streamed
+            .failure
+            .as_ref()
+            .is_some_and(|error| replayable(error, probe.phase()))
         && !streamed.assembler.has_finished_block()
     {
         tracing::warn!(
@@ -287,6 +309,7 @@ pub(crate) async fn respond(
             "compact summary stream failed; falling back to non-streaming"
         );
         request.options.non_streaming = true;
+        request.options.failure_probe = None;
         streamed = stream(scope, request, composition, response, &assistant_id).await;
         aborted_streaming = scope.abort.is_aborted();
         if streamed.failure.is_none() && !aborted_streaming {

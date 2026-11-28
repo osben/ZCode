@@ -96,6 +96,20 @@ impl ChatStream {
         failed.map_or(Ok(()), Err)
     }
 
+    /// `[DONE]`, or the end of a whole body: writes the stop reason and usage.
+    fn end(&mut self, out: &mut VecDeque<ModelEvent>) -> Result<(), Verdict> {
+        if !self.started {
+            return Err(protocol("stream ended before any chunk"));
+        }
+        self.finished = true;
+        // 有函数调用却没有给出原因时按工具调用结束（与 Node 的 `tool-calls` 推断一致）。
+        let stop = self
+            .stop_reason
+            .or_else(|| self.blocks.has_tools().then_some(StopReason::ToolUse));
+        self.blocks.finish(stop, self.usage, out);
+        Ok(())
+    }
+
     fn tool_call(
         &mut self,
         mut call: Value,
@@ -130,16 +144,7 @@ impl StreamDecoder for ChatStream {
             return Ok(());
         }
         if event.data.trim() == "[DONE]" {
-            if !self.started {
-                return Err(protocol("stream ended before any chunk"));
-            }
-            self.finished = true;
-            // 有函数调用却没有给出原因时按工具调用结束（与 Node 的 `tool-calls` 推断一致）。
-            let stop = self
-                .stop_reason
-                .or_else(|| self.blocks.has_tools().then_some(StopReason::ToolUse));
-            self.blocks.finish(stop, self.usage, out);
-            return Ok(());
+            return self.end(out);
         }
         let chunk: Value = serde_json::from_str(&event.data)
             .map_err(|error| protocol(format!("invalid chunk JSON: {error}")))?;
@@ -150,13 +155,32 @@ impl StreamDecoder for ChatStream {
         self.finished
     }
 
-    /// Fork: a whole JSON body is not read for this protocol (it stays a truncated stream).
+    /// Fork: a whole `chat.completion` (the reply of a request sent without `stream`) is read as the stream it stands
+    /// for: its `message` is the one chunk's `delta`, then the stream ends. A body with an `error` goes through the
+    /// stream's error classification; any other JSON stays a truncated stream.
     fn whole(
         &mut self,
-        _body: serde_json::Value,
-        _out: &mut VecDeque<ModelEvent>,
+        mut body: serde_json::Value,
+        out: &mut VecDeque<ModelEvent>,
     ) -> Result<bool, crate::errors::Verdict> {
-        Ok(false)
+        let has_error = body.get("error").is_some_and(|error| !error.is_null());
+        let message = body
+            .get_mut("choices")
+            .and_then(Value::as_array_mut)
+            .and_then(|choices| choices.first_mut())
+            .and_then(|choice| choice.get_mut("message"))
+            .map(Value::take);
+        if self.started || (message.is_none() && !has_error) {
+            return Ok(false);
+        }
+        if let Some(message) = message
+            && let Some(choice) = body["choices"].get_mut(0)
+        {
+            choice["delta"] = message;
+        }
+        self.chunk(body, out)?;
+        self.end(out)?;
+        Ok(true)
     }
 }
 

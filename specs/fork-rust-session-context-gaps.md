@@ -78,17 +78,38 @@ Not ported in this round, with the reason:
 
 Node: `runCompactSummaryModelRequest` and `handleCompactSummaryStreamFailure` (`core/runtime/methods/compact-summary-model-request.ts`).
 The summary request streams first. When the stream fails before any content block finished, the deltas are dropped and the
-request is sent once more through `generateText` (no `stream` key). Cancellation, a context overflow, oversized media and a
-model-setup failure are rethrown instead. E2E gate: `conversation-session-compact-stream-fallback` (the first leg gets a 400, the
-second must carry no `stream: true` and gets the 200 reply).
+request is sent once more through `generateText` (no `stream` key). Node rethrows instead (the original error stands):
+cancellation, a context overflow, oversized media, and a setup failure (`isCompactSummarySetupFailure`). The phase comes from
+`classifyStreamFailurePhase` (`adapters/src/model/runner-stream.ts`), which compact asks for with
+`preserveProviderStreamBoundaries`:
 
-Rust owner: `query/src/respond.rs` `respond`. For `QuerySource::Compact` it keeps a copy of the request; if the streamed
-attempt fails with a `replayable` error and `Assembler::has_finished_block` is false, it logs
-`compact.summary.stream_to_non_stream_fallback` and streams again with `RequestOptions::non_streaming` set (the Anthropic,
-Chat and Responses encoders then leave out `stream`, and `stream_options` on Chat). The reply body is read by the existing
-whole-message path of the stream decoders. One replay only; the replay is not metered separately. Before: the summary failed
-with the first leg's error and the manual compact showed `Context compression failed`.
+| Phase of the failed leg                         | Replay                                                                               |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `response_body` (2xx opened, or an error chunk) | yes, whatever the error class                                                        |
+| `request_setup` with a non-2xx HTTP status      | only for 404                                                                         |
+| unknown (no response: network, local setup)     | yes, unless the error is a setup code (invalid request, authentication, unsupported) |
 
-Tests: `query/src/respond_compact_fallback_tests.rs` (replay once, second failure surfaces, no replay after a finished block, no
-replay for prompt-too-long, main requests never replayed); `model` encoder tests `a_non_streaming_request_sends_no_stream_key` and
-`a_non_streaming_request_sends_neither_stream_key`.
+E2E gate: `conversation-session-compact-stream-fallback`. Its first leg is a 404 `invalid_request_error` (a 404 so the adapter
+does not retry it); the second request must carry no `stream: true` and gets the 200 reply.
+
+Rust owner: `query/src/respond.rs` `respond`. For `QuerySource::Compact` it puts a `FailureProbe`
+(`kernel-api/src/failure_probe.rs`, on `RequestOptions`, never serialized) on the request. The transport (`model/src/transport/mod.rs`
+`Connect::attempt`) writes it on every attempt: `Body` when a 2xx response opened, `Setup {status}` for a non-2xx answer,
+`Unknown` for a failure with no response. After a failed streaming leg, `replayable(error, phase)` applies the table above and
+refuses cancellation, prompt-too-long, request-too-large and attachment-too-large errors; `Assembler::has_finished_block` must be
+false. Then it logs `compact.summary.stream_to_non_stream_fallback` and streams again with `RequestOptions::non_streaming` set
+and no probe. One replay only; the replay is not metered separately.
+
+Wire: with `non_streaming` the Anthropic, Chat and Responses encoders leave out `stream` (and `stream_options` on Chat). The
+reply is a whole JSON body, which the transport reads through `StreamDecoder::whole` when no SSE frame arrives. All three
+decoders implement it by feeding the body through their own stream handlers: Anthropic a `message`, Chat a `chat.completion`
+(its `message` becomes the one chunk's `delta`, then the end), Responses a `response` object (created, each output item added
+and done, then completed). An error body (Chat `error`, Responses `status: failed`) goes through the stream's error
+classification; other JSON stays a truncated stream. Before: the Chat and Responses decoders answered `Ok(false)`, so a replay
+on GLM or OpenAI would have ended with a protocol error replacing the original one.
+
+Tests: `query/src/respond_compact_fallback_tests.rs` (the table, replay once, second failure surfaces, no replay after a
+finished block, none for prompt-too-long, main requests never replayed); `model` encoder tests
+`a_non_streaming_request_sends_no_stream_key` and `a_non_streaming_request_sends_neither_stream_key`; decoder tests
+`a_whole_chat_completion_decodes_like_its_stream` and `a_whole_response_decodes_like_its_stream` (the whole body gives the same
+events as the equivalent stream) plus the error and not-a-response cases.

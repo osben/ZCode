@@ -1,35 +1,77 @@
 //! Fork: a compact summary whose streaming leg fails before any content block finished is sent once more without
 //! streaming (Node `runCompactSummaryModelRequest` / `handleCompactSummaryStreamFailure`, E2E
-//! `conversation-session-compact-stream-fallback`).
+//! `conversation-session-compact-stream-fallback`). Node rethrows a setup failure instead: an HTTP rejection before the
+//! body started (404 excepted) and a local setup error (`isCompactSummarySetupFailure`).
 use std::sync::Arc;
 
+use futures_util::stream::BoxStream;
 use rust_cli_kernel_api::abort::Abort;
+use rust_cli_kernel_api::failure_probe::FailurePhase;
 use rust_cli_kernel_api::message::{ContentBlock, Usage};
-use rust_cli_kernel_api::model::{ModelError, ModelEvent, QuerySource};
+use rust_cli_kernel_api::model::{ModelError, ModelEvent, ModelPort, ModelRequest, QuerySource};
 use rust_cli_kernel_api::orchestration::QueryStop;
 use rust_cli_kernel_api::testing::{ScriptedModel, text_response};
+use tokio_util::sync::CancellationToken;
 
 use crate::run::tests::{parts, request, scope};
 
-async fn run(model: Arc<ScriptedModel>, source: QuerySource) -> Result<QueryStop, String> {
+/// Stands in for the transport: writes the phase of the failed attempt into the request's probe.
+struct Phased {
+    inner: Arc<ScriptedModel>,
+    phase: FailurePhase,
+}
+
+impl ModelPort for Phased {
+    fn stream(
+        &self,
+        request: ModelRequest,
+        cancel: CancellationToken,
+    ) -> BoxStream<'static, Result<ModelEvent, ModelError>> {
+        if let Some(probe) = &request.options.failure_probe {
+            probe.set(self.phase);
+        }
+        self.inner.stream(request, cancel)
+    }
+}
+
+async fn run_phased(
+    model: Arc<ScriptedModel>,
+    phase: FailurePhase,
+    source: QuerySource,
+) -> Result<QueryStop, String> {
     let mut request = request("summarize");
     request.source = source;
-    let (scope, _sink) = scope(parts(model, Vec::new()), &request, Abort::new());
+    let port: Arc<dyn ModelPort> = Arc::new(Phased {
+        inner: model,
+        phase,
+    });
+    let (scope, _sink) = scope(parts(port, Vec::new()), &request, Abort::new());
     crate::run::run(scope, request)
         .await
         .map_err(|error| error.to_string())
 }
 
-fn invalid() -> Vec<Result<ModelEvent, ModelError>> {
-    vec![Err(ModelError::InvalidRequest {
-        message: "Streaming is not supported".to_owned(),
+async fn run(model: Arc<ScriptedModel>, source: QuerySource) -> Result<QueryStop, String> {
+    run_phased(model, FailurePhase::Unknown, source).await
+}
+
+fn network() -> Vec<Result<ModelEvent, ModelError>> {
+    vec![Err(ModelError::Network {
+        message: "reset".to_owned(),
+    })]
+}
+
+fn rejected(status: u16) -> Vec<Result<ModelEvent, ModelError>> {
+    vec![Err(ModelError::Server {
+        status,
+        message: "rejected".to_owned(),
     })]
 }
 
 #[tokio::test]
 async fn a_failed_stream_leg_is_sent_again_without_streaming() {
     let model = Arc::new(ScriptedModel::new(vec![
-        invalid(),
+        network(),
         text_response(&["summary"]),
     ]));
     let stop = run(model.clone(), QuerySource::Compact).await;
@@ -41,8 +83,86 @@ async fn a_failed_stream_leg_is_sent_again_without_streaming() {
 }
 
 #[tokio::test]
+async fn a_404_before_the_body_is_replayed() {
+    // The E2E fixture answers the streaming leg with a 404 invalid_request_error.
+    let model = Arc::new(ScriptedModel::new(vec![
+        vec![Err(ModelError::InvalidRequest {
+            message: "Streaming is not supported".to_owned(),
+        })],
+        text_response(&["summary"]),
+    ]));
+    let stop = run_phased(
+        model.clone(),
+        FailurePhase::Setup { status: 404 },
+        QuerySource::Compact,
+    )
+    .await;
+    assert_eq!(stop, Ok(QueryStop::Completed));
+    assert_eq!(model.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn an_http_rejection_before_the_body_is_not_replayed() {
+    for status in [400_u16, 401, 403, 429, 500, 529] {
+        let model = Arc::new(ScriptedModel::new(vec![
+            rejected(status),
+            text_response(&["unused"]),
+        ]));
+        let stop = run_phased(
+            model.clone(),
+            FailurePhase::Setup { status },
+            QuerySource::Compact,
+        )
+        .await;
+        assert!(stop.is_err(), "{status}");
+        assert_eq!(model.requests().len(), 1, "{status}");
+    }
+}
+
+#[tokio::test]
+async fn a_failure_after_the_body_started_is_replayed_whatever_its_class() {
+    for error in [
+        ModelError::Overloaded {
+            message: "busy".to_owned(),
+        },
+        ModelError::RateLimited {
+            message: "slow".to_owned(),
+            retry_after_ms: None,
+        },
+    ] {
+        let model = Arc::new(ScriptedModel::new(vec![
+            vec![Err(error)],
+            text_response(&["summary"]),
+        ]));
+        let stop = run_phased(model.clone(), FailurePhase::Body, QuerySource::Compact).await;
+        assert_eq!(stop, Ok(QueryStop::Completed));
+        assert_eq!(model.requests().len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn a_local_setup_error_is_not_replayed() {
+    for error in [
+        ModelError::InvalidRequest {
+            message: "encoding the messages".to_owned(),
+        },
+        ModelError::Authentication {
+            message: "no credential".to_owned(),
+        },
+    ] {
+        let model = Arc::new(ScriptedModel::new(vec![
+            vec![Err(error)],
+            text_response(&["unused"]),
+        ]));
+        let stop = run(model.clone(), QuerySource::Compact).await;
+        assert!(stop.is_err());
+        assert_eq!(model.requests().len(), 1);
+    }
+}
+
+#[tokio::test]
 async fn the_fallback_is_tried_once() {
-    let model = Arc::new(ScriptedModel::new(vec![invalid(), invalid()]));
+    let model = Arc::new(ScriptedModel::new(vec![network(), network()]));
     let stop = run(model.clone(), QuerySource::Compact).await;
     assert!(stop.is_err());
     assert_eq!(model.requests().len(), 2);
@@ -82,14 +202,14 @@ async fn prompt_too_long_is_left_to_the_compaction_ladder() {
         })],
         text_response(&["unused"]),
     ]));
-    let _ = run(model.clone(), QuerySource::Compact).await;
+    let _ = run_phased(model.clone(), FailurePhase::Body, QuerySource::Compact).await;
     assert_eq!(model.requests().len(), 1);
 }
 
 #[tokio::test]
 async fn a_main_request_is_never_replayed_without_streaming() {
     let model = Arc::new(ScriptedModel::new(vec![
-        invalid(),
+        network(),
         text_response(&["unused"]),
     ]));
     let stop = run(model.clone(), QuerySource::MainThread).await;
