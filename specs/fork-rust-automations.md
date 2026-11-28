@@ -272,18 +272,18 @@ Known gaps (no zcode-rs mechanism yet, stated rather than invented):
 Target (unchanged): OffPeakCreate / OffPeakList through `offPeak/create|list`, registered only when the Host enabled
 them (`offPeakToolEnabled` on create/resume or `workspace/updateOffPeakToolPolicy`); the `sendText` off-peak fields
 (`offPeakTaskId`, `offPeakRunType`, `modelExecution.offPeak`), the `v4/offPeak/lifecycle` notifications matched on
-`executionId`, and `v4/conversation/offPeakControl` (`replace_ticket`, `cancel`). Until the dispatch path is honoured,
-`workspace/updateOffPeakToolPolicy` answers `enabled: false`, so the Host does not assume the tools exist.
+`executionId`, and `v4/conversation/offPeakControl` (`replace_ticket`, `cancel`). The policy flip is recorded under "Policy flip" below:
+`workspace/updateOffPeakToolPolicy` stores the policy and answers it as stored.
 
 **As built (layer A, branch `feat/rust-offpeak-slice3`).** Layer A is the tool surface, the Host port and the turn
-identity. Layer B (the execution runtime) is not built. The policy stays `false` and the app-server does not wire the
-port, so no off-peak tool is registered in production.
+identity. Layer B (the execution runtime: lifecycle notifications, control, ticket binding, background work, takeover)
+is built, in the sections below. The policy flip is the last step and is recorded there.
 
-Why layer B is not in this slice: a Host-dispatched off-peak run needs its model requests to carry the ticket
+Why layer B came after layer A: a Host-dispatched off-peak run needs its model requests to carry the ticket
 (`modelExecution.offPeak.ticketId`, `requestAuth`) and to wait for and replace it on the provider's expiry code
-(Node `core/src/runtime/off-peak/model-binding.ts`, `lifecycle.ts`). zcode-rs has no per-turn request-auth or
-per-turn execution selection path (`platform` `request_auth` is per provider, not per turn). Flipping the policy before
-that exists would let the Host create tasks whose runs bill the plan quota, so the flip waits for layer B.
+(Node `core/src/runtime/off-peak/model-binding.ts`, `lifecycle.ts`). That needed a per-request ticket path, which the
+"per-call override" decision below added. Flipping the policy before that existed would have let the Host create
+tasks whose runs bill the plan quota.
 
 Owners:
 
@@ -306,13 +306,20 @@ Wire:
   `sessionId` = the calling session refuses; a list error fails closed with Node's text), then `offPeak/create`, then
   the Node error text for each `errorCategory`/`errorCode`. The 30 s deadline covers both requests.
 
-Node divergences kept: the session's `activeOffPeakTaskId` recursion guard is not ported yet (it belongs to layer B's
-session record). The turn denylist is the only guard here; the handler also refuses on an off-peak turn. The title is
-not frozen (Node `createProtocolOffPeakPort`). OffPeakCreate needs approval; OffPeakList does not.
+Recursion guards, three deep as in Node: the turn denylist hides OffPeakCreate, the handler refuses on an off-peak turn,
+and the port refuses with Node's text ("Cannot create an idle-time task while running an idle-time task.") before it
+sends anything when the owner session has a run that has not ended (`OffPeakRuns::has_open_run`). Node sets
+`activeOffPeakTaskId` at admission and restores it at turn end; here the run is the flag, it opens with its turn and
+closes when the run ends, which also covers a run kept open by background work. The turn's task id is the explicit
+`offPeakTaskId`, else the input id of a resumed dispatch (`offpeak-<id>[:resume:<id>]`, Node
+`resolveTurnOffPeakTaskId`), so such a turn hides OffPeakCreate too (`resolve_off_peak_task_id`).
 
-Not built (layer B): `v4/offPeak/lifecycle` notifications, `v4/conversation/offPeakControl` (answers `-32601` as
-before), the ticket authority and model binding, takeover, and the session's off-peak record. The
-`offPeakToolEnabled` create and resume flags are accepted and ignored, as before.
+Node divergences kept: the title is not frozen (Node `createProtocolOffPeakPort`). OffPeakCreate needs approval;
+OffPeakList does not.
+
+Layer B is built (see below): `v4/offPeak/lifecycle` notifications, `v4/conversation/offPeakControl`, the ticket
+authority and model binding, background work, takeover, and the per-session run record (`OffPeakRuns`). The
+`offPeakToolEnabled` create and resume flags are recorded per session (`record_off_peak_flag`).
 
 ### Slice 3 layer B: decision needed before the model binding
 
@@ -350,15 +357,127 @@ its turn starts (`turn_started`, Node `prepareOffPeakTurn`), so an input refused
 queue, opens nothing and blocks nothing. An admitted input the kernel refuses (`guard.inputRejected`) or whose draft cannot
 be admitted is removed from the pending runs at once (`OffPeakRuns::discard`). A createSession whose `firstInput` carries
 `modelExecution.offPeak` is refused before anything is created (`off_peak_first_input_unsupported`), on every create
-route. `startNow` carrying `modelExecution.offPeak` is refused too (not ported; refusal rather than a model without a
-ticket). A queued off-peak input's edited model is the run's model, and
-its edited provider the run's provider (`set_pending_provider`).
+route. `startNow` carrying `modelExecution.offPeak` takes the foreground lease, preempts the running turn and then
+goes through the same admission as any other off-peak input (`send_text_now` calls `send_text`, Node `forceStartNow`):
+the run opens with the turn, and a start that fails withdraws the admission. A queued off-peak input's edited model is
+the run's model, and its edited provider the run's provider (`set_pending_provider`).
 
-Takeover is removed: no Rust caller existed, so the lifecycle has no `user_owned` state and no `UserTakeover` event.
+**User takeover (layer B, rest).** A user input that brings its own `modelSelection` while the session has an open run
+takes the run over (Node `acceptOffPeakUserTakeover`, called where the input's selection is applied). The run's own
+input (`modelExecution.offPeak`) never does. `take_over_off_peak_run` runs after the kernel accepted the submit, so a
+refused input takes nothing; it sends the notifications and stores the user's model on the run.
 
-Divergences kept: the run's background tasks and queued notifications are not observed (the work snapshot is empty at
-turn end); the run opens at admission, not at turn start; the renewal is a `Retrying` notice (Node emits
-`waiting_ticket`).
+```mermaid
+sequenceDiagram
+  participant U as User input (sendText with modelSelection)
+  participant R as OffPeakRuns (lifecycle)
+  participant Q as Run's turn (query loop)
+  participant H as Host
+  U->>R: take_over(session, selection) after the kernel accepted
+  R-->>H: user_takeover, state_changed running_user
+  Note over R: pending renewal dropped, late replace_ticket refused, new children bind to the user's model with no ticket
+  Q->>R: user_selection() at the top of the next request round
+  R-->>Q: the user's model
+  Q->>Q: switch selection, drop the ticket from its requests
+  Q->>R: turn_finished (round released)
+  R-->>H: ticket_released
+  R-->>H: state_changed completed, completed (once no work is left)
+```
+
+The lifecycle has the `running_user` state and the `user_takeover` event again (`user_owned`, `take_over`). While a model
+round of the run is open the ticket stays with it; it is released when the last round ends. The query loop reads
+`OffPeakTicketSource::user_selection` once per request round (`RunScope::user_took_over`), so the new model applies at a
+request boundary, never inside a request. Only the main turn moves (Node `refreshOffPeakTurnAfterTakeover` is called by
+the main turn, never by a child turn): the loop checks the query source, so a subagent that is already running keeps the
+model and the ticket it was bound to. Each taken-over selection replaces the previous one (`take_over` on a run that is
+already the user's only stores the latest selection and sends nothing), as Node reads the session's current selection
+every time. A request that waits for a ticket when the takeover happens ends as cancelled, where Node refreshes the turn
+onto the user's model and retries.
+
+Subagent binding, as Node `getOffPeakExecution(this)`, `runExploreAgent` with `createChildBinding`, and
+`resolveSubagentSelection`. Every start of a subagent, a resume included, reads the session's current open run; the run the
+child was spawned in does not matter. `spawn::run_loop` makes one call, `OffPeakPort::child_binding(root session)`, which
+answers the run's execution, the child's model and its ticket together, taken in one step under the run's lock
+(`OffPeakRuns::bind_child`). A takeover cannot land between the choice of the model and the ticket, so a child never sends
+the run's model without the ticket that goes with it. The binding sets `QueryRequest.off_peak_execution`,
+`QueryRequest.off_peak_ticket` and the selection, and `LiveAgent.off_peak_execution` (so the child counts in the run's
+work from its start, also when a normal-turn child is resumed inside a run).
+
+| Run when the child starts | Child's model                              | Child's ticket                      |
+| ------------------------- | ------------------------------------------ | ----------------------------------- |
+| open, not the user's      | the run's model, over a pinned one         | yes, and a round of the run is held |
+| open, taken over          | the user's latest model, over a pinned one | none                                |
+| none (ended or never)     | its definition's model, else the session's | none, and it counts for no run      |
+
+With no open run the child runs on `LiveAgent.selection`, which is chosen at spawn and refresh from the session's own
+selection and the definition, never from the model of the off-peak turn it was spawned in (the Agent tool and a desktop
+resume read `RunView.selection` when the parent run is an off-peak run). So a child resumed after its run ended cannot
+keep the run's model. A workflow actor is never bound.
+
+The held round (`RunTickets::holding_a_round`, released when the child's source is dropped) is what lets a child bound
+before a takeover keep its ticket through it, as Node's binding does; the ticket is released with the last round. A child
+keeps its binding: only the main turn moves at a takeover.
+
+Other sources. A request carries a ticket only when its owner bound it (`QueryRequest.off_peak_ticket`) or when it is a
+main turn that names its execution (the port resolves the ticket). `QueryLoop::run` never looks a ticket up for a
+subagent. Compaction runs on the turn's model, so the main loop hands the summary request the turn's ticket
+(`CompactRequest.off_peak_ticket`, `RunScope::ticket_now`), as Node compacts on the turn's bound model; after a takeover the
+turn has none and the summary goes on the user's model. Title generation, side requests and the workflow engine do not
+carry an off-peak execution here: Node's title sidecar uses the run's selection with a binding, which zcode-rs does not
+do (a known difference, below).
+
+Divergences kept: the turn's context prefix is not rebuilt for the new model (Node rebuilds the harness reminder text when
+the selection changed); `ticket_released` for the main turn comes when the turn ends, not at the switch; the title sidecar of an off-peak turn
+is not bound to the run's ticket.
+
+Divergences kept (earlier layers): the renewal is also shown to the model transport as a `Retrying` notice.
+
+**Background work (layer B, rest).** A run is open while it has work (Node `readWork`, `lifecycle.workChanged`). The
+facts are read after every turn edge of the session and every change of its subagent table, never kept as a copy:
+
+| Fact                   | Source                                                                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `mainRunning`          | the run's own turn, or `SessionHandle::busy` (a turn, a queued input, a pending interaction: Node `hasActiveOrQueuedTurnWork`) |
+| `backgroundRunning`    | `AgentSignals::off_peak_work(session, execution).running`: a live background agent that inherited the execution                |
+| `pendingNotifications` | `off_peak_work(...).notifying`: such an agent ended and its notice is not acked (not committed) yet                            |
+
+Event order for a run whose main turn ends with a background agent still running:
+
+```mermaid
+sequenceDiagram
+  participant T as Run's turn
+  participant R as OffPeakRuns (lifecycle)
+  participant L as Live (flush, subagent table)
+  participant A as Agents (live table, notices)
+  participant H as Host
+  T->>R: turn_finished: main_ended(outcome), idle round released, still counted as running
+  L->>A: off_peak_work(execution), then busy()
+  L->>R: apply_work(running, busy=false)
+  R-->>H: state_changed waiting_background
+  A-->>L: the agent ended, notice waits for its ack
+  L->>R: apply_work(notifying)
+  Note over R: no event, the state is unchanged
+  A-->>L: notice acked (committed), the session starts a turn for it
+  L->>R: apply_work(busy=true)
+  R-->>H: state_changed running_idle
+  L->>R: apply_work(nothing left)
+  R-->>H: state_changed completed, ticket_released, completed
+```
+
+With no background work the run goes running_idle, completed, ticket_released, completed at the read that follows the
+turn's end. The read order is agents first, then `busy`, so a notice committed between the two shows up as a running
+turn. Reads are serialised (`OffPeakRuns::refresh_work`), so an older read is never applied after a newer one.
+
+`replace_ticket` is judged by the last read (Node `readWork` at the answer), so a renewal answered while an agent runs
+keeps the run open. An unreadable busy answer counts as busy, never as idle.
+
+The renewal's wait state is `waiting_ticket`, sent before `ticket_needed` (`an_expired_ticket_puts_the_run_in_waiting_ticket_until_the_host_answers`).
+The transport's `Retrying` notice for a renewal is an extra, not a replacement.
+
+Divergences kept: background shell commands of the run are not part of the work (the agents table knows the execution of
+a subagent, the shell ledger does not know the run), and `pendingInputs` is only what `busy` covers. A notification turn
+that a finished agent causes after the run's own turn runs on the session's model, not on the run's ticket (Node keeps
+the run's selection on the session until the run completes).
 
 **Scoped renewal, event order (2026-11-27).** The run owns the ticket and its credentials (`OffPeakRuns`); the Host owns the
 account token. Each send of a scoped ticket asks the Host first, so a rotated token is never resent.
@@ -413,10 +532,9 @@ request's error; each renewal logs `model.attempt.failed` with the refused send'
 while the `Retrying` notice keeps its attempt number. A queued
 off-peak input whose edit leaves the model unset keeps the run's model.
 
-Subagents: a child run inherits its parent run's off-peak execution (`RunInfo.off_peak_execution` recorded from the
-request, `LiveAgent.off_peak_execution` set by the Agent tool, `QueryRequest.off_peak_execution` on the child), nested
-children included. The port resolves the open run by execution from any session, so a child is sent on the run's ticket;
-an ended run gives none.
+Subagents: a child is bound to the session's current run at every start, not to the run its parent was in (see
+"Subagent binding"). `RunInfo.off_peak_execution` records what the child's start bound, so a nested child's parent run
+shows the run it counts for.
 
 Selection: an off-peak input's model travels in its turn limits (`TurnLimits.off_peak_selection`) and becomes that turn's
 request selection (`main_request`). `submitted_execution` persists no selection for an off-peak input, so the session's

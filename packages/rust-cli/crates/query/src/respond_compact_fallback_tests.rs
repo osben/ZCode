@@ -246,3 +246,51 @@ async fn a_main_request_is_never_replayed_without_streaming() {
     assert!(stop.is_err());
     assert_eq!(model.requests().len(), 1);
 }
+
+struct Ticket;
+
+#[async_trait::async_trait]
+impl rust_cli_kernel_api::off_peak_ticket::OffPeakTicketSource for Ticket {
+    async fn acquire(&self) -> Result<rust_cli_kernel_api::off_peak_ticket::Ticket, ModelError> {
+        unreachable!("the scripted model sends nothing")
+    }
+
+    fn refused_as_expired(&self, _provider: &str, _error: &ModelError) -> bool {
+        false
+    }
+
+    async fn expired(&self, _ticket_id: &str) -> Result<(), ModelError> {
+        Ok(())
+    }
+}
+
+/// Fork (slice 3 layer B): the off-peak turn's ticket rides on both legs of the compact summary, the streaming one and
+/// the replay without streaming.
+#[tokio::test]
+async fn both_legs_of_a_compact_summary_carry_the_turns_off_peak_ticket() {
+    let model = Arc::new(ScriptedModel::new(vec![
+        network(),
+        text_response(&["summary"]),
+    ]));
+    let mut request = request("summarize");
+    request.source = QuerySource::Compact;
+    let sink = Arc::new(rust_cli_kernel_api::testing::RecordingSink::default());
+    let mut scope = crate::RunScope::new(
+        &request,
+        sink,
+        parts(model.clone(), Vec::new()),
+        Abort::new(),
+    );
+    scope.off_peak_ticket = Some(rust_cli_kernel_api::off_peak_ticket::TicketSource(
+        Arc::new(Ticket),
+    ));
+    let stop = crate::run::run(Arc::new(scope), request).await.unwrap();
+    assert_eq!(stop, QueryStop::Completed);
+    let sent = model.requests();
+    assert_eq!(sent.len(), 2);
+    assert!(!sent[0].options.non_streaming && sent[1].options.non_streaming);
+    assert!(
+        sent.iter()
+            .all(|sent| sent.options.off_peak_ticket.is_some())
+    );
+}

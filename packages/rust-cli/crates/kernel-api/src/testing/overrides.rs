@@ -166,6 +166,11 @@ pub trait HandleOverride: Send + Sync {
         Ok(view.running || !view.pending.is_empty() || !view.queue.is_empty())
     }
 
+    /// A double has no agents; a test of the off-peak run's work says otherwise with its own override.
+    async fn off_peak_work(&self, _execution: &str) -> crate::agents::OffPeakAgentWork {
+        crate::agents::OffPeakAgentWork::default()
+    }
+
     async fn close(&self, _reason: EndReason) -> Vec<String> {
         Vec::new()
     }
@@ -255,6 +260,10 @@ impl<T: HandleOverride> SessionHandle for T {
 
     async fn busy(&self) -> Result<bool, KernelError> {
         HandleOverride::busy(self).await
+    }
+
+    async fn off_peak_work(&self, execution: &str) -> crate::agents::OffPeakAgentWork {
+        HandleOverride::off_peak_work(self, execution).await
     }
 
     async fn close(&self, reason: EndReason) -> Vec<String> {

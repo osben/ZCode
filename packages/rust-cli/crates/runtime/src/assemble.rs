@@ -431,6 +431,7 @@ pub(crate) fn agents(
     (parts, tasks, agent_catalog): (&QueryParts, Arc<dyn TaskListStore>, &Arc<AgentCatalog>),
     (late, spawner, peers): (&Arc<LateCompactor>, Spawner, &rust_cli_session::PeerDeps),
     (defaults, traits, node_desktop): (&Defaults, SurfaceTraits, bool),
+    off_peak: Option<Arc<dyn rust_cli_kernel_api::off_peak::OffPeakPort>>,
     (incognito, sessions, skill_grants, agent_memory_root): (
         &rust_cli_kernel_api::incognito::IncognitoProfiles,
         &rust_cli_kernel_api::workspace_key::SessionWorkspaces,
@@ -458,6 +459,7 @@ pub(crate) fn agents(
             peers: peers.port.clone(),
             operations: parts.operations.clone(),
             incognito: incognito.clone(),
+            off_peak,
         },
         parts.tools.clone(),
         AgentsConfig {

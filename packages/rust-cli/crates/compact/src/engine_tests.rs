@@ -338,3 +338,49 @@ async fn the_summary_run_carries_the_requests_inject_agents_md() {
         assert_eq!(runner.requests()[0].inject_agents_md, inject);
     }
 }
+
+struct Ticket;
+
+#[async_trait::async_trait]
+impl rust_cli_kernel_api::off_peak_ticket::OffPeakTicketSource for Ticket {
+    async fn acquire(
+        &self,
+    ) -> Result<rust_cli_kernel_api::off_peak_ticket::Ticket, rust_cli_kernel_api::model::ModelError>
+    {
+        unreachable!("never sent in this test")
+    }
+
+    fn refused_as_expired(
+        &self,
+        _provider: &str,
+        _error: &rust_cli_kernel_api::model::ModelError,
+    ) -> bool {
+        false
+    }
+
+    async fn expired(&self, _id: &str) -> Result<(), rust_cli_kernel_api::model::ModelError> {
+        Ok(())
+    }
+}
+
+/// Fork (slice 3 layer B): Node compacts on the turn's bound model, so the summary run of an off-peak turn goes on the
+/// turn's ticket (and a turn with none sends none).
+#[tokio::test]
+async fn the_summary_run_carries_the_turns_off_peak_ticket() {
+    for ticketed in [true, false] {
+        let runner = ScriptedRunner::new(vec![summary("S")]);
+        let ports = ports(runner.clone(), no_tools());
+        let history = vec![human("u1", "hello"), reply("a1", "hi", None)];
+        let compact = rust_cli_kernel_api::orchestration::CompactRequest {
+            off_peak_ticket: ticketed.then(|| {
+                rust_cli_kernel_api::off_peak_ticket::TicketSource(std::sync::Arc::new(Ticket))
+            }),
+            ..request(history, CompactTrigger::Auto)
+        };
+        Engine { ports: &ports }
+            .run(&compact, true, &CancellationToken::new(), None)
+            .await
+            .unwrap();
+        assert_eq!(runner.requests()[0].off_peak_ticket.is_some(), ticketed);
+    }
+}

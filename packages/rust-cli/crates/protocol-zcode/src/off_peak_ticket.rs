@@ -24,6 +24,8 @@ pub struct RunTickets {
     session: String,
     execution_id: String,
     sink: Arc<dyn LifecycleSink>,
+    /// Whether this source holds a round of the run for its life (a subagent's binding, Node `createBinding`).
+    holds_round: bool,
 }
 
 impl RunTickets {
@@ -38,7 +40,41 @@ impl RunTickets {
             session: session.into(),
             execution_id: execution_id.into(),
             sink,
+            holds_round: false,
         }
+    }
+
+    /// The run's round was retained for this source when it was bound ([`OffPeakRuns::bind_child`]); it is released
+    /// when the source is dropped, so the child keeps its ticket through a takeover until it ends.
+    pub(crate) fn holding_a_round(mut self) -> Self {
+        self.holds_round = true;
+        self
+    }
+}
+
+impl Drop for RunTickets {
+    fn drop(&mut self) {
+        if !self.holds_round {
+            return;
+        }
+        let notes = self
+            .runs
+            .release_child_round(&self.session, &self.execution_id);
+        if notes.is_empty() {
+            return;
+        }
+        // The release can end a taken-over run: tell the Host from a task of its own, a drop cannot await.
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let sink = self.sink.clone();
+        drop(runtime.spawn(async move {
+            for note in &notes {
+                if !sink.send(note).await {
+                    return;
+                }
+            }
+        }));
     }
 }
 
@@ -63,6 +99,10 @@ impl OffPeakTicketSource for RunTickets {
                 Poll::Pending => changed.await,
             }
         }
+    }
+
+    fn user_selection(&self) -> Option<rust_cli_kernel_api::model::ModelSelection> {
+        self.runs.user_selection(&self.session, &self.execution_id)
     }
 
     fn refused_as_expired(&self, provider: &str, error: &ModelError) -> bool {

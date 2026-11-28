@@ -425,7 +425,34 @@ pub(crate) struct Harness {
     pub(crate) injected: Arc<Mutex<Vec<bool>>>,
     /// Fork (rule 17): the skill-grant calls of the child runs.
     pub(crate) grants: Arc<RecordingGrants>,
+    /// Fork (slice 3 layer B): the off-peak port every child start binds through; it answers what a test sets.
+    pub(crate) off_peak: Arc<FakeOffPeak>,
     pub(crate) _scope: TaskScope,
+}
+
+/// The session's current off-peak run as a test sets it: what `OffPeakPort::child_binding` answers (None: no run).
+#[derive(Default)]
+pub(crate) struct FakeOffPeak {
+    pub(crate) binding: Mutex<Option<rust_cli_kernel_api::off_peak::ChildBinding>>,
+}
+
+#[async_trait::async_trait]
+impl rust_cli_kernel_api::off_peak::OffPeakPort for FakeOffPeak {
+    fn child_binding(
+        &self,
+        _session: &SessionId,
+    ) -> Option<rust_cli_kernel_api::off_peak::ChildBinding> {
+        self.binding.lock_unpoisoned().clone()
+    }
+
+    async fn request(
+        &self,
+        _session: &SessionId,
+        _method: &str,
+        _params: Value,
+    ) -> Result<Value, rust_cli_kernel_api::off_peak::OffPeakError> {
+        unreachable!("no host request in these tests")
+    }
 }
 
 /// Fork: the harness's context (no attachments, no system) that records each build's `inject_agents_md`.
@@ -722,6 +749,7 @@ fn built_full(
     // 操作上下文与别的 ID 同一个来源（ID 的顺序不变，工作线 F134）。
     let ids: Arc<dyn rust_cli_kernel_api::clock::Ids> = Arc::new(SequentialIds::default());
     let grants = Arc::new(RecordingGrants::default());
+    let off_peak = Arc::new(FakeOffPeak::default());
     let ports = AgentsPorts {
         store: store.clone(),
         ids: ids.clone(),
@@ -747,6 +775,7 @@ fn built_full(
         incognito: Default::default(),
         sessions: Default::default(),
         skill_grants: grants.clone(),
+        off_peak: Some(off_peak.clone()),
     };
     let agents = Agents::new(
         ports,
@@ -783,6 +812,7 @@ fn built_full(
         catalog,
         injected,
         grants,
+        off_peak,
         _scope: scope,
     }
 }

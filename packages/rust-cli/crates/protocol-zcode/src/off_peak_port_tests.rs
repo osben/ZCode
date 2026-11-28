@@ -198,3 +198,60 @@ async fn a_session_without_the_tools_enabled_sends_nothing() {
         "nothing reaches the Host"
     );
 }
+
+/// Node `createProtocolOffPeakPort`: a session whose turn is an off-peak run (`activeOffPeakTaskId`) cannot create
+/// another idle-time task. The port refuses before any request reaches the Host.
+#[tokio::test]
+async fn a_create_from_a_session_running_an_off_peak_run_is_refused_before_any_request() {
+    let (_scope, context, mut lines, mut host_out) = connected();
+    let port = Arc::new(HostOffPeak::new(context.clone()));
+    context.register("sess_1", "/w");
+    context.off_peak.set_session_enabled("sess_1", true);
+    context
+        .off_peak
+        .start("sess_1", "exe_1", "oft_1", "tkt_1", "zai", "3105")
+        .unwrap_or_else(|_| panic!("start"));
+    let create = json!({"title": "t", "prompt": "p", "boundSessionId": "sess_1"});
+    let refused = port
+        .request(&SessionId::new("sess_1"), "offPeak/create", create.clone())
+        .await;
+    assert_eq!(
+        refused.err().map(|error| error.message),
+        Some("Cannot create an idle-time task while running an idle-time task.".to_owned())
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), lines.next_line())
+            .await
+            .is_err(),
+        "nothing reaches the Host"
+    );
+    // The list is read-only and stays open (Node guards `create` only).
+    let asking = {
+        let port = port.clone();
+        tokio::spawn(async move {
+            port.request(&SessionId::new("sess_1"), "offPeak/list", json!({}))
+                .await
+        })
+    };
+    let asked = next(&mut lines).await;
+    answer(
+        &mut host_out,
+        json!({"jsonrpc": "2.0", "id": asked["id"], "result": {"tasks": []}}),
+    )
+    .await;
+    assert!(asking.await.unwrap_or_else(|e| panic!("{e}")).is_ok());
+    // A finished run no longer blocks the session: the request goes out.
+    context.off_peak.control(
+        "sess_1",
+        &json!({"sessionId": "sess_1", "executionId": "exe_1", "action": "cancel"}),
+    );
+    let asking = {
+        let port = port.clone();
+        tokio::spawn(async move {
+            port.request(&SessionId::new("sess_1"), "offPeak/create", create)
+                .await
+        })
+    };
+    assert_eq!(next(&mut lines).await["method"], "offPeak/create");
+    drop(asking);
+}

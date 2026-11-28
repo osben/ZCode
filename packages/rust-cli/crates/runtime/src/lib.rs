@@ -388,6 +388,7 @@ impl LocalKernel {
             (&parts, tasks, &agent_catalog),
             (&late, scope.spawner(), &extensions.peers),
             (&defaults, traits, extensions.node_desktop),
+            extensions.off_peak.clone(),
             (
                 &incognito,
                 &workspaces,

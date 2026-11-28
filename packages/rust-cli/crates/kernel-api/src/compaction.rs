@@ -44,6 +44,10 @@ pub struct CompactRequest {
         skip_serializing_if = "crate::orchestration::is_injected"
     )]
     pub inject_agents_md: bool,
+    /// Fork (slice 3 layer B): the off-peak ticket of the compacted turn, so the summary request is sent on it with the
+    /// turn's model (Node compacts on the turn's bound model). Not serialised.
+    #[serde(skip)]
+    pub off_peak_ticket: Option<crate::off_peak_ticket::TicketSource>,
     /// Fork: the turn the compaction runs in, for the `turnId` and `traceId` of its hook inputs (Node's
     /// `turnTraceContext`; specs/fork-rust-hook-node-fields.md). None outside a turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]

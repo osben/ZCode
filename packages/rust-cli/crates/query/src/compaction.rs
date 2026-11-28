@@ -57,6 +57,8 @@ fn request(
         agent: scope.agent.clone(),
         initial_token_gap: None,
         inject_agents_md: scope.inject_agents_md,
+        // Node compacts on the turn's bound model: the summary request goes on the turn's ticket.
+        off_peak_ticket: scope.ticket_now(),
         turn,
     }
 }

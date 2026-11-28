@@ -92,7 +92,7 @@ pub(crate) struct Input {
     #[serde(default)]
     tool_disallowlist: Vec<String>,
     /// Fork: the off-peak task whose run this input is (specs/fork-rust-automations.md, slice 3). It hides OffPeakCreate
-    /// on the turn it opens ([`TurnLimits`]); the off-peak dispatch itself is not ported yet.
+    /// on the turn it opens ([`TurnLimits`]); the run itself is admitted by `admit_off_peak_run`.
     off_peak_task_id: Option<String>,
     /// Fork: `modelExecution` (slice 3 layer B). Only its `offPeak` run is read: the run opens when the input is
     /// admitted, and the turn's limits name its execution.
@@ -477,19 +477,9 @@ pub(crate) async fn decide(server: &Server, envelope: &Envelope) -> Ack {
             // Node `forceStartNow`: every explicit `startNow` text takes the foreground lease, whatever the projected
             // phase (an idle projection may lag behind a promotion that holds the lease).
             let ack = if kind == QueuedKind::Text && requests_start_now(envelope) {
-                // Fork (slice 3 layer B): a `startNow` off-peak input is not ported; it is refused rather than sent on its
-                // model without a run (its turn would have no ticket).
-                if has_off_peak_run(&envelope.payload) {
-                    Ack::refused(
-                        &envelope.command_id,
-                        Status::Rejected,
-                        "off_peak_start_now_unsupported",
-                        "off_peak_start_now_unsupported",
-                        revision,
-                    )
-                } else {
-                    send_text_now(server, &live, envelope, phase, revision).await
-                }
+                // An off-peak input is admitted inside `send_text` after the preemption settled, so its run opens
+                // with its own turn (Node `prepareOffPeakTurn`) and a refused start withdraws it.
+                send_text_now(server, &live, envelope, phase, revision).await
             } else {
                 send_text(server, &live, envelope, kind, phase, revision, None).await
             };
@@ -1677,7 +1667,8 @@ fn admit_off_peak_run(
         ))
     };
     // Node `prepareOffPeakTurn` needs both: the model the run uses and the task it runs for.
-    let provider = selection(input.model_selection.as_ref()).map(|chosen| chosen.provider);
+    let chosen = selection(input.model_selection.as_ref());
+    let provider = chosen.as_ref().map(|chosen| chosen.provider.clone());
     let task = input
         .off_peak_task_id
         .as_deref()
@@ -1698,6 +1689,7 @@ fn admit_off_peak_run(
         ticket_id: run.ticket_id.clone(),
         provider_id: provider,
         provider_error_code: run.provider_error_code.clone(),
+        selection: chosen,
     };
     server
         .context
@@ -1712,6 +1704,26 @@ fn admit_off_peak_run(
                 revision,
             ))
         })
+}
+
+/// Fork (slice 3 layer B, Node `acceptOffPeakUserTakeover`): an input that brings its own model selection takes the
+/// session's open off-peak run over, and the Host is told. The run's own input carries `modelExecution.offPeak` and
+/// never takes its own run over.
+async fn take_over_off_peak_run(server: &Server, session: &str, input: &Input) {
+    let is_run_input = input
+        .model_execution
+        .as_ref()
+        .is_some_and(|execution| execution.off_peak.is_some());
+    let Some(chosen) = selection(input.model_selection.as_ref()).filter(|_| !is_run_input) else {
+        return;
+    };
+    for note in server.context.off_peak.take_over(session, chosen) {
+        server
+            .context
+            .peer
+            .notify(crate::off_peak_control::LIFECYCLE, &note)
+            .await;
+    }
 }
 
 /// Fork: Node's `applyHeldQueueDisposition`. After a finished turn a paused queue (`autoDrain` off, items
@@ -1885,12 +1897,19 @@ fn unsteerable(with_attachments: bool, execution: Option<&InputExecution>) -> bo
     with_attachments || execution.is_some_and(|execution| !execution.limits.is_empty())
 }
 
-/// Fork: whether an input payload carries `modelExecution.offPeak`.
-fn has_off_peak_run(payload: &Value) -> bool {
-    payload
-        .get("modelExecution")
-        .and_then(|execution| execution.get("offPeak"))
-        .is_some()
+/// Fork: Node `resolveTurnOffPeakTaskId`. The explicit id wins. A resumed dispatch carries only its input id, of the
+/// form `offpeak-<id>[:resume:<id>]`, so that id (up to the first colon) names the task.
+fn resolve_off_peak_task_id(explicit: Option<&str>, input_id: &str) -> Option<String> {
+    const PREFIX: &str = "offpeak-";
+    if let Some(id) = explicit.map(str::trim).filter(|id| !id.is_empty()) {
+        return Some(id.to_owned());
+    }
+    let input_id = input_id.trim();
+    if !input_id.starts_with(PREFIX) {
+        return None;
+    }
+    let task = input_id.split(':').next().unwrap_or(input_id);
+    (task.len() > PREFIX.len()).then(|| task.to_owned())
 }
 
 /// Fork: `sendText` with `requestedDelivery: "startNow"` (the composer's modifier-key send in queue mode).
@@ -1998,11 +2017,12 @@ async fn send_text(
 ) -> Ack {
     let handle = bridged.handle.as_ref();
     let live = bridged.sink.as_ref();
-    let input: Input = match payload(envelope) {
+    let mut input: Input = match payload(envelope) {
         Ok(input) => without_goal_source(kind, input),
         Err(ack) => return *ack,
     };
     let command = envelope.command_id.as_str();
+    input.off_peak_task_id = resolve_off_peak_task_id(input.off_peak_task_id.as_deref(), command);
     let input = {
         let mut input = input;
         if let Err(reason) = normalize_context_refs(&mut input) {
@@ -2181,6 +2201,8 @@ async fn send_text(
             release_shared_context(server, handle, context, command).await;
             publish_shared_context(server, bridged);
         }
+    } else {
+        take_over_off_peak_run(server, handle.id().as_str(), &input).await;
     }
     let predicted = admitted;
     let admitted = acked_delivery(predicted, &kernel);

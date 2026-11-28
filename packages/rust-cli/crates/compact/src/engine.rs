@@ -241,6 +241,7 @@ impl Engine<'_> {
             agent: request.agent.clone(),
             max_turns: Some(1),
             inject_agents_md: request.inject_agents_md,
+            off_peak_ticket: request.off_peak_ticket.clone(),
             ..QueryRequest::new(
                 request.session.clone(),
                 self.ports.ids.run(),

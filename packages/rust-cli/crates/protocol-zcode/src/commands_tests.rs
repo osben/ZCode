@@ -1477,6 +1477,59 @@ fn off_peak_text(execution: &str) -> Value {
     })
 }
 
+/// Node `resolveTurnOffPeakTaskId`: without an explicit `offPeakTaskId` an input id of the form
+/// `offpeak-<id>[:resume:<id>]` names the task, so a resumed dispatch still hides OffPeakCreate on its turn.
+#[test]
+fn the_off_peak_task_id_falls_back_to_the_input_id_prefix() {
+    let resolve = resolve_off_peak_task_id;
+    assert_eq!(resolve(Some(" oft_1 "), "x").as_deref(), Some("oft_1"));
+    assert_eq!(
+        resolve(None, "offpeak-abc:resume:def").as_deref(),
+        Some("offpeak-abc")
+    );
+    assert_eq!(
+        resolve(None, " offpeak-abc ").as_deref(),
+        Some("offpeak-abc")
+    );
+    assert_eq!(
+        resolve(Some("  "), "offpeak-abc").as_deref(),
+        Some("offpeak-abc")
+    );
+    assert_eq!(
+        resolve(None, "offpeak-"),
+        None,
+        "the prefix alone names no task"
+    );
+    assert_eq!(resolve(None, "cmd_1"), None);
+}
+
+#[tokio::test]
+async fn a_resumed_off_peak_dispatch_hides_offpeak_create_by_its_input_id() {
+    let accepted = rust_cli_kernel_api::session_api::Ack::Accepted {
+        result: rust_cli_kernel_api::session_api::CommandResult::Done,
+    };
+    let (_scope, server, kernel) = off_peak_server(accepted);
+    let ack = decide(
+        &server,
+        &command_envelope(
+            "offpeak-abc:resume:def",
+            "sendText",
+            Some("s1"),
+            json!({"text": "go"}),
+        ),
+    )
+    .await;
+    assert_eq!(ack.status, Status::Accepted);
+    let sent = kernel.handle.sent.lock().unwrap();
+    let limits = sent.iter().find_map(|command| match command {
+        rust_cli_kernel_api::session_api::Command::SubmitWith { execution, .. } => {
+            execution.as_ref().map(|execution| execution.limits.clone())
+        }
+        _ => None,
+    });
+    assert!(limits.is_some_and(|limits| limits.hides("OffPeakCreate")));
+}
+
 /// Fork (off-peak admission follow-ups): a createSession whose `firstInput` carries `modelExecution.offPeak` is refused
 /// before anything is created (the spec refuses an off-peak firstInput before admission).
 #[tokio::test]
@@ -1559,6 +1612,141 @@ async fn a_refused_off_peak_input_leaves_no_pending_run() {
         .off_peak
         .turn_started("s1", "turn_1", Some("cmd_1"));
     assert_eq!(server.context.off_peak.open_session("exe_1"), None);
+}
+
+/// Node `session-flow.ts` `forceStartNow` with `modelExecution.offPeak`: the input takes the foreground, preempts and
+/// starts at once on the run's model. Its run opens when its turn starts (Node `prepareOffPeakTurn`), as for a queued
+/// off-peak input; a start that fails leaves nothing behind.
+#[tokio::test]
+async fn a_start_now_off_peak_input_is_admitted_and_opens_its_run_with_its_turn() {
+    let accepted = rust_cli_kernel_api::session_api::Ack::Accepted {
+        result: rust_cli_kernel_api::session_api::CommandResult::Done,
+    };
+    let (_scope, server, kernel) = off_peak_server(accepted);
+    let mut payload = off_peak_text("exe_1");
+    payload["requestedDelivery"] = json!("startNow");
+    let ack = decide(
+        &server,
+        &command_envelope("cmd_1", "sendText", Some("s1"), payload),
+    )
+    .await;
+    assert_eq!(ack.status, Status::Accepted, "{ack:?}");
+    // The submit carries the run's execution and its model in the turn's limits.
+    let limits = {
+        let sent = kernel.handle.sent.lock().unwrap();
+        sent.iter().find_map(|command| match command {
+            rust_cli_kernel_api::session_api::Command::SubmitWith { execution, .. } => {
+                execution.as_ref().map(|execution| execution.limits.clone())
+            }
+            _ => None,
+        })
+    };
+    let limits = limits.expect("the input was submitted");
+    assert_eq!(limits.off_peak_execution(), Some("exe_1"));
+    assert!(limits.off_peak_selection().is_some());
+    assert_eq!(server.context.off_peak.open_session("exe_1"), None);
+    server
+        .context
+        .off_peak
+        .turn_started("s1", "turn_1", Some("cmd_1"));
+    assert_eq!(
+        server.context.off_peak.open_session("exe_1").as_deref(),
+        Some("s1")
+    );
+}
+
+#[tokio::test]
+async fn a_start_now_off_peak_input_the_kernel_refuses_leaves_no_pending_run() {
+    let rejected = rust_cli_kernel_api::session_api::Ack::Rejected {
+        reason: "busy".to_owned(),
+    };
+    let (_scope, server, _kernel) = off_peak_server(rejected);
+    let mut payload = off_peak_text("exe_1");
+    payload["requestedDelivery"] = json!("startNow");
+    let ack = decide(
+        &server,
+        &command_envelope("cmd_1", "sendText", Some("s1"), payload),
+    )
+    .await;
+    assert_ne!(ack.status, Status::Accepted);
+    assert_ne!(
+        ack.reason_code.as_deref(),
+        Some("off_peak_start_now_unsupported")
+    );
+    server
+        .context
+        .off_peak
+        .turn_started("s1", "turn_1", Some("cmd_1"));
+    assert_eq!(server.context.off_peak.open_session("exe_1"), None);
+}
+
+/// Node `acceptOffPeakUserTakeover`: a user input that applies its own model selection while the session has an open
+/// run takes the run over. An input with no model of its own, and an input the kernel refuses, do not.
+#[tokio::test]
+async fn a_user_input_with_its_own_model_takes_the_open_run_over() {
+    let accepted = rust_cli_kernel_api::session_api::Ack::Accepted {
+        result: rust_cli_kernel_api::session_api::CommandResult::Done,
+    };
+    let (_scope, server, _kernel) = off_peak_server(accepted);
+    server
+        .context
+        .off_peak
+        .start("s1", "exe_1", "oft_1", "tkt_1", "zai", "3105")
+        .unwrap();
+    let plain = decide(
+        &server,
+        &command_envelope("cmd_1", "sendText", Some("s1"), json!({"text": "hi"})),
+    )
+    .await;
+    assert_eq!(plain.status, Status::Accepted);
+    assert_eq!(server.context.off_peak.user_selection("s1", "exe_1"), None);
+    let own = decide(
+        &server,
+        &command_envelope(
+            "cmd_2",
+            "sendText",
+            Some("s1"),
+            json!({"text": "hi", "modelSelection": {"providerId": "zai", "modelId": "glm-user"}}),
+        ),
+    )
+    .await;
+    assert_eq!(own.status, Status::Accepted);
+    let taken = server
+        .context
+        .off_peak
+        .user_selection("s1", "exe_1")
+        .expect("the run was taken over");
+    assert_eq!(taken.model, "glm-user");
+}
+
+#[tokio::test]
+async fn a_refused_user_input_does_not_take_the_run_over() {
+    let rejected = rust_cli_kernel_api::session_api::Ack::Rejected {
+        reason: "busy".to_owned(),
+    };
+    let (_scope, server, _kernel) = off_peak_server(rejected);
+    server
+        .context
+        .off_peak
+        .start("s1", "exe_1", "oft_1", "tkt_1", "zai", "3105")
+        .unwrap();
+    let ack = decide(
+        &server,
+        &command_envelope(
+            "cmd_2",
+            "sendText",
+            Some("s1"),
+            json!({"text": "hi", "modelSelection": {"providerId": "zai", "modelId": "glm-user"}}),
+        ),
+    )
+    .await;
+    assert_ne!(ack.status, Status::Accepted);
+    assert_eq!(server.context.off_peak.user_selection("s1", "exe_1"), None);
+    assert_eq!(
+        server.context.off_peak.open_session("exe_1").as_deref(),
+        Some("s1"),
+        "the run is still the run's"
+    );
 }
 
 /// Fork (off-peak admission follow-ups): the run's execution id is trimmed like the turn's limits
