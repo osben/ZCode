@@ -95,9 +95,9 @@ otherwise. Per provider, what Node's `auto` does and what Rust does:
    Both control tools are dropped when nothing is deferred. The local mode needs both controls (Node `controlsAvailable`):
    a toolset with `ToolSearch` but without `DeferredToolCall` runs with the mode off and every tool inline
    (`search_applies_in`).
-   Subagent toolsets: the background allowlist and any `tools` list that names `ToolSearch` also offer `DeferredToolCall`
-   (Node `explore-tools.ts` lists the pair); a list that names neither has neither; Explore and general-purpose, which use
-   disallow lists, have both.
+   Subagent toolsets: the background allowlist has the pair, and so do Explore and general-purpose (disallow lists). A
+   profile's own `tools` list is left as written, as Node's `resolveAllowedTools` does, so a plugin or custom agent with
+   `[ToolSearch, Read]` has no wrapper and runs with tool search off.
 3. A tool a compaction boundary carried over is resident (in the list, not deferred, no first-load reminder).
 4. `LocalToolSearch` is an alias of `ToolSearch` (`LEGACY_TOOL_NAMES`): a deny rule, an allowlist or a hook matcher naming it
    means the search tool.
@@ -115,7 +115,7 @@ removed - tools no longer available]`); a successful search result adds the load
    other). There is no `Tool loaded.` note and no `Tool loaded: <name>` text in the local shape.
 7. Notices: the deferred listing uses Node's local added-tools notice (`prompts/context/deferred_tools_local.txt`) and
    `LocalToolSearch` in the readded, removed and connecting-server paragraphs.
-8. An off mode announces nothing: a request without the search tool gets no deferred listing, and the deferred listings a
+8. An off mode announces nothing: a request without the controls (the search tool and, in the local mode, the wrapper) gets no deferred listing, and the deferred listings a
    session wrote under local are not sent while the setting is off (the stored history keeps them). A session reopened with
    the Host mode now off therefore sees no "no longer available" notice for names it announced earlier.
 9. `/context` and the composition draft read the Host's mode before they take the tool snapshot (Node `preview.ts`).

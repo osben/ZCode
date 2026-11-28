@@ -203,3 +203,13 @@ fn a_request_without_the_search_tool_announces_nothing() {
     let off = request("m", &["Read"], None);
     assert!(deferred_for_request(&history, &[], &off).is_none());
 }
+
+/// Node `buildToolSearchAnnouncement` returns early without `controlsAvailable`, which in the local mode needs the wrapper
+/// too: the search tool alone announces nothing.
+#[test]
+fn the_search_tool_without_the_wrapper_announces_nothing() {
+    let alone = request("m", &["Read", "ToolSearch"], None);
+    assert!(deferred_for_request(&[], &[entry("WebFetch")], &alone).is_none());
+    let both = request("m", &["Read", "ToolSearch", "DeferredToolCall"], None);
+    assert!(deferred_for_request(&[], &[entry("WebFetch")], &both).is_some());
+}

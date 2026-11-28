@@ -246,7 +246,9 @@ pub(crate) fn deferred_for_request(
     current: &[ListingEntry],
     request: &ContextRequest,
 ) -> Option<(String, Value)> {
-    if !request.tool_names.iter().any(|name| name == TOOL_SEARCH) {
+    // Node `controlsAvailable`: the search tool, and in the local mode the wrapper too (`search_applies_in`).
+    let has = |wanted: &str| request.tool_names.iter().any(|name| name == wanted);
+    if !has(TOOL_SEARCH) || !has(DEFERRED_TOOL_CALL) {
         return None;
     }
     deferred_tools_for(

@@ -915,11 +915,11 @@ mod workflow_denylists {
     }
 }
 
-/// specs/fork-rust-tool-search-mode.md (Node `explore-tools.ts`): the wrapper travels with the search tool. A child whose
-/// `tools` list names `ToolSearch` has `DeferredToolCall` too, and one that does not name it has neither; otherwise the
-/// local mode would hide its deferred tools behind a wrapper it cannot call.
+/// specs/fork-rust-tool-search-mode.md: Node adds `DeferredToolCall` only for the built-in Explore (`explore-tools.ts`) and
+/// leaves any other profile's `tools` list as written (`resolveAllowedTools`). A custom or plugin agent with
+/// `[ToolSearch, Read]` therefore has no wrapper, and the local mode is off for it.
 #[test]
-fn an_allowlist_that_names_the_search_tool_gets_the_wrapper() {
+fn an_allowlist_is_not_given_the_wrapper() {
     let with = |tools: &[&str]| {
         let mut definition = builtins()
             .into_iter()
@@ -937,9 +937,9 @@ fn an_allowlist_that_names_the_search_tool_gets_the_wrapper() {
             .map(|tool| tool.name().to_owned())
             .collect::<Vec<_>>()
     };
+    assert_eq!(with(&["Read", "ToolSearch"]), ["Read", "ToolSearch"]);
     assert_eq!(
-        with(&["Read", "ToolSearch"]),
+        with(&["Read", "ToolSearch", "DeferredToolCall"]),
         ["Read", "ToolSearch", "DeferredToolCall"]
     );
-    assert_eq!(with(&["Read"]), ["Read"]);
 }

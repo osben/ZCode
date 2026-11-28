@@ -85,7 +85,7 @@ fn assembler_with(shell_cwd: Option<&str>, config: ContextConfig) -> PromptAssem
 fn request(agent_type: &str) -> ContextRequest {
     ContextRequest {
         agent: Some(AgentId::new("agent_1")),
-        tool_names: ["Agent", "Bash", "Skill", "ToolSearch"]
+        tool_names: ["Agent", "Bash", "Skill", "ToolSearch", "DeferredToolCall"]
             .map(str::to_owned)
             .to_vec(),
         ..ContextRequest::new(

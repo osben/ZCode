@@ -78,6 +78,7 @@ fn request(source: QuerySource) -> ContextRequest {
             "Agent".to_owned(),
             "Skill".to_owned(),
             "ToolSearch".to_owned(),
+            "DeferredToolCall".to_owned(),
         ],
         ..ContextRequest::new(
             SessionId::new("s"),
