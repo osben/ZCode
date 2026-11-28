@@ -208,6 +208,12 @@ async fn send_message_parts_enter_the_document_and_follow_the_revert_cursor() {
             json!({"to": "agent_1", "message": "more"}),
         ),
         tool_result("msg_r2", "msg_a2", "toolu_2"),
+        Fact::SubagentLinked {
+            tool_use: ToolUseId::new("toolu_2"),
+            agent: AgentId::new("agent_1"),
+            child: SessionId::new("sess_subagent_agent_1"),
+            agent_type: "Explore".into(),
+        },
     ];
     t.store
         .commit(&SessionId::new("sess_1"), batch(None, facts))
@@ -217,6 +223,7 @@ async fn send_message_parts_enter_the_document_and_follow_the_revert_cursor() {
     let doc = parent_rows(&conn, "sess_1").unwrap();
     let parts = doc["parts"].as_array().unwrap();
     assert_eq!(parts.len(), 2);
+    assert_eq!(parts[1]["metadata"]["agentId"], json!("agent_1"));
     assert_eq!(parts[1]["tool"], json!("SendMessage"));
     assert_eq!(parts[1]["status"], json!("completed"));
     assert_eq!(parts[1]["input"]["to"], json!("agent_1"));

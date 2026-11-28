@@ -46,12 +46,19 @@ up, and a resume of the same id takes it out of the count until it succeeds agai
    by mistake until it runs again; the window is a few milliseconds. A nested child (its entry has an owner) stays
    while its owner chain in the table reaches a launch the active branch links, because its own launch is stored in
    its owner's session.
-   A child resumed by `SendMessage` after its launch was cut is linked by the resume: the store's subagent rows also
-   return the `SendMessage` tool parts of the active branch (`parent_rows`, a read of the same tool-part rows, no schema
-   change), and a completed one whose `input.to` is the table entry's agent id keeps that entry. Node links the resumed
-   row to the `SendMessage` call the same way (its spawn event carries that call). Only the cut test reads these
-   parts; the subagent directory still lists children by their `Agent`, `Task` and `subagent` parts only, as Node's
-   `candidateFromToolPart` does, so a resumed child whose launch is cut is counted but not listed.
+   A child resumed by `SendMessage` after its launch was cut is linked by the resume. The structural fact is the
+   child link on the call's own result: a `SendMessage` that actually resumed a finished or parked agent returns
+   `display.agent {agentId, childSessionId, agentType}` (as an Agent call does), the store writes it into the part's
+   metadata (`SubagentLinked`), and `parent_rows` also returns the `SendMessage` parts of the active branch (same
+   tool-part rows, no schema change). A completed part whose metadata names the table entry's agent keeps that entry.
+   A refused resume (the profile is gone, a failed check), a steered message to a running agent and an error result
+   carry no link, so they keep nothing: Node's `resumeTerminalAgentInBackground` returns `createSendMessageFailure`
+   before it registers a resumed row, and a steer registers none. `to` is an agent id only (Node looks up
+   `registry.get(request.to)`; it has no name lookup), and the link names the id, so no name matching is needed. A
+   nested child follows its owner chain as before. Parts written before this change have no link, so a rewind over
+   an old resume still cuts the child. Only the cut test reads these parts; the subagent directory still lists
+   children by their `Agent`, `Task` and `subagent` parts only, as Node's `candidateFromToolPart` does, so a resumed
+   child whose launch is cut is counted but not listed.
 
 ## Delivery
 

@@ -940,8 +940,15 @@ async fn a_rewritten_history_cuts_the_table_entries_no_part_links() {
     assert_eq!(rewritten.cut, [("c_cut".to_owned(), 0)]);
 }
 
-fn send_message_part(to: &str, status: &str) -> serde_json::Value {
-    json!({"callId": format!("toolu_send_{to}"), "tool": "SendMessage", "status": status, "input": {"to": to, "message": "go"}})
+fn send_message_part(to: &str, status: &str, linked: bool) -> serde_json::Value {
+    // A resume carries the child link the store writes from the result's display; a refused or steered call
+    // completes without one.
+    let metadata = if linked {
+        json!({"agentId": to, "childSessionId": format!("sess_subagent_{to}"), "agentType": "Explore"})
+    } else {
+        json!({})
+    };
+    json!({"callId": format!("toolu_send_{to}"), "tool": "SendMessage", "status": status, "input": {"to": to, "message": "go"}, "metadata": metadata})
 }
 
 #[tokio::test]
@@ -951,11 +958,18 @@ async fn a_completed_send_message_keeps_the_child_whose_launch_a_rewind_cut() {
     let queries = HistoryQueries {
         saved: true,
         parts: json!([
-            send_message_part("agent_c_resumed", "completed"),
-            send_message_part("agent_c_failed", "error"),
-            send_message_part("agent_c_other", "completed"),
+            send_message_part("agent_c_resumed", "completed", true),
+            send_message_part("agent_c_failed", "error", true),
+            // Refused (the profile is gone): the call completes with no link.
+            send_message_part("agent_c_refused", "completed", false),
+            send_message_part("agent_c_other", "completed", true),
         ]),
-        children: json!([child_row("c_resumed"), child_row("c_failed")]),
+        children: json!([
+            child_row("c_resumed"),
+            child_row("c_failed"),
+            child_row("c_refused"),
+            child_row("c_nested")
+        ]),
     };
     let mut resumed = entry(
         SubagentStatus::Completed,
@@ -975,22 +989,46 @@ async fn a_completed_send_message_keeps_the_child_whose_launch_a_rewind_cut() {
         Some(3),
     );
     failed.agent = AgentId::new("agent_c_failed");
+    let mut refused = entry(
+        SubagentStatus::Completed,
+        "c_refused",
+        false,
+        false,
+        10,
+        Some(3),
+    );
+    refused.agent = AgentId::new("agent_c_refused");
+    // A nested child of a resume-linked owner stays with it.
+    let mut nested = entry(
+        SubagentStatus::Completed,
+        "c_nested",
+        false,
+        false,
+        10,
+        Some(3),
+    );
+    nested.agent = AgentId::new("agent_c_nested");
+    nested.owner = Some(AgentId::new("agent_c_resumed"));
     let outcomes = ended_outcomes(
         &queries,
         &SessionId::new("ses_p"),
-        &[resumed, failed],
+        &[resumed, failed, refused, nested],
         10_000,
         true,
     )
     .await
     .expect("readable");
-    let ids: Vec<&str> = outcomes
+    let mut ids: Vec<&str> = outcomes
         .ended
         .iter()
         .map(|item| item.child.as_str())
         .collect();
-    assert_eq!(ids, ["c_resumed"]);
-    assert_eq!(outcomes.cut, [("c_failed".to_owned(), 0)]);
+    ids.sort_unstable();
+    assert_eq!(ids, ["c_nested", "c_resumed"]);
+    assert_eq!(
+        outcomes.cut,
+        [("c_failed".to_owned(), 0), ("c_refused".to_owned(), 0)]
+    );
 }
 
 #[tokio::test]
