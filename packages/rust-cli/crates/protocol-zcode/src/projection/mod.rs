@@ -240,6 +240,9 @@ pub struct Projection {
     /// B1.1: the managed-worktree creation fact (crate::worktree's stored record): the first turn draws Node's
     /// `worktreeCreated` timeline marker from it (projection/markers.rs), and a rebuilt history draws it again.
     worktree_created: Option<Value>,
+    /// Fork: the snapshot `sharedContextImport` (specs/fork-rust-imported-history.md, rule 9): the store's state of the
+    /// session's share, seeded at the open and changed by the store's transitions and by the attach.
+    shared_context: Option<Value>,
 }
 
 /// Fork: one attachment of a `userInput` row as its stored `file` part has it.
@@ -369,6 +372,7 @@ impl Projection {
             .clone_from(&self.external_agent_config);
         projection.external_agent_config_from_event = self.external_agent_config_from_event;
         projection.banners.clone_from(&self.banners);
+        projection.shared_context.clone_from(&self.shared_context);
         // Fork: the workspace hook review is session-level protocol state, not history (`fork/hook_review.rs`).
         projection.pending.extend(
             self.pending
@@ -454,6 +458,7 @@ impl Projection {
             attachment_sources: HashMap::new(),
             plan_panel: None,
             worktree_created,
+            shared_context: None,
         };
         cold::rows(&mut projection, view);
         projection.adopt_turn_files(view);
@@ -1841,7 +1846,45 @@ impl Projection {
         if let Some(mcp) = &self.banners.mcp {
             snapshot["workspaceMcpAdmission"] = mcp.clone();
         }
+        if let Some(shared) = &self.shared_context {
+            snapshot["sharedContextImport"] = shared.clone();
+        }
         snapshot
+    }
+
+    /// Fork: Node `seedSharedContextImport`: the store's state of the session's share, without a delta (the open's first snapshot carries it).
+    pub fn with_shared_context(mut self, state: Option<Value>) -> Self {
+        self.shared_context = state;
+        self
+    }
+
+    /// Fork: Node `updateSharedContextImport`: the store moved the share's entry; the new state as one `state.updated`
+    /// with the field alone, `None` when it is the state already shown.
+    pub fn shared_context_changed(&mut self, state: Value) -> Option<Value> {
+        if self.shared_context.as_ref() == Some(&state) {
+            return None;
+        }
+        self.shared_context = Some(state.clone());
+        Some(json!({"op": "state.updated", "patch": {"sharedContextImport": state}}))
+    }
+
+    /// Fork: Node `product-projection.ts` at the turn of an input with `sharedContextRefs`: the context named by the ref
+    /// goes `attached` when it was `pending` or `reserved`.
+    fn attach_shared_context(
+        &mut self,
+        intent: &rust_cli_kernel_api::input_intent::InputIntent,
+    ) -> Option<Value> {
+        let reference = intent.get("sharedContextRefs")?.as_array()?.first()?;
+        let context = reference["context_id"].as_str()?;
+        let shown = self.shared_context.as_ref()?;
+        if shown["contextId"] != context
+            || !matches!(shown["status"].as_str(), Some("pending" | "reserved"))
+        {
+            return None;
+        }
+        let mut attached = shown.clone();
+        attached["status"] = json!("attached");
+        self.shared_context_changed(attached)
     }
 }
 

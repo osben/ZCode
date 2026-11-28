@@ -549,6 +549,36 @@ pub struct ImportedHistory {
     pub messages: Vec<ImportedMessage>,
 }
 
+/// Fork: the share a `session/create` with `importedHistory.source = "sharedContext"` stores
+/// (specs/fork-rust-imported-history.md, Shared context). The strings are already as Node's schema outputs them
+/// (trimmed), and `provenance` keeps the schema's key order: it is written as the entry's `data`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SharedContextImport {
+    pub title: String,
+    pub created_at: Option<u64>,
+    pub markdown: String,
+    /// `shareId`, `contextId?`, `shareUrl?`, `status?`, the hashes, `formatterVersion` and `installedArtifacts`.
+    pub provenance: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Fork: the text of the hidden message that holds a share's markdown, and its stored id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedContextText {
+    pub message: MessageId,
+    pub text: String,
+}
+
+/// Fork: Node's `SharedContextImportTransition` (`transitionSharedContextImport`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedContextTransition {
+    pub context_id: String,
+    /// The statuses the entry may be in; any other leaves it alone and the answer is `false`.
+    pub expected: Vec<String>,
+    pub status: String,
+    /// Written as `sourceId` when set (the queue item that reserved the context).
+    pub source_id: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StoreError {
@@ -649,6 +679,17 @@ pub trait SessionStore: Send + Sync {
     async fn load(&self, session: &SessionId) -> Result<LoadedSession, StoreError>;
 
     async fn list(&self, filter: SessionFilter) -> Result<Vec<SessionSummary>, StoreError>;
+
+    /// Fork: the hidden message of the shared context `context_id` (Node reads it at the turn that attaches the
+    /// context, `turn.ts`): its stored id and text, `None` when the session has no such context. Stores without
+    /// imported sessions answer `None`.
+    async fn shared_context(
+        &self,
+        _session: &SessionId,
+        _context_id: &str,
+    ) -> Result<Option<SharedContextText>, StoreError> {
+        Ok(None)
+    }
 
     /// 这个会话经 `Fact::Entry` 写的某一种记录（[`entry_kinds`]），按写入顺序：`(id, data)`（跨会话的入站与回执在重开
     /// 会话时恢复，docs/specs/rust-cli/cross-session.md §2.2，F28）。只读。
@@ -1197,6 +1238,43 @@ pub trait StoreQueries: Send + Sync {
     ) -> Result<(), StoreError> {
         Err(StoreError::Unsupported {
             what: "imported history".to_owned(),
+        })
+    }
+
+    /// Fork: Node `commitSharedContextImportBundle` for a `sharedContext` import: persists the session (a draft gets
+    /// its row), sets its title and times, and writes the hidden context message with its text part and the
+    /// `v4/shared_context_import` entry in one transaction. Importing the same share twice writes nothing. The caller
+    /// opens the session again afterwards. Stores without it answer `Unsupported`.
+    async fn import_shared_context(
+        &self,
+        _session: &SessionId,
+        _import: &SharedContextImport,
+    ) -> Result<(), StoreError> {
+        Err(StoreError::Unsupported {
+            what: "shared context import".to_owned(),
+        })
+    }
+
+    /// Fork: the session's `sharedContextImport` snapshot field (Node `cold-event-merge.ts`): `{contextId, title,
+    /// shareUrl, status}` when the share's entry has them, `{title}` for an older entry, `None` when the session holds no
+    /// shared context message. Stores without imported sessions answer `None`.
+    async fn shared_context_state(
+        &self,
+        _session: &SessionId,
+    ) -> Result<Option<serde_json::Value>, StoreError> {
+        Ok(None)
+    }
+
+    /// Fork: Node `transitionSharedContextImport`: moves the entry of `transition.context_id` (and the context
+    /// message's `sharedContextStatus`) to `transition.status` when it is in one of the expected statuses. `false`
+    /// when there is no such entry or it is in another status.
+    async fn transition_shared_context(
+        &self,
+        _session: &SessionId,
+        _transition: &SharedContextTransition,
+    ) -> Result<bool, StoreError> {
+        Err(StoreError::Unsupported {
+            what: "shared context transition".to_owned(),
         })
     }
 

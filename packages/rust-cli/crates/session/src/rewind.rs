@@ -699,6 +699,18 @@ impl Actor {
         target: &MessageId,
         extra: Vec<Fact>,
     ) -> Result<usize, String> {
+        // Fork: the shared context of an imported session is stored before every input (it was written at the import),
+        // while the live history holds it in front of the input that attached it. Node rebuilds the history from the
+        // stored branch after a rewind, so the context stays in front: it moves there before the cut, and the cursor
+        // keeps it (specs/fork-rust-imported-history.md, rule 8).
+        if let Some(at) = self.messages.iter().position(|message| {
+            matches!(message, rust_cli_kernel_api::message::Message::User(user) if matches!(&user.origin, rust_cli_kernel_api::message::UserOrigin::Meta { source }
+                if source == rust_cli_kernel_api::shared_context::SOURCE))
+        }) && at > 0
+        {
+            let context = self.messages.remove(at);
+            self.messages.insert(0, context);
+        }
         let index = self
             .messages
             .iter()

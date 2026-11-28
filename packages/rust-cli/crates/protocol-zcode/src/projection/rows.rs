@@ -86,6 +86,14 @@ impl Projection {
                 if self.index.contains_key(&key) {
                     return;
                 }
+                // Fork: the input that names a shared context attaches it (Node's projection at the turn start).
+                if let Some(delta) = user
+                    .intent
+                    .as_deref()
+                    .and_then(|intent| self.attach_shared_context(intent))
+                {
+                    out.push(delta);
+                }
                 let mut row = self.base(&turn.id, user.id.as_str(), RowKind::UserInput, now, seq);
                 // Fork: the typed text and the quotes come from the input intent only (Node `intent.text` and
                 // `conversationQuotes`); a text that merely ends with a quote block is shown as is.

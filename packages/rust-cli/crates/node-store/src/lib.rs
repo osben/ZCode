@@ -39,6 +39,7 @@ mod rust_entries;
 mod session_deletion;
 mod session_inputs;
 mod session_tree;
+mod shared_context;
 mod state;
 mod subagent_rows;
 mod task_lists;
@@ -378,6 +379,16 @@ impl SessionStore for NodeStore {
 
     async fn list(&self, filter: SessionFilter) -> Result<Vec<SessionSummary>, StoreError> {
         self.with_db(move |conn, _| load::list(conn, &filter)).await
+    }
+
+    async fn shared_context(
+        &self,
+        session: &SessionId,
+        context_id: &str,
+    ) -> Result<Option<rust_cli_kernel_api::store::SharedContextText>, StoreError> {
+        let (session, context) = (session.as_str().to_owned(), context_id.to_owned());
+        self.with_db(move |conn, _| shared_context::text(conn, &session, &context))
+            .await
     }
 
     /// 跨会话的入站与回执（cross-session.md §2.2）：只读。
@@ -798,6 +809,59 @@ impl StoreQueries for NodeStore {
                 .storage()?;
             import_history::write(&tx, &session, &history, now)?;
             tx.commit().storage()
+        })
+        .await
+    }
+
+    async fn import_shared_context(
+        &self,
+        session: &SessionId,
+        import: &rust_cli_kernel_api::store::SharedContextImport,
+    ) -> Result<(), StoreError> {
+        let session = session.clone();
+        let import = import.clone();
+        self.with_drafts(move |conn, ids, drafts| {
+            let now = i64::try_from(ids.now_ms()).unwrap_or(i64::MAX);
+            if let Some(drafts) = drafts
+                && drafts.is_draft(session.as_str())
+            {
+                return drafts::materialize(conn, drafts, &session, ids, |tx| {
+                    shared_context::write(tx, &session, &import, now)
+                });
+            }
+            let tx = conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .storage()?;
+            shared_context::write(&tx, &session, &import, now)?;
+            tx.commit().storage()
+        })
+        .await
+    }
+
+    async fn shared_context_state(
+        &self,
+        session: &SessionId,
+    ) -> Result<Option<serde_json::Value>, StoreError> {
+        let session = session.as_str().to_owned();
+        self.with_db(move |conn, _| shared_context::state(conn, &session))
+            .await
+    }
+
+    async fn transition_shared_context(
+        &self,
+        session: &SessionId,
+        transition: &rust_cli_kernel_api::store::SharedContextTransition,
+    ) -> Result<bool, StoreError> {
+        let session = session.clone();
+        let transition = transition.clone();
+        self.with_db(move |conn, ids| {
+            let now = i64::try_from(ids.now_ms()).unwrap_or(i64::MAX);
+            let tx = conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .storage()?;
+            let moved = shared_context::transition(&tx, &session, &transition, now)?;
+            tx.commit().storage()?;
+            Ok(moved)
         })
         .await
     }

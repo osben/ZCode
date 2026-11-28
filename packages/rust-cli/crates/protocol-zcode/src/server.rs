@@ -268,6 +268,13 @@ impl Server {
                 // `Restored::default` arm below, so its stored fact reaches the projection only after the
                 // next close/reopen — the resident prewarm itself was made by an earlier envelope.
                 worktree_creation: crate::worktree::creation_fact(self, session).await,
+                // Fork: the share of an imported session (Node's cold load seeds `sharedContextImport`).
+                shared_context: self
+                    .kernel
+                    .queries()
+                    .shared_context_state(session)
+                    .await
+                    .unwrap_or_default(),
             }
         } else {
             crate::live::Restored::default()
