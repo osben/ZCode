@@ -154,6 +154,7 @@ fn pending(session: &str, execution: &str) -> crate::off_peak_control::PendingRu
         ticket_id: "tkt_1".to_owned(),
         provider_id: "prov".to_owned(),
         provider_error_code: "3105".to_owned(),
+        selection: None,
     }
 }
 
@@ -542,6 +543,22 @@ fn a_takeover_refuses_the_renewal_it_overtook() {
             "renewalId": 1, "ticketId": "tkt_2", "requestAuth": {"apiKey": "k"}}),
     );
     assert!(!control.accepted);
+}
+
+/// The run's own model, found by execution while the run is open and not the user's (Node `offPeak.selection`).
+#[test]
+fn the_run_s_model_is_found_by_execution_until_the_user_takes_over_or_it_ends() {
+    let runs = OffPeakRuns::default();
+    let run_model = rust_cli_kernel_api::testing::selection();
+    let mut queued = pending("sess_1", "exe_1");
+    queued.selection = Some(run_model.clone());
+    runs.admit("sess_1", "cmd_1", queued).unwrap();
+    assert_eq!(runs.run_selection_of("exe_1"), None, "not open yet");
+    runs.turn_started("sess_1", "turn_1", Some("cmd_1"));
+    assert_eq!(runs.run_selection_of("exe_1"), Some(run_model));
+    assert_eq!(runs.run_selection_of("exe_other"), None);
+    let _ = runs.take_over("sess_1", rust_cli_kernel_api::testing::selection());
+    assert_eq!(runs.run_selection_of("exe_1"), None);
 }
 
 /// The port answers the user's model by execution, from any session, only once the run was taken over.

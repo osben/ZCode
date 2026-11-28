@@ -1658,7 +1658,8 @@ fn admit_off_peak_run(
         ))
     };
     // Node `prepareOffPeakTurn` needs both: the model the run uses and the task it runs for.
-    let provider = selection(input.model_selection.as_ref()).map(|chosen| chosen.provider);
+    let chosen = selection(input.model_selection.as_ref());
+    let provider = chosen.as_ref().map(|chosen| chosen.provider.clone());
     let task = input
         .off_peak_task_id
         .as_deref()
@@ -1679,6 +1680,7 @@ fn admit_off_peak_run(
         ticket_id: run.ticket_id.clone(),
         provider_id: provider,
         provider_error_code: run.provider_error_code.clone(),
+        selection: chosen,
     };
     server
         .context

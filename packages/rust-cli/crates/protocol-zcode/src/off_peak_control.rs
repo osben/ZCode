@@ -44,6 +44,8 @@ pub struct PendingRun {
     pub ticket_id: String,
     pub provider_id: String,
     pub provider_error_code: String,
+    /// The model the run's input chose (Node `selection`); subagents of the run are forced onto it.
+    pub selection: Option<rust_cli_kernel_api::model::ModelSelection>,
 }
 
 /// One run of a session.
@@ -62,6 +64,8 @@ struct Run {
     /// The last read of the run's background agents and of the session's busy answer (`refresh_work`).
     agents: OffPeakAgentWork,
     busy: bool,
+    /// The model of the run's own input (None when the input named none).
+    selection: Option<rust_cli_kernel_api::model::ModelSelection>,
     /// The model of the user input that took the run over (None until then).
     user_selection: Option<rust_cli_kernel_api::model::ModelSelection>,
 }
@@ -166,6 +170,7 @@ impl OffPeakRuns {
                 agents: OffPeakAgentWork::default(),
                 busy: false,
                 user_selection: None,
+                selection: None,
             },
         );
         // The admitted input keeps the run open until its turn ends (Node: pending inputs count as work).
@@ -303,15 +308,21 @@ impl OffPeakRuns {
         self.changed.notify_waiters();
     }
 
-    /// The provider an admitted off-peak input's run binds to, after its model was edited while queued.
-    pub fn set_pending_provider(&self, command: &str, provider: &str) {
+    /// The model an admitted off-peak input's run binds to, after its model was edited while queued: its provider and
+    /// the model subagents of the run are forced onto.
+    pub fn set_pending_selection(
+        &self,
+        command: &str,
+        selection: rust_cli_kernel_api::model::ModelSelection,
+    ) {
         if let Some(pending) = self
             .pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get_mut(command)
         {
-            pending.provider_id = provider.to_owned();
+            pending.provider_id = selection.provider.clone();
+            pending.selection = Some(selection);
         }
     }
 
@@ -351,6 +362,7 @@ impl OffPeakRuns {
         }
         if let Some(run) = self.lock().get_mut(session) {
             run.turn = Some(turn.to_owned());
+            run.selection = pending.selection;
         }
         self.changed.notify_waiters();
     }
@@ -541,6 +553,21 @@ impl OffPeakRuns {
                     && !run.lifecycle.terminal()
             })
             .and_then(|run| run.user_selection.clone())
+    }
+
+    /// The model of open run `execution` while the user has not taken it over (Node `offPeak.selection`).
+    pub(crate) fn run_selection_of(
+        &self,
+        execution: &str,
+    ) -> Option<rust_cli_kernel_api::model::ModelSelection> {
+        self.lock()
+            .values()
+            .find(|run| {
+                run.execution_id == execution
+                    && !run.lifecycle.terminal()
+                    && !run.lifecycle.owned_by_user()
+            })
+            .and_then(|run| run.selection.clone())
     }
 
     fn open_execution(&self, session: &str) -> Option<String> {

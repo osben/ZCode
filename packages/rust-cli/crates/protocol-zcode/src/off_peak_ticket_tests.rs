@@ -247,6 +247,7 @@ async fn a_taken_over_run_hands_out_its_ticket_to_the_open_round_only() {
             ticket_id: "tkt_1".to_owned(),
             provider_id: PROVIDER.to_owned(),
             provider_error_code: "3105".to_owned(),
+            selection: None,
         },
     )
     .unwrap();

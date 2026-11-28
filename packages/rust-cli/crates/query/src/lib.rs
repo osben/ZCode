@@ -219,19 +219,22 @@ impl QueryRunner for QueryLoop {
         abort: Abort,
     ) -> Result<QueryStop, QueryError> {
         let mut request = request;
-        // Fork (slice 3 layer B): a subagent that starts after the user took its off-peak run over runs on the user's
-        // model and on no ticket (Node clears `subagentModelOverride` at the takeover). Its own run model without a
-        // ticket would bill the plan quota.
+        // Fork (slice 3 layer B, Node `runExploreAgent`): while the run is open, every subagent is forced onto one model
+        // over a model its definition pins. After the user took the run over it is the user's model and the child is
+        // sent on no ticket (its own run model without one would bill the plan quota); before, it is the run's model and
+        // the child keeps the ticket, which was issued for that model.
         if matches!(
             request.source,
             rust_cli_kernel_api::model::QuerySource::Subagent(_)
-        ) && let Some(user) = request
-            .off_peak_execution
-            .as_deref()
-            .and_then(|execution| self.off_peak.as_ref()?.user_selection(execution))
+        ) && let Some(execution) = request.off_peak_execution.clone()
+            && let Some(port) = self.off_peak.as_ref()
         {
-            request.selection = user;
-            request.off_peak_execution = None;
+            if let Some(user) = port.user_selection(&execution) {
+                request.selection = user;
+                request.off_peak_execution = None;
+            } else if let Some(run) = port.run_selection(&execution) {
+                request.selection = run;
+            }
         }
         let mut scope = RunScope::new(&request, sink, self.parts.clone(), abort);
         // Fork (slice 3 layer B): only the off-peak run's own turn is sent on its ticket.

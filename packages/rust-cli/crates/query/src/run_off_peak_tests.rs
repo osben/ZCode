@@ -132,6 +132,7 @@ async fn a_run_nobody_took_over_keeps_its_model_and_ticket() {
 struct TakenOver {
     user: ModelSelection,
     taken: bool,
+    run: Option<ModelSelection>,
 }
 
 #[async_trait]
@@ -149,6 +150,12 @@ impl rust_cli_kernel_api::off_peak::OffPeakPort for TakenOver {
 
     fn user_selection(&self, execution: &str) -> Option<ModelSelection> {
         (self.taken && execution == "exe_1").then(|| self.user.clone())
+    }
+
+    fn run_selection(&self, execution: &str) -> Option<ModelSelection> {
+        (!self.taken && execution == "exe_1")
+            .then(|| self.run.clone())
+            .flatten()
     }
 
     async fn request(
@@ -177,6 +184,7 @@ async fn a_subagent_started_after_a_takeover_uses_the_users_model_and_no_ticket(
         let port = Arc::new(TakenOver {
             user: user.clone(),
             taken,
+            run: None,
         });
         let runner =
             crate::QueryLoop::new(parts(model.clone(), Vec::new())).with_off_peak(Some(port));
@@ -192,4 +200,32 @@ async fn a_subagent_started_after_a_takeover_uses_the_users_model_and_no_ticket(
             assert!(seen[0].options.off_peak_ticket.is_some());
         }
     }
+}
+
+/// Node `runExploreAgent`: while the run is open and not the user's, every child is forced onto the run's model, over a
+/// model its definition pins, so a child never runs on a model the run's ticket was not issued for. It keeps the ticket.
+#[tokio::test]
+async fn a_subagent_of_an_open_run_is_forced_onto_the_run_s_model_over_a_pinned_one() {
+    use rust_cli_kernel_api::model::QuerySource;
+    use rust_cli_kernel_api::orchestration::QueryRunner;
+    let model = Arc::new(ScriptedModel::new(vec![text_response(&["done"])]));
+    let mut child = request("go");
+    child.source = QuerySource::Subagent("general-purpose".to_owned());
+    child.off_peak_execution = Some("exe_1".to_owned());
+    let mut pinned = rust_cli_kernel_api::testing::selection();
+    pinned.model = "pinned-model".to_owned();
+    child.selection = pinned.clone();
+    let mut run_model = rust_cli_kernel_api::testing::selection();
+    run_model.model = "run-model".to_owned();
+    let port = Arc::new(TakenOver {
+        user: user_model(),
+        taken: false,
+        run: Some(run_model.clone()),
+    });
+    let runner = crate::QueryLoop::new(parts(model.clone(), Vec::new())).with_off_peak(Some(port));
+    let sink = Arc::new(rust_cli_kernel_api::testing::RecordingSink::default());
+    runner.run(child, sink, Abort::new()).await.unwrap();
+    let seen = model.requests();
+    assert_eq!(seen[0].selection, run_model);
+    assert!(seen[0].options.off_peak_ticket.is_some());
 }

@@ -47,6 +47,12 @@ pub trait OffPeakPort: Send + Sync {
         None
     }
 
+    /// Fork (slice 3 layer B): the model of open run `execution` while the user has not taken it over. A subagent of the
+    /// run is forced onto it, over a model its definition pins (Node `runExploreAgent`).
+    fn run_selection(&self, _execution: &str) -> Option<crate::model::ModelSelection> {
+        None
+    }
+
     /// Fork: whether the off-peak tools are offered to `session`: its own flag when it was created or resumed with
     /// one, the workspace policy otherwise (Node injects `offPeakPort` into a session's runtime only then, so the model
     /// sees OffPeakCreate and OffPeakList only in such a session).
