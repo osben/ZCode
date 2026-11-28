@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use rust_cli_kernel_api::abort::Abort;
+use rust_cli_kernel_api::hooks::HookEventName;
 use rust_cli_kernel_api::message::{ContentBlock, Message, ToolResultContent};
 use rust_cli_kernel_api::orchestration::{QueryStop, ToolExecution, ToolExecutor};
 use rust_cli_kernel_api::testing::{DirectExecutor, FakeTool, ScriptedModel, text_response};
@@ -174,5 +175,81 @@ async fn an_empty_reply_after_the_limit_is_the_chinese_fallback_for_a_han_input(
     assert_eq!(
         assistants[1],
         ["定时任务已达到 20 个上限，本次未创建。请前往“自动化”手动删除一个已有任务后重试。"]
+    );
+}
+
+/// A Stop hook that always blocks, and the events it saw.
+#[derive(Default)]
+struct BlockingStop(Mutex<Vec<HookEventName>>);
+
+#[async_trait]
+impl rust_cli_kernel_api::hooks::HookRunner for BlockingStop {
+    async fn run(
+        &self,
+        event: rust_cli_kernel_api::hooks::HookEvent,
+        _cancel: tokio_util::sync::CancellationToken,
+    ) -> rust_cli_kernel_api::hooks::HookOutcome {
+        self.0.lock().unwrap().push(event.name);
+        rust_cli_kernel_api::hooks::HookOutcome {
+            blocking_error: Some("keep going".to_owned()),
+            ..Default::default()
+        }
+    }
+}
+
+/// The reply of the text-only continuation ends the turn without the Stop hooks: a hook that would block does not run,
+/// so the turn does not get another request.
+#[tokio::test]
+async fn the_continuation_reply_ends_the_turn_without_stop_hooks() {
+    let model = Arc::new(ScriptedModel::new(vec![
+        tool_uses(&[("t1", "CronCreate", json!({}))]),
+        text_response(&["Delete a task first."]),
+        text_response(&["not requested"]),
+    ]));
+    let hooks = Arc::new(BlockingStop::default());
+    let mut parts = parts(model.clone(), fixtures());
+    parts.executor = Arc::new(LimitOnFirst(Mutex::default()));
+    parts.hooks = hooks.clone();
+    let request = request("go");
+    let (scope, _sink) = scope(parts, &request, Abort::new());
+    assert_eq!(
+        crate::run::run(scope, request).await.unwrap(),
+        QueryStop::Completed
+    );
+    assert_eq!(model.requests().len(), 2);
+    assert!(
+        !hooks.0.lock().unwrap().contains(&HookEventName::Stop),
+        "no Stop hook after the limit"
+    );
+}
+
+/// A steer waiting at the tool boundary is not drained into the continuation.
+#[tokio::test]
+async fn a_queued_steer_is_not_absorbed_into_the_continuation() {
+    let model = Arc::new(ScriptedModel::new(vec![
+        tool_uses(&[("t1", "CronCreate", json!({}))]),
+        text_response(&["Delete a task first."]),
+    ]));
+    let mut parts = parts(model.clone(), fixtures());
+    parts.executor = Arc::new(LimitOnFirst(Mutex::default()));
+    let request = request("go");
+    let sink = Arc::new(rust_cli_kernel_api::testing::RecordingSink::default());
+    sink.steer("also check b");
+    let scope = Arc::new(crate::RunScope::new(
+        &request,
+        sink.clone(),
+        parts,
+        Abort::new(),
+    ));
+    assert_eq!(
+        crate::run::run(scope, request).await.unwrap(),
+        QueryStop::Completed
+    );
+    assert!(
+        !sink.messages().iter().any(|message| matches!(
+            message,
+            Message::Attachment(attachment) if attachment.source == "queued_command"
+        )),
+        "the steer stays queued"
     );
 }

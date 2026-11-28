@@ -557,6 +557,10 @@ fn finish(
         assembled
             .content
             .retain(|block| !matches!(block, ContentBlock::ToolUse { .. }));
+        if dropped {
+            // The reply no longer ends in a tool call.
+            assembled.stop_reason = Some(StopReason::EndTurn);
+        }
         if dropped || !has_text {
             assembled
                 .content
