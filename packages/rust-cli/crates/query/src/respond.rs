@@ -241,11 +241,14 @@ fn replayable(error: &ModelError, phase: FailurePhase) -> bool {
     match phase {
         FailurePhase::Body => true,
         FailurePhase::Setup { status } => status == 404,
+        FailurePhase::SetupNoStatus => false,
+        // Node's setup codes are InvalidModelSelection, ModelConfigMissing, ProviderNotFound, ProviderNotConfigured,
+        // ModelNotFound and InvalidModelRequest. Rust's local `InvalidRequest` (no such model, an encoding failure) and
+        // `Unsupported` map to them. `Authentication` is a credential failure (Node `ModelRequestAuthMissing`, not in
+        // the set), so it is replayed.
         FailurePhase::Unknown => !matches!(
             error.peel(),
-            ModelError::InvalidRequest { .. }
-                | ModelError::Authentication { .. }
-                | ModelError::Unsupported { .. }
+            ModelError::InvalidRequest { .. } | ModelError::Unsupported { .. }
         ),
     }
 }

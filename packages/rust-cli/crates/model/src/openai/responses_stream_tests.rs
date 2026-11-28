@@ -87,6 +87,20 @@ fn a_failed_whole_response_is_an_error_and_other_json_is_not_read() {
     );
 }
 
+#[test]
+fn a_top_level_error_envelope_is_classified_like_the_error_event() {
+    let envelope = json!({"error": {"code": "rate_limit_exceeded", "type": "requests",
+        "message": "Rate limit reached"}});
+    let mut stream = ResponsesStream::default();
+    let mut out = VecDeque::new();
+    let error = stream.whole(envelope, &mut out).unwrap_err();
+    assert!(
+        matches!(error.error, ModelError::RateLimited { .. }),
+        "{:?}",
+        error.error
+    );
+}
+
 fn created() -> Value {
     json!({"type": "response.created", "response": {"id": "resp_1", "model": models::GPT_5_4, "status": "in_progress"}})
 }

@@ -276,7 +276,14 @@ impl StreamDecoder for ResponsesStream {
         mut body: serde_json::Value,
         out: &mut VecDeque<ModelEvent>,
     ) -> Result<bool, crate::errors::Verdict> {
-        if self.started || body.get("object").and_then(Value::as_str) != Some("response") {
+        if self.started {
+            return Ok(false);
+        }
+        // A top-level `{"error": {...}}` envelope is the stream's `error` event in a whole body.
+        if body.get("object").is_none() && body.get("error").is_some_and(|error| !error.is_null()) {
+            return Err(self.error(&body));
+        }
+        if body.get("object").and_then(Value::as_str) != Some("response") {
             return Ok(false);
         }
         if body.get("status").and_then(Value::as_str) == Some("failed") {

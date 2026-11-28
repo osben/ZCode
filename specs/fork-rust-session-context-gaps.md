@@ -83,19 +83,20 @@ cancellation, a context overflow, oversized media, and a setup failure (`isCompa
 `classifyStreamFailurePhase` (`adapters/src/model/runner-stream.ts`), which compact asks for with
 `preserveProviderStreamBoundaries`:
 
-| Phase of the failed leg                         | Replay                                                                               |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `response_body` (2xx opened, or an error chunk) | yes, whatever the error class                                                        |
-| `request_setup` with a non-2xx HTTP status      | only for 404                                                                         |
-| unknown (no response: network, local setup)     | yes, unless the error is a setup code (invalid request, authentication, unsupported) |
+| Phase of the failed leg                                                                     | Replay                                                                                                                                                                              |
+| ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `response_body` (2xx opened, or an error chunk)                                             | yes, whatever the error class                                                                                                                                                       |
+| `request_setup` with a non-2xx HTTP status                                                  | only for 404                                                                                                                                                                        |
+| `request_setup` with no status (before the request was sent: endpoint refresh, local error) | no                                                                                                                                                                                  |
+| unknown (the request went out, no response: network)                                        | yes, unless the error is a setup code (invalid request, unsupported). A credential failure (`Authentication`) is replayed: Node's `ModelRequestAuthMissing` is not in its setup set |
 
 E2E gate: `conversation-session-compact-stream-fallback`. Its first leg is a 404 `invalid_request_error` (a 404 so the adapter
 does not retry it); the second request must carry no `stream: true` and gets the 200 reply.
 
 Rust owner: `query/src/respond.rs` `respond`. For `QuerySource::Compact` it puts a `FailureProbe`
 (`kernel-api/src/failure_probe.rs`, on `RequestOptions`, never serialized) on the request. The transport (`model/src/transport/mod.rs`
-`Connect::attempt`) writes it on every attempt: `Body` when a 2xx response opened, `Setup {status}` for a non-2xx answer,
-`Unknown` for a failure with no response. After a failed streaming leg, `replayable(error, phase)` applies the table above and
+`Connect::attempt`) resets it to `SetupNoStatus` at the start of every attempt, so an earlier attempt's phase never survives, and then writes: `Body` when a 2xx response opened, `Setup {status}` for a non-2xx answer,
+`Unknown` for a failure after the request went out with no response. After a failed streaming leg, `replayable(error, phase)` applies the table above and
 refuses cancellation, prompt-too-long, request-too-large and attachment-too-large errors; `Assembler::has_finished_block` must be
 false. Then it logs `compact.summary.stream_to_non_stream_fallback` and streams again with `RequestOptions::non_streaming` set
 and no probe. One replay only; the replay is not metered separately.

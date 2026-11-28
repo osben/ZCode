@@ -11,6 +11,9 @@ pub enum FailurePhase {
     /// Nothing is known: a failure before any response (network, local setup).
     #[default]
     Unknown,
+    /// The attempt failed before its request was sent: an endpoint refresh, a ticket or admission wait, a local error
+    /// (Node `streamIteratorCreated === false`, `request_setup` with no HTTP status).
+    SetupNoStatus,
     /// The endpoint answered with a non-2xx status and no body was read as a stream (Node `request_setup`).
     Setup { status: u16 },
     /// A 2xx response was opened (Node `response_body`).

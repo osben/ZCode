@@ -146,8 +146,8 @@ async fn a_local_setup_error_is_not_replayed() {
         ModelError::InvalidRequest {
             message: "encoding the messages".to_owned(),
         },
-        ModelError::Authentication {
-            message: "no credential".to_owned(),
+        ModelError::Unsupported {
+            what: "server tools on this protocol".to_owned(),
         },
     ] {
         let model = Arc::new(ScriptedModel::new(vec![
@@ -158,6 +158,36 @@ async fn a_local_setup_error_is_not_replayed() {
         assert!(stop.is_err());
         assert_eq!(model.requests().len(), 1);
     }
+}
+
+#[tokio::test]
+async fn a_missing_credential_is_replayed_like_node() {
+    // Node `ModelRequestAuthMissing` is not one of the compact setup codes.
+    let model = Arc::new(ScriptedModel::new(vec![
+        vec![Err(ModelError::Authentication {
+            message: "no credential".to_owned(),
+        })],
+        text_response(&["summary"]),
+    ]));
+    let stop = run(model.clone(), QuerySource::Compact).await;
+    assert_eq!(stop, Ok(QueryStop::Completed));
+    assert_eq!(model.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn a_failure_before_the_request_was_sent_is_not_replayed() {
+    let model = Arc::new(ScriptedModel::new(vec![
+        network(),
+        text_response(&["unused"]),
+    ]));
+    let stop = run_phased(
+        model.clone(),
+        FailurePhase::SetupNoStatus,
+        QuerySource::Compact,
+    )
+    .await;
+    assert!(stop.is_err());
+    assert_eq!(model.requests().len(), 1);
 }
 
 #[tokio::test]
