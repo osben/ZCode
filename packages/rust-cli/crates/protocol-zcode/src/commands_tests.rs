@@ -1999,3 +1999,57 @@ async fn the_snapshot_follows_the_reserve_the_release_and_the_discard() {
         Some("discarded")
     );
 }
+
+/// Node's `sharedContextRefSchema` is `context_id: z.string().trim().min(1)`: the id is trimmed before it is used and
+/// stored, and a blank one is an invalid payload.
+#[tokio::test]
+async fn a_context_id_is_trimmed_and_a_blank_one_is_refused() {
+    let (_scope, server, kernel) = context_server(accepted()).await;
+    let padded = json!({
+        "text": "go on", "requestedDelivery": "queue",
+        "context_refs": [{"kind": "shared_context_import", "context_id": "  ctx-1 "}],
+    });
+    let ack = send_while_running(&server, padded).await;
+    assert_eq!(ack.status, Status::Accepted, "{ack:?}");
+    assert_eq!(status_of(&kernel).as_deref(), Some("reserved"));
+
+    let (_scope, server, kernel) = context_server(accepted()).await;
+    let blank = json!({
+        "text": "go on", "requestedDelivery": "queue",
+        "context_refs": [{"kind": "shared_context_import", "context_id": "   "}],
+    });
+    let ack = send_while_running(&server, blank).await;
+    assert_eq!(ack.status, Status::Rejected, "{ack:?}");
+    assert_eq!(ack.reason_code.as_deref(), Some("proto.invalidPayload"));
+    assert!(kernel.handle.sent.lock().unwrap().is_empty());
+}
+
+/// `discardSharedContext.contextId` is trimmed the same way.
+#[tokio::test]
+async fn a_discarded_context_id_is_trimmed_and_a_blank_one_is_refused() {
+    let (_scope, server, kernel) = context_server(accepted()).await;
+    let ack = decide(
+        &server,
+        &command_envelope(
+            "c1",
+            "discardSharedContext",
+            Some("s1"),
+            json!({"contextId": " ctx-1  "}),
+        ),
+    )
+    .await;
+    assert_eq!(ack.status, Status::Accepted, "{ack:?}");
+    assert_eq!(status_of(&kernel).as_deref(), Some("discarded"));
+    let ack = decide(
+        &server,
+        &command_envelope(
+            "c2",
+            "discardSharedContext",
+            Some("s1"),
+            json!({"contextId": "  "}),
+        ),
+    )
+    .await;
+    assert_eq!(ack.status, Status::Rejected, "{ack:?}");
+    assert_eq!(ack.reason_code.as_deref(), Some("proto.invalidPayload"));
+}

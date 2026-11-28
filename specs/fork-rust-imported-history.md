@@ -167,6 +167,20 @@ create(sharedContext) --> entry pending, message status pending (hidden, not in 
       +-- sendText(context_refs), startNow -----------------> attached (at the user message commit)
 ```
 
+### Node behaviours kept as they are
+
+- Deleting or editing a queued input does not release its reservation. Node's `deleteQueueItem` and `editQueueItem`
+  (`bootstrap/src/zcode-protocol-v4/commands/handlers/queue.ts:92-118` and `:120` on) never touch the context, and the
+  gateway's `cancelDurableInput` (`v4-gateway.ts:2842-2850`) runs only for the admission commands of
+  `isConversationInputAdmissionCommand` (`zcode-protocol/v4-bridge.ts:662-670`: sendText, sendGoalCommand, compact,
+  editUserQuery, retryTurn) and settles that command's own item. A queued input with a ref that is deleted leaves the
+  entry `reserved`, and the composer cannot attach it again. This agent does the same.
+- Context ids are trimmed and must not be blank (`shared-context-ref.ts:6`, `command.ts` `discardSharedContext`); a blank
+  one is `proto.invalidPayload`, and the intent stores the trimmed id.
+- A rewind keeps the context in front of the history. The stored message sorts before every input, and Node rebuilds
+  the history from the stored branch after a rewind (`rewind-message.ts:698-703`); the live history holds it in front
+  of the input that attached it, so the rewind moves it to the front before it cuts, and the revert cursor keeps it.
+
 ### State owners
 
 - `node-store` `shared_context.rs`: the only writer of the bundle rows, the status transitions and the attach. It

@@ -2003,6 +2003,19 @@ async fn send_text(
         Err(ack) => return *ack,
     };
     let command = envelope.command_id.as_str();
+    let input = {
+        let mut input = input;
+        if let Err(reason) = normalize_context_refs(&mut input) {
+            return Ack::refused(
+                command,
+                Status::Rejected,
+                "proto.invalidPayload",
+                reason,
+                revision,
+            );
+        }
+        input
+    };
     // Fork: Node's `guard.planGoalMutuallyExclusive` (plan cannot create a goal).
     if kind == QueuedKind::Goal && input.plan_enabled == Some(true) {
         return Ack::refused(
@@ -2194,6 +2207,28 @@ async fn send_text(
             )
         },
     )
+}
+
+/// Node `sharedContextRefSchema`: `kind` is the literal and `context_id` is `z.string().trim().min(1)`. The ids are
+/// trimmed in place, so the intent stores and the store looks up the trimmed value; a blank id or another kind is an
+/// invalid payload.
+fn normalize_context_refs(input: &mut Input) -> Result<(), String> {
+    for reference in input.context_refs.iter_mut().flatten() {
+        let id = reference["context_id"]
+            .as_str()
+            .map(|id| rust_cli_base::js::string::trim(id).to_owned())
+            .filter(|id| !id.is_empty());
+        let (true, Some(id)) = (
+            reference["kind"] == rust_cli_kernel_api::shared_context::REF_KIND,
+            id,
+        ) else {
+            return Err(
+                "context_refs: a shared_context_import ref needs a non-blank context_id".to_owned(),
+            );
+        };
+        reference["context_id"] = json!(id);
+    }
+    Ok(())
 }
 
 /// The context id of an input's first `shared_context_import` ref.

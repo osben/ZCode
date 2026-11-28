@@ -38,13 +38,24 @@ pub(crate) async fn discard(
         Ok(payload) => payload,
         Err(ack) => return *ack,
     };
+    // Node `discardSharedContext.contextId` is `z.string().trim().min(1)` (command.ts).
+    let context_id = rust_cli_base::js::string::trim(&payload.context_id).to_owned();
+    if context_id.is_empty() {
+        return Ack::refused(
+            &envelope.command_id,
+            Status::Rejected,
+            "proto.invalidPayload",
+            "contextId must not be blank",
+            revision,
+        );
+    }
     let moved = server
         .kernel
         .queries()
         .transition_shared_context(
             live.handle.id(),
             &SharedContextTransition {
-                context_id: payload.context_id,
+                context_id,
                 expected: vec!["pending".to_owned()],
                 status: "discarded".to_owned(),
                 source_id: None,
