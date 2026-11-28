@@ -659,19 +659,25 @@ async fn a_desktop_send_message_resume_reads_node_wording() {
             json!({"description": "Find", "prompt": "List."}),
         )
         .await;
-    let resumed = text(
-        &harness
-            .call(
-                "sess_parent",
-                "SendMessage",
-                json!({"to": "agent_1", "message": "Go on."}),
-            )
-            .await,
-    );
+    let output = harness
+        .call(
+            "sess_parent",
+            "SendMessage",
+            json!({"to": "agent_1", "message": "Go on."}),
+        )
+        .await;
     assert_eq!(
-        resumed,
+        text(&output),
         "Agent \"agent_1\" was stopped (completed); resumed it in the background with your message. You'll be notified when it finishes."
     );
+    // The resume links the child to this call (the store writes it into the part): the cold cut test of a rewind
+    // reads it. Node's resumed row carries the SendMessage call.
+    assert_eq!(output.display["agent"]["agentId"], "agent_1");
+    assert_eq!(
+        output.display["agent"]["childSessionId"],
+        "sess_subagent_agent_1"
+    );
+    assert!(output.display["agent"]["agentType"].is_string());
 }
 
 #[tokio::test]
@@ -904,6 +910,8 @@ async fn a_desktop_resume_uses_the_current_profile_and_refuses_a_removed_one() {
         text(&refused),
         "Cannot resume local agent agent_1: profile reviewer is unavailable."
     );
+    // A refused resume registers nothing in Node, so it links no child.
+    assert!(refused.display["agent"].is_null());
     for _ in 0..100 {
         tokio::task::yield_now().await;
     }

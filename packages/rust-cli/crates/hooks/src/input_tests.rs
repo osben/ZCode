@@ -279,3 +279,90 @@ fn node_stop_input_without_reply_text_sends_empty_strings() {
     assert_eq!(stop["responseText"], "");
     assert_eq!(stop["responsePreview"], "");
 }
+
+/// Fork: `traceId`, `turnId`, the risk fields and the compact token counts of Node's stdin
+/// (specs/fork-rust-hook-node-fields.md). The trace is the uuid of the turn (of the session outside a turn).
+#[test]
+fn node_input_carries_the_turn_trace_risk_and_token_fields() {
+    use rust_cli_kernel_api::hooks::NodeHookFields;
+    use rust_cli_kernel_api::ids::TurnId;
+    let in_turn = node(
+        HookEventName::PreToolUse,
+        HookContext {
+            node: NodeHookFields {
+                turn: Some(TurnId::new("turn_8f0c1d2e-0000-4000-8000-000000000001")),
+                risk_level: Some("high".to_owned()),
+                side_effect_scope: Some("system".to_owned()),
+                ..NodeHookFields::default()
+            },
+            ..HookContext::default()
+        },
+        json!({"tool_name": "Bash", "tool_input": {}, "tool_use_id": "t1"}),
+    );
+    assert_eq!(in_turn["traceId"], "8f0c1d2e-0000-4000-8000-000000000001");
+    assert_eq!(
+        in_turn["turnId"],
+        "turn_8f0c1d2e-0000-4000-8000-000000000001"
+    );
+    assert_eq!(in_turn["riskLevel"], "high");
+    assert_eq!(in_turn["sideEffectScope"], "system");
+    assert!(in_turn.get("preCompactTokenCount").is_none());
+
+    // Outside a turn there is no `turnId`; the trace comes from the session id.
+    let outside = node(
+        HookEventName::SessionEnd,
+        HookContext::default(),
+        json!({"reason": "other"}),
+    );
+    assert_eq!(outside["traceId"], "1");
+    assert!(outside.get("turnId").is_none());
+    assert!(outside.get("riskLevel").is_none());
+    assert!(outside.get("sideEffectScope").is_none());
+
+    let post = node(
+        HookEventName::PostCompact,
+        HookContext {
+            node: NodeHookFields {
+                pre_compact_tokens: Some(1200),
+                post_compact_tokens: Some(345),
+                ..NodeHookFields::default()
+            },
+            ..HookContext::default()
+        },
+        json!({"trigger": "auto", "compact_summary": "s"}),
+    );
+    assert_eq!(post["preCompactTokenCount"], 1200);
+    assert_eq!(post["postCompactTokenCount"], 345);
+}
+
+/// The Claude Code input never carries the Node-only keys.
+#[test]
+fn the_claude_code_input_has_none_of_the_node_only_fields() {
+    use rust_cli_kernel_api::hooks::NodeHookFields;
+    let event = HookEvent {
+        context: HookContext {
+            node: NodeHookFields {
+                risk_level: Some("high".to_owned()),
+                pre_compact_tokens: Some(1),
+                ..NodeHookFields::default()
+            },
+            ..HookContext::default()
+        },
+        ..HookEvent::new(
+            HookEventName::PreToolUse,
+            SessionId::new("sess_1"),
+            workspace(),
+            json!({"tool_name": "Bash", "tool_input": {}, "tool_use_id": "t1"}),
+        )
+    };
+    let text = build(&event, "/w").to_string();
+    for key in [
+        "traceId",
+        "turnId",
+        "riskLevel",
+        "sideEffectScope",
+        "TokenCount",
+    ] {
+        assert!(!text.contains(key), "{key}: {text}");
+    }
+}

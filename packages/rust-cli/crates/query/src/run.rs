@@ -61,6 +61,9 @@ struct LoopState {
     stop_continuations: StopContinuations,
     /// 自动压缩的跟踪与是否试过反应式压缩。
     compaction: Compaction,
+    /// Fork: the Host's automation create limit ended the tool recovery of this run: the requests carry no tools and
+    /// the first reply ends the turn (specs/fork-rust-automations.md "Create limit").
+    automation_limit: bool,
 }
 
 impl LoopState {
@@ -74,6 +77,7 @@ impl LoopState {
             goal_blocks: 0,
             stop_continuations,
             compaction: Compaction::default(),
+            automation_limit: false,
         }
     }
 
@@ -373,16 +377,22 @@ pub(crate) async fn run(
         else {
             return Ok(QueryStop::Aborted);
         };
+        let fallback = state
+            .automation_limit
+            .then(|| rust_cli_kernel_api::automation::create_limit_fallback(&turn_input(&history)));
         let responded = match respond(
             &scope,
             &mut history,
             (request, composition),
             state.responses,
+            fallback,
         )
         .await
         {
             // 上下文超限的反应式压缩排在其他恢复分支之前（query.md §1）；压缩成功就重发，不计轮数。
-            Err(QueryError::Model(error)) if error.prompt_too_long_message().is_some() => {
+            Err(QueryError::Model(error))
+                if error.prompt_too_long_message().is_some() && !state.automation_limit =>
+            {
                 let Some(message) = error.prompt_too_long_message().map(str::to_owned) else {
                     return Err(QueryError::Model(error));
                 };
@@ -408,6 +418,13 @@ pub(crate) async fn run(
             Responded::Aborted => Some(QueryStop::Aborted),
             // 工具的 hook 要求停止：不并入插话、不产生当步的 attachment、不做轮数检查（query.md §3，缺陷 D3）。
             Responded::HookStopped => Some(QueryStop::HookStopped),
+            Responded::AutomationLimit => {
+                automation_limit_round(&scope, &mut history, &inputs, &mut step, &mut state).await?
+            }
+            // Fork: the reply of a text-only continuation ends the turn: no Stop hooks, no steer drain, no recovery.
+            Responded::Done(assistant, call) if state.automation_limit => {
+                conclude(&scope, &mut history, Outcome::Completed, assistant, call).await?
+            }
             Responded::ToolsFinished => {
                 tool_round(&scope, &mut history, &inputs, &mut step, &mut state).await?
             }
@@ -480,6 +497,49 @@ async fn tool_round(
         return Ok(Some(QueryStop::MaxTurns));
     }
     Ok(None)
+}
+
+/// Fork: after a batch with the automation create limit the loop requests once more with no tools and no steers
+/// (Node `turn-tools.ts`: the text-only continuation). The step's tool list stays empty until the turn ends.
+async fn automation_limit_round(
+    scope: &RunScope,
+    history: &mut Vec<Message>,
+    inputs: &Inputs,
+    step: &mut StepTools,
+    state: &mut LoopState,
+) -> Result<Option<QueryStop>, QueryError> {
+    state.next_turn();
+    state.automation_limit = true;
+    step.tools.clear();
+    commit_turn_attachments(scope, history, inputs.turn(), (TurnPoint::ToolRound, step)).await?;
+    if reached_max_turns(scope, history, inputs.max_turns, state.turn_count).await? {
+        return Ok(Some(QueryStop::MaxTurns));
+    }
+    Ok(None)
+}
+
+/// The text of the turn's input: the last human prompt of the history (Node `state.input`).
+fn turn_input(history: &[Message]) -> String {
+    history
+        .iter()
+        .rev()
+        .find_map(|message| match message {
+            Message::User(user) if user.origin == UserOrigin::Human => Some(
+                user.content
+                    .iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join(
+                        "
+",
+                    ),
+            ),
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
 /// 没有 tool_use 的回复：按恢复分支提交并决定下一步；要正常结束时先跑 Stop hooks（hooks.md §7），它们可以让回合

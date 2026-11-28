@@ -195,10 +195,17 @@ impl Transcript {
                 // 到达时记下，可内核从来不发这个事件（feat/rust-cli 已把它删掉），关联一直是空的：结束的子代理不显示它报告
                 // 的 token，transcript 的 Agent 行没有数字。现在从 Agent 工具结果的 display 取子会话（kernel-api
                 // `agents::DISPLAY_KEY` 的 `childSessionId`，同内核落库的 `SubagentLinked`）：后台的启动时就有，前台的结束时有。
-                if let Some(child) =
-                    output.display[rust_cli_kernel_api::agents::DISPLAY_KEY]["childSessionId"]
-                        .as_str()
-                        .filter(|child| !child.is_empty())
+                // Only a call that spawns a subagent links a child here: a SendMessage that resumed one carries the same
+                // display (the store links it to the call), but the child belongs to its Agent row.
+                let spawns = self.find_tool(&tool_use).is_some_and(|at| {
+                    self.rows[at]
+                        .tool()
+                        .is_some_and(|tool| matches!(tool.name.as_str(), "Agent" | "Task" | "subagent"))
+                });
+                if let Some(child) = output.display[rust_cli_kernel_api::agents::DISPLAY_KEY]
+                    ["childSessionId"]
+                    .as_str()
+                    .filter(|child| spawns && !child.is_empty())
                 {
                     self.subagents.insert(
                         tool_use.to_string(),

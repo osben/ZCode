@@ -278,7 +278,11 @@ impl Actor {
     }
 
     /// UserPromptSubmit 的事件：`{prompt, session_title?}`，带当前模式（hooks.md §7）。
-    pub(crate) fn user_prompt_submit(&self, text: &str) -> HookEvent {
+    pub(crate) fn user_prompt_submit(
+        &self,
+        text: &str,
+        turn: Option<rust_cli_kernel_api::ids::TurnId>,
+    ) -> HookEvent {
         let mut payload = Map::new();
         payload.insert("prompt".into(), text.into());
         if !self.meta.title.is_empty() {
@@ -287,6 +291,11 @@ impl Actor {
         let context = HookContext {
             mode: Some(self.mode()),
             selection: Some(self.selection.clone()),
+            // Fork: Node runs the hook inside the turn, so its input has the turn (specs/fork-rust-hook-node-fields.md).
+            node: rust_cli_kernel_api::hooks::NodeHookFields {
+                turn,
+                ..Default::default()
+            },
             ..HookContext::default()
         };
         event(

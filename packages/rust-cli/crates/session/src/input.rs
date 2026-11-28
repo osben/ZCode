@@ -72,7 +72,7 @@ impl Actor {
                 });
             }
         }
-        let hook = self.user_prompt_submit(&text);
+        let hook = self.user_prompt_submit(&text, Some(turn.clone()));
         // Fork: the share context this input attaches (Node `turn.ts`): read from the intent before it moves.
         let shared_context = intent.as_deref().and_then(shared_context_ref);
         let session_id = self.meta.id.clone();

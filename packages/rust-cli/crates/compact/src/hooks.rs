@@ -1,6 +1,7 @@
 //! 压缩的 PreCompact / PostCompact hooks（docs/specs/rust-cli/hooks.md §7、compact.md §7）。
 
 use rust_cli_kernel_api::hooks::HookInvocation;
+use rust_cli_kernel_api::hooks::NodeHookFields;
 use rust_cli_kernel_api::message::{CompactTrigger, Message};
 use rust_cli_kernel_api::orchestration::{
     CompactRequest, HookContext, HookEvent, HookEventName, HookOutcome, HookRunner,
@@ -49,12 +50,19 @@ fn merge_instructions(user: Option<&str>, hook: Option<String>) -> Option<String
 }
 
 /// 压缩 hook 的上下文：模式与子代理（hooks.md §7）。
-fn hook_context(request: &CompactRequest) -> HookContext {
+fn hook_context(request: &CompactRequest, tokens: (Option<u64>, Option<u64>)) -> HookContext {
     HookContext {
         mode: request.mode,
         agent: request.agent.clone(),
         // prompt hook 的缺省模型经小模型槽位从它得出（model.md §6.1）。
         selection: Some(request.selection.clone()),
+        // Fork: Node's `turnId` and token counts of the compact hook inputs.
+        node: NodeHookFields {
+            turn: request.turn.clone(),
+            pre_compact_tokens: tokens.0,
+            post_compact_tokens: tokens.1,
+            ..NodeHookFields::default()
+        },
         ..HookContext::default()
     }
 }
@@ -63,11 +71,12 @@ fn hook_context(request: &CompactRequest) -> HookContext {
 pub(crate) async fn pre_compact(
     hooks: &dyn HookRunner,
     request: &CompactRequest,
+    pre_tokens: u64,
     cancel: &CancellationToken,
     dispatches: &mut Vec<HookInvocation>,
 ) -> Result<Option<String>, Failure> {
     let event = HookEvent {
-        context: hook_context(request),
+        context: hook_context(request, (Some(pre_tokens), None)),
         ..HookEvent::new(
             HookEventName::PreCompact,
             request.session.clone(),
@@ -102,6 +111,10 @@ pub(crate) async fn session_start(
         context: HookContext {
             agent: request.agent.clone(),
             session_mode: request.mode,
+            node: NodeHookFields {
+                turn: request.turn.clone(),
+                ..NodeHookFields::default()
+            },
             ..HookContext::default()
         },
         ..HookEvent::new(
@@ -121,11 +134,12 @@ pub(crate) async fn post_compact(
     hooks: &dyn HookRunner,
     request: &CompactRequest,
     summary: &str,
+    tokens: (u64, u64),
     cancel: &CancellationToken,
     dispatches: &mut Vec<HookInvocation>,
 ) {
     let event = HookEvent {
-        context: hook_context(request),
+        context: hook_context(request, (Some(tokens.0), Some(tokens.1))),
         ..HookEvent::new(
             HookEventName::PostCompact,
             request.session.clone(),

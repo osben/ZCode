@@ -66,6 +66,7 @@ pub(crate) fn node_compatible(event: &HookEvent, cwd: &str, now_ms: u64) -> Map<
     input.insert("permission_mode".to_owned(), Value::from(mode));
     input.insert("sessionId".to_owned(), Value::from(event.session.as_str()));
     input.insert("timestamp".to_owned(), Value::from(iso_timestamp(now_ms)));
+    node_fields(&mut input, event);
     // Node always sends the Stop reply, `""` for one without text (`runtime/methods/hooks.ts`).
     if event.name == HookEventName::Stop {
         input
@@ -112,6 +113,41 @@ pub(crate) fn node_compatible(event: &HookEvent, cwd: &str, now_ms: u64) -> Map<
         _ => {}
     }
     input
+}
+
+/// The ids and counts only Node's stdin has. Node's `traceId` is the uuid of the turn's trace (`createTraceId`, a
+/// random uuid per turn); zcode-rs keeps no trace, so it is the uuid part of the turn id, and of the session id for an
+/// event outside a turn (Node mints a fresh root trace there). `turnId` is set only inside a turn, as in Node.
+fn node_fields(input: &mut Map<String, Value>, event: &HookEvent) {
+    let node = &event.context.node;
+    let trace = match &node.turn {
+        Some(turn) => uuid_part(turn.as_str(), "turn_"),
+        None => uuid_part(event.session.as_str(), "sess_"),
+    };
+    input.insert("traceId".to_owned(), Value::from(trace));
+    if let Some(turn) = &node.turn {
+        input.insert("turnId".to_owned(), Value::from(turn.as_str()));
+    }
+    for (key, value) in [
+        ("riskLevel", node.risk_level.as_deref()),
+        ("sideEffectScope", node.side_effect_scope.as_deref()),
+    ] {
+        if let Some(value) = value {
+            input.insert(key.to_owned(), Value::from(value));
+        }
+    }
+    for (key, value) in [
+        ("preCompactTokenCount", node.pre_compact_tokens),
+        ("postCompactTokenCount", node.post_compact_tokens),
+    ] {
+        if let Some(value) = value {
+            input.insert(key.to_owned(), Value::from(value));
+        }
+    }
+}
+
+fn uuid_part<'a>(id: &'a str, prefix: &str) -> &'a str {
+    id.strip_prefix(prefix).unwrap_or(id)
 }
 
 /// Node's hook previews keep 4000 characters (UTF-16 units, as JS strings).
