@@ -1695,6 +1695,26 @@ fn admit_off_peak_run(
         })
 }
 
+/// Fork (slice 3 layer B, Node `acceptOffPeakUserTakeover`): an input that brings its own model selection takes the
+/// session's open off-peak run over, and the Host is told. The run's own input carries `modelExecution.offPeak` and
+/// never takes its own run over.
+async fn take_over_off_peak_run(server: &Server, session: &str, input: &Input) {
+    let is_run_input = input
+        .model_execution
+        .as_ref()
+        .is_some_and(|execution| execution.off_peak.is_some());
+    let Some(chosen) = selection(input.model_selection.as_ref()).filter(|_| !is_run_input) else {
+        return;
+    };
+    for note in server.context.off_peak.take_over(session, chosen) {
+        server
+            .context
+            .peer
+            .notify(crate::off_peak_control::LIFECYCLE, &note)
+            .await;
+    }
+}
+
 /// Fork: Node's `applyHeldQueueDisposition`. After a finished turn a paused queue (`autoDrain` off, items
 /// waiting) routes input as `choice`: without a disposition the input is refused
 /// (`heldQueueDispositionRequired`), a queue that changed since the client's confirmation is stale
@@ -2130,6 +2150,8 @@ async fn send_text(
             .context
             .off_peak
             .discard(handle.id().as_str(), command);
+    } else {
+        take_over_off_peak_run(server, handle.id().as_str(), &input).await;
     }
     let predicted = admitted;
     let admitted = acked_delivery(predicted, &kernel);

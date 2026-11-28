@@ -1658,6 +1658,75 @@ async fn a_start_now_off_peak_input_the_kernel_refuses_leaves_no_pending_run() {
     assert_eq!(server.context.off_peak.open_session("exe_1"), None);
 }
 
+/// Node `acceptOffPeakUserTakeover`: a user input that applies its own model selection while the session has an open
+/// run takes the run over. An input with no model of its own, and an input the kernel refuses, do not.
+#[tokio::test]
+async fn a_user_input_with_its_own_model_takes_the_open_run_over() {
+    let accepted = rust_cli_kernel_api::session_api::Ack::Accepted {
+        result: rust_cli_kernel_api::session_api::CommandResult::Done,
+    };
+    let (_scope, server, _kernel) = off_peak_server(accepted);
+    server
+        .context
+        .off_peak
+        .start("s1", "exe_1", "oft_1", "tkt_1", "zai", "3105")
+        .unwrap();
+    let plain = decide(
+        &server,
+        &command_envelope("cmd_1", "sendText", Some("s1"), json!({"text": "hi"})),
+    )
+    .await;
+    assert_eq!(plain.status, Status::Accepted);
+    assert_eq!(server.context.off_peak.user_selection("s1", "exe_1"), None);
+    let own = decide(
+        &server,
+        &command_envelope(
+            "cmd_2",
+            "sendText",
+            Some("s1"),
+            json!({"text": "hi", "modelSelection": {"providerId": "zai", "modelId": "glm-user"}}),
+        ),
+    )
+    .await;
+    assert_eq!(own.status, Status::Accepted);
+    let taken = server
+        .context
+        .off_peak
+        .user_selection("s1", "exe_1")
+        .expect("the run was taken over");
+    assert_eq!(taken.model, "glm-user");
+}
+
+#[tokio::test]
+async fn a_refused_user_input_does_not_take_the_run_over() {
+    let rejected = rust_cli_kernel_api::session_api::Ack::Rejected {
+        reason: "busy".to_owned(),
+    };
+    let (_scope, server, _kernel) = off_peak_server(rejected);
+    server
+        .context
+        .off_peak
+        .start("s1", "exe_1", "oft_1", "tkt_1", "zai", "3105")
+        .unwrap();
+    let ack = decide(
+        &server,
+        &command_envelope(
+            "cmd_2",
+            "sendText",
+            Some("s1"),
+            json!({"text": "hi", "modelSelection": {"providerId": "zai", "modelId": "glm-user"}}),
+        ),
+    )
+    .await;
+    assert_ne!(ack.status, Status::Accepted);
+    assert_eq!(server.context.off_peak.user_selection("s1", "exe_1"), None);
+    assert_eq!(
+        server.context.off_peak.open_session("exe_1").as_deref(),
+        Some("s1"),
+        "the run is still the run's"
+    );
+}
+
 /// Fork (off-peak admission follow-ups): the run's execution id is trimmed like the turn's limits
 /// (`TurnLimits::with_off_peak_run`), and a blank one is missing identity, refused before admission.
 #[tokio::test]

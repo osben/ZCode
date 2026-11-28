@@ -8,6 +8,8 @@ use std::collections::HashSet;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
     RunningIdle,
+    /// Node `running_user`: the user took the run over; it only drains the work it already has.
+    RunningUser,
     WaitingBackground,
     WaitingTicket,
     Completed,
@@ -19,6 +21,7 @@ impl State {
     pub fn wire(self) -> &'static str {
         match self {
             Self::RunningIdle => "running_idle",
+            Self::RunningUser => "running_user",
             Self::WaitingBackground => "waiting_background",
             Self::WaitingTicket => "waiting_ticket",
             Self::Completed => "completed",
@@ -65,6 +68,8 @@ pub enum Event {
     TicketReleased {
         ticket_id: String,
     },
+    /// Node `user_takeover`: the user's own model selection replaced the run's (`take_over`).
+    UserTakeover,
     Completed {
         outcome: Outcome,
     },
@@ -73,6 +78,7 @@ pub enum Event {
 #[derive(Debug)]
 pub struct OffPeakLifecycle {
     phase: State,
+    user_owned: bool,
     ticket_id: Option<String>,
     ticket_available: bool,
     renewal_sequence: u64,
@@ -88,6 +94,7 @@ impl OffPeakLifecycle {
     pub fn new(ticket_id: impl Into<String>) -> Self {
         Self {
             phase: State::RunningIdle,
+            user_owned: false,
             ticket_id: Some(ticket_id.into()),
             ticket_available: true,
             renewal_sequence: 0,
@@ -105,6 +112,25 @@ impl OffPeakLifecycle {
         self.phase
     }
 
+    /// Whether the user took the run over (Node `ownedByUser`).
+    pub fn owned_by_user(&self) -> bool {
+        self.user_owned
+    }
+
+    /// Node `takeOver`: the user's own model selection replaced the run's. The run keeps what it has but is no longer
+    /// the user's: a pending renewal is dropped, no new ticket is installed, and the ticket is released as soon as no
+    /// model round holds it. `work` is the runtime's facts now (Node `readWork`).
+    pub fn take_over(&mut self, work: WorkSnapshot) {
+        if self.terminal() || self.user_owned {
+            return;
+        }
+        self.user_owned = true;
+        self.pending_renewal = None;
+        self.events.push(Event::UserTakeover);
+        self.release_unused_ticket();
+        self.work_changed(work);
+    }
+
     pub fn terminal(&self) -> bool {
         matches!(self.phase, State::Completed | State::Cancelled)
     }
@@ -115,12 +141,15 @@ impl OffPeakLifecycle {
 
     /// Whether a model round may use the ticket now (Node `waitForTicket` without waiting).
     pub fn ticket_ready(&self) -> bool {
-        self.ticket_available && self.pending_renewal.is_none() && self.ticket_id.is_some()
+        self.ticket_available
+            && self.pending_renewal.is_none()
+            && self.ticket_id.is_some()
+            && (!self.user_owned || self.idle_model_rounds > 0)
     }
 
     /// Node `retainIdleModelRound`: a model round of the run keeps it open. False once it is terminal or user-owned.
     pub fn retain_idle_model_round(&mut self) -> bool {
-        if self.terminal() {
+        if self.terminal() || self.user_owned {
             return false;
         }
         self.idle_model_rounds += 1;
@@ -161,7 +190,9 @@ impl OffPeakLifecycle {
             });
             return;
         }
-        let next = if self.pending_renewal.is_some() {
+        let next = if self.user_owned {
+            State::RunningUser
+        } else if self.pending_renewal.is_some() {
             State::WaitingTicket
         } else if work.main_running {
             State::RunningIdle
@@ -173,7 +204,7 @@ impl OffPeakLifecycle {
 
     /// Node `ticketExpired`: the ticket was refused as expired. Returns the renewal id the Host must answer with, once.
     pub fn ticket_expired(&mut self, ticket_id: &str) -> Option<u64> {
-        if self.terminal() || self.ticket_id.as_deref() != Some(ticket_id) {
+        if self.terminal() || self.user_owned || self.ticket_id.as_deref() != Some(ticket_id) {
             return None;
         }
         if let Some(renewal) = self.pending_renewal {
@@ -202,6 +233,7 @@ impl OffPeakLifecycle {
             return true;
         }
         if self.terminal()
+            || self.user_owned
             || self.pending_renewal != Some(renewal_id)
             || self.ticket_id.as_deref() == Some(ticket_id)
         {
@@ -247,7 +279,7 @@ impl OffPeakLifecycle {
     }
 
     fn release_unused_ticket(&mut self) {
-        if !self.terminal() || self.idle_model_rounds > 0 {
+        if (!self.user_owned && !self.terminal()) || self.idle_model_rounds > 0 {
             return;
         }
         if let Some(ticket) = self.ticket_id.take() {

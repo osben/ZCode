@@ -62,6 +62,8 @@ struct Run {
     /// The last read of the run's background agents and of the session's busy answer (`refresh_work`).
     agents: OffPeakAgentWork,
     busy: bool,
+    /// The model of the user input that took the run over (None until then).
+    user_selection: Option<rust_cli_kernel_api::model::ModelSelection>,
 }
 
 impl Run {
@@ -104,6 +106,15 @@ pub(crate) enum Expiry {
     Ended,
 }
 
+/// One permit: a read of a run's work and its application are one step (`OffPeakRuns::refresh_work`).
+struct ReadGate(tokio::sync::Semaphore);
+
+impl Default for ReadGate {
+    fn default() -> Self {
+        Self(tokio::sync::Semaphore::new(1))
+    }
+}
+
 /// The runs of this agent, keyed by session id. A finished run stays until a new one replaces it, so a repeated cancel
 /// is still answered (Node keeps a terminal controller for idempotent replies).
 #[derive(Default)]
@@ -119,7 +130,7 @@ pub struct OffPeakRuns {
     /// `offPeakToolEnabled` of the sessions created or resumed with one (Node records it on the session at create).
     session_flags: Mutex<HashMap<String, bool>>,
     /// Held across one read of a run's work and its application (`refresh_work`).
-    refresh_gate: tokio::sync::Mutex<()>,
+    refresh_gate: ReadGate,
 }
 
 impl OffPeakRuns {
@@ -154,6 +165,7 @@ impl OffPeakRuns {
                 turn: None,
                 agents: OffPeakAgentWork::default(),
                 busy: false,
+                user_selection: None,
             },
         );
         // The admitted input keeps the run open until its turn ends (Node: pending inputs count as work).
@@ -386,6 +398,8 @@ impl OffPeakRuns {
                 id: id.to_owned(),
                 auth: run.request_auth.clone(),
             }),
+            // Node `waitForTicket` rejects a user-owned run's request once no round of the run is open.
+            _ if lifecycle.owned_by_user() => Poll::Ended,
             _ => Poll::Pending,
         }
     }
@@ -442,7 +456,9 @@ impl OffPeakRuns {
         session: &str,
         handle: &dyn rust_cli_kernel_api::session_api::SessionHandle,
     ) -> Vec<Value> {
-        let _one_at_a_time = self.refresh_gate.lock().await;
+        let Ok(_one_at_a_time) = self.refresh_gate.0.acquire().await else {
+            return Vec::new();
+        };
         let Some(execution) = self.open_execution(session) else {
             return Vec::new();
         };
@@ -476,6 +492,42 @@ impl OffPeakRuns {
         notifications(run)
     }
 
+    /// Node `acceptOffPeakUserTakeover`: a user input applied its own model selection while `session` has an open run.
+    /// The run becomes the user's: its notifications are returned, and `selection` is the model its turn moves to at
+    /// the next request ([`Self::user_selection`]). A session without an open run, or a run already taken over, is
+    /// left alone.
+    pub(crate) fn take_over(
+        &self,
+        session: &str,
+        selection: rust_cli_kernel_api::model::ModelSelection,
+    ) -> Vec<Value> {
+        let mut runs = self.lock();
+        let Some(run) = runs
+            .get_mut(session)
+            .filter(|run| !run.lifecycle.terminal() && !run.lifecycle.owned_by_user())
+        else {
+            return Vec::new();
+        };
+        run.user_selection = Some(selection);
+        let work = run.work();
+        run.lifecycle.take_over(work);
+        self.changed.notify_waiters();
+        notifications(run)
+    }
+
+    /// The model the user took run `execution` over with, once they did (Node `refreshOffPeakTurnAfterTakeover`: the
+    /// run's own turn leaves the ticket and the run's model for it).
+    pub(crate) fn user_selection(
+        &self,
+        session: &str,
+        execution: &str,
+    ) -> Option<rust_cli_kernel_api::model::ModelSelection> {
+        self.lock()
+            .get(session)
+            .filter(|run| run.execution_id == execution && run.lifecycle.owned_by_user())
+            .and_then(|run| run.user_selection.clone())
+    }
+
     fn open_execution(&self, session: &str) -> Option<String> {
         self.lock()
             .get(session)
@@ -490,11 +542,16 @@ impl OffPeakRuns {
             .is_some_and(|run| !run.lifecycle.terminal())
     }
 
-    /// The session of the open (not ended) run `execution`, whichever session asks for it.
+    /// The session of the open run `execution` that may still hand out a ticket, whichever session asks for it: a run
+    /// that ended or that the user took over gives none (Node `createChildBinding`).
     pub(crate) fn open_session(&self, execution: &str) -> Option<String> {
         self.lock()
             .values()
-            .find(|run| run.execution_id == execution && !run.lifecycle.terminal())
+            .find(|run| {
+                run.execution_id == execution
+                    && !run.lifecycle.terminal()
+                    && !run.lifecycle.owned_by_user()
+            })
             .map(|run| run.session.clone())
     }
 
@@ -593,6 +650,7 @@ fn wire(run: &Run, event: Event) -> Value {
         Event::TicketReleased { ticket_id } => {
             json!({"type": "ticket_released", "ticketId": ticket_id})
         }
+        Event::UserTakeover => json!({"type": "user_takeover"}),
         Event::Completed { outcome } => json!({"type": "completed", "outcome": outcome.wire()}),
     };
     if let Some(fields) = body.as_object() {

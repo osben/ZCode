@@ -343,7 +343,41 @@ goes through the same admission as any other off-peak input (`send_text_now` cal
 the run opens with the turn, and a start that fails withdraws the admission. A queued off-peak input's edited model is
 the run's model, and its edited provider the run's provider (`set_pending_provider`).
 
-Takeover is removed: no Rust caller existed, so the lifecycle has no `user_owned` state and no `UserTakeover` event.
+**User takeover (layer B, rest).** A user input that brings its own `modelSelection` while the session has an open run
+takes the run over (Node `acceptOffPeakUserTakeover`, called where the input's selection is applied). The run's own
+input (`modelExecution.offPeak`) never does. `take_over_off_peak_run` runs after the kernel accepted the submit, so a
+refused input takes nothing; it sends the notifications and stores the user's model on the run.
+
+```mermaid
+sequenceDiagram
+  participant U as User input (sendText with modelSelection)
+  participant R as OffPeakRuns (lifecycle)
+  participant Q as Run's turn (query loop)
+  participant H as Host
+  U->>R: take_over(session, selection) after the kernel accepted
+  R-->>H: user_takeover, state_changed running_user
+  Note over R: pending renewal dropped, late replace_ticket refused, no ticket for new children
+  Q->>R: user_selection() at the top of the next request round
+  R-->>Q: the user's model
+  Q->>Q: switch selection, drop the ticket from its requests
+  Q->>R: turn_finished (round released)
+  R-->>H: ticket_released
+  R-->>H: state_changed completed, completed (once no work is left)
+```
+
+The lifecycle has the `running_user` state and the `user_takeover` event again (`user_owned`, `take_over`). While a model
+round of the run is open the ticket stays with it; it is released when the last round ends. The query loop reads
+`OffPeakTicketSource::user_selection` once per request round (`RunScope::user_took_over`), so the new model applies at a
+request boundary, never inside a request. Children started after the takeover get no ticket (`open_session` skips a
+user-owned run). A request that waits for a ticket when the takeover happens ends as cancelled, where Node refreshes the
+turn onto the user's model and retries.
+
+Divergences kept: the turn's context prefix is not rebuilt for the new model (Node rebuilds the harness reminder text when
+the selection changed); a child started after the takeover still takes the run's model from its parent's run record,
+without a ticket (Node clears the subagent model override); `ticket_released` for the main turn comes when the turn ends,
+not at the switch.
+
+Divergences kept (earlier layers): the renewal is also shown to the model transport as a `Retrying` notice.
 
 **Background work (layer B, rest).** A run is open while it has work (Node `readWork`, `lifecycle.workChanged`). The
 facts are read after every turn edge of the session and every change of its subagent table, never kept as a copy:

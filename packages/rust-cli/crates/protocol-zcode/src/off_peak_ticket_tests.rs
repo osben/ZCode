@@ -230,3 +230,38 @@ async fn a_renewal_request_is_sent_even_when_its_attempt_is_dropped() {
     })
     .await;
 }
+
+/// Node `waitForTicket` after `takeOver`: the run's request that is still open keeps its ticket, and the source reports
+/// the model the user took the run over with, which the turn's loop moves to at its next request. Once the run's turn
+/// ended, a request cannot take the ticket any more.
+#[tokio::test]
+async fn a_taken_over_run_hands_out_its_ticket_to_the_open_round_only() {
+    let runs = Arc::new(OffPeakRuns::default());
+    runs.admit(
+        "sess_1",
+        "cmd_1",
+        crate::off_peak_control::PendingRun {
+            session: "sess_1".to_owned(),
+            execution_id: "exe_1".to_owned(),
+            off_peak_task_id: "oft_1".to_owned(),
+            ticket_id: "tkt_1".to_owned(),
+            provider_id: PROVIDER.to_owned(),
+            provider_error_code: "3105".to_owned(),
+        },
+    )
+    .unwrap();
+    runs.turn_started("sess_1", "turn_1", Some("cmd_1"));
+    let (_sent, sink) = sink();
+    let source = tickets(&runs, sink);
+    assert_eq!(source.user_selection(), None);
+    let user = rust_cli_kernel_api::testing::selection();
+    let _ = runs.take_over("sess_1", user.clone());
+    assert_eq!(source.user_selection(), Some(user));
+    assert_eq!(source.acquire().await.unwrap().id, "tkt_1");
+    let _ = runs.turn_finished(
+        "sess_1",
+        "turn_1",
+        &rust_cli_kernel_api::session_api::TurnOutcome::Success,
+    );
+    assert!(matches!(source.acquire().await, Err(ModelError::Cancelled)));
+}

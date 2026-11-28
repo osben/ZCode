@@ -481,6 +481,83 @@ fn an_expired_ticket_puts_the_run_in_waiting_ticket_until_the_host_answers() {
     );
 }
 
+/// Node `acceptOffPeakUserTakeover`: a user input that applies its own model selection takes the open run over. The
+/// notifications are `user_takeover` then `running_user`; the run's turn keeps its ticket until it ends (its round is
+/// open), then the ticket is released and the run completes once nothing is left.
+#[test]
+fn a_user_input_with_its_own_model_takes_the_open_run_over() {
+    let runs = OffPeakRuns::default();
+    open_run(&runs);
+    let user = rust_cli_kernel_api::testing::selection();
+    let notes = runs.take_over("sess_1", user.clone());
+    assert_eq!(kinds(&notes), ["user_takeover", "state:running_user"]);
+    assert_eq!(runs.user_selection("sess_1", "exe_1"), Some(user));
+    assert_eq!(runs.user_selection("sess_1", "exe_other"), None);
+    assert!(
+        matches!(runs.poll_ticket("sess_1", "exe_1"), Poll::Ready(_)),
+        "the open round still uses its ticket"
+    );
+    // A second takeover has no effect.
+    assert!(
+        runs.take_over("sess_1", rust_cli_kernel_api::testing::selection())
+            .is_empty()
+    );
+    let notes = runs.turn_finished("sess_1", "turn_1", &TurnOutcome::Success);
+    assert_eq!(kinds(&notes), ["ticket_released"]);
+    assert!(
+        matches!(runs.poll_ticket("sess_1", "exe_1"), Poll::Ended),
+        "no round is left: a later request cannot use the ticket"
+    );
+    let notes = runs.apply_work("sess_1", "exe_1", work(false, false), false);
+    assert_eq!(kinds(&notes), ["state:completed", "completed"]);
+    assert_eq!(notes[1]["outcome"], "succeeded");
+}
+
+#[test]
+fn a_takeover_without_an_open_run_changes_nothing() {
+    let runs = OffPeakRuns::default();
+    let user = rust_cli_kernel_api::testing::selection();
+    assert!(runs.take_over("sess_1", user.clone()).is_empty());
+    open_run(&runs);
+    let _ = runs.control(
+        "sess_1",
+        &json!({"sessionId": "sess_1", "executionId": "exe_1", "action": "cancel"}),
+    );
+    assert!(runs.take_over("sess_1", user).is_empty());
+    assert_eq!(runs.user_selection("sess_1", "exe_1"), None);
+}
+
+/// A takeover with a pending renewal ends it: the Host's later answer is refused.
+#[test]
+fn a_takeover_refuses_the_renewal_it_overtook() {
+    let runs = OffPeakRuns::default();
+    open_run(&runs);
+    let Expiry::Renewing(_) = runs.expire_ticket("sess_1", "exe_1", "tkt_1") else {
+        panic!("the current ticket asks for a renewal");
+    };
+    let _ = runs.take_over("sess_1", rust_cli_kernel_api::testing::selection());
+    let control = runs.control(
+        "sess_1",
+        &json!({"sessionId": "sess_1", "executionId": "exe_1", "action": "replace_ticket",
+            "renewalId": 1, "ticketId": "tkt_2", "requestAuth": {"apiKey": "k"}}),
+    );
+    assert!(!control.accepted);
+}
+
+/// A subagent of a user-owned run is sent on no ticket (Node `createChildBinding`).
+#[test]
+fn a_user_owned_run_gives_its_children_no_ticket() {
+    let runs = OffPeakRuns::default();
+    open_run(&runs);
+    assert_eq!(runs.open_session("exe_1").as_deref(), Some("sess_1"));
+    let _ = runs.take_over("sess_1", rust_cli_kernel_api::testing::selection());
+    assert_eq!(runs.open_session("exe_1"), None);
+    assert!(
+        runs.has_open_run("sess_1"),
+        "the run is still open, so its guard holds"
+    );
+}
+
 /// The handle double of [`refresh_work_reads_the_agents_and_the_session`]: fixed answers for the two reads.
 struct WorkHandle {
     id: rust_cli_kernel_api::ids::SessionId,

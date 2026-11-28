@@ -65,6 +65,10 @@ impl OffPeakTicketSource for RunTickets {
         }
     }
 
+    fn user_selection(&self) -> Option<rust_cli_kernel_api::model::ModelSelection> {
+        self.runs.user_selection(&self.session, &self.execution_id)
+    }
+
     fn refused_as_expired(&self, provider: &str, error: &ModelError) -> bool {
         self.runs
             .refused_as_expired(&self.session, &self.execution_id, provider, error)
