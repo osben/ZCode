@@ -19,6 +19,14 @@ fn read_tool() -> ToolDefinition {
 }
 
 #[test]
+fn a_non_streaming_request_sends_neither_stream_key() {
+    let mut request = request(conversation());
+    request.options.non_streaming = true;
+    let body = body(models::GLM_5, request, &[]).unwrap();
+    assert!(!body.contains("\"stream"), "{body}");
+}
+
+#[test]
 fn a_conversation_encodes_in_the_node_order() {
     let mut request = request(conversation());
     request.system = vec![SystemBlock {

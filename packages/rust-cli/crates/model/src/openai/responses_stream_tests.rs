@@ -26,6 +26,81 @@ fn decode(events: Vec<Value>) -> Result<Vec<ModelEvent>, ModelError> {
     Ok(out.into_iter().collect())
 }
 
+fn whole(body: Value) -> Result<Vec<ModelEvent>, ModelError> {
+    let mut stream = ResponsesStream::default();
+    let mut out = VecDeque::new();
+    assert!(
+        stream
+            .whole(body, &mut out)
+            .map_err(|verdict| verdict.error)?,
+        "the body was not read as a response"
+    );
+    assert!(stream.finished(), "stream did not finish");
+    Ok(out.into_iter().collect())
+}
+
+#[test]
+fn a_whole_response_decodes_like_its_stream() {
+    // The reply of a request sent without `stream` (the compact summary's replay).
+    let reasoning = json!({"id": "rs_1", "type": "reasoning", "summary": [{"type": "summary_text", "text": "plan"}]});
+    let message = json!({"id": "msg_1", "type": "message", "role": "assistant",
+        "content": [{"type": "output_text", "text": "Hello."}]});
+    let call = json!({"id": "fc_1", "type": "function_call", "call_id": "call_a", "name": "Read",
+        "arguments": "{\"file_path\":\"a\"}"});
+    let body = json!({"id": "resp_1", "object": "response", "model": models::GPT_5_4, "status": "completed",
+        "output": [reasoning, message, call],
+        "usage": {"input_tokens": 50, "output_tokens": 7, "input_tokens_details": {"cached_tokens": 40}}});
+    let streamed = decode(vec![
+        created(),
+        json!({"type": "response.output_item.added", "output_index": 0, "item": {"id": "rs_1", "type": "reasoning"}}),
+        json!({"type": "response.output_item.done", "output_index": 0, "item": reasoning}),
+        json!({"type": "response.output_item.added", "output_index": 1, "item": {"id": "msg_1", "type": "message"}}),
+        json!({"type": "response.output_item.done", "output_index": 1, "item": message}),
+        json!({"type": "response.output_item.added", "output_index": 2, "item": call}),
+        json!({"type": "response.output_item.done", "output_index": 2, "item": call}),
+        completed("completed", None),
+    ])
+    .unwrap();
+    assert_eq!(whole(body).unwrap(), streamed);
+}
+
+#[test]
+fn a_failed_whole_response_is_an_error_and_other_json_is_not_read() {
+    let mut stream = ResponsesStream::default();
+    let mut out = VecDeque::new();
+    let error = stream
+        .whole(
+            json!({"id": "resp_1", "object": "response", "status": "failed",
+                "error": {"code": "server_error", "message": "boom"}}),
+            &mut out,
+        )
+        .unwrap_err();
+    assert!(
+        !matches!(error.error, ModelError::Cancelled),
+        "{:?}",
+        error.error
+    );
+    assert!(
+        !ResponsesStream::default()
+            .whole(json!({"hello": 1}), &mut out)
+            .unwrap()
+    );
+}
+
+#[test]
+fn a_top_level_error_envelope_is_classified_like_the_error_event() {
+    let envelope = json!({"error": {"code": "rate_limit_exceeded", "type": "requests",
+        "message": "Rate limit reached"}});
+    let mut stream = ResponsesStream::default();
+    let mut out = VecDeque::new();
+    let error = stream.whole(envelope, &mut out).unwrap_err();
+    assert!(
+        matches!(error.error, ModelError::RateLimited { .. }),
+        "{:?}",
+        error.error
+    );
+}
+
 fn created() -> Value {
     json!({"type": "response.created", "response": {"id": "resp_1", "model": models::GPT_5_4, "status": "in_progress"}})
 }

@@ -3012,3 +3012,90 @@ fn an_ask_with_the_session_allow_offers_no_mode_switch() {
         );
     }
 }
+
+/// Node `seedSharedContextImport` and the attach in `product-projection.ts`: the snapshot carries the share's state, a
+/// state change from the store is one `state.updated` with the field alone, and the turn of the input that names the
+/// context attaches it (from `pending` or `reserved`), once.
+#[test]
+fn the_shared_context_state_is_in_the_snapshot_and_follows_the_attach() {
+    use rust_cli_kernel_api::input_intent::InputIntent;
+    let pending = |status: &str| json!({"contextId": "ctx-1", "title": "T", "shareUrl": "https://example.com/cn/share/a", "status": status});
+    let mut feed = Feed::new();
+    assert!(
+        feed.projection
+            .snapshot(0, "e")
+            .get("sharedContextImport")
+            .is_none(),
+        "a session without a share has no field"
+    );
+    feed.projection = std::mem::replace(
+        &mut feed.projection,
+        Projection::from_view(&view(Vec::new()), Followup::Queue, Vec::new()),
+    )
+    .with_shared_context(Some(pending("pending")));
+    assert_eq!(
+        feed.projection.snapshot(0, "e")["sharedContextImport"],
+        pending("pending")
+    );
+    // The store moved it (a reservation): the same value, one delta with the field alone.
+    let delta = feed
+        .projection
+        .shared_context_changed(pending("reserved"))
+        .unwrap();
+    assert_eq!(delta["op"], "state.updated");
+    assert_eq!(
+        delta["patch"],
+        json!({"sharedContextImport": pending("reserved")})
+    );
+    assert!(
+        feed.projection
+            .shared_context_changed(pending("reserved"))
+            .is_none()
+    );
+
+    feed.apply(KernelEvent::TurnStarted {
+        turn: TurnId::new("turn_1"),
+        command: Some(CommandId::new("c1")),
+    });
+    let intent: InputIntent = serde_json::from_value(json!({
+        "text": "hi",
+        "sharedContextRefs": [{"kind": "shared_context_import", "context_id": "ctx-1"}],
+    }))
+    .unwrap();
+    let Message::User(mut message) = user("msg_u1", "hi") else {
+        unreachable!()
+    };
+    message.intent = Some(Box::new(intent));
+    let deltas = feed.apply(KernelEvent::MessageDone {
+        message: Message::User(message),
+    });
+    let attached: Vec<&Value> = deltas
+        .iter()
+        .filter(|delta| {
+            delta["op"] == "state.updated" && delta["patch"].get("sharedContextImport").is_some()
+        })
+        .collect();
+    assert_eq!(attached.len(), 1, "{deltas:?}");
+    assert_eq!(
+        attached[0]["patch"],
+        json!({"sharedContextImport": pending("attached")})
+    );
+    assert_eq!(
+        feed.projection.snapshot(0, "e")["sharedContextImport"],
+        pending("attached")
+    );
+}
+
+/// A rebuilt history (rewind, edit) keeps the share's state: it is the store's, not the history's.
+#[test]
+fn a_rebuilt_projection_keeps_the_shared_context_state() {
+    let state = json!({"title": "T"});
+    let mut feed = Feed::new();
+    feed.projection = std::mem::replace(
+        &mut feed.projection,
+        Projection::from_view(&view(Vec::new()), Followup::Queue, Vec::new()),
+    )
+    .with_shared_context(Some(state.clone()));
+    let rebuilt = feed.projection.rebuilt(&view(Vec::new()));
+    assert_eq!(rebuilt.snapshot(0, "e")["sharedContextImport"], state);
+}

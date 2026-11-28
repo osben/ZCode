@@ -106,6 +106,7 @@ pub mod machine_param;
 pub mod manage;
 pub mod mcp;
 // Fork: specs/fork-rust-node-helper.md, "MCP Apps on Rust-hosted servers (F7)": the panel port of a Rust-run server.
+pub mod failure_probe;
 pub mod mcp_app;
 pub mod mcp_name;
 pub mod mcp_state;
@@ -139,6 +140,7 @@ pub mod session_api;
 pub mod session_deletion;
 pub mod session_follow;
 pub mod session_ops;
+pub mod shared_context;
 pub mod side_effect;
 pub mod side_request;
 pub mod slash_names;

@@ -199,3 +199,11 @@ fn a_strict_tool_adds_no_beta_of_its_own() {
     let plain = encode("claude-opus-5-5");
     assert!(!plain.body.contains("strict"), "{}", plain.body);
 }
+
+#[test]
+fn a_non_streaming_request_sends_no_stream_key() {
+    let mut streaming = request(Vec::new());
+    assert!(body(streaming.clone()).unwrap().contains("\"stream\":true"));
+    streaming.options.non_streaming = true;
+    assert!(!body(streaming).unwrap().contains("\"stream\""));
+}

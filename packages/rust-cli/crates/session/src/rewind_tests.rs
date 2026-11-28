@@ -238,3 +238,89 @@ async fn a_conflicting_file_rejects_the_whole_rewind() {
     );
     assert!(built.session.view().await.unwrap().messages.is_empty());
 }
+
+/// Node rebuilds the history from the persisted branch after a rewind (`rewind-message.ts`), and the shared context
+/// message is stored before every input (it was written at the import). The live history carries it in front of the
+/// input that attached it, so a rewind to an earlier input must keep it in front, in the live history and in the
+/// revert cursor, or the live session and the stored branch disagree.
+#[tokio::test]
+async fn a_rewind_keeps_the_shared_context_where_the_store_has_it() {
+    use rust_cli_kernel_api::ids::{CommandId, SessionId};
+    use rust_cli_kernel_api::message::UserOrigin;
+    use rust_cli_kernel_api::session_api::{CommandEnvelope, Delivery, QueuedKind};
+    let model = Arc::new(ScriptedModel::new(vec![
+        text_response(&["one"]),
+        text_response(&["two"]),
+    ]));
+    let built = Setup::new(model).build().await;
+    built.store.set_shared_context(
+        &SessionId::new("sess_1"),
+        "ctx-1",
+        "msg_sess_1_shared_context",
+        "the shared context",
+    );
+    let mut events = built.session.subscribe(Some(0));
+    built.session.send(submit("c1", "A")).await;
+    until(&mut events, finished).await;
+    built
+        .session
+        .send(CommandEnvelope {
+            id: CommandId::new("c2"),
+            command: Command::SubmitWith {
+                intent: Some(Box::new(
+                    serde_json::from_value(json!({
+                        "text": "B",
+                        "sharedContextRefs": [{"kind": "shared_context_import", "context_id": "ctx-1"}],
+                    }))
+                    .unwrap(),
+                )),
+                kind: QueuedKind::Text,
+                text: "B".to_owned(),
+                content: Vec::new(),
+                delivery: Delivery::Queue,
+                execution: None,
+                behind_held: false,
+                lease: None,
+            },
+        })
+        .await;
+    until(&mut events, finished).await;
+    let first = built
+        .session
+        .view()
+        .await
+        .unwrap()
+        .messages
+        .into_iter()
+        .find_map(|m| match m {
+            Message::User(user) if user.origin == UserOrigin::Human => Some(user.id),
+            _ => None,
+        })
+        .unwrap();
+    let ack = built
+        .session
+        .send(envelope(
+            "r1",
+            Command::Rewind {
+                target: first,
+                scope: RewindScope::Conversation,
+            },
+        ))
+        .await;
+    assert!(matches!(ack, Ack::Accepted { .. }), "{ack:?}");
+    let view = built.session.view().await.unwrap();
+    let ids: Vec<&str> = view.messages.iter().map(|m| m.id().as_str()).collect();
+    assert_eq!(ids, ["msg_sess_1_shared_context"]);
+    let facts = built.store.facts(&crate::test_support::meta().id);
+    let cursor = facts.iter().rev().find_map(|fact| match fact {
+        Fact::RevertSet { cursor } => Some(cursor.clone()),
+        _ => None,
+    });
+    let kept: Vec<String> = cursor
+        .unwrap()
+        .kept
+        .iter()
+        .map(|id| id.as_str().to_owned())
+        .collect();
+    assert_eq!(kept, ["msg_sess_1_shared_context"]);
+}

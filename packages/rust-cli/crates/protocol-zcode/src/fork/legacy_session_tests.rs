@@ -227,6 +227,27 @@ impl StoreQueries for Queries {
         Ok(())
     }
 
+    async fn import_shared_context(
+        &self,
+        session: &SessionId,
+        import: &rust_cli_kernel_api::store::SharedContextImport,
+    ) -> Result<(), StoreError> {
+        self.log.lock().unwrap().push(format!(
+            "import-shared {} {:?} {:?} {:?} {}",
+            session.as_str(),
+            import.title,
+            import.created_at,
+            import.markdown,
+            serde_json::Value::Object(import.provenance.clone())
+        ));
+        if self.fail_import {
+            return Err(StoreError::Storage {
+                message: "disk full".to_owned(),
+            });
+        }
+        Ok(())
+    }
+
     async fn discard_draft(&self, session: &SessionId) -> Result<bool, StoreError> {
         self.log
             .lock()
@@ -579,12 +600,6 @@ async fn fields_the_agent_cannot_honour_refuse_the_create_before_the_kernel() {
         ("toolDenylist", json!(["Bash"])),
         ("toolAllowlist", json!(["Read"])),
         ("parentSessionId", json!("p1")),
-        (
-            "importedHistory",
-            json!({"source": "sharedContext", "title": "t", "markdown": "m", "provenance": {
-                "shareId": "s", "projectionSha256": "a".repeat(64), "artifactSetSha256": "b".repeat(64),
-                "formatterVersion": 1, "markdownSha256": "c".repeat(64), "installedArtifacts": []}}),
-        ),
         ("executionWorktree", json!({"path": "/w/wt"})),
     ] {
         let mut params = automation_create("s4");
@@ -1343,4 +1358,122 @@ async fn a_failed_import_leaves_no_session_behind() {
     assert!(log.contains(&"discard s9".to_owned()), "{log:?}");
     assert!(log.contains(&"close s9".to_owned()), "{log:?}");
     assert!(server.bridge.get(&SessionId::new("s9")).is_none());
+}
+
+/// The golden Node wrote (`parsed` is what `zcodeSessionImportHistorySchema` made of `raw`).
+fn shared_golden() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../node-store/src/fixtures/shared_context_golden.json"
+    ))
+    .unwrap()
+}
+
+/// The params of a `sharedContext` import become the schema's output: trimmed strings, the schema's key order, the
+/// provenance without the keys the input left out.
+#[test]
+fn a_shared_context_import_parses_like_the_node_schema() {
+    let golden = shared_golden();
+    for (raw, parsed) in [
+        (&golden["raw"], &golden["history"]),
+        (&golden["minimal"]["raw"], &golden["minimal"]["parsed"]),
+    ] {
+        let import = super::shared_context_import(raw).unwrap();
+        assert_eq!(import.title, parsed["title"].as_str().unwrap());
+        assert_eq!(import.created_at, parsed["createdAt"].as_u64());
+        assert_eq!(import.markdown, parsed["markdown"].as_str().unwrap());
+        assert_eq!(
+            Value::Object(import.provenance).to_string(),
+            parsed["provenance"].to_string()
+        );
+    }
+}
+
+/// A string the schema trims to nothing is refused like the schema's `min(1)`.
+#[test]
+fn a_blank_shared_context_title_is_refused() {
+    let mut raw = shared_golden()["raw"].clone();
+    raw["title"] = json!("   ");
+    let error = super::shared_context_import(&raw).unwrap_err();
+    assert_eq!(error.code, -32602);
+    let mut raw = shared_golden()["raw"].clone();
+    raw["provenance"]["shareId"] = json!(" ");
+    assert!(super::shared_context_import(&raw).is_err());
+}
+
+/// The `sharedContext` import reaches the store's shared context port, not the history one.
+#[tokio::test]
+async fn a_shared_context_import_is_stored_through_its_own_port() {
+    let golden = shared_golden();
+    let import = super::shared_context_import(&golden["raw"]).unwrap();
+    let log: Log = Arc::new(StdMutex::new(Vec::new()));
+    let queries = Queries {
+        store: Arc::new(MemoryStore::default()),
+        log: log.clone(),
+        fail_persist: false,
+        fail_import: false,
+    };
+    super::Imported::SharedContext(import)
+        .store(&queries, &SessionId::new("s1"))
+        .await
+        .unwrap();
+    let entries = log.lock().unwrap().clone();
+    assert_eq!(entries.len(), 1);
+    assert!(
+        entries[0].starts_with("import-shared s1 \"Shared chat\" Some(1000)"),
+        "{entries:?}"
+    );
+}
+
+fn shared_import(id: &str) -> Value {
+    let mut params = automation_create(id);
+    params["importedHistory"] = shared_golden()["raw"].clone();
+    params
+}
+
+/// Node `persistImportedSessionHistory` for a `sharedContext` import, then `app.resume()`: the share is stored in one
+/// call of the store's own port (which persists the draft), then the session is opened again, like the Claude Code
+/// import. Nothing persists the session twice.
+#[tokio::test]
+async fn a_shared_context_import_stores_the_share_and_opens_the_session_again() {
+    let (_scope, server, kernel) = server();
+    call(&server, "session/create", shared_import("s8"))
+        .await
+        .unwrap();
+    let log = log(&kernel);
+    assert_eq!(log[0], "create s8 m2 high edit");
+    assert!(
+        log[1].starts_with(
+            "import-shared s8 \"Shared chat\" Some(1000) \"# Shared\\n\\nsome context\" "
+        ),
+        "{log:?}"
+    );
+    assert_eq!(&log[2..], ["close s8", "DisableTitleGeneration"]);
+    assert!(server.bridge.get(&SessionId::new("s8")).is_some());
+}
+
+/// A failed share import leaves no half-created id behind either.
+#[tokio::test]
+async fn a_failed_shared_context_import_leaves_no_session_behind() {
+    let (_scope, server, kernel) = server();
+    kernel
+        .fail_import
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let error = call(&server, "session/create", shared_import("s8"))
+        .await
+        .unwrap_err();
+    assert!(!error.message.contains("disk full"), "{error:?}");
+    let log = log(&kernel);
+    assert!(log.contains(&"discard s8".to_owned()), "{log:?}");
+    assert!(server.bridge.get(&SessionId::new("s8")).is_none());
+}
+
+/// The Host's params are checked like the schema: a share whose title is blank is `-32602`, before anything is created.
+#[tokio::test]
+async fn a_blank_shared_context_title_is_refused_before_the_kernel() {
+    let (_scope, server, kernel) = server();
+    let mut params = shared_import("s8");
+    params["importedHistory"]["title"] = json!("  ");
+    let error = call(&server, "session/create", params).await.unwrap_err();
+    assert_eq!(error.code, -32602);
+    assert!(log(&kernel).is_empty(), "{:?}", log(&kernel));
 }
