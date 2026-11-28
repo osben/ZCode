@@ -251,7 +251,11 @@ impl Pipeline {
                 payload["tool_use_id"] = Value::from(context.tool_use.as_str());
             }
             let payload = tag(payload, &call.machine);
-            let event = hooks::event(HookEventName::PermissionRequest, &call.hooks, payload).await;
+            let mut event =
+                hooks::event(HookEventName::PermissionRequest, &call.hooks, payload).await;
+            if self.node_hooks {
+                hooks::with_risk(&mut event, tool, shown);
+            }
             let request = self.hooks.run(event, context.cancel.clone()).await;
             // Fork: the dispatch is kept even when the hook denies the call (HK-UP-01): its runs still ran.
             self.record(
@@ -473,7 +477,10 @@ impl Pipeline {
             hooks::pre_tool_use(tool.name(), &input, context),
             &call.machine,
         );
-        let event = hooks::event(HookEventName::PreToolUse, &call.hooks, payload).await;
+        let mut event = hooks::event(HookEventName::PreToolUse, &call.hooks, payload).await;
+        if self.node_hooks {
+            hooks::with_risk(&mut event, tool, &input);
+        }
         let mut pre = self.hooks.run(event, context.cancel.clone()).await;
         // Fork: the dispatch is kept even when the hook denies or stops the call (HK-UP-01): its runs still ran.
         self.record(
@@ -623,6 +630,12 @@ impl Pipeline {
                 };
                 let text = match &failure {
                     Ok(ToolError::Cancelled) => INTERRUPT_FOR_TOOL_USE.to_owned(),
+                    // Fork: the raw Host error stays with the hooks (below); the model gets Node's fixed text and the
+                    // loop a flag (`withAutomationCreateLimitTurnStop`).
+                    Ok(ToolError::AutomationCreateLimit { .. }) => {
+                        messages.automation_limit = true;
+                        rust_cli_kernel_api::automation::CREATE_LIMIT_MODEL_MESSAGE.to_owned()
+                    }
                     Ok(other) => format_error(&other.to_string()),
                     Err(message) => message.clone(),
                 };

@@ -61,6 +61,9 @@ pub struct RunView {
     /// `mainAutomationToolsIncluded`); slice 2 (#449: `agents/src/spawn.rs` `NodeChild`, `ToolRule::node_child`)
     /// does the same for desktop subagents and forks, so a subagent of an automation run has no Cron tool.
     pub turn: crate::turn_limits::TurnLimits,
+    /// Fork: the id of the running main turn (Node `turnId` of the hook inputs); None outside a turn and for a
+    /// subagent.
+    pub turn_id: Option<crate::ids::TurnId>,
 }
 
 impl RunView {
@@ -76,6 +79,7 @@ impl RunView {
             goal: None,
             execution_worktree: None,
             turn: Default::default(),
+            turn_id: None,
         }
     }
 }

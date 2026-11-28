@@ -2,7 +2,7 @@
 //! 决定继续还是结束。
 
 use rust_cli_kernel_api::hooks::{
-    HookContext, HookEvent, HookEventName, HookInvocation, HookOutcome,
+    HookContext, HookEvent, HookEventName, HookInvocation, HookOutcome, NodeHookFields,
 };
 use rust_cli_kernel_api::message::{ContentBlock, Message};
 use rust_cli_kernel_api::model::{ModelSelection, QuerySource};
@@ -139,6 +139,10 @@ pub(crate) async fn stop_hooks(
             // 会话当前的主模型（owner 是会话 actor，model.md §6.1）。
             selection: view.selection,
             session_mode: None,
+            node: NodeHookFields {
+                turn: view.turn_id,
+                ..NodeHookFields::default()
+            },
         },
         ..HookEvent::new(
             name,

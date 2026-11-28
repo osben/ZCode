@@ -72,7 +72,7 @@ impl Actor {
                 });
             }
         }
-        let hook = self.user_prompt_submit(&text);
+        let hook = self.user_prompt_submit(&text, Some(turn.clone()));
         let (opening, request) = self.open_main_turn(turn, &limits);
         let hooks = self.deps.hooks.clone();
         let runner = self.deps.runner.clone();

@@ -108,8 +108,8 @@ Coverage: `crates/protocol-zcode/src/projection/context_breakdown_tests.rs`,
 
 ## Known differences
 
-- Rust never microcompacts, so `microcompactThresholdTokens` is always `null` (rule 1). A user who turns on
-  `compact.microcompact` in a Node-shared config gets no warning tone from it on Rust.
+- Rust never microcompacts, so `microcompactThresholdTokens` is always `null` (rule 1). So does the shipped Node
+  product: nothing there can set `compact.microcompact` (see [fork-rust-microcompaction.md](fork-rust-microcompaction.md)).
 - Node attaches `cache` and `breakdown` on the same event as the usage; Rust sends them on
   `ModelRequestCompleted`, which the session actor emits after the usage row is stored, so the patch can follow the
   `ContextUsage` patch of the same request by one frame.

@@ -345,3 +345,37 @@ async fn the_result_carries_the_hook_dispatches_in_run_order() {
         assert_eq!(invocation.runs.len(), 1);
     }
 }
+
+/// Fork: Node's compact hook inputs carry the history's estimate before and the summary request's usage total after
+/// (`runtime/methods/compact-active.ts`), and the turn the compaction runs in.
+#[tokio::test]
+async fn compact_hooks_carry_the_token_counts_and_the_turn() {
+    use rust_cli_kernel_api::ids::TurnId;
+    let hooks = Arc::new(Recorded::default());
+    let runner = ScriptedRunner::new(vec![Reply::Text("<summary>S</summary>".to_owned())]);
+    let mut ports = ports(runner, no_tools());
+    ports.hooks = hooks.clone();
+    let history = vec![human("u1", "hi"), reply("a1", "ok", None)];
+    let estimate: u64 = history
+        .iter()
+        .map(rust_cli_kernel_api::compaction::message_tokens)
+        .sum();
+    let mut request = request(history, CompactTrigger::Auto);
+    request.turn = Some(TurnId::new("turn_t1"));
+    Engine { ports: &ports }
+        .run(&request, true, &CancellationToken::new(), None)
+        .await
+        .unwrap();
+    let seen = hooks.0.lock_unpoisoned().clone();
+    let pre = &seen[0].context.node;
+    assert_eq!(seen[0].name, HookEventName::PreCompact);
+    assert_eq!(pre.pre_compact_tokens, Some(estimate));
+    assert_eq!(pre.post_compact_tokens, None);
+    assert_eq!(pre.turn, Some(TurnId::new("turn_t1")));
+    let post = &seen[2].context.node;
+    assert_eq!(seen[2].name, HookEventName::PostCompact);
+    assert_eq!(post.pre_compact_tokens, Some(estimate));
+    // The scripted summary run reports no usage: Node's `getUsageTotalTokens(undefined)` is 0.
+    assert_eq!(post.post_compact_tokens, Some(0));
+    assert_eq!(post.turn, Some(TurnId::new("turn_t1")));
+}

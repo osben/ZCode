@@ -62,6 +62,7 @@ impl Actor {
             agent: None,
             initial_token_gap: None,
             inject_agents_md: true,
+            turn: Some(turn.clone()),
         };
         let opening = self.open_turn(turn, None, SINK_REQUESTS);
         let sink = opening.sink.clone();
