@@ -87,7 +87,7 @@ pub(crate) struct Input {
     #[serde(default)]
     tool_disallowlist: Vec<String>,
     /// Fork: the off-peak task whose run this input is (specs/fork-rust-automations.md, slice 3). It hides OffPeakCreate
-    /// on the turn it opens ([`TurnLimits`]); the off-peak dispatch itself is not ported yet.
+    /// on the turn it opens ([`TurnLimits`]); the run itself is admitted by `admit_off_peak_run`.
     off_peak_task_id: Option<String>,
     /// Fork: `modelExecution` (slice 3 layer B). Only its `offPeak` run is read: the run opens when the input is
     /// admitted, and the turn's limits name its execution.

@@ -59,6 +59,13 @@ impl OffPeakPort for HostOffPeak {
         ))))
     }
 
+    fn user_selection(
+        &self,
+        execution: &str,
+    ) -> Option<rust_cli_kernel_api::model::ModelSelection> {
+        self.context.off_peak.user_selection_of(execution)
+    }
+
     fn tools_enabled(&self, session: &SessionId) -> bool {
         self.context.off_peak.tools_enabled(session.as_str())
     }

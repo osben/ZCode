@@ -41,6 +41,12 @@ pub trait OffPeakPort: Send + Sync {
         None
     }
 
+    /// Fork (slice 3 layer B): the model the user took run `execution` over with, once they did. A subagent that starts
+    /// after that runs on it and on no ticket (Node clears the subagent model override at the takeover).
+    fn user_selection(&self, _execution: &str) -> Option<crate::model::ModelSelection> {
+        None
+    }
+
     /// Fork: whether the off-peak tools are offered to `session`: its own flag when it was created or resumed with
     /// one, the workspace policy otherwise (Node injects `offPeakPort` into a session's runtime only then, so the model
     /// sees OffPeakCreate and OffPeakList only in such a session).

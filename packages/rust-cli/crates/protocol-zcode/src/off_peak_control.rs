@@ -528,6 +528,17 @@ impl OffPeakRuns {
             .and_then(|run| run.user_selection.clone())
     }
 
+    /// [`Self::user_selection`] for run `execution` of whichever session holds it.
+    pub(crate) fn user_selection_of(
+        &self,
+        execution: &str,
+    ) -> Option<rust_cli_kernel_api::model::ModelSelection> {
+        self.lock()
+            .values()
+            .find(|run| run.execution_id == execution && run.lifecycle.owned_by_user())
+            .and_then(|run| run.user_selection.clone())
+    }
+
     fn open_execution(&self, session: &str) -> Option<String> {
         self.lock()
             .get(session)

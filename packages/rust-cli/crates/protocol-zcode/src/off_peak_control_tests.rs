@@ -544,6 +544,18 @@ fn a_takeover_refuses_the_renewal_it_overtook() {
     assert!(!control.accepted);
 }
 
+/// The port answers the user's model by execution, from any session, only once the run was taken over.
+#[test]
+fn the_user_s_model_is_found_by_execution_once_the_run_was_taken_over() {
+    let runs = OffPeakRuns::default();
+    open_run(&runs);
+    assert_eq!(runs.user_selection_of("exe_1"), None);
+    let user = rust_cli_kernel_api::testing::selection();
+    let _ = runs.take_over("sess_1", user.clone());
+    assert_eq!(runs.user_selection_of("exe_1"), Some(user));
+    assert_eq!(runs.user_selection_of("exe_other"), None);
+}
+
 /// A subagent of a user-owned run is sent on no ticket (Node `createChildBinding`).
 #[test]
 fn a_user_owned_run_gives_its_children_no_ticket() {

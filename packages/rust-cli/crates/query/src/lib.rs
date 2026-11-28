@@ -218,6 +218,21 @@ impl QueryRunner for QueryLoop {
         sink: Arc<dyn RunSink>,
         abort: Abort,
     ) -> Result<QueryStop, QueryError> {
+        let mut request = request;
+        // Fork (slice 3 layer B): a subagent that starts after the user took its off-peak run over runs on the user's
+        // model and on no ticket (Node clears `subagentModelOverride` at the takeover). Its own run model without a
+        // ticket would bill the plan quota.
+        if matches!(
+            request.source,
+            rust_cli_kernel_api::model::QuerySource::Subagent(_)
+        ) && let Some(user) = request
+            .off_peak_execution
+            .as_deref()
+            .and_then(|execution| self.off_peak.as_ref()?.user_selection(execution))
+        {
+            request.selection = user;
+            request.off_peak_execution = None;
+        }
         let mut scope = RunScope::new(&request, sink, self.parts.clone(), abort);
         // Fork (slice 3 layer B): only the off-peak run's own turn is sent on its ticket.
         scope.off_peak_ticket = request

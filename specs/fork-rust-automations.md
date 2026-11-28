@@ -253,18 +253,18 @@ Known gaps (no zcode-rs mechanism yet, stated rather than invented):
 Target (unchanged): OffPeakCreate / OffPeakList through `offPeak/create|list`, registered only when the Host enabled
 them (`offPeakToolEnabled` on create/resume or `workspace/updateOffPeakToolPolicy`); the `sendText` off-peak fields
 (`offPeakTaskId`, `offPeakRunType`, `modelExecution.offPeak`), the `v4/offPeak/lifecycle` notifications matched on
-`executionId`, and `v4/conversation/offPeakControl` (`replace_ticket`, `cancel`). Until the dispatch path is honoured,
-`workspace/updateOffPeakToolPolicy` answers `enabled: false`, so the Host does not assume the tools exist.
+`executionId`, and `v4/conversation/offPeakControl` (`replace_ticket`, `cancel`). The policy flip is recorded under "Policy flip" below:
+`workspace/updateOffPeakToolPolicy` stores the policy and answers it as stored.
 
 **As built (layer A, branch `feat/rust-offpeak-slice3`).** Layer A is the tool surface, the Host port and the turn
-identity. Layer B (the execution runtime) is not built. The policy stays `false` and the app-server does not wire the
-port, so no off-peak tool is registered in production.
+identity. Layer B (the execution runtime: lifecycle notifications, control, ticket binding, background work, takeover)
+is built, in the sections below. The policy flip is the last step and is recorded there.
 
-Why layer B is not in this slice: a Host-dispatched off-peak run needs its model requests to carry the ticket
+Why layer B came after layer A: a Host-dispatched off-peak run needs its model requests to carry the ticket
 (`modelExecution.offPeak.ticketId`, `requestAuth`) and to wait for and replace it on the provider's expiry code
-(Node `core/src/runtime/off-peak/model-binding.ts`, `lifecycle.ts`). zcode-rs has no per-turn request-auth or
-per-turn execution selection path (`platform` `request_auth` is per provider, not per turn). Flipping the policy before
-that exists would let the Host create tasks whose runs bill the plan quota, so the flip waits for layer B.
+(Node `core/src/runtime/off-peak/model-binding.ts`, `lifecycle.ts`). That needed a per-request ticket path, which the
+"per-call override" decision below added. Flipping the policy before that existed would have let the Host create
+tasks whose runs bill the plan quota.
 
 Owners:
 
@@ -298,9 +298,9 @@ closes when the run ends, which also covers a run kept open by background work. 
 Node divergences kept: the title is not frozen (Node `createProtocolOffPeakPort`). OffPeakCreate needs approval;
 OffPeakList does not.
 
-Not built (layer B): `v4/offPeak/lifecycle` notifications, `v4/conversation/offPeakControl` (answers `-32601` as
-before), the ticket authority and model binding, takeover, and the session's off-peak record. The
-`offPeakToolEnabled` create and resume flags are accepted and ignored, as before.
+Layer B is built (see below): `v4/offPeak/lifecycle` notifications, `v4/conversation/offPeakControl`, the ticket
+authority and model binding, background work, takeover, and the per-session run record (`OffPeakRuns`). The
+`offPeakToolEnabled` create and resume flags are recorded per session (`record_off_peak_flag`).
 
 ### Slice 3 layer B: decision needed before the model binding
 
@@ -368,14 +368,17 @@ sequenceDiagram
 The lifecycle has the `running_user` state and the `user_takeover` event again (`user_owned`, `take_over`). While a model
 round of the run is open the ticket stays with it; it is released when the last round ends. The query loop reads
 `OffPeakTicketSource::user_selection` once per request round (`RunScope::user_took_over`), so the new model applies at a
-request boundary, never inside a request. Children started after the takeover get no ticket (`open_session` skips a
-user-owned run). A request that waits for a ticket when the takeover happens ends as cancelled, where Node refreshes the
-turn onto the user's model and retries.
+request boundary, never inside a request. A subagent that starts or resumes after the takeover runs on the user's model
+and on no ticket: `QueryLoop::run` asks `OffPeakPort::user_selection(execution)` for a subagent request and replaces
+its selection and drops its execution (Node clears `subagentModelOverride`; the child falls back to the session's own
+model). `open_session` also skips a user-owned run, so no ticket is handed out. A subagent already running keeps its
+requests until its next ticket poll, which then ends as cancelled (Node rejects it with `off_peak_user_takeover`). A
+request that waits for a ticket when the takeover happens ends as cancelled, where Node refreshes the turn onto the
+user's model and retries.
 
 Divergences kept: the turn's context prefix is not rebuilt for the new model (Node rebuilds the harness reminder text when
-the selection changed); a child started after the takeover still takes the run's model from its parent's run record,
-without a ticket (Node clears the subagent model override); `ticket_released` for the main turn comes when the turn ends,
-not at the switch.
+the selection changed); a subagent started after the takeover takes the user's model even when its definition pins
+another one; `ticket_released` for the main turn comes when the turn ends, not at the switch.
 
 Divergences kept (earlier layers): the renewal is also shown to the model transport as a `Retrying` notice.
 
