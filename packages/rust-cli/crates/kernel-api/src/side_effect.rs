@@ -105,7 +105,6 @@ const TABLE: &[(&str, Option<Scope>)] = &[
 const RISK: &[(&str, &str)] = &[
     (names::AGENT, "low"),
     (names::AMEND_WORKFLOW, "low"),
-    ("ApplyPatch", "medium"),
     (names::ASK_USER_QUESTION, "low"),
     (names::BASH, "high"),
     (names::CREATE_WORKFLOW, "low"),
@@ -130,7 +129,6 @@ const RISK: &[(&str, &str)] = &[
     (names::OFF_PEAK_LIST, "low"),
     (names::READ, "low"),
     (names::READ_TOPIC_RESOURCE, "low"),
-    ("ReplyToChannel", "medium"),
     (names::RESOLVE_WORKFLOW_QUESTION, "low"),
     (names::RESUME_WORKFLOW_RUN, "low"),
     (names::SAVE_WORKFLOW, "medium"),
@@ -143,7 +141,6 @@ const RISK: &[(&str, &str)] = &[
     (names::WAIT_FOR_MCP_SERVERS, "low"),
     (names::WEB_FETCH, "medium"),
     (names::WEB_SEARCH, "low"),
-    ("Workflow", "high"),
     (names::WRITE, "medium"),
     ("submit_result", "low"),
     ("escalate", "low"),
@@ -153,10 +150,25 @@ const RISK: &[(&str, &str)] = &[
 /// The MCP tool Node runs host-side Node code with (`mcp/index.ts`): not an ordinary network call.
 const NODE_REPL_JS: &str = "mcp__node_repl__js";
 
+/// The names Node's `PermissionService.isReadOnlyTool` lists: its fallbacks key on the name, never on the call.
+const NODE_READ_ONLY_NAMES: &[&str] = &[
+    "Read",
+    "Glob",
+    "Grep",
+    "WebSearch",
+    "WebFetch",
+    "TodoRead",
+    "TodoWrite",
+    "AskUserQuestion",
+    "Agent",
+    "Task",
+    "Skill",
+];
+
 /// Node's `riskLevel` of a tool, as the PreToolUse and PermissionRequest hook inputs carry it: the handler's
 /// declaration; for an MCP tool the `mcp/index.ts` rule (destructive high, read-only low, else medium; the host
-/// `node_repl` `js` is high); for any other name Node's `PermissionService.getRiskLevel` fallback (read-only low, else
-/// medium).
+/// `node_repl` `js` is high). A name Node has no handler for (a Rust-only tool) takes `PermissionService.getRiskLevel`
+/// as Node would apply it to an unknown name: `low` for the names of its read-only list, else `medium`.
 pub fn risk_level(name: &str, read_only: bool, destructive: bool) -> &'static str {
     if let Some((_, risk)) = RISK.iter().find(|(listed, _)| *listed == name) {
         return risk;
@@ -171,7 +183,11 @@ pub fn risk_level(name: &str, read_only: bool, destructive: bool) -> &'static st
             (false, false) => "medium",
         };
     }
-    if read_only { "low" } else { "medium" }
+    if NODE_READ_ONLY_NAMES.contains(&name) {
+        "low"
+    } else {
+        "medium"
+    }
 }
 
 /// Node's `metadata.sideEffectScope` of a tool for the PreToolUse input: the handler's declaration, `network` for an
@@ -187,10 +203,14 @@ pub fn declared_scope(name: &str) -> Option<&'static str> {
     lookup(name).flatten().map(Scope::node_name)
 }
 
-/// The scope of the PermissionRequest input: [`declared_scope`], else Node's permission fallback (`none` for a
-/// read-only tool, else `workspace`; `PermissionService.resolveCapability`).
-pub fn permission_scope(name: &str, read_only: bool) -> &'static str {
-    declared_scope(name).unwrap_or(if read_only { "none" } else { "workspace" })
+/// The scope of the PermissionRequest input: [`declared_scope`], else Node's `PermissionService.resolveCapability`
+/// fallback by name (`none` for its read-only list, else `workspace`). Only a Rust-only tool reaches the fallback.
+pub fn permission_scope(name: &str) -> &'static str {
+    declared_scope(name).unwrap_or(if NODE_READ_ONLY_NAMES.contains(&name) {
+        "none"
+    } else {
+        "workspace"
+    })
 }
 
 /// The table's entry for `name`: the outer `Option` is "listed", the inner one is the declared scope.

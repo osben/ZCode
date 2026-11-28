@@ -105,7 +105,7 @@ pub(crate) fn with_risk(event: &mut HookEvent, tool: &dyn Tool, input: &Value) {
     node.risk_level = Some(side_effect::risk_level(tool.name(), read_only, destructive).to_owned());
     node.side_effect_scope = match event.name {
         HookEventName::PermissionRequest => {
-            Some(side_effect::permission_scope(tool.name(), read_only).to_owned())
+            Some(side_effect::permission_scope(tool.name()).to_owned())
         }
         _ => side_effect::declared_scope(tool.name()).map(str::to_owned),
     };

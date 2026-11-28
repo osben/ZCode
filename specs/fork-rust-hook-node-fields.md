@@ -26,20 +26,23 @@ script.
 1. Owner: `HookContext::node` (`NodeHookFields`, kernel-api). Call sites fill it, the stdin builder reads it. No other
    code path reads it.
 2. `turnId` is the running main turn's id (`turn_<uuid>`, the session actor's `TurnId`). It comes from
-   `RunView::turn_id` for tool and Stop events, and from `CompactRequest::turn` for compaction events (manual
-   `/compact` sets its own turn; auto and reactive compaction read the view). SessionStart, SessionEnd, the permission
-   Notification and UserPromptSubmit carry none: they fire outside the turn, as far as Rust knows. A subagent run has
-   no `turn_id` in its view.
+   `RunView::turn_id` for tool and Stop events, from `CompactRequest::turn` for compaction events (manual `/compact`
+   sets its own turn; auto and reactive compaction read the view), and from the actor's new turn for
+   UserPromptSubmit (the id is allocated before the hook event is built; a steer's UserPromptSubmit takes the running
+   turn). SessionStart, SessionEnd and the permission Notification carry none: they fire outside a turn. A subagent
+   run has no `turn_id` in its view.
 3. `traceId` has no Rust counterpart, since zcode-rs keeps no trace context. It is the uuid part of the turn id, so all
    events of one turn share it, as in Node. An event without a turn takes the uuid part of the session id (Node mints
    a fresh root trace there). Both are uuids; the value differs from Node's only in being derived, not random.
 4. `riskLevel` is looked up by tool name in a table copied from Node's handlers (`core/src/tool/handlers/*.ts`,
-   `side_effect::risk_level`). An MCP tool follows `mcp/index.ts`: destructive `high`, read-only `low`, else
-   `medium`; the host `node_repl` `js` is `high`. A name without a declaration takes `PermissionService.getRiskLevel`
-   (read-only `low`, else `medium`).
+   `side_effect::risk_level`; only tools zcode-rs has are listed). An MCP tool follows `mcp/index.ts`: destructive
+   `high`, read-only `low`, else `medium`; the host `node_repl` `js` is `high`. A zcode-rs-only tool has no Node
+   handler, so no Node value: it takes what `PermissionService.getRiskLevel` gives an unknown name, by name and not
+   by the call (`low` for the names of Node's read-only list, else `medium`). That is a zcode-rs choice.
 5. `sideEffectScope` of PreToolUse is the declared scope (`side_effect::declared_scope`: the handler's scope, `network`
-   for an MCP tool, `system` for `node_repl` `js`); the key is absent for a name Node declares no scope for. For
-   PermissionRequest an undeclared scope falls back to `none` for a read-only call and `workspace` otherwise.
+   for an MCP tool, `system` for `node_repl` `js`); the key is absent for a name without one. For PermissionRequest a
+   missing scope takes `PermissionService.resolveCapability`'s name-based fallback (`none` for Node's read-only list,
+   else `workspace`), again a zcode-rs choice for tools Node does not have.
 6. `preCompactTokenCount` is the plain estimate over the active history (the same estimate the engine sizes groups
    with), not the usage-anchored count the boundary keeps. `postCompactTokenCount` is the summary request's usage:
    input plus cache creation and read plus output, 0 when the run reported none. PreCompact has only the first.
@@ -51,10 +54,8 @@ script.
 - A Bash call Node judges read-only at permission time gets `low` and `none` there; the hook input of such a call
   reaches PreToolUse with the entry's static `high` and `system` in Node too, and PermissionRequest never fires for it,
   so there is no difference in what a script sees.
-- Rust-only tools (Task\*, Monitor, ScheduleWakeup and others) are not in Node's table: PreToolUse omits the scope and
-  takes the fallback risk, PermissionRequest takes both fallbacks.
-- `turnId` for UserPromptSubmit is absent although Node's input may have it: the hook runs at admission, before the
-  actor opens the turn.
+- zcode-rs-only tools (Task\*, Monitor, ScheduleWakeup and others) have no Node value; see rules 4 and 5.
+- `traceId` is derived, not random (rule 3).
 
 ## Tests
 

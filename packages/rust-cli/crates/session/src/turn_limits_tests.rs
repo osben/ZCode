@@ -2,6 +2,7 @@
 //! automation turn hides the automation mutation tools and offers CronPauseSelf; an ordinary turn hides
 //! CronPauseSelf; a disallowlist applies to its own turn only.
 
+use rust_cli_kernel_api::hooks::{HookEvent, HookEventName};
 use rust_cli_kernel_api::permission::{ExecutionState, PermissionMode};
 use rust_cli_kernel_api::session_api::{InputExecution, QueuedKind};
 use rust_cli_kernel_api::testing::FakeTool;
@@ -280,4 +281,78 @@ async fn a_limits_only_input_leaves_the_session_mode_alone() {
         PermissionMode::AcceptEdits,
         "drained from the queue"
     );
+}
+
+/// Records every hook event it is asked to run, and answers with nothing.
+#[derive(Default)]
+struct RecordedEvents(std::sync::Mutex<Vec<HookEvent>>);
+
+#[async_trait::async_trait]
+impl rust_cli_kernel_api::hooks::HookRunner for RecordedEvents {
+    async fn run(
+        &self,
+        event: HookEvent,
+        _cancel: tokio_util::sync::CancellationToken,
+    ) -> rust_cli_kernel_api::hooks::HookOutcome {
+        self.0.lock().unwrap().push(event);
+        rust_cli_kernel_api::hooks::HookOutcome::default()
+    }
+}
+
+/// A tool that records the turn id its session view names.
+#[derive(Default)]
+struct Probe(Arc<std::sync::Mutex<Option<rust_cli_kernel_api::ids::TurnId>>>);
+
+#[async_trait::async_trait]
+impl rust_cli_kernel_api::tool::Tool for Probe {
+    fn name(&self) -> &str {
+        "Probe"
+    }
+    fn input_schema(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object"})
+    }
+    fn description(&self, _context: &rust_cli_kernel_api::tool::PromptContext) -> String {
+        String::new()
+    }
+    async fn call(
+        &self,
+        _input: serde_json::Value,
+        context: rust_cli_kernel_api::tool::ToolUseContext,
+        _progress: tokio::sync::mpsc::Sender<rust_cli_kernel_api::tool::ToolProgress>,
+    ) -> Result<rust_cli_kernel_api::tool::ToolOutput, rust_cli_kernel_api::tool::ToolError> {
+        let view = context.session_ops.view().await;
+        *self.0.lock().unwrap() = view.and_then(|view| view.turn_id);
+        Ok(rust_cli_kernel_api::tool::text("ok".to_owned()))
+    }
+}
+
+/// Fork: the session view names the running turn, which is the turn of the UserPromptSubmit event (Node's `turnId` of
+/// the tool, Stop and compact hook inputs; specs/fork-rust-hook-node-fields.md).
+#[tokio::test]
+async fn the_session_view_names_the_turn_of_the_user_prompt_submit_event() {
+    let scope = TaskScope::root("test", |_| {});
+    let model = Arc::new(ScriptedModel::new(vec![
+        rust_cli_kernel_api::testing::tool_use_response("toolu_1", "Probe", &serde_json::json!({})),
+        text_response(&["done"]),
+    ]));
+    let hooks = Arc::new(RecordedEvents::default());
+    let probe = Probe::default();
+    let seen_turn = probe.0.clone();
+    let (_store, session) = tool_session(&scope, hooks.clone(), model, vec![Arc::new(probe)]).await;
+    let mut events = session.subscribe(Some(0));
+    session
+        .send(submit_limited("t1", TurnLimits::default()))
+        .await;
+    until_finished(&mut events, 1).await;
+    let seen = hooks.0.lock().unwrap().clone();
+    let submitted = seen
+        .iter()
+        .find(|event| event.name == HookEventName::UserPromptSubmit)
+        .expect("UserPromptSubmit ran")
+        .context
+        .node
+        .turn
+        .clone();
+    assert!(submitted.is_some(), "UserPromptSubmit names its turn");
+    assert_eq!(*seen_turn.lock().unwrap(), submitted);
 }
