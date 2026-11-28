@@ -164,3 +164,110 @@ fn a_completed_run_is_not_reopened_by_work() {
     life.work_changed(running());
     assert_eq!(life.state(), State::Completed);
 }
+
+/// Node `takeOver` (off-peak-lifecycle.test.ts): the user's takeover keeps the ticket while a model round of the run is
+/// open, refuses a late renewal, and releases the ticket once the round is released, exactly once.
+#[test]
+fn a_takeover_keeps_the_ticket_of_an_open_round_and_refuses_late_renewals() {
+    let mut life = OffPeakLifecycle::new("tkt_1");
+    assert!(life.retain_idle_model_round());
+    life.drain_events();
+    life.take_over(background());
+    assert!(life.owned_by_user());
+    assert_eq!(life.state(), State::RunningUser);
+    assert_eq!(
+        life.drain_events(),
+        vec![Event::UserTakeover, Event::StateChanged(State::RunningUser)]
+    );
+    assert_eq!(life.ticket_expired("tkt_1"), None);
+    assert!(!life.replace_ticket(1, "late", background()));
+    assert!(
+        !life.retain_idle_model_round(),
+        "a user-owned run takes no new round"
+    );
+    life.release_idle_model_round(background());
+    life.release_idle_model_round(background());
+    assert_eq!(
+        life.drain_events(),
+        vec![Event::TicketReleased {
+            ticket_id: "tkt_1".to_owned()
+        }],
+        "released once, and the run is not complete while background work remains"
+    );
+    assert_eq!(life.state(), State::RunningUser);
+}
+
+/// A takeover while the run waits for a renewal ends the wait: the old answer cannot take the run back.
+#[test]
+fn a_takeover_while_waiting_for_a_renewal_ends_the_wait() {
+    let mut life = OffPeakLifecycle::new("tkt_1");
+    assert!(life.retain_idle_model_round());
+    let renewal = life.ticket_expired("tkt_1").expect("a renewal");
+    life.drain_events();
+    life.take_over(running());
+    assert!(!life.replace_ticket(renewal, "late", running()));
+    assert_eq!(life.state(), State::RunningUser);
+    assert!(
+        !life.ticket_ready(),
+        "the held round does not make a user-owned run's ticket usable while a renewal was pending"
+    );
+}
+
+/// With no round open and no work left, the takeover releases the ticket and completes the run in Node's order.
+#[test]
+fn a_takeover_with_nothing_left_completes_the_run() {
+    let mut life = OffPeakLifecycle::new("tkt_1");
+    life.take_over(idle());
+    assert_eq!(
+        life.drain_events(),
+        vec![
+            Event::UserTakeover,
+            Event::TicketReleased {
+                ticket_id: "tkt_1".to_owned()
+            },
+            Event::StateChanged(State::Completed),
+            Event::Completed {
+                outcome: Outcome::Succeeded
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_takeover_is_idempotent_and_never_reopens_a_finished_run() {
+    let mut life = OffPeakLifecycle::new("tkt_1");
+    life.work_changed(running());
+    life.take_over(running());
+    life.drain_events();
+    life.take_over(running());
+    assert!(life.drain_events().is_empty());
+    life.cancel();
+    life.drain_events();
+    life.take_over(running());
+    assert!(life.drain_events().is_empty());
+    assert_eq!(life.state(), State::Cancelled);
+}
+
+/// Node `waitForTicket`: a user-owned run's ticket is usable only by a round that is still open.
+#[test]
+fn a_user_owned_run_s_ticket_is_ready_only_for_an_open_round() {
+    let mut life = OffPeakLifecycle::new("tkt_1");
+    assert!(life.retain_idle_model_round());
+    life.take_over(running());
+    assert!(life.ticket_ready());
+    life.release_idle_model_round(running());
+    assert!(!life.ticket_ready());
+}
+
+/// Node `workChanged`: a user-owned run reports `running_user` for as long as it has work, before and after.
+#[test]
+fn a_user_owned_run_stays_in_running_user_until_it_completes() {
+    let mut life = OffPeakLifecycle::new("tkt_1");
+    assert!(life.retain_idle_model_round());
+    life.take_over(running());
+    life.work_changed(background());
+    life.work_changed(running());
+    assert_eq!(life.state(), State::RunningUser);
+    life.release_idle_model_round(idle());
+    assert_eq!(life.state(), State::Completed);
+}

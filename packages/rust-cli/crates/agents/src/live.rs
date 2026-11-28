@@ -678,6 +678,16 @@ impl Live {
         })
     }
 
+    /// Fork (slice 3 layer B): the off-peak run the agent's current run counts for, set at every start (a resume
+    /// included) from the session's open run: its work is the run's work while it is set.
+    pub(crate) fn set_off_peak_execution(&self, agent: &AgentId, execution: Option<String>) {
+        self.change(|agents| {
+            if let Some(entry) = agents.get_mut(agent) {
+                entry.off_peak_execution = execution;
+            }
+        });
+    }
+
     pub(crate) fn finish(&self, agent: &AgentId, ending: Ending) {
         self.change(|agents| {
             if let Some(entry) = agents.get_mut(agent) {

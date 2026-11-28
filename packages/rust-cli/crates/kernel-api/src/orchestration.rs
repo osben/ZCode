@@ -63,6 +63,11 @@ pub struct QueryRequest {
     /// requests are sent on that run's ticket. None for every other run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub off_peak_execution: Option<String>,
+    /// Fork (slice 3 layer B): the ticket this run's model requests are sent on. Set by whoever bound the run: a
+    /// subagent's binding at its start (`OffPeakPort::child_binding`), or the main turn's compaction (the turn's own
+    /// ticket). A main turn leaves it None and its ticket is found by `off_peak_execution`. Not serialised.
+    #[serde(skip)]
+    pub off_peak_ticket: Option<crate::off_peak_ticket::TicketSource>,
     /// Workflow: the workflow run a workflow actor's runs belong to. The run's model requests are admitted under that
     /// run (see `RequestOptions::admission_run`). None for every other run, and a subagent the actor starts does not
     /// inherit it.
@@ -96,6 +101,7 @@ impl QueryRequest {
             prompt_hook_messages: Vec::new(),
             inject_agents_md: true,
             off_peak_execution: None,
+            off_peak_ticket: None,
             admission_run: None,
         }
     }

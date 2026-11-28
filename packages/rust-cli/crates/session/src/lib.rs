@@ -602,6 +602,13 @@ impl SessionHandle for Session {
         self.deps.agents.child_run(child)
     }
 
+    async fn off_peak_work(
+        &self,
+        execution: &str,
+    ) -> rust_cli_kernel_api::agents::OffPeakAgentWork {
+        self.deps.agents.off_peak_work(&self.id, execution).await
+    }
+
     /// 子代理列表与后台任务的同一份快照（修复线 F34，tui-panels.md §0）：actor 只给出工作区，命令与子代理在调用方的
     /// 任务里取，一次回执。
     async fn tasks_snapshot(

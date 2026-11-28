@@ -122,6 +122,9 @@ pub(crate) struct RunScope {
     pub(crate) exhausted: mcp_wait::Exhausted,
     /// Fork (slice 3 layer B): the ticket of the off-peak run this run belongs to; None for every other run.
     pub(crate) off_peak_ticket: Option<rust_cli_kernel_api::off_peak_ticket::TicketSource>,
+    /// Fork (slice 3 layer B): the user took the off-peak run over and this run moved to their model, so its requests
+    /// no longer carry the ticket (see [`RunScope::user_took_over`]).
+    pub(crate) off_peak_left: std::sync::atomic::AtomicBool,
     /// Workflow: the workflow run this run's model requests are admitted under (a workflow actor's); None otherwise.
     pub(crate) admission_run: Option<rust_cli_kernel_api::ids::WorkflowRunId>,
 }
@@ -147,8 +150,32 @@ impl RunScope {
             parts,
             exhausted: Default::default(),
             off_peak_ticket: None,
+            off_peak_left: std::sync::atomic::AtomicBool::new(false),
             admission_run: request.admission_run.clone(),
         }
+    }
+
+    /// The ticket this run's requests go on right now: its own, unless the user took the run over and the run moved to
+    /// their model.
+    pub(crate) fn ticket_now(&self) -> Option<rust_cli_kernel_api::off_peak_ticket::TicketSource> {
+        self.off_peak_ticket.clone().filter(|_| {
+            !self
+                .off_peak_left
+                .load(std::sync::atomic::Ordering::Acquire)
+        })
+    }
+
+    /// Fork (slice 3 layer B, Node `refreshOffPeakTurnAfterTakeover`): the model the user took this run's off-peak
+    /// run over with, the first time it is asked after they did. From then on the run's requests carry no ticket.
+    /// Called once per request round, so the new model applies at a request boundary, never inside a request.
+    pub(crate) fn user_took_over(&self) -> Option<ModelSelection> {
+        use std::sync::atomic::Ordering;
+        if self.off_peak_left.load(Ordering::Acquire) {
+            return None;
+        }
+        let selection = self.off_peak_ticket.as_ref()?.0.user_selection()?;
+        self.off_peak_left.store(true, Ordering::Release);
+        Some(selection)
     }
 
     /// 会话现在的状态：输出端的一次读取（同一时刻的值，工作线 F134）。会话 actor 是唯一 owner，工具改过的模式与工作目录
@@ -202,11 +229,18 @@ impl QueryRunner for QueryLoop {
         abort: Abort,
     ) -> Result<QueryStop, QueryError> {
         let mut scope = RunScope::new(&request, sink, self.parts.clone(), abort);
-        // Fork (slice 3 layer B): only the off-peak run's own turn is sent on its ticket.
-        scope.off_peak_ticket = request
-            .off_peak_execution
-            .as_deref()
-            .and_then(|execution| self.off_peak.as_ref()?.ticket(&request.session, execution));
+        // Fork (slice 3 layer B): a request that was bound by its owner carries its ticket (a subagent's binding, the
+        // main turn's compaction); the main turn of an off-peak run finds its own by its execution. Nothing else is on
+        // a ticket, and a subagent never looks one up here: its model and ticket were chosen together at its start.
+        scope.off_peak_ticket = request.off_peak_ticket.clone().or_else(|| {
+            matches!(
+                request.source,
+                rust_cli_kernel_api::model::QuerySource::MainThread
+            )
+            .then(|| request.off_peak_execution.as_deref())
+            .flatten()
+            .and_then(|execution| self.off_peak.as_ref()?.ticket(&request.session, execution))
+        });
         run::run(Arc::new(scope), request).await
     }
 

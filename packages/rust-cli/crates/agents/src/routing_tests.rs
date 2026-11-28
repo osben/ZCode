@@ -388,6 +388,7 @@ async fn background_agents_count_running_ones_and_unacked_notices() {
 async fn a_subagent_of_an_off_peak_turn_is_sent_on_its_ticket() {
     let gates = Gates::default();
     let harness = held(&gates, true);
+    *harness.off_peak.binding.lock().unwrap() = Some(binding("exe_1", "run-model", true));
     let launched = harness
         .call_as_in(
             ROOT,
@@ -438,4 +439,200 @@ async fn a_subagent_of_an_ordinary_run_is_not_sent_on_a_ticket() {
     let _plain = spawned(&text(&launched));
     harness.started(1).await;
     assert_eq!(harness.seen()[0].request.off_peak_execution, None);
+}
+
+/// Fork (slice 3 layer B, Node `readWork`): the work of an off-peak run is its own background subagents, running and
+/// then until their notice is committed. An agent of another run, or of no run, is not the run's work.
+#[tokio::test]
+async fn the_off_peak_work_of_a_run_is_its_own_agents_and_their_uncommitted_notices() {
+    use rust_cli_kernel_api::agents::OffPeakAgentWork;
+    let gates = Gates::default();
+    let harness = held(&gates, true);
+    let signals = harness.agents.signals();
+    let root = SessionId::new(ROOT);
+    let mut notices = signals.signals(&root);
+    *harness.off_peak.binding.lock().unwrap() = Some(binding("exe_1", "run-model", true));
+    let launched = harness
+        .call_as_in(
+            ROOT,
+            "Agent",
+            json!({"description": "Ours", "prompt": "Go."}),
+            None,
+            "run_off_peak_root",
+            Some("exe_1"),
+        )
+        .await
+        .0;
+    let ours = spawned(&text(&launched));
+    harness.started(1).await;
+    *harness.off_peak.binding.lock().unwrap() = None;
+    let launched = harness
+        .call(
+            ROOT,
+            "Agent",
+            json!({"description": "Plain", "prompt": "Go."}),
+        )
+        .await;
+    let plain = spawned(&text(&launched));
+    harness.started(2).await;
+    let running = OffPeakAgentWork {
+        running: true,
+        notifying: false,
+    };
+    assert_eq!(signals.off_peak_work(&root, "exe_1").await, running);
+    assert_eq!(
+        signals.off_peak_work(&root, "exe_2").await,
+        OffPeakAgentWork::default(),
+        "another run's execution has no work here"
+    );
+    // The ordinary agent ends: its notice does not count for the run.
+    gates.release(&plain.session);
+    let _ = next_notice(&mut notices).await;
+    assert_eq!(signals.off_peak_work(&root, "exe_1").await, running);
+    // The run's agent ends: until its notice is committed (acked) the run still has work.
+    gates.release(&ours.session);
+    let notice = next_notice(&mut notices).await;
+    assert_eq!(notice.agent.as_str(), ours.id);
+    assert_eq!(
+        signals.off_peak_work(&root, "exe_1").await,
+        OffPeakAgentWork {
+            running: false,
+            notifying: true
+        }
+    );
+    signals.ack(&root, notice.seq).await;
+    assert_eq!(
+        signals.off_peak_work(&root, "exe_1").await,
+        OffPeakAgentWork::default()
+    );
+}
+
+fn binding(
+    execution: &str,
+    model: &str,
+    ticket: bool,
+) -> rust_cli_kernel_api::off_peak::ChildBinding {
+    let mut selection = rust_cli_kernel_api::testing::selection();
+    selection.model = model.to_owned();
+    rust_cli_kernel_api::off_peak::ChildBinding {
+        execution: execution.to_owned(),
+        selection: Some(selection),
+        ticket: ticket.then(|| {
+            rust_cli_kernel_api::off_peak_ticket::TicketSource(std::sync::Arc::new(NoTicket))
+        }),
+    }
+}
+
+struct NoTicket;
+
+#[async_trait::async_trait]
+impl rust_cli_kernel_api::off_peak_ticket::OffPeakTicketSource for NoTicket {
+    async fn acquire(
+        &self,
+    ) -> Result<rust_cli_kernel_api::off_peak_ticket::Ticket, rust_cli_kernel_api::model::ModelError>
+    {
+        unreachable!("never sent in these tests")
+    }
+
+    fn refused_as_expired(
+        &self,
+        _provider: &str,
+        _error: &rust_cli_kernel_api::model::ModelError,
+    ) -> bool {
+        false
+    }
+
+    async fn expired(
+        &self,
+        _ticket_id: &str,
+    ) -> Result<(), rust_cli_kernel_api::model::ModelError> {
+        Ok(())
+    }
+}
+
+/// Node reads the session's current off-peak run on every start, resumes included (`runAgentToCompletion`, then
+/// `runExploreAgent`). A child spawned in a normal turn and resumed inside a later run is bound to that run: its model,
+/// its ticket and its place in the run's work.
+#[tokio::test]
+async fn a_child_resumed_inside_a_run_is_bound_to_that_run() {
+    let gates = Gates::default();
+    let harness = held(&gates, false);
+    let signals = harness.agents.signals();
+    let root = SessionId::new(ROOT);
+    let mut notices = signals.signals(&root);
+    let launched = harness
+        .call(
+            ROOT,
+            "Agent",
+            json!({"description": "Worker", "prompt": "Go."}),
+        )
+        .await;
+    let worker = spawned(&text(&launched));
+    harness.started(1).await;
+    assert_eq!(harness.seen()[0].request.off_peak_execution, None);
+    gates.release(&worker.session);
+    let _ = next_notice(&mut notices).await;
+    // Run B opens, and the finished child is resumed.
+    *harness.off_peak.binding.lock().unwrap() = Some(binding("exe_B", "run-b-model", true));
+    let _ = harness
+        .call(
+            ROOT,
+            "SendMessage",
+            json!({"to": worker.id, "message": "again"}),
+        )
+        .await;
+    harness.started(2).await;
+    let resumed = harness.seen()[1].request.clone();
+    assert_eq!(resumed.off_peak_execution.as_deref(), Some("exe_B"));
+    assert_eq!(resumed.selection.model, "run-b-model");
+    assert!(resumed.off_peak_ticket.is_some());
+    assert!(
+        signals.off_peak_work(&root, "exe_B").await.running,
+        "the resumed child is run B's work"
+    );
+}
+
+/// A child spawned inside run A and resumed when no run is open is bound to no run: no execution, no ticket, and not run
+/// A's model.
+#[tokio::test]
+async fn a_child_resumed_after_its_run_ended_keeps_nothing_of_it() {
+    let gates = Gates::default();
+    let harness = held(&gates, false);
+    let signals = harness.agents.signals();
+    let root = SessionId::new(ROOT);
+    let mut notices = signals.signals(&root);
+    *harness.off_peak.binding.lock().unwrap() = Some(binding("exe_A", "run-a-model", true));
+    let launched = harness
+        .call_as_in(
+            ROOT,
+            "Agent",
+            json!({"description": "Worker", "prompt": "Go."}),
+            None,
+            "run_off_peak_root",
+            Some("exe_A"),
+        )
+        .await
+        .0;
+    let worker = spawned(&text(&launched));
+    harness.started(1).await;
+    let first = harness.seen()[0].request.clone();
+    assert_eq!(first.off_peak_execution.as_deref(), Some("exe_A"));
+    assert_eq!(first.selection.model, "run-a-model");
+    gates.release(&worker.session);
+    let _ = next_notice(&mut notices).await;
+    // Run A is over.
+    *harness.off_peak.binding.lock().unwrap() = None;
+    let _ = harness
+        .call(
+            ROOT,
+            "SendMessage",
+            json!({"to": worker.id, "message": "again"}),
+        )
+        .await;
+    harness.started(2).await;
+    let resumed = harness.seen()[1].request.clone();
+    assert_eq!(resumed.off_peak_execution, None);
+    assert!(resumed.off_peak_ticket.is_none());
+    assert_ne!(resumed.selection.model, "run-a-model");
+    assert!(!signals.off_peak_work(&root, "exe_A").await.running);
 }

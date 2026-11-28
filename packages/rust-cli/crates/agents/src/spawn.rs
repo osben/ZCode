@@ -503,6 +503,30 @@ async fn run_loop(
         inner: core.ports.queries.runner(tools, context),
         book: core.runs.clone(),
     };
+    // Fork (slice 3 layer B, Node `getOffPeakExecution(this)` then `runExploreAgent`): every start, a resume included,
+    // binds the child to the session's current open run, in one answer: the run's model with its ticket, or the user's
+    // model with none. With no open run the child runs on the model Node picks without one (`agent.selection`, chosen
+    // from the session's selection and the definition) and counts for no run. A child therefore never sends an
+    // off-peak model without the ticket that goes with it.
+    // A workflow actor is not a subagent of the session's turn: it is never bound.
+    let binding = core
+        .ports
+        .off_peak
+        .as_ref()
+        .filter(|_| agent.actor_port.is_none())
+        .and_then(|port| port.child_binding(&agent.root));
+    core.live.set_off_peak_execution(
+        &agent.agent,
+        binding.as_ref().map(|binding| binding.execution.clone()),
+    );
+    let (selection, off_peak_execution, off_peak_ticket) = match binding {
+        Some(binding) => (
+            binding.selection.unwrap_or_else(|| agent.selection.clone()),
+            Some(binding.execution),
+            binding.ticket,
+        ),
+        None => (agent.selection.clone(), None, None),
+    };
     let request = QueryRequest {
         agent: Some(agent.agent.clone()),
         max_turns: agent.definition.max_turns,
@@ -511,7 +535,8 @@ async fn run_loop(
         // Fork: the run carries the definition's `injectAgentsMd` into its compaction too (rule 15).
         inject_agents_md: agent.definition.inject_agents_md,
         // Fork (slice 3 layer B): a subagent inside an off-peak turn is sent on that run's ticket, nested ones too.
-        off_peak_execution: agent.off_peak_execution.clone(),
+        off_peak_execution,
+        off_peak_ticket,
         // W6b part 2b: a workflow actor's runs are admitted under its run. Nothing else sets it.
         admission_run: agent.admission_run.clone(),
         ..QueryRequest::new(
@@ -519,7 +544,7 @@ async fn run_loop(
             core.ports.ids.run(),
             agent.workspace.clone(),
             messages,
-            agent.selection.clone(),
+            selection,
             agent.mode,
             QuerySource::Subagent(agent.definition.agent_type.clone()),
         )

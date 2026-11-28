@@ -33,6 +33,13 @@ pub trait OffPeakTicketSource: Send + Sync {
     /// Node `ticketExpired`: the attempt on `ticket_id` was refused. Returns once the request may be sent again: at
     /// once when that ticket was already replaced, after the renewal otherwise. An error once the run has ended.
     async fn expired(&self, ticket_id: &str) -> Result<(), ModelError>;
+
+    /// Node `refreshOffPeakTurnAfterTakeover`: the model the user took the run over with, once they did. The run's own
+    /// turn then sends its next request on this model and without a ticket. Polled once per request round until it
+    /// answers. The default (a source with no takeover) never answers.
+    fn user_selection(&self) -> Option<crate::model::ModelSelection> {
+        None
+    }
 }
 
 /// A shared ticket source, carried by a request. Equality is identity: two requests are on the same run only when they

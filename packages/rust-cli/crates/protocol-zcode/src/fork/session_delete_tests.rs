@@ -246,6 +246,7 @@ async fn an_idle_session_is_closed_deleted_and_forgotten() {
                 ticket_id: "tkt_1".to_owned(),
                 provider_id: "prov".to_owned(),
                 provider_error_code: "3105".to_owned(),
+                selection: None,
             },
         )
         .unwrap();

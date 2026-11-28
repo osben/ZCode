@@ -763,6 +763,12 @@ pub trait SessionHandle: Send + Sync {
     /// 要按需重读（子代理表、`/tasks`），不能假设只有子代理的变化才会来。
     fn subagent_changes(&self) -> BoxStream<'static, ()>;
 
+    /// Fork (slice 3 layer B): the subagent work of off-peak run `execution` in this session
+    /// ([`crate::agents::AgentSignals::off_peak_work`]). None when the kernel keeps no agents.
+    async fn off_peak_work(&self, _execution: &str) -> crate::agents::OffPeakAgentWork {
+        crate::agents::OffPeakAgentWork::default()
+    }
+
     /// Fork: the run feed of one of this session's subagent child sessions ([`crate::agents::AgentSignals::child_run`]),
     /// read by the App's telemetry facts. None when the kernel keeps no live runs (the TUI).
     fn child_run(&self, _child: &SessionId) -> Option<crate::agents::ChildLiveFeed> {

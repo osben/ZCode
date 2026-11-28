@@ -128,6 +128,9 @@ pub struct AgentsPorts {
     pub sessions: rust_cli_kernel_api::workspace_key::SessionWorkspaces,
     /// Fork (rule 17): the skill catalog's grants for the subagent runs (`skills` in a profile).
     pub skill_grants: Arc<dyn rust_cli_kernel_api::subagent_config::SubagentSkillGrants>,
+    /// Fork (slice 3 layer B): the Host's off-peak port. Every start of a subagent, a resume included, binds it to the
+    /// session's current open run through it (`OffPeakPort::child_binding`). None outside the desktop Host.
+    pub off_peak: Option<Arc<dyn rust_cli_kernel_api::off_peak::OffPeakPort>>,
 }
 
 /// Task v2 四个工具开不开（[`task_tools_enabled`]）。
@@ -564,6 +567,24 @@ impl AgentSignals for Signals {
             }
         }
         agents
+    }
+
+    /// Fork (slice 3 layer B): same sources as `background_agents` (live background agents, notices not acked), kept to
+    /// the agents that inherited `execution`. The state is read before the notices, as there.
+    async fn off_peak_work(
+        &self,
+        session: &SessionId,
+        execution: &str,
+    ) -> rust_cli_kernel_api::agents::OffPeakAgentWork {
+        let ours = |agent: &live::LiveAgent| agent.off_peak_execution.as_deref() == Some(execution);
+        let running = self.0.live.background_in(session).iter().any(ours);
+        let notifying = self
+            .0
+            .hub
+            .pending(session)
+            .iter()
+            .any(|agent| self.0.live.get(agent).is_some_and(|agent| ours(&agent)));
+        rust_cli_kernel_api::agents::OffPeakAgentWork { running, notifying }
     }
 
     async fn background_entries(

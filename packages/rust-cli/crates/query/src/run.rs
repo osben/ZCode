@@ -343,7 +343,7 @@ pub(crate) async fn run(
         prompt_hook_messages,
         ..
     } = request;
-    let inputs = Inputs {
+    let mut inputs = Inputs {
         selection,
         source,
         max_turns,
@@ -356,6 +356,14 @@ pub(crate) async fn run(
     start(&scope, &mut history, &inputs, &step, prompt_hook_messages).await?;
     let mut state = LoopState::new(scope.parts.limits.stop_continuations);
     loop {
+        // Fork (slice 3 layer B): the user took the off-peak run over; this turn goes on with their model and no ticket.
+        // Only the main turn moves (Node `refreshOffPeakTurnAfterTakeover`); a subagent keeps the binding it started with.
+        if matches!(inputs.source, QuerySource::MainThread)
+            && let Some(selection) = scope.user_took_over()
+        {
+            inputs.selection = selection;
+            step = StepTools::refresh(&scope, &inputs.selection).await;
+        }
         // 自动压缩排在上下文宣布之前：压缩后按“边界之后”重新宣布规则文件与日期，
         // 环境段与模型身份在压缩附件里。已中止时不压缩（不为要被取消的回合发摘要请求，query.md §1.2）。
         if !scope.abort.is_aborted()
@@ -638,3 +646,7 @@ mod limits_tests;
 #[cfg(test)]
 #[path = "run_budget_tests.rs"]
 mod budget_tests;
+
+#[cfg(test)]
+#[path = "run_off_peak_tests.rs"]
+mod off_peak_tests;

@@ -154,6 +154,7 @@ fn pending(session: &str, execution: &str) -> crate::off_peak_control::PendingRu
         ticket_id: "tkt_1".to_owned(),
         provider_id: "prov".to_owned(),
         provider_error_code: "3105".to_owned(),
+        selection: None,
     }
 }
 
@@ -336,5 +337,386 @@ fn removing_a_session_returns_the_run_s_final_notifications() {
             .iter()
             .any(|note| note["type"] == "completed" && note["outcome"] == "stopped"),
         "{notes:?}"
+    );
+}
+
+fn kinds(notes: &[Value]) -> Vec<String> {
+    notes
+        .iter()
+        .map(|note| match note["type"].as_str() {
+            Some("state_changed") => {
+                format!("state:{}", note["state"].as_str().unwrap_or_default())
+            }
+            other => other.unwrap_or_default().to_owned(),
+        })
+        .collect()
+}
+
+fn open_run(runs: &OffPeakRuns) {
+    runs.admit("sess_1", "cmd_1", pending("sess_1", "exe_1"))
+        .unwrap();
+    runs.turn_started("sess_1", "turn_1", Some("cmd_1"));
+}
+
+fn work(running: bool, notifying: bool) -> OffPeakAgentWork {
+    OffPeakAgentWork { running, notifying }
+}
+
+/// Node `lifecycle.workChanged` fed by `readWork` (background tasks and their notifications): the main turn's end alone
+/// completes nothing; the run waits in `waiting_background` until the background work and its notice are gone, then
+/// releases its ticket and completes. Event order: waiting_background, completed, ticket_released, completed.
+#[test]
+fn a_run_waits_for_its_background_agents_and_completes_when_they_drain() {
+    let runs = OffPeakRuns::default();
+    open_run(&runs);
+    let notes = runs.turn_finished("sess_1", "turn_1", &TurnOutcome::Success);
+    assert!(
+        notes.is_empty(),
+        "the main turn's end completes nothing: {notes:?}"
+    );
+    assert!(runs.has_open_run("sess_1"));
+    let notes = runs.apply_work("sess_1", "exe_1", work(true, false), false);
+    assert_eq!(kinds(&notes), ["state:waiting_background"]);
+    // The agent ended: its notice is not committed yet, so the run still waits (no new event).
+    assert!(
+        runs.apply_work("sess_1", "exe_1", work(false, true), false)
+            .is_empty()
+    );
+    // Committed, but the session now runs a turn for it: the run is running again.
+    let notes = runs.apply_work("sess_1", "exe_1", work(false, false), true);
+    assert_eq!(kinds(&notes), ["state:running_idle"]);
+    let notes = runs.apply_work("sess_1", "exe_1", work(false, false), false);
+    assert_eq!(
+        kinds(&notes),
+        ["state:completed", "ticket_released", "completed"]
+    );
+    assert_eq!(notes[1]["ticketId"], "tkt_1");
+    assert_eq!(notes[2]["outcome"], "succeeded");
+    assert!(!runs.has_open_run("sess_1"));
+}
+
+#[test]
+fn a_turn_that_leaves_no_work_completes_at_the_next_read() {
+    let runs = OffPeakRuns::default();
+    open_run(&runs);
+    let _ = runs.turn_finished(
+        "sess_1",
+        "turn_1",
+        &TurnOutcome::Failed {
+            message: "boom".to_owned(),
+            code: None,
+            provider: None,
+        },
+    );
+    let notes = runs.apply_work("sess_1", "exe_1", work(false, false), false);
+    assert_eq!(
+        kinds(&notes),
+        ["state:completed", "ticket_released", "completed"]
+    );
+    assert_eq!(notes[2]["outcome"], "failed");
+}
+
+/// A read for a run that is gone or for another execution changes nothing.
+#[test]
+fn a_read_of_another_execution_changes_nothing() {
+    let runs = OffPeakRuns::default();
+    open_run(&runs);
+    let _ = runs.turn_finished("sess_1", "turn_1", &TurnOutcome::Success);
+    assert!(
+        runs.apply_work("sess_1", "exe_other", work(false, false), false)
+            .is_empty()
+    );
+    assert!(
+        runs.apply_work("sess_2", "exe_1", work(false, false), false)
+            .is_empty()
+    );
+    assert!(runs.has_open_run("sess_1"));
+}
+
+/// The Host's renewal answer is judged by the last read of the work: a run kept open by a background agent stays open.
+#[test]
+fn a_renewal_answered_while_an_agent_runs_keeps_the_run_open() {
+    let runs = OffPeakRuns::default();
+    open_run(&runs);
+    let _ = runs.turn_finished("sess_1", "turn_1", &TurnOutcome::Success);
+    let _ = runs.apply_work("sess_1", "exe_1", work(true, false), false);
+    let Expiry::Renewing(_) = runs.expire_ticket("sess_1", "exe_1", "tkt_1") else {
+        panic!("the current ticket asks for a renewal");
+    };
+    let control = runs.control(
+        "sess_1",
+        &json!({"sessionId": "sess_1", "executionId": "exe_1", "action": "replace_ticket",
+            "renewalId": 1, "ticketId": "tkt_2", "requestAuth": {"apiKey": "k"}}),
+    );
+    assert!(control.accepted);
+    assert!(
+        !control
+            .notifications
+            .iter()
+            .any(|note| note["type"] == "completed")
+    );
+    assert!(runs.has_open_run("sess_1"));
+}
+
+/// Node `ticketExpired`: the run enters `waiting_ticket` and asks the Host for a renewal, in that order; the Host's answer
+/// returns it to its work state and releases the replaced ticket.
+#[test]
+fn an_expired_ticket_puts_the_run_in_waiting_ticket_until_the_host_answers() {
+    let runs = OffPeakRuns::default();
+    open_run(&runs);
+    let Expiry::Renewing(notes) = runs.expire_ticket("sess_1", "exe_1", "tkt_1") else {
+        panic!("the current ticket asks for a renewal");
+    };
+    assert_eq!(kinds(&notes), ["state:waiting_ticket", "ticket_needed"]);
+    assert_eq!(notes[1]["renewalId"], 1);
+    assert_eq!(notes[1]["expiredTicketId"], "tkt_1");
+    let control = runs.control(
+        "sess_1",
+        &json!({"sessionId": "sess_1", "executionId": "exe_1", "action": "replace_ticket",
+            "renewalId": 1, "ticketId": "tkt_2", "requestAuth": {"apiKey": "k"}}),
+    );
+    assert!(control.accepted);
+    assert_eq!(
+        kinds(&control.notifications),
+        ["ticket_released", "state:running_idle"]
+    );
+}
+
+/// Node `acceptOffPeakUserTakeover`: a user input that applies its own model selection takes the open run over. The
+/// notifications are `user_takeover` then `running_user`; the run's turn keeps its ticket until it ends (its round is
+/// open), then the ticket is released and the run completes once nothing is left.
+#[test]
+fn a_user_input_with_its_own_model_takes_the_open_run_over() {
+    let runs = OffPeakRuns::default();
+    open_run(&runs);
+    let user = rust_cli_kernel_api::testing::selection();
+    let notes = runs.take_over("sess_1", user.clone());
+    assert_eq!(kinds(&notes), ["user_takeover", "state:running_user"]);
+    assert_eq!(runs.user_selection("sess_1", "exe_1"), Some(user));
+    assert_eq!(runs.user_selection("sess_1", "exe_other"), None);
+    assert!(
+        matches!(runs.poll_ticket("sess_1", "exe_1"), Poll::Ready(_)),
+        "the open round still uses its ticket"
+    );
+    // A second takeover has no effect.
+    assert!(
+        runs.take_over("sess_1", rust_cli_kernel_api::testing::selection())
+            .is_empty()
+    );
+    let notes = runs.turn_finished("sess_1", "turn_1", &TurnOutcome::Success);
+    assert_eq!(kinds(&notes), ["ticket_released"]);
+    assert!(
+        matches!(runs.poll_ticket("sess_1", "exe_1"), Poll::Ended),
+        "no round is left: a later request cannot use the ticket"
+    );
+    let notes = runs.apply_work("sess_1", "exe_1", work(false, false), false);
+    assert_eq!(kinds(&notes), ["state:completed", "completed"]);
+    assert_eq!(notes[1]["outcome"], "succeeded");
+}
+
+#[test]
+fn a_takeover_without_an_open_run_changes_nothing() {
+    let runs = OffPeakRuns::default();
+    let user = rust_cli_kernel_api::testing::selection();
+    assert!(runs.take_over("sess_1", user.clone()).is_empty());
+    open_run(&runs);
+    let _ = runs.control(
+        "sess_1",
+        &json!({"sessionId": "sess_1", "executionId": "exe_1", "action": "cancel"}),
+    );
+    assert!(runs.take_over("sess_1", user).is_empty());
+    assert_eq!(runs.user_selection("sess_1", "exe_1"), None);
+}
+
+/// A takeover with a pending renewal ends it: the Host's later answer is refused.
+#[test]
+fn a_takeover_refuses_the_renewal_it_overtook() {
+    let runs = OffPeakRuns::default();
+    open_run(&runs);
+    let Expiry::Renewing(_) = runs.expire_ticket("sess_1", "exe_1", "tkt_1") else {
+        panic!("the current ticket asks for a renewal");
+    };
+    let _ = runs.take_over("sess_1", rust_cli_kernel_api::testing::selection());
+    let control = runs.control(
+        "sess_1",
+        &json!({"sessionId": "sess_1", "executionId": "exe_1", "action": "replace_ticket",
+            "renewalId": 1, "ticketId": "tkt_2", "requestAuth": {"apiKey": "k"}}),
+    );
+    assert!(!control.accepted);
+}
+
+/// Node reads the session's current selection every time (turn-model.ts, subagent.ts): after a takeover, the user's next
+/// model replaces the first one, with no second `user_takeover`.
+#[test]
+fn the_latest_selection_of_a_taken_over_run_wins() {
+    let runs = OffPeakRuns::default();
+    open_run(&runs);
+    let mut b = rust_cli_kernel_api::testing::selection();
+    b.model = "model-b".to_owned();
+    let mut c = rust_cli_kernel_api::testing::selection();
+    c.model = "model-c".to_owned();
+    assert_eq!(
+        kinds(&runs.take_over("sess_1", b.clone())),
+        ["user_takeover", "state:running_user"]
+    );
+    assert_eq!(runs.user_selection("sess_1", "exe_1"), Some(b));
+    assert!(runs.take_over("sess_1", c.clone()).is_empty());
+    assert_eq!(runs.user_selection("sess_1", "exe_1"), Some(c));
+}
+
+/// Node `runExploreAgent` + `createChildBinding`: the child's model and ticket are one step. Before a takeover a child
+/// gets the run's model and a ticket (and holds a round); after it, the user's latest model and no ticket; an ended run
+/// binds nothing.
+#[test]
+fn a_child_is_bound_to_the_models_and_ticket_of_one_snapshot() {
+    let runs = OffPeakRuns::default();
+    let run_model = rust_cli_kernel_api::testing::selection();
+    let mut queued = pending("sess_1", "exe_1");
+    queued.selection = Some(run_model.clone());
+    runs.admit("sess_1", "cmd_1", queued).unwrap();
+    assert!(runs.bind_child("sess_1").is_none(), "not open yet");
+    runs.turn_started("sess_1", "turn_1", Some("cmd_1"));
+    assert!(runs.bind_child("sess_other").is_none());
+    let before = runs.bind_child("sess_1").expect("an open run binds");
+    assert!(before.ticketed);
+    assert_eq!(before.execution, "exe_1");
+    assert_eq!(before.selection, Some(run_model));
+    let mut user = rust_cli_kernel_api::testing::selection();
+    user.model = "user-model".to_owned();
+    let _ = runs.take_over("sess_1", user.clone());
+    let after = runs.bind_child("sess_1").expect("a user-owned run binds");
+    assert!(!after.ticketed);
+    assert_eq!(after.selection, Some(user));
+}
+
+/// The child that was bound before a takeover keeps its ticket through it (it holds a round of the run), and the ticket
+/// is released with the child's last round.
+#[test]
+fn a_child_bound_before_a_takeover_keeps_its_ticket_until_it_ends() {
+    let runs = OffPeakRuns::default();
+    open_run(&runs);
+    assert!(runs.bind_child("sess_1").expect("bound").ticketed);
+    let _ = runs.take_over("sess_1", rust_cli_kernel_api::testing::selection());
+    // The main turn ends and releases its own round; the child's round keeps the ticket.
+    let notes = runs.turn_finished("sess_1", "turn_1", &TurnOutcome::Success);
+    assert!(kinds(&notes).is_empty(), "{notes:?}");
+    assert!(matches!(
+        runs.poll_ticket("sess_1", "exe_1"),
+        Poll::Ready(_)
+    ));
+    // The child is a background agent of the run, so the run is still waiting when its round is released.
+    let _ = runs.apply_work("sess_1", "exe_1", work(true, false), false);
+    let notes = runs.release_child_round("sess_1", "exe_1");
+    assert_eq!(kinds(&notes), ["ticket_released"]);
+    assert!(matches!(runs.poll_ticket("sess_1", "exe_1"), Poll::Ended));
+}
+
+#[test]
+fn an_ended_run_binds_no_child() {
+    let runs = OffPeakRuns::default();
+    open_run(&runs);
+    let _ = runs.control(
+        "sess_1",
+        &json!({"sessionId": "sess_1", "executionId": "exe_1", "action": "cancel"}),
+    );
+    assert!(runs.bind_child("sess_1").is_none());
+}
+
+/// A subagent of a user-owned run is sent on no ticket (Node `createChildBinding`).
+#[test]
+fn a_user_owned_run_gives_its_children_no_ticket() {
+    let runs = OffPeakRuns::default();
+    open_run(&runs);
+    assert_eq!(runs.open_session("exe_1").as_deref(), Some("sess_1"));
+    let _ = runs.take_over("sess_1", rust_cli_kernel_api::testing::selection());
+    assert_eq!(runs.open_session("exe_1"), None);
+    assert!(
+        runs.has_open_run("sess_1"),
+        "the run is still open, so its guard holds"
+    );
+}
+
+/// The handle double of [`refresh_work_reads_the_agents_and_the_session`]: fixed answers for the two reads.
+struct WorkHandle {
+    id: rust_cli_kernel_api::ids::SessionId,
+    agents: OffPeakAgentWork,
+    busy: bool,
+}
+
+#[async_trait::async_trait]
+impl rust_cli_kernel_api::testing::HandleOverride for WorkHandle {
+    fn id(&self) -> &rust_cli_kernel_api::ids::SessionId {
+        &self.id
+    }
+
+    async fn send(
+        &self,
+        _command: rust_cli_kernel_api::session_api::CommandEnvelope,
+    ) -> rust_cli_kernel_api::session_api::Ack {
+        panic!("no command expected")
+    }
+
+    fn subscribe(
+        &self,
+        _after: Option<u64>,
+    ) -> futures_util::stream::BoxStream<'static, rust_cli_kernel_api::session_api::SequencedEvent>
+    {
+        panic!("no subscription expected")
+    }
+
+    async fn view(
+        &self,
+    ) -> Result<
+        rust_cli_kernel_api::session_api::SessionView,
+        rust_cli_kernel_api::session_api::KernelError,
+    > {
+        panic!("the work is read through busy")
+    }
+
+    async fn busy(&self) -> Result<bool, rust_cli_kernel_api::session_api::KernelError> {
+        Ok(self.busy)
+    }
+
+    async fn off_peak_work(&self, execution: &str) -> OffPeakAgentWork {
+        assert_eq!(execution, "exe_1");
+        self.agents
+    }
+}
+
+/// The read feeds the run: the agents' work of the run's execution and the session's busy answer (Node
+/// `hasActiveOrQueuedTurnWork`). A session that is busy keeps the run running.
+#[tokio::test]
+async fn refresh_work_reads_the_agents_and_the_session() {
+    use rust_cli_kernel_api::session_api::SessionHandle;
+    let handle = |agents, busy| -> Box<dyn SessionHandle> {
+        Box::new(WorkHandle {
+            id: rust_cli_kernel_api::ids::SessionId::new("sess_1"),
+            agents,
+            busy,
+        })
+    };
+    let runs = OffPeakRuns::default();
+    // No run: nothing is read, nothing is said.
+    assert!(
+        runs.refresh_work("sess_1", handle(work(false, false), false).as_ref())
+            .await
+            .is_empty()
+    );
+    open_run(&runs);
+    let _ = runs.turn_finished("sess_1", "turn_1", &TurnOutcome::Success);
+    let notes = runs
+        .refresh_work("sess_1", handle(work(true, false), false).as_ref())
+        .await;
+    assert_eq!(kinds(&notes), ["state:waiting_background"]);
+    let notes = runs
+        .refresh_work("sess_1", handle(work(false, false), true).as_ref())
+        .await;
+    assert_eq!(kinds(&notes), ["state:running_idle"]);
+    let notes = runs
+        .refresh_work("sess_1", handle(work(false, false), false).as_ref())
+        .await;
+    assert_eq!(
+        kinds(&notes),
+        ["state:completed", "ticket_released", "completed"]
     );
 }
