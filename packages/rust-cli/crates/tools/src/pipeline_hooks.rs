@@ -19,6 +19,8 @@ pub(crate) struct HookMessages {
     pub pre_stop: Vec<Message>,
     /// Fork: the tool itself asked to end the turn ([`rust_cli_kernel_api::tool::ToolCallOutput::stop_turn`]).
     pub stop_turn: bool,
+    /// Fork: the call failed with the Host's automation create limit ([`ToolError::AutomationCreateLimit`]).
+    pub automation_limit: bool,
     /// Fork: a PreToolUse hook asked to stop (`continue: false`), with its `stopReason`; an MCP App call is denied then
     /// (pipeline_authorize.rs, Node's `preventContinuation`).
     pub pre_stopped: Option<Option<String>>,
@@ -54,6 +56,7 @@ impl HookMessages {
             before,
             after,
             prevent_continuation,
+            automation_limit: self.automation_limit,
             hook_invocations: self.dispatches,
         }
     }

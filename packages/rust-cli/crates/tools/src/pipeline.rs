@@ -623,6 +623,12 @@ impl Pipeline {
                 };
                 let text = match &failure {
                     Ok(ToolError::Cancelled) => INTERRUPT_FOR_TOOL_USE.to_owned(),
+                    // Fork: the raw Host error stays with the hooks (below); the model gets Node's fixed text and the
+                    // loop a flag (`withAutomationCreateLimitTurnStop`).
+                    Ok(ToolError::AutomationCreateLimit { .. }) => {
+                        messages.automation_limit = true;
+                        rust_cli_kernel_api::automation::CREATE_LIMIT_MODEL_MESSAGE.to_owned()
+                    }
                     Ok(other) => format_error(&other.to_string()),
                     Err(message) => message.clone(),
                 };

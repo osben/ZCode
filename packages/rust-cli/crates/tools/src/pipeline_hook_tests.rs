@@ -1090,3 +1090,52 @@ async fn a_hook_allow_does_not_skip_an_always_ask_in_the_pipeline() {
     assert_eq!(ran, 0);
     assert!(execution.output.is_error);
 }
+
+/// Fork: the Host's automation create limit reaches the failure hooks raw, the model as Node's fixed text (no
+/// `<tool_use_error>` wrapper), and the loop as a flag (Node `withAutomationCreateLimitTurnStop`).
+#[tokio::test]
+async fn an_automation_create_limit_gives_the_model_the_fixed_text_and_sets_the_flag() {
+    let raw = "[AUTOMATION_CREATE_LIMIT_REACHED] At most 20 automations may be retained. Delete an existing automation.";
+    let hooks = Arc::new(Hooks::default());
+    let pipeline = Pipeline::new(
+        Gate::new(
+            PermissionDecision::Allow {
+                updated_input: None,
+            },
+            None,
+        ),
+        hooks.clone(),
+    )
+    .with_node_hooks(true);
+    let (progress, _updates) = mpsc::channel(4);
+    let tool = Arc::new(Failing(Mutex::new(Some(
+        ToolError::AutomationCreateLimit {
+            message: raw.to_owned(),
+        },
+    ))));
+    let executed = pipeline
+        .execute(
+            tool,
+            json!({}),
+            context(Arc::new(ScriptedInteractions::allowing())),
+            progress,
+            no_tool_start(),
+        )
+        .await;
+    assert!(executed.automation_limit);
+    assert!(executed.output.is_error);
+    assert_eq!(
+        serde_json::to_string(&executed.output.content).unwrap(),
+        serde_json::to_string(&[rust_cli_kernel_api::message::ToolResultContent::Text {
+            text: rust_cli_kernel_api::automation::CREATE_LIMIT_MODEL_MESSAGE.to_owned()
+        }])
+        .unwrap()
+    );
+    let events = hooks.seen.lock().unwrap().clone();
+    let payload = &events
+        .iter()
+        .find(|event| event.name == HookEventName::PostToolUseFailure)
+        .expect("the failure hook ran")
+        .payload;
+    assert_eq!(payload["error"], raw);
+}

@@ -42,6 +42,9 @@ pub(crate) enum Responded {
     },
     /// 工具都已执行完，结果已提交：发下一次请求。
     ToolsFinished,
+    /// Fork: the batch's results are committed and one of them was the Host's automation create limit: the loop goes
+    /// on with a text-only request (specs/fork-rust-automations.md "Create limit").
+    AutomationLimit,
     /// 工具都已执行完，结果已提交，本批有工具的 hook 要求停止：以 `hook_stopped` 结束（query.md §3，缺陷 D3）。
     HookStopped,
     Aborted,
@@ -249,9 +252,16 @@ pub(crate) async fn respond(
     history: &mut Vec<Message>,
     (request, composition): (ModelRequest, crate::composition::Breakdown),
     response: usize,
+    text_only: Option<&str>,
 ) -> Result<Responded, QueryError> {
     let assistant_id = scope.parts.ids.message();
-    let mut streamed = stream(scope, request, composition, response, &assistant_id).await;
+    let mut streamed = stream(
+        scope,
+        (request, composition),
+        (response, text_only.is_some()),
+        &assistant_id,
+    )
+    .await;
     let aborted_streaming = scope.abort.is_aborted();
     // 流读完却没有正常收尾（没有 `message_stop`、有没结束的块）：与流中途出错同样处理（R5-1，原来用 `?` 提前
     // 返回，丢下已经开工的工具）。
@@ -274,6 +284,7 @@ pub(crate) async fn respond(
         (assistant_id, assembler, timing),
         failure,
         (completed, aborted_streaming),
+        text_only,
     );
     match ending {
         Ending::Decide(responded) => Ok(responded),
@@ -295,6 +306,9 @@ pub(crate) async fn respond(
                 return interrupted(scope, history, true).await;
             }
             // 先看中止、再看停止请求（query.md §3）。
+            if batch.automation_limit() {
+                return Ok(Responded::AutomationLimit);
+            }
             if batch.stop_requested() {
                 return Ok(Responded::HookStopped);
             }
@@ -306,9 +320,8 @@ pub(crate) async fn respond(
 /// 发请求、读流：增量与通知转给界面，tool_use 块一结束就开工，流还开着时已经能交出的结果先暂存。
 async fn stream(
     scope: &Arc<RunScope>,
-    request: ModelRequest,
-    composition: crate::composition::Breakdown,
-    response: usize,
+    (request, composition): (ModelRequest, crate::composition::Breakdown),
+    (response, text_only): (usize, bool),
     assistant_id: &MessageId,
 ) -> Streamed {
     let started = scope.parts.clock.now_ms();
@@ -372,6 +385,7 @@ async fn stream(
                         index,
                         block: ContentBlock::ToolUse { id, name, .. },
                     } = &event
+                        && !text_only
                     {
                         let started = QueryEvent::ToolInputStarted {
                             message: response,
@@ -395,7 +409,11 @@ async fn stream(
                     match assembler.push(event) {
                         Ok(Some(mut block)) => {
                             defaults::apply(scope.parts.tools.as_ref(), &scope.session, &mut block);
-                            if let ContentBlock::ToolUse { id, name, input } = block {
+                            // Fork: a text-only continuation drops the calls the model still makes (Node clears them
+                            // before the executor).
+                            if let ContentBlock::ToolUse { id, name, input } = block
+                                && !text_only
+                            {
                                 batch.add(id, name, input, assistant_id.clone());
                                 if let Some((tool_use, name, input)) = batch.scheduled() {
                                     scope.sink.tool_scheduled(&tool_use, &name, &input).await;
@@ -504,6 +522,7 @@ fn finish(
     (assistant_id, assembler, timing): (MessageId, Assembler, Timing),
     failure: Option<ModelError>,
     (completed, aborted_streaming): (u64, bool),
+    text_only: Option<&str>,
 ) -> Ending {
     // 修 bug（修复线 F38，query.md §1.4）：以前被中断时没写完的块一律丢掉，已经流出的半句不进历史——下一条请求里
     // 没有它，esc 撤回也把“已经流出文字”判成没有回答。主线程的 query 中止时保留部分消息，
@@ -523,6 +542,35 @@ fn finish(
             }
         }
     };
+    let mut assembled = assembled;
+    // Fork: Node `automationCreateLimitReached`: the calls of the reply are dropped, and a reply with no text of its
+    // own (or one whose calls were dropped) says the fallback.
+    if let Some(fallback) = text_only {
+        let dropped = assembled
+            .content
+            .iter()
+            .any(|block| matches!(block, ContentBlock::ToolUse { .. }));
+        let has_text = assembled
+            .content
+            .iter()
+            .any(|block| matches!(block, ContentBlock::Text { text } if !text.trim().is_empty()));
+        assembled
+            .content
+            .retain(|block| !matches!(block, ContentBlock::ToolUse { .. }));
+        if dropped || !has_text {
+            assembled
+                .content
+                .retain(|block| !matches!(block, ContentBlock::Text { .. }));
+            assembled.content.push(ContentBlock::Text {
+                text: fallback.to_owned(),
+            });
+            tracing::warn!(
+                event = "automation.create_limit.tool_calls_ignored",
+                session = %scope.session,
+                "ignored tool calls after the automation create limit"
+            );
+        }
+    }
     let tool_uses = assembled
         .content
         .iter()

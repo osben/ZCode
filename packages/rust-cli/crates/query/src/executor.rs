@@ -102,6 +102,9 @@ pub(crate) struct ToolBatch {
     mcp_waited: Arc<AtomicU64>,
     /// 本批有工具的 hook 要求停止（`continue: false`，hooks.md §6）：结果都提交后以 `hook_stopped` 结束。
     stop_requested: bool,
+    /// Fork: a failed `CronCreate` hit the automation limit: calls that have not started are cancelled
+    /// (specs/fork-rust-automations.md "Create limit").
+    automation_limit: bool,
     /// Fork (node batch order): the held attachments of the results handed out so far, in their order; committed
     /// after the batch's last result ([`Self::take_held`]).
     held: Held,
@@ -135,6 +138,7 @@ impl ToolBatch {
             running: FuturesUnordered::new(),
             mcp_waited: Arc::default(),
             stop_requested: false,
+            automation_limit: false,
             held: Held::default(),
         }
     }
@@ -238,7 +242,11 @@ impl ToolBatch {
     }
 
     fn start(&mut self, index: usize) {
-        if let Some(text) = self.abort_text(&self.tools[index]) {
+        let text = self.abort_text(&self.tools[index]).or_else(|| {
+            self.automation_limit
+                .then(|| rust_cli_kernel_api::automation::CANCELLED_AFTER_TURN_STOP.to_owned())
+        });
+        if let Some(text) = text {
             let tracked = &self.tools[index];
             let output = text_output(text);
             // 被换成拒绝结果的调用都来自用户中断（含提交新输入）：Cancelled。
@@ -329,6 +337,11 @@ impl ToolBatch {
         self.stop_requested
     }
 
+    /// Fork: a call of this batch failed with the automation create limit.
+    pub(crate) fn automation_limit(&self) -> bool {
+        self.automation_limit
+    }
+
     /// 处理一个结束的调用（[`Self::next_done`] 的结果）。
     pub(crate) async fn complete(&mut self, index: usize, execution: ToolExecution) {
         // 修 bug（缺陷 D3，hooks.md §6）：以前这里用 `..` 丢掉了 `prevent_continuation`，hook 的停止说明照常提交，
@@ -338,6 +351,7 @@ impl ToolBatch {
             before,
             after,
             prevent_continuation,
+            automation_limit,
             hook_invocations,
         } = execution;
         // 被中止的调用只交付拒绝结果，不带执行管线的其他消息与停止请求；写入的 checkpoint 保留。
@@ -350,6 +364,7 @@ impl ToolBatch {
             ),
             None => {
                 self.stop_requested |= prevent_continuation;
+                self.automation_limit |= automation_limit;
                 let status = if output.is_error {
                     CallStatus::Error
                 } else {
@@ -688,3 +703,7 @@ mod message_tests;
 #[cfg(test)]
 #[path = "executor_checkpoint_tests.rs"]
 mod checkpoint_tests;
+
+#[cfg(test)]
+#[path = "executor_limit_tests.rs"]
+mod limit_tests;
