@@ -44,6 +44,7 @@ fn request(
     history: &[Message],
     selection: &ModelSelection,
     trigger: CompactTrigger,
+    turn: Option<rust_cli_kernel_api::ids::TurnId>,
 ) -> CompactRequest {
     CompactRequest {
         session: scope.session.clone(),
@@ -56,6 +57,7 @@ fn request(
         agent: scope.agent.clone(),
         initial_token_gap: None,
         inject_agents_md: scope.inject_agents_md,
+        turn,
     }
 }
 
@@ -114,11 +116,13 @@ impl Compaction {
     ) -> Result<Option<QueryStop>, QueryError> {
         let compactor: &dyn Compactor = scope.parts.compactor.as_ref();
         let mut failure = None;
+        // Only a compaction needs the turn (its hook inputs); the cheap gate below comes first.
         // 先用便宜的同步判定把关：每一步都构造压缩请求要复制整个历史（README §8）。
         if !quiet(source) && compactor.should_auto_compact(history, selection) {
+            let turn = scope.view().await.turn_id;
             let outcome = compactor
                 .auto_compact_with(
-                    request(scope, history, selection, CompactTrigger::Auto),
+                    request(scope, history, selection, CompactTrigger::Auto, turn),
                     &mut self.tracking,
                     scope.abort.token().clone(),
                     &Progress(scope),
@@ -176,7 +180,8 @@ impl Compaction {
         scope.sink.compact_started(CompactTrigger::Reactive).await;
         // 缺陷修复（L25）：原来不带触发它的错误给出的 token 差，压缩核心第一次就转全部摘要时
         // 把整段对话发出去；应从错误取差，作为压缩的初始差，据此裁掉开头。
-        let mut compact = request(scope, history, selection, CompactTrigger::Reactive);
+        let turn = scope.view().await.turn_id;
+        let mut compact = request(scope, history, selection, CompactTrigger::Reactive, turn);
         compact.initial_token_gap = prompt_too_long_gap(error);
         let compacted = scope
             .parts

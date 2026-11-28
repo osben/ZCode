@@ -752,11 +752,21 @@ pub(crate) async fn ended_outcomes(
         let linked: Vec<Candidate> = collect_candidates(&rows.parts);
         // A nested child's launch is stored in its owner's session, not in the root's parts: it stays while its
         // owner chain ends in a launch the active branch links.
+        // A SendMessage that resumed the agent links it too: its result carries the child link (the store writes it
+        // into the part), as Node's resumed row carries that call. A refused or steered message has none, so a
+        // rewind that keeps only that call still cuts the child, as in Node.
+        let resumed: HashSet<&str> = rows
+            .parts
+            .iter()
+            .filter(|part| part.tool == "SendMessage" && part.status == "completed")
+            .filter_map(|part| part.metadata.get("agentId").and_then(Value::as_str))
+            .collect();
         let linked_entry = |entry: &SubagentEntry| {
-            linked.iter().any(|candidate| {
-                candidate.child_session_id == entry.child.as_str()
-                    || candidate.agent_id == entry.agent.as_str()
-            })
+            resumed.contains(entry.agent.as_str())
+                || linked.iter().any(|candidate| {
+                    candidate.child_session_id == entry.child.as_str()
+                        || candidate.agent_id == entry.agent.as_str()
+                })
         };
         let by_agent: HashMap<&str, &SubagentEntry> = live
             .iter()

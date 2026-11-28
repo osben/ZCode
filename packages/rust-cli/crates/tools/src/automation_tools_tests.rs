@@ -861,3 +861,29 @@ async fn create_takes_the_selection_from_the_view_it_checked_the_turn_with() {
         json!({"providerId": "zai", "modelId": "glm-5", "options": {"reasoningLevel": "high"}})
     );
 }
+
+/// Fork: a Host refusal that carries the create-limit code is `ToolError::AutomationCreateLimit` (Node
+/// `isAutomationCreateLimitError`); any other create failure stays an ordinary failure.
+#[tokio::test]
+async fn a_create_refused_for_the_retained_limit_is_the_limit_error() {
+    let raw = "[AUTOMATION_CREATE_LIMIT_REACHED] At most 20 automations may be retained.";
+    let input = json!({"cron": "0 9 * * *", "prompt": "p", "title": "t"});
+    let host = Host::answering(vec![
+        Ok(json!({"bound": false})),
+        Err(AutomationError::new(raw)),
+    ]);
+    let ctx = context(Arc::new(Session::default()), PermissionMode::Default);
+    match call(&tool(&host, "CronCreate"), input.clone(), ctx).await {
+        Err(ToolError::AutomationCreateLimit { message }) => assert_eq!(message, raw),
+        other => panic!("expected the limit error, got {other:?}"),
+    }
+    let host = Host::answering(vec![
+        Ok(json!({"bound": false})),
+        Err(AutomationError::new("database is locked")),
+    ]);
+    let ctx = context(Arc::new(Session::default()), PermissionMode::Default);
+    assert!(matches!(
+        call(&tool(&host, "CronCreate"), input, ctx).await,
+        Err(ToolError::Failed { .. })
+    ));
+}

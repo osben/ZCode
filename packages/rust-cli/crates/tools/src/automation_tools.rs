@@ -521,7 +521,15 @@ impl AutomationTool {
         let result = self
             .request(owner, port::CREATE, params)
             .await
-            .map_err(host_error)?;
+            .map_err(|error| {
+                if rust_cli_kernel_api::automation::is_create_limit(&error.message) {
+                    ToolError::AutomationCreateLimit {
+                        message: error.message,
+                    }
+                } else {
+                    host_error(error)
+                }
+            })?;
         let automation = model_automation(&result["automation"]);
         let id = automation["automationId"].as_str().unwrap_or_default();
         let message = format!("Created automation {id}.");

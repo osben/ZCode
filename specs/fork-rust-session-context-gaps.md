@@ -114,3 +114,9 @@ finished block, none for prompt-too-long, main requests never replayed); `model`
 `a_non_streaming_request_sends_no_stream_key` and `a_non_streaming_request_sends_neither_stream_key`; decoder tests
 `a_whole_chat_completion_decodes_like_its_stream` and `a_whole_response_decodes_like_its_stream` (the whole body gives the same
 events as the equivalent stream) plus the error and not-a-response cases.
+
+Known differences (kept):
+
+- A 401 whose credential renewal fails inside `Connect::fail` leaves the phase at `Setup {401}`. It is refused, like Node's `request_setup` rejection.
+- A failure while waiting for admission is written as `SetupNoStatus` and is refused.
+- A local encode error happens before any attempt, so the probe stays `Unknown`; the InvalidRequest and Unsupported rule refuses it, which gives the same result as Node.
