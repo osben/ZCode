@@ -535,7 +535,11 @@ impl OffPeakRuns {
     ) -> Option<rust_cli_kernel_api::model::ModelSelection> {
         self.lock()
             .values()
-            .find(|run| run.execution_id == execution && run.lifecycle.owned_by_user())
+            .find(|run| {
+                run.execution_id == execution
+                    && run.lifecycle.owned_by_user()
+                    && !run.lifecycle.terminal()
+            })
             .and_then(|run| run.user_selection.clone())
     }
 

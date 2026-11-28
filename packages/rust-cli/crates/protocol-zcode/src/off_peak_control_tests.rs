@@ -554,6 +554,12 @@ fn the_user_s_model_is_found_by_execution_once_the_run_was_taken_over() {
     let _ = runs.take_over("sess_1", user.clone());
     assert_eq!(runs.user_selection_of("exe_1"), Some(user));
     assert_eq!(runs.user_selection_of("exe_other"), None);
+    // Node `runExploreAgent` overrides a child's model only while the run is not terminal (and then with the session's
+    // selection, over a pinned profile model). A completed run leaves a later child on its own definition.
+    let _ = runs.turn_finished("sess_1", "turn_1", &TurnOutcome::Success);
+    let _ = runs.apply_work("sess_1", "exe_1", work(false, false), false);
+    assert!(!runs.has_open_run("sess_1"));
+    assert_eq!(runs.user_selection_of("exe_1"), None);
 }
 
 /// A subagent of a user-owned run is sent on no ticket (Node `createChildBinding`).

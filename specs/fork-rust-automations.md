@@ -377,8 +377,10 @@ request that waits for a ticket when the takeover happens ends as cancelled, whe
 user's model and retries.
 
 Divergences kept: the turn's context prefix is not rebuilt for the new model (Node rebuilds the harness reminder text when
-the selection changed); a subagent started after the takeover takes the user's model even when its definition pins
-another one; `ticket_released` for the main turn comes when the turn ends, not at the switch.
+the selection changed); a subagent started while a taken-over run is open takes the user's model even when its definition pins
+another one (as Node: `runExploreAgent` sets the override to the session's selection while the run is not terminal, and
+the override wins over a pinned profile model; once the run completed the definition's own model applies, here too);
+before a takeover Node also forces the run's model on such a child, where here a pinned model is kept; `ticket_released` for the main turn comes when the turn ends, not at the switch.
 
 Divergences kept (earlier layers): the renewal is also shown to the model transport as a `Retrying` notice.
 
