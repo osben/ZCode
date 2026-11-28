@@ -52,7 +52,10 @@ pub(crate) async fn discard(
         )
         .await;
     match moved {
-        Ok(true) => Ack::accepted(&envelope.command_id, revision, None),
+        Ok(true) => {
+            crate::commands::publish_shared_context(server, live);
+            Ack::accepted(&envelope.command_id, revision, None)
+        }
         Ok(false) => not_pending(envelope, revision),
         Err(error) => {
             // No error text: a storage error can name the storage path.

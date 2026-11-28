@@ -2109,7 +2109,12 @@ async fn send_text(
     }
     // Fork: a queued input reserves its shared context before it is admitted (Node `admitInputCommand`).
     let reserved = match reserve_shared_context(server, handle, &input, command, admitted).await {
-        Ok(reserved) => reserved,
+        Ok(reserved) => {
+            if reserved.is_some() {
+                publish_shared_context(server, bridged);
+            }
+            reserved
+        }
         Err(refused) => {
             server
                 .context
@@ -2161,6 +2166,7 @@ async fn send_text(
         // So does its reservation of the shared context (Node `cancelInputCommand`).
         if let Some(context) = &reserved {
             release_shared_context(server, handle, context, command).await;
+            publish_shared_context(server, bridged);
         }
     }
     let predicted = admitted;
@@ -2233,6 +2239,28 @@ async fn reserve_shared_context(
             Err("fault.command.sharedContextNotAttachable")
         }
     }
+}
+
+/// Fork: Node `updateSharedContextImport`: the store's state of the share goes to the session's subscribers (in its pump
+/// task, after the events already received). Only the full shape is published (Node needs the share URL and the title).
+pub(crate) fn publish_shared_context(
+    server: &Server,
+    bridged: &rust_cli_protocol_core::sessions::Bridged<crate::live::Live>,
+) {
+    let queries = server.kernel.queries();
+    let session = bridged.handle.id().clone();
+    let sink = bridged.sink.clone();
+    bridged.run(Box::pin(async move {
+        match queries.shared_context_state(&session).await {
+            Ok(Some(state)) if state.get("contextId").is_some() => {
+                sink.shared_context_changed(state).await;
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(event = "protocol.shared_context.state_failed", error = %error, "reading the shared context state failed");
+            }
+        }
+    }));
 }
 
 /// Fork: Node `cancelInputCommand`: the reservation of a refused input goes back to `pending`.

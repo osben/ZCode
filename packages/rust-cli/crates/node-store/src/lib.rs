@@ -838,6 +838,15 @@ impl StoreQueries for NodeStore {
         .await
     }
 
+    async fn shared_context_state(
+        &self,
+        session: &SessionId,
+    ) -> Result<Option<serde_json::Value>, StoreError> {
+        let session = session.as_str().to_owned();
+        self.with_db(move |conn, _| shared_context::state(conn, &session))
+            .await
+    }
+
     async fn transition_shared_context(
         &self,
         session: &SessionId,

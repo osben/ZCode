@@ -162,6 +162,13 @@ impl rust_cli_kernel_api::store::StoreQueries for DeletedRow {
         self.0.transition_shared_context(session, transition).await
     }
 
+    async fn shared_context_state(
+        &self,
+        session: &SessionId,
+    ) -> Result<Option<Value>, rust_cli_kernel_api::store::StoreError> {
+        self.0.shared_context_state(session).await
+    }
+
     async fn metering(
         &self,
         session: &SessionId,
@@ -1729,7 +1736,8 @@ async fn context_server(
     use rust_cli_kernel_api::store::StoreQueries as _;
     let (scope, server, kernel) = off_peak_server(ack);
     let provenance = json!({
-        "shareId": "share1", "contextId": "ctx-1", "status": "pending",
+        "shareId": "share1", "contextId": "ctx-1", "shareUrl": "https://example.com/cn/share/a",
+        "status": "pending",
     });
     kernel
         .store
@@ -1930,4 +1938,64 @@ async fn a_context_that_is_not_pending_is_not_discarded() {
         );
     }
     assert_eq!(status_of(&kernel).as_deref(), Some("reserved"));
+}
+
+/// The status the live snapshot shows for the session's share, once the pump has published it.
+async fn shown_status(server: &Server, wanted: &str) -> Option<String> {
+    let live = server.live(&SessionId::new("s1")).await.unwrap();
+    for _ in 0..100 {
+        let shown = live.sink.snapshot()["sharedContextImport"]["status"]
+            .as_str()
+            .map(str::to_owned);
+        if shown.as_deref() == Some(wanted) {
+            return shown;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    live.sink.snapshot()["sharedContextImport"]["status"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// The share's state is in the snapshot of the opened session, follows a reservation and a release, and a discard.
+#[tokio::test]
+async fn the_snapshot_follows_the_reserve_the_release_and_the_discard() {
+    let (_scope, server, _kernel) = context_server(accepted()).await;
+    let live = server.live(&SessionId::new("s1")).await.unwrap();
+    assert_eq!(
+        live.sink.snapshot()["sharedContextImport"],
+        json!({"contextId": "ctx-1", "title": "Shared", "shareUrl": "https://example.com/cn/share/a", "status": "pending"})
+    );
+    let ack = send_while_running(&server, context_text("queue")).await;
+    assert_eq!(ack.status, Status::Accepted, "{ack:?}");
+    assert_eq!(
+        shown_status(&server, "reserved").await.as_deref(),
+        Some("reserved")
+    );
+
+    let rejected = rust_cli_kernel_api::session_api::Ack::Rejected {
+        reason: "busy".to_owned(),
+    };
+    let (_scope, server, _kernel) = context_server(rejected).await;
+    send_while_running(&server, context_text("queue")).await;
+    assert_eq!(
+        shown_status(&server, "pending").await.as_deref(),
+        Some("pending")
+    );
+
+    let (_scope, server, _kernel) = context_server(accepted()).await;
+    decide(
+        &server,
+        &command_envelope(
+            "c1",
+            "discardSharedContext",
+            Some("s1"),
+            json!({"contextId": "ctx-1"}),
+        ),
+    )
+    .await;
+    assert_eq!(
+        shown_status(&server, "discarded").await.as_deref(),
+        Some("discarded")
+    );
 }

@@ -136,6 +136,8 @@ pub struct MemoryStore {
     /// Fork: the entry data of each imported share (`import_shared_context` and the transitions), as node-store's
     /// `v4/shared_context_import` entry holds it.
     shared_entries: Mutex<HashMap<(SessionId, String), serde_json::Map<String, serde_json::Value>>>,
+    /// Fork: the session title an import set (the snapshot field shows it).
+    shared_titles: Mutex<HashMap<SessionId, String>>,
 }
 
 impl MemoryStore {
@@ -829,10 +831,39 @@ impl StoreQueries for MemoryStore {
             &format!("msg_{session}_shared_context"),
             &import.markdown,
         );
+        self.shared_titles
+            .lock_unpoisoned()
+            .insert(session.clone(), import.title.clone());
         self.shared_entries
             .lock_unpoisoned()
             .insert((session.clone(), context), data);
         Ok(())
+    }
+
+    async fn shared_context_state(
+        &self,
+        session: &SessionId,
+    ) -> Result<Option<serde_json::Value>, StoreError> {
+        let Some(title) = self.shared_titles.lock_unpoisoned().get(session).cloned() else {
+            return Ok(None);
+        };
+        let entries = self.shared_entries.lock_unpoisoned();
+        let data = entries
+            .iter()
+            .find(|((owner, _), _)| owner == session)
+            .map(|(_, data)| data);
+        let text = |key: &str| {
+            data.and_then(|data| data.get(key))
+                .and_then(serde_json::Value::as_str)
+        };
+        Ok(Some(
+            match (text("contextId"), text("shareUrl"), text("status")) {
+                (Some(context), Some(url), Some(status)) => {
+                    serde_json::json!({"contextId": context, "title": title, "shareUrl": url, "status": status})
+                }
+                _ => serde_json::json!({"title": title}),
+            },
+        ))
     }
 
     async fn transition_shared_context(

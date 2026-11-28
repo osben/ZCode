@@ -16,9 +16,6 @@ use crate::inbox::{Ack, Envelope, Status};
 use crate::live::Live;
 use crate::server::{Server, kernel_error};
 
-/// Whether a `sharedContext` import is still refused (see the last slice in specs/fork-rust-imported-history.md).
-const SHARED_CONTEXT_REFUSED: bool = true;
-
 /// `zcodeSessionCreateParamsSchema` (the schema already checked the shape; only the fields used here).
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,8 +37,8 @@ struct CreateParams {
     incognito: Option<Value>,
 }
 
-/// `zcodeSessionImportHistorySchema`: the schema already checked the shape. Only the `claudeCode` source is read here;
-/// a `sharedContext` import needs the conversation-share attach flow this agent does not have.
+/// `zcodeSessionImportHistorySchema`: the schema already checked the shape; a `sharedContext` import is parsed by
+/// [`shared_context_import`].
 #[derive(Deserialize)]
 #[serde(tag = "source", rename_all = "camelCase")]
 enum ImportedHistoryParam {
@@ -315,16 +312,8 @@ async fn supported_level(
 pub(crate) async fn create(server: &Server, params: &Value) -> Result<Value, RpcError> {
     let mut params: CreateParams = parse(params)?;
     check_tool_lists(&params.tool_allowlist, &params.tool_denylist)?;
-    // Fork: a `sharedContext` import is refused like the other fields this agent cannot honour; it names no
-    // unrecognized key, so the Host's compatibility retry does not run without it.
     let imported = match params.imported_history.take() {
         Some(ImportedHistoryParam::SharedContext(raw)) => {
-            // Lifted by the last slice of specs/fork-rust-imported-history.md (Shared context): the import is stored
-            // here, but the attach, discard and snapshot parts are not in place yet, and a context that is never
-            // attached would be dropped without a word.
-            if SHARED_CONTEXT_REFUSED {
-                return Err(unsupported("importedHistory (sharedContext)"));
-            }
             Some(Imported::SharedContext(shared_context_import(&raw)?))
         }
         Some(ImportedHistoryParam::ClaudeCode(history)) => Some(Imported::ClaudeCode(

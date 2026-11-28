@@ -1255,6 +1255,16 @@ pub trait StoreQueries: Send + Sync {
         })
     }
 
+    /// Fork: the session's `sharedContextImport` snapshot field (Node `cold-event-merge.ts`): `{contextId, title,
+    /// shareUrl, status}` when the share's entry has them, `{title}` for an older entry, `None` when the session holds no
+    /// shared context message. Stores without imported sessions answer `None`.
+    async fn shared_context_state(
+        &self,
+        _session: &SessionId,
+    ) -> Result<Option<serde_json::Value>, StoreError> {
+        Ok(None)
+    }
+
     /// Fork: Node `transitionSharedContextImport`: moves the entry of `transition.context_id` (and the context
     /// message's `sharedContextStatus`) to `transition.status` when it is in one of the expected statuses. `false`
     /// when there is no such entry or it is in another status.

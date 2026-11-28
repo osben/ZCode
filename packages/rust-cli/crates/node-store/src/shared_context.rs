@@ -185,6 +185,48 @@ pub(crate) fn text(
     }))
 }
 
+/// Node `cold-event-merge.ts`: the snapshot's `sharedContextImport`. A session with the hidden context message and a
+/// title shows `{contextId, title, shareUrl, status}` when the first share entry has them, else `{title}`.
+pub(crate) fn state(conn: &Connection, session: &str) -> Result<Option<Value>, StoreError> {
+    let has_message = messages::messages(conn, session)
+        .storage()?
+        .iter()
+        .any(|message| {
+            message.info["role"] == "user"
+                && message.info["source"] == "shared_context"
+                && message.info["semantics"]["origin"] == "import"
+                && message.info["semantics"]["kind"] == "shared_context"
+        });
+    if !has_message {
+        return Ok(None);
+    }
+    let Some(row) = sessions::get(conn, session).storage()? else {
+        return Ok(None);
+    };
+    let title = rust_cli_base::js::string::trim(&row.title);
+    if title.is_empty() {
+        return Ok(None);
+    }
+    let entry = entries::list(conn, session, Some(ENTRY_TYPE))
+        .storage()?
+        .into_iter()
+        .next();
+    let data = entry.as_ref().map(|entry| &entry.data);
+    let text = |key: &str| data.and_then(|data| data[key].as_str());
+    Ok(Some(
+        match (text("contextId"), text("shareUrl"), text("status")) {
+            (
+                Some(context),
+                Some(url),
+                Some(status @ ("pending" | "reserved" | "attached" | "discarded")),
+            ) => {
+                json!({"contextId": context, "title": title, "shareUrl": url, "status": status})
+            }
+            _ => json!({"title": title}),
+        },
+    ))
+}
+
 /// Node `transitionSharedContextImport`.
 pub(crate) fn transition(
     conn: &Connection,

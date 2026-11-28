@@ -183,6 +183,8 @@ pub struct Restored {
     /// B1.1: the stored managed-worktree creation fact (crate::worktree `CREATION_KIND`), seeding the
     /// `worktreeCreated` marker row the first turn draws.
     pub worktree_creation: Option<Value>,
+    /// Fork: the store's state of the session's conversation share (`sharedContextImport` of the snapshot).
+    pub shared_context: Option<Value>,
 }
 
 impl Live {
@@ -200,6 +202,7 @@ impl Live {
             worktree,
             preparation,
             worktree_creation,
+            shared_context,
         } = restored;
         // Fork (D2): the end-of-turn screenshot of this session goes through this server's helper.
         let screenshot_binding = rust_cli_kernel_api::browser_turn::bind(
@@ -235,7 +238,8 @@ impl Live {
                     levels,
                     worktree_creation,
                 )
-                .with_catalog(catalog),
+                .with_catalog(catalog)
+                .with_shared_context(shared_context),
                 log: TopicLog::with_base(epoch, view.last_seq),
                 summary: None,
                 preparation,
@@ -437,6 +441,20 @@ impl Live {
                 None => state.child_runs.closed(&child, id),
             }
         }
+    }
+
+    /// Fork: the store moved the session's share (a reservation, a release, a discard): its new state goes to the
+    /// subscribers as one `state.updated` (Node `updateSharedContextImport`). In the session's pump task.
+    pub async fn shared_context_changed(&self, shared: Value) {
+        let outgoing = {
+            let mut state = self.state();
+            let Some(delta) = state.projection.shared_context_changed(shared) else {
+                return;
+            };
+            state.log.record(vec![delta]);
+            self.collect(&mut state)
+        };
+        self.write(outgoing).await;
     }
 
     /// Fork: reserves a queue item for one promotion; `None` while another promotion holds it.

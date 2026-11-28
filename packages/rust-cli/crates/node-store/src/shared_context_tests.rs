@@ -488,3 +488,42 @@ async fn the_hidden_message_is_not_written_twice() {
         1
     );
 }
+
+/// Node's `sharedContextImport` snapshot field (`cold-event-merge.ts`): the key order is contextId, title, shareUrl,
+/// status; an entry without a share URL gives the title alone; a session without a context gives nothing.
+#[tokio::test]
+async fn the_snapshot_field_follows_node() {
+    let t = TestStore::new();
+    let (id, _) = imported(&t).await;
+    let state = t.store.shared_context_state(&id).await.unwrap().unwrap();
+    assert_eq!(
+        state.to_string(),
+        r#"{"contextId":"ctx-1","title":"Shared chat","shareUrl":"https://example.com/cn/share/abc","status":"pending"}"#
+    );
+    t.store
+        .transition_shared_context(&id, &transition(&["pending"], "discarded", None))
+        .await
+        .unwrap();
+    let state = t.store.shared_context_state(&id).await.unwrap().unwrap();
+    assert_eq!(state["status"], "discarded");
+
+    let golden = golden();
+    let t = TestStore::new();
+    started(&t, "sess_ctx2").await;
+    let other = SessionId::new("sess_ctx2");
+    t.store
+        .import_shared_context(&other, &import_of(&golden["minimal"]["parsed"]))
+        .await
+        .unwrap();
+    let state = t.store.shared_context_state(&other).await.unwrap().unwrap();
+    assert_eq!(state.to_string(), r#"{"title":"Padded title"}"#);
+
+    started(&t, "sess_plain").await;
+    assert!(
+        t.store
+            .shared_context_state(&SessionId::new("sess_plain"))
+            .await
+            .unwrap()
+            .is_none()
+    );
+}

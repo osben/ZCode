@@ -600,12 +600,6 @@ async fn fields_the_agent_cannot_honour_refuse_the_create_before_the_kernel() {
         ("toolDenylist", json!(["Bash"])),
         ("toolAllowlist", json!(["Read"])),
         ("parentSessionId", json!("p1")),
-        (
-            "importedHistory",
-            json!({"source": "sharedContext", "title": "t", "markdown": "m", "provenance": {
-                "shareId": "s", "projectionSha256": "a".repeat(64), "artifactSetSha256": "b".repeat(64),
-                "formatterVersion": 1, "markdownSha256": "c".repeat(64), "installedArtifacts": []}}),
-        ),
         ("executionWorktree", json!({"path": "/w/wt"})),
     ] {
         let mut params = automation_create("s4");
@@ -1428,4 +1422,58 @@ async fn a_shared_context_import_is_stored_through_its_own_port() {
         entries[0].starts_with("import-shared s1 \"Shared chat\" Some(1000)"),
         "{entries:?}"
     );
+}
+
+fn shared_import(id: &str) -> Value {
+    let mut params = automation_create(id);
+    params["importedHistory"] = shared_golden()["raw"].clone();
+    params
+}
+
+/// Node `persistImportedSessionHistory` for a `sharedContext` import, then `app.resume()`: the share is stored in one
+/// call of the store's own port (which persists the draft), then the session is opened again, like the Claude Code
+/// import. Nothing persists the session twice.
+#[tokio::test]
+async fn a_shared_context_import_stores_the_share_and_opens_the_session_again() {
+    let (_scope, server, kernel) = server();
+    call(&server, "session/create", shared_import("s8"))
+        .await
+        .unwrap();
+    let log = log(&kernel);
+    assert_eq!(log[0], "create s8 m2 high edit");
+    assert!(
+        log[1].starts_with(
+            "import-shared s8 \"Shared chat\" Some(1000) \"# Shared\\n\\nsome context\" "
+        ),
+        "{log:?}"
+    );
+    assert_eq!(&log[2..], ["close s8", "DisableTitleGeneration"]);
+    assert!(server.bridge.get(&SessionId::new("s8")).is_some());
+}
+
+/// A failed share import leaves no half-created id behind either.
+#[tokio::test]
+async fn a_failed_shared_context_import_leaves_no_session_behind() {
+    let (_scope, server, kernel) = server();
+    kernel
+        .fail_import
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let error = call(&server, "session/create", shared_import("s8"))
+        .await
+        .unwrap_err();
+    assert!(!error.message.contains("disk full"), "{error:?}");
+    let log = log(&kernel);
+    assert!(log.contains(&"discard s8".to_owned()), "{log:?}");
+    assert!(server.bridge.get(&SessionId::new("s8")).is_none());
+}
+
+/// The Host's params are checked like the schema: a share whose title is blank is `-32602`, before anything is created.
+#[tokio::test]
+async fn a_blank_shared_context_title_is_refused_before_the_kernel() {
+    let (_scope, server, kernel) = server();
+    let mut params = shared_import("s8");
+    params["importedHistory"]["title"] = json!("  ");
+    let error = call(&server, "session/create", params).await.unwrap_err();
+    assert_eq!(error.code, -32602);
+    assert!(log(&kernel).is_empty(), "{:?}", log(&kernel));
 }

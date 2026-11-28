@@ -1,6 +1,6 @@
 # zcode-rs: imported history on `session/create`
 
-Status: `claudeCode` implemented (2026-11-26). `sharedContext` and the previous-import cleanup: in progress, see "Shared context" below.
+Status: `claudeCode` implemented (2026-11-26). `sharedContext` and the previous-import cleanup implemented (2026-11-28), see "Shared context" below.
 
 ## Background
 
@@ -121,8 +121,9 @@ Node reference (all under `apps/zcode-cli/packages`):
      the provenance in schema key order with `contextId` (default `legacy-shared-context-<sessionId>`) and `status`
      (default `pending`).
      Strings the schema trims (`title`, `shareId`, `contextId`, `artifactId`, `workspaceRelativePath`) are stored trimmed.
-2. A second import of the same bundle into an existing session writes nothing (Node returns the existing row); a
-   session without its entry is an error ("Shared context import session is incomplete").
+2. A second import of the same share into the session writes nothing (Node returns the stored session). Node's
+   "Shared context import session is incomplete" has no counterpart: this agent's draft row exists before the import,
+   so a row without the entry is an import that was never made.
 3. `removePreviousImportedSessionHistory` runs before the `claudeCode` rows are written: it deletes the session's
    messages that look imported (id `msg_import_<n>` or prefix `msg_claude-import-`, or a `metadata.migrationSource` on
    the message or one of its parts equal to the source), parts with them.
@@ -139,9 +140,11 @@ Node reference (all under `apps/zcode-cli/packages`):
    `fault.command.inputRejected`, message `shared context is not pending`. The context message stays stored and is
    never put in the model context.
 8. Model context: the turn that carries the ref puts the context text in the history before the input, once (not when
-   a `shared_context` message is already in the history). The stored message is not written again. A cold open of an
-   `attached` session loads the message in the same place (it sorts by its creation time, before the first input) and
-   it is hidden from the rows like Node's `uiVisibility: "hidden"`.
+   a `shared_context` message is already in the history). The message is a `UserOrigin::Meta` one with source
+   `shared_context` and the stored message's id, so the rows never draw it and the store does not write it again. A cold
+   open of an `attached` session loads the stored message the same way, in its stored place (before the first input).
+   When the text cannot be read the turn goes on without it and a warning is logged (Node fails the turn with "shared
+   context content is unavailable"; the rows can only be missing when someone deleted them).
 9. Snapshot: `sharedContextImport` is `{contextId, title, shareUrl, status}` when the entry has a `contextId`, a
    `shareUrl` and a known status, `{title}` for an older entry, absent when the session has no shared context message.
    Deltas `state.updated {sharedContextImport}` follow reserve, attach (the turn start of the input with the ref, from
@@ -167,11 +170,21 @@ create(sharedContext) --> entry pending, message status pending (hidden, not in 
 
 - `node-store` `shared_context.rs`: the only writer of the bundle rows, the status transitions and the attach. It
   does not call the kernel. The user message commit (`append.rs`) calls its attach for the message's intent.
-- `kernel-api` `StoreQueries`: `import_shared_context`, `transition_shared_context`, `shared_context_state` (default
-  `Unsupported` / `None`).
-- `protocol-zcode`: parses the params, reserves and reverts around the admission (`send_text`), answers
-  `discardSharedContext`, builds the snapshot field and the deltas.
+- `kernel-api`: `StoreQueries::import_shared_context`, `transition_shared_context`, `shared_context_state` (default
+  `Unsupported` / `None`) and `SessionStore::shared_context` (the hidden message's id and text for the turn).
+- `protocol-zcode`: parses the params (`legacy_session.rs`), reserves and releases around the admission (`send_text`),
+  answers `discardSharedContext` (`fork/shared_context.rs`). The projection owns the snapshot field: seeded from the
+  store at a cold open, changed by `Live::shared_context_changed` (reserve, release, discard: the store's state is read
+  back and published) and by the attach at the turn's user message.
 - `session`: puts the context text in the model history for the turn with the ref.
+
+### Differences from Node
+
+- Node publishes the reserve and discard state only when the entry has a share URL and the session a title; the same
+  rule shows here as "only the full shape is published".
+- Node reads the snapshot field through the active conversation branch (a rewound branch does not count); this agent
+  reads the stored context message whatever the branch.
+- The rows `a draft's` import writes use the session's own model, as the `claudeCode` import does.
 
 ### Acceptance cases
 
