@@ -27,7 +27,7 @@ use rust_cli_kernel_api::orchestration::{ContextRequest, ToolRegistry};
 use rust_cli_kernel_api::permission::PermissionMode;
 use rust_cli_kernel_api::session_api::KernelError;
 use rust_cli_kernel_api::tool::{PromptContext, Tool};
-use rust_cli_kernel_api::tool_names::TOOL_SEARCH;
+use rust_cli_kernel_api::tool_names::{DEFERRED_TOOL_CALL, LOCAL_TOOL_SEARCH, TOOL_SEARCH};
 use rust_cli_kernel_api::tool_search::{
     is_deferred, is_mcp, loaded, model_order, search_applies, visible_tools,
 };
@@ -46,6 +46,31 @@ pub(crate) struct UsageAnalyzer {
     pub(crate) compact: CompactConfig,
     /// `ENABLE_TOOL_SEARCH`（工作线 F89，tools-more.md §3.2.1）：自动时这一步开不开与主循环同一个判定。
     pub(crate) tool_search: ToolSearchSetting,
+    /// Fork (specs/fork-rust-tool-search-mode.md): under the desktop Host the session's own mode replaces the process setting,
+    /// the way it does in the main loop.
+    pub(crate) tool_search_modes:
+        Option<Arc<rust_cli_kernel_api::tool_search_mode::ToolSearchModes>>,
+}
+
+impl UsageAnalyzer {
+    /// The step's tool-search setting for `session` (the main loop's rule, `rust_cli_query::session_setting`). The Host's
+    /// answer is read here too when the session has not run yet, so `/context` does not count a mode the first request
+    /// will not use; a failed read leaves the session off, as before its first run.
+    async fn setting(
+        &self,
+        session: &SessionId,
+        capabilities: Option<&rust_cli_kernel_api::provider::ModelCapabilities>,
+    ) -> ToolSearchSetting {
+        if let Some(modes) = &self.tool_search_modes {
+            let _ = modes.ensure(session).await;
+        }
+        rust_cli_query::session_setting(
+            self.tool_search_modes.as_deref(),
+            self.tool_search,
+            session,
+            capabilities,
+        )
+    }
 }
 
 /// 主循环发给模型的工具，按 `/context` 的估算分组（§3：d、e、a）。
@@ -83,16 +108,20 @@ fn wire(
     tools: &[Arc<dyn Tool>],
     active: &[&Message],
     mode: PermissionMode,
-    supported: bool,
+    step: rust_cli_prompts::models::ToolSearchMode,
 ) -> Wired {
+    use rust_cli_prompts::models::ToolSearchMode;
     let mut sorted: Vec<&Arc<dyn Tool>> = tools.iter().collect();
     sorted.sort_by(|left, right| model_order(left.as_ref(), right.as_ref()));
-    let search = supported && search_applies(tools);
-    let carried: BTreeSet<String> = if search {
+    let search = step.is_on() && search_applies(tools);
+    let local = search && step == ToolSearchMode::Local;
+    let carried: BTreeSet<String> = match (search, local) {
+        (false, _) => BTreeSet::new(),
+        // Local (specs/fork-rust-tool-search-mode.md): only what a compaction boundary promoted is resident, a search
+        // reference does not load a tool. Same as the main loop's `wire_tools`.
+        (true, true) => rust_cli_kernel_api::tool_search::carried(active.iter().copied()),
         // 同主循环：压缩边界带下来的也算已加载（compact.md §3.5）。
-        loaded(active.iter().copied())
-    } else {
-        BTreeSet::new()
+        (true, false) => loaded(active.iter().copied()),
     };
     let waiting = |tool: &Arc<dyn Tool>| {
         search && is_deferred(tool.as_ref()) && !carried.contains(tool.name())
@@ -102,10 +131,26 @@ fn wire(
     let listed: Vec<_> = builtin
         .iter()
         .copied()
-        .filter(|tool| !waiting(tool) && (search || tool.name() != TOOL_SEARCH))
+        .filter(|tool| {
+            let control = tool.name() == TOOL_SEARCH || tool.name() == DEFERRED_TOOL_CALL;
+            // The wrapper exists in the local mode only; the search tool wherever a search applies.
+            !waiting(tool) && (search || !control) && (local || tool.name() != DEFERRED_TOOL_CALL)
+        })
         .collect();
+    let mut listed_definitions = definitions(&listed, mode);
+    if local
+        && let Some(search_tool) = listed_definitions
+            .iter_mut()
+            .find(|tool| tool.name == TOOL_SEARCH)
+    {
+        // Sent under its local name with Node's local description and schema.
+        let sent = rust_cli_prompts::definition(LOCAL_TOOL_SEARCH);
+        search_tool.name = LOCAL_TOOL_SEARCH.to_owned();
+        search_tool.description = sent.description.clone();
+        search_tool.input_schema = sent.schema.clone();
+    }
     Wired {
-        listed: definitions(&listed, mode),
+        listed: listed_definitions,
         deferred: builtin
             .iter()
             .filter(|tool| waiting(tool))
@@ -180,10 +225,15 @@ impl UsageAnalyzer {
             tool_names: tool_names.clone(),
             mode: query.mode,
         };
+        let counted_session = query
+            .session
+            .clone()
+            .unwrap_or_else(|| SessionId::new("context-usage"));
+        let setting = self.setting(&counted_session, capabilities.as_ref()).await;
         let step = rust_cli_query::step_tool_search(
             &tools,
             &prompt,
-            (self.tool_search, &model, capabilities.as_ref()),
+            (setting, &model, capabilities.as_ref()),
         );
         let per_token = models::chars_per_token(&model);
         let request = ContextRequest {
@@ -207,7 +257,7 @@ impl UsageAnalyzer {
             .analysis(&request, history)
             .await
             .map_err(failed)?;
-        let wired = wire(&tools, &active, query.mode, step.is_on());
+        let wired = wire(&tools, &active, query.mode, step);
         let counter = Counter { per_token };
         let custom: Vec<_> = self
             .agents

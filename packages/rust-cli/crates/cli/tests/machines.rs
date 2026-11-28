@@ -177,7 +177,7 @@ async fn tool_calls_run_on_the_named_machine_and_come_back() {
     );
     assert!(schema(&requests[0], "Read")["properties"]["machine"].is_object());
     assert!(
-        schema(&requests[0], "ToolSearch")["properties"]
+        schema(&requests[0], "LocalToolSearch")["properties"]
             .get("machine")
             .is_none()
     );

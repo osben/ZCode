@@ -20,7 +20,8 @@ use rust_cli_node_store::LOCAL_ENVIRONMENT;
 use rust_cli_protocol_core::connection::{self, Options};
 use rust_cli_protocol_zcode::{
     Context, Defaults, HOST_ATTACH_ACK_ENV, HostAutomations, HostCredentialCipher, HostHeaders,
-    HostOffPeak, HostSubagentConfig, HostTopicResources, NetworkCapture, Startup,
+    HostOffPeak, HostPreferences, HostSubagentConfig, HostToolSearchSource, HostTopicResources,
+    NetworkCapture, Startup,
 };
 
 use crate::assemble::{self, Controller};
@@ -151,6 +152,14 @@ async fn serve(
         &facts.process.temp,
         &spawner,
     );
+    // Fork (specs/fork-rust-tool-search-mode.md): one reader of the Host's preferences answer feeds the subagent gate and
+    // the tool-search mode.
+    let preferences = HostPreferences::new(context.clone());
+    let tool_search_modes = Arc::new(rust_cli_kernel_api::tool_search_mode::ToolSearchModes::new(
+        Arc::new(HostToolSearchSource::new(preferences.clone())),
+    ));
+    // A fork or a side chat copies its parent's value (the protocol server writes it).
+    context.set_tool_search_modes(tool_search_modes.clone());
     let mut spec = Controller::app(
         Arc::new(HostHeaders::new(context.clone())),
         Arc::new(HostCredentialCipher::new(context.clone())),
@@ -159,7 +168,10 @@ async fn serve(
         // the egress exists.
         Arc::new(CaptureObserver(capture.clone())),
         Arc::new(HostTopicResources::new(context.clone(), spawner.clone())),
-        Arc::new(HostSubagentConfig::new(context.clone())),
+        (
+            Arc::new(HostSubagentConfig::new(preferences.clone())),
+            tool_search_modes,
+        ),
         desktop_context,
     );
     // Fork (F7 PR 3, specs/fork-rust-node-helper.md): the app-provided tools of the panels of Rust-run servers and of the

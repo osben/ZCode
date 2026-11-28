@@ -1,0 +1,63 @@
+{
+  "localDescription": "Fetches full schema definitions for deferred tools so they can be called using DeferredToolCall.\n\nDeferred tools appear by name in <system-reminder> messages. Until fetched, only the name is known — there is no parameter schema, so the tool cannot be invoked. This tool takes a query, matches it against the deferred tool list, and returns the matched tools' complete JSONSchema definitions inside a <functions> block. Call deferred tools through DeferredToolCall with {name, input}. Call resident tools directly using their normal tool calls, even if their definitions were returned by direct selection.\n\nResult format: each matched tool appears as one <function>{\"description\": \"...\", \"name\": \"...\", \"parameters\": {...}}</function> line inside the <functions> block. For deferred tools, parameters describes the input object passed to DeferredToolCall.\n\nQuery forms:\nRegular expressions are not supported. Use space-separated keywords for broad searches, or \"select:<name>[,<name>...]\" for exact tool names. Characters such as \"|\" and \".*\" are treated literally. For example, use \"shell terminal execute command\".\n\n- \"select:TaskStop,mcp__byob__browser_navigate\" — fetch these exact deferred tools by name\n- \"notebook jupyter\" — keyword search, up to max_results best matches\n- \"+slack send\" — require \"slack\" in the name, rank by remaining terms\n\nExample (TaskStop is deferred and already loaded):\n<example>\nDeferredToolCall({\"name\":\"TaskStop\",\"input\":{\"task_id\":\"<task_id returned when the task started>\"}})\n</example>",
+  "nativeDescription": "Fetches full schema definitions for deferred tools so they can be called.\n\nDeferred tools appear by name in <system-reminder> messages. Until fetched, only the name is known — there is no parameter schema, so the tool cannot be invoked. This tool takes a query, matches it against the deferred tool list, and returns the matched tools' complete JSONSchema definitions inside a <functions> block. Once a tool's schema appears in that result, it is callable exactly like any tool defined at the top of the prompt.\n\nResult format: each matched tool appears as one <function>{\"description\": \"...\", \"name\": \"...\", \"parameters\": {...}}</function> line inside the <functions> block — the same encoding as the tool list at the top of this prompt.\n\nQuery forms:\nRegular expressions are not supported. Use space-separated keywords for broad searches, or \"select:<name>[,<name>...]\" for exact tool names. Characters such as \"|\" and \".*\" are treated literally. For example, use \"shell terminal execute command\".\n\n- \"select:TaskStop,mcp__byob__browser_navigate\" — fetch these exact deferred tools by name\n- \"notebook jupyter\" — keyword search, up to max_results best matches\n- \"+slack send\" — require \"slack\" in the name, rank by remaining terms",
+  "searchSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "query": {
+        "description": "Query to find deferred tools. Use \"select:<tool_name>\" for direct selection, or keywords to search. Regular expressions are not supported.",
+        "type": "string"
+      },
+      "max_results": {
+        "description": "Maximum number of results to return (default: 5)",
+        "default": 5,
+        "type": "number"
+      }
+    },
+    "required": [
+      "query",
+      "max_results"
+    ],
+    "additionalProperties": false
+  },
+  "deferredCallDescription": "Immediately call one deferred tool and return its result. Use LocalToolSearch to load its complete definition, then pass its exact name and input object. Only deferred tools can be called here; call resident tools directly using their normal tool calls.",
+  "deferredCallSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1
+      },
+      "input": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {}
+      }
+    },
+    "required": [
+      "name",
+      "input"
+    ],
+    "additionalProperties": false
+  },
+  "alreadyLoaded": "<system-reminder>\nTool definitions already available in this conversation: TaskStop, mcp__srv__a. Use DeferredToolCall with {name, input} to execute these tools. Searching again does not execute them.\n</system-reminder>",
+  "loadedOne": "<system-reminder>\nLoaded: TaskStop. Call it now with DeferredToolCall {\"name\":\"<tool name>\",\"input\":{...}}, using the exact tool name and filling input according to its schema above. No additional LocalToolSearch is needed before calling these tools.\n</system-reminder>",
+  "loadedMany": "<system-reminder>\nLoaded: TaskStop, mcp__srv__a. Call them now with DeferredToolCall {\"name\":\"<tool name>\",\"input\":{...}}, using the exact tool name and filling input according to its schema above. No additional LocalToolSearch is needed before calling these tools.\n</system-reminder>",
+  "definition": "<function>{\"description\":\"Stop a task\",\"name\":\"TaskStop\",\"parameters\":{\"type\":\"object\",\"properties\":{\"task_id\":{\"type\":\"string\"}}}}</function>",
+  "announcements": {
+    "off.added": "The following deferred tools are now available via ToolSearch. Their schemas are NOT loaded — calling them directly will fail with InputValidationError. Use ToolSearch with query \"select:<name>[,<name>...]\" to load tool schemas before calling them:\nTaskStop\nmcp__srv__a\nmcp__srv__b",
+    "off.readded": "1 deferred tool is available again (MCP server reconnected — names announced earlier in this conversation): mcp__srv__*. Load via ToolSearch as before.\n\n1 deferred tool is available again in this session (announced earlier in this conversation): TaskStop. Load via ToolSearch as before.",
+    "off.removed": "The following deferred tools are no longer available (their MCP server disconnected). Do not search for them — ToolSearch will return no match:\nmcp__srv__a\n\nThe following deferred tools are no longer available in this session. Do not search for them — ToolSearch will return no match:\nTaskStop\n\nThis is ambient context — do not narrate it to the user unless they ask or it is directly relevant to their request.",
+    "off.mixed": "The following deferred tools are now available via ToolSearch. Their schemas are NOT loaded — calling them directly will fail with InputValidationError. Use ToolSearch with query \"select:<name>[,<name>...]\" to load tool schemas before calling them:\nZed\n\nThe following deferred tools are no longer available in this session. Do not search for them — ToolSearch will return no match:\nTaskStop\n\nThis is ambient context — do not narrate it to the user unless they ask or it is directly relevant to their request.",
+    "off.pending": "The following MCP servers are still connecting — their tools (typically named mcp__<server>__*) are not yet available but will appear shortly:\na\nb\n\nIf the user's request might be served by one of these servers (even if they didn't name it explicitly), call ToolSearch with a relevant keyword — ToolSearch will wait for connecting servers and search their tools once available. Do not report a capability as unavailable without first searching.",
+    "local.added": "The following deferred tools are available via LocalToolSearch. Use query \"select:<name>[,<name>...]\" to load their complete schemas, then call them through DeferredToolCall with {name, input}. Call resident tools directly:\nTaskStop\nmcp__srv__a\nmcp__srv__b",
+    "local.readded": "1 deferred tool is available again (MCP server reconnected — names announced earlier in this conversation): mcp__srv__*. Load via LocalToolSearch as before.\n\n1 deferred tool is available again in this session (announced earlier in this conversation): TaskStop. Load via LocalToolSearch as before.",
+    "local.removed": "The following deferred tools are no longer available (their MCP server disconnected). Do not search for them — LocalToolSearch will return no match:\nmcp__srv__a\n\nThe following deferred tools are no longer available in this session. Do not search for them — LocalToolSearch will return no match:\nTaskStop\n\nThis is ambient context — do not narrate it to the user unless they ask or it is directly relevant to their request.",
+    "local.mixed": "The following deferred tools are available via LocalToolSearch. Use query \"select:<name>[,<name>...]\" to load their complete schemas, then call them through DeferredToolCall with {name, input}. Call resident tools directly:\nZed\n\nThe following deferred tools are no longer available in this session. Do not search for them — LocalToolSearch will return no match:\nTaskStop\n\nThis is ambient context — do not narrate it to the user unless they ask or it is directly relevant to their request.",
+    "local.pending": "The following MCP servers are still connecting — their tools (typically named mcp__<server>__*) are not yet available but will appear shortly:\na\nb\n\nIf the user's request might be served by one of these servers (even if they didn't name it explicitly), call LocalToolSearch with a relevant keyword — LocalToolSearch will wait for connecting servers and search their tools once available. Do not report a capability as unavailable without first searching."
+  }
+}

@@ -74,6 +74,7 @@ texts! {
     model_unnamed => "context/model_unnamed",
     model_cutoff => "context/model_cutoff",
     deferred_tools => "context/deferred_tools",
+    deferred_tools_local => "context/deferred_tools_local",
     deferred_tools_removed => "context/deferred_tools_removed",
     deferred_tools_pending => "context/deferred_tools_pending",
     deferred_tools_removed_mcp => "context/deferred_tools_removed_mcp",

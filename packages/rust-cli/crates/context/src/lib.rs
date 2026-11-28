@@ -458,10 +458,11 @@ impl PromptAssembler {
                 .map(|found| self.attachment(input_reminders::ULTRATHINK, found)),
         );
         out.extend(
-            listings::deferred_tools(
+            listings::deferred_tools_for(
                 history,
                 &listings.deferred_tools,
                 listings::pending_servers(request).as_deref(),
+                listings::is_local(request),
             )
             .map(|found| self.attachment(listings::DEFERRED_TOOLS, found)),
         );

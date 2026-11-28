@@ -98,6 +98,7 @@ mod plan_mode;
 mod policy_filter;
 mod read;
 // Fork: specs/fork-rust-topic-resource.md.
+mod deferred_call;
 mod read_pdf;
 mod read_support;
 mod read_topic_resource;
@@ -139,6 +140,7 @@ pub use changes::FileChanges;
 pub use common::FileTools;
 pub use cron_board::CronBoard;
 pub use cron_tools::cron_tools;
+pub use deferred_call::DeferredToolCallTool;
 pub use edit::EditTool;
 pub use file_state::ReadFileState;
 pub use file_state_restore::restore_file_state;
@@ -196,6 +198,8 @@ pub fn interaction_tools(
         Arc::new(EnterPlanModeTool::new(interactive)),
         Arc::new(ExitPlanModeTool::new(interactive, ids)),
         Arc::new(ToolSearchTool::new(catalog.clone())),
+        // Fork (specs/fork-rust-tool-search-mode.md): the local mode's wrapper, present where the search tool is.
+        Arc::new(DeferredToolCallTool::new(catalog.allows())),
     ]
 }
 

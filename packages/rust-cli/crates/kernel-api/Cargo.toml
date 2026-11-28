@@ -21,6 +21,8 @@ icu_normalizer.workspace = true
 # 权限规则的通配（`permission::syntax`，shell-permissions.md §4.2）。
 regex.workspace = true
 rust-cli-base.workspace = true
+# The Host tool-search mode enum (specs/fork-rust-tool-search-mode.md).
+rust-cli-prompts.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true

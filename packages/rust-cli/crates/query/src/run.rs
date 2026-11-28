@@ -351,6 +351,15 @@ pub(crate) async fn run(
     if shutdown(&scope) {
         return Ok(QueryStop::Aborted);
     }
+    // Fork (specs/fork-rust-tool-search-mode.md): the Host's tool-search mode of the session is in before its first request.
+    // A failed read fails the run, as the runtime preferences do in Node.
+    if let Some(modes) = &scope.parts.tool_search_modes
+        && let Err(error) = modes.ensure(&scope.session).await
+    {
+        return Err(QueryError::Model(ModelError::Protocol {
+            message: format!("the Host's toolSearchMode could not be read: {error}"),
+        }));
+    }
     // 这一步的工具快照（query.md §1.3）：运行开始与每个工具批之后各取一次，附件与请求共用。
     let mut step = StepTools::refresh(&scope, &inputs.selection).await;
     start(&scope, &mut history, &inputs, &step, prompt_hook_messages).await?;
@@ -626,6 +635,10 @@ mod turn_tests;
 #[cfg(test)]
 #[path = "run_capability_tests.rs"]
 mod capability_tests;
+
+#[cfg(test)]
+#[path = "run_tool_search_mode_tests.rs"]
+mod tool_search_mode_tests;
 
 #[cfg(test)]
 #[path = "run_order_tests.rs"]

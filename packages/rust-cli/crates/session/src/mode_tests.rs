@@ -95,6 +95,7 @@ fn spawn(
     let env = Arc::new(UnusedEnvironment);
     let runner = Arc::new(QueryLoop::new(QueryParts {
         compositions: Default::default(),
+        tool_search_modes: None,
         model: model.clone(),
         context: Arc::new(FixedContext(Vec::new())),
         tools: Arc::new(ListTools(vec![Arc::new(ModeTool)])),

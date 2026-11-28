@@ -293,6 +293,7 @@ impl Setup {
         let runner = Arc::new(QueryLoop::new(QueryParts {
             // One store for the query loop and the session, as in production (runtime lib.rs).
             compositions: self.compositions.clone(),
+            tool_search_modes: None,
             model: self.model,
             context: self.context.unwrap_or_else(|| {
                 Arc::new(FixedContext(vec![SystemBlock {

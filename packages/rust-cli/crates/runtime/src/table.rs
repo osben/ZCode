@@ -147,6 +147,9 @@ pub(crate) struct SessionScoped {
     /// Fork: the off-peak tools' per-session decision lives as long as the session's runtime (Node injects the port
     /// when a runtime is created), so a close drops it.
     pub(crate) off_peak: Arc<rust_cli_tools::OffPeakDecisions>,
+    /// Fork: a session close drops its Host tool-search mode (specs/fork-rust-tool-search-mode.md).
+    pub(crate) tool_search_modes:
+        Option<Arc<rust_cli_kernel_api::tool_search_mode::ToolSearchModes>>,
 }
 
 impl SessionScoped {
@@ -189,6 +192,9 @@ impl SessionScoped {
         self.agent_catalog.forget(session);
         self.compositions.forget(session);
         self.off_peak.forget(session);
+        if let Some(modes) = &self.tool_search_modes {
+            modes.forget(session);
+        }
     }
 }
 

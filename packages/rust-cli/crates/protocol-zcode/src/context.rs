@@ -66,6 +66,10 @@ pub struct Context {
     /// Memory only, as Node's `runtimeConfig`. Owned here, so the composition root can hand the same table to the kernel's
     /// gate source before the server exists (divergence 56).
     dynamic_workflow_gates: Arc<rust_cli_kernel_api::dynamic_workflow::SessionGates>,
+    /// Fork (specs/fork-rust-tool-search-mode.md): the sessions' Host tool-search mode, set once by the composition root. A
+    /// fork or a side chat copies its parent's value from it, as Node's `inherit` start does.
+    tool_search_modes:
+        std::sync::OnceLock<Arc<rust_cli_kernel_api::tool_search_mode::ToolSearchModes>>,
     /// Fork (specs/fork-rust-workflow-engine.md, 9.30): the run service's lifecycle, set once by the composition root
     /// when it builds the service; the shutdown closes the live runs through it.
     workflow_runs: std::sync::OnceLock<Arc<dyn rust_cli_kernel_api::workflow_run::WorkflowRunHost>>,
@@ -188,6 +192,26 @@ impl Context {
         runs: Arc<dyn rust_cli_kernel_api::workflow_run::WorkflowRunHost>,
     ) {
         let _ = self.workflow_runs.set(runs);
+    }
+
+    /// Fork (specs/fork-rust-tool-search-mode.md): the table of the sessions' Host tool-search mode (set once).
+    pub fn set_tool_search_modes(
+        &self,
+        modes: Arc<rust_cli_kernel_api::tool_search_mode::ToolSearchModes>,
+    ) {
+        let _ = self.tool_search_modes.set(modes);
+    }
+
+    /// Fork: a forked session keeps its parent's tool-search mode, whatever the Host's setting is now. Without a table (a
+    /// Host-less run) there is nothing to copy.
+    pub(crate) fn inherit_tool_search_mode(
+        &self,
+        parent: &rust_cli_kernel_api::ids::SessionId,
+        child: &rust_cli_kernel_api::ids::SessionId,
+    ) {
+        if let Some(modes) = self.tool_search_modes.get() {
+            modes.inherit(parent, child);
+        }
     }
 
     /// Fork (9.2, 9.36): the gate table every session's record is written to, and the kernel's gate source reads.
@@ -371,6 +395,7 @@ impl Context {
             workflow_reminders: std::sync::OnceLock::new(),
             dynamic_workflow_runs: std::sync::OnceLock::new(),
             dynamic_workflow_gates: Arc::default(),
+            tool_search_modes: std::sync::OnceLock::new(),
             live_bridge: std::sync::OnceLock::new(),
             workflow_runs: std::sync::OnceLock::new(),
             model_port: std::sync::OnceLock::new(),

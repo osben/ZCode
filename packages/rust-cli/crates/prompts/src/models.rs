@@ -207,6 +207,43 @@ impl ToolSearchSetting {
     }
 }
 
+/// Fork (specs/fork-rust-tool-search-mode.md): the Host's `toolSearchMode` setting (`auto`, `local`, `off`; Node
+/// `appToolSearchModeSchema`). It is read once per session; `native` exists only as a Node CLI flag, never as a Host value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HostToolSearchMode {
+    /// The Host default, also the answer of a Host that does not offer the preferences.
+    #[default]
+    Off,
+    Auto,
+    Local,
+}
+
+impl HostToolSearchMode {
+    /// The wire value; any other string is not a Host mode.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "off" => Some(Self::Off),
+            "auto" => Some(Self::Auto),
+            "local" => Some(Self::Local),
+            _ => None,
+        }
+    }
+
+    /// Node `resolveToolSearchMode`, with native left out: `off` stays off; `auto` and `local` are local for a model that
+    /// supports tool calls, and off otherwise (Node throws for `local` there; Rust sends a plain request).
+    ///
+    /// Resolution point for the known difference: Node picks native for `auto` on an Anthropic Messages coding-plan
+    /// provider. Rust has no native tool search (work line F89 keeps every provider local), so `auto` is local there too.
+    /// This is the only place that decision lives (specs/fork-rust-tool-search-mode.md "Known differences").
+    pub fn setting(self, supports_tool_call: bool) -> ToolSearchSetting {
+        match self {
+            Self::Off => ToolSearchSetting::Off,
+            Self::Auto | Self::Local if supports_tool_call => ToolSearchSetting::On,
+            Self::Auto | Self::Local => ToolSearchSetting::Off,
+        }
+    }
+}
+
 /// 按 4 字符 / token 估算的旧模型（定义在 base 的 `models`，工作线 F121）。
 const FOUR_CHARS_PER_TOKEN: [&str; 14] = rust_cli_base::models::ANTHROPIC_FOUR_CHARS_PER_TOKEN;
 /// 旧模型 ID 的日期后缀（`-20241022`）的位数。

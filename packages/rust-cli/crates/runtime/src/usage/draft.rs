@@ -34,10 +34,11 @@ impl UsageAnalyzer {
             tool_names: tool_names.clone(),
             mode,
         };
+        let setting = self.setting(session, capabilities.as_ref()).await;
         let step = rust_cli_query::step_tool_search(
             &tools,
             &prompt,
-            (self.tool_search, &selection.model, capabilities.as_ref()),
+            (setting, &selection.model, capabilities.as_ref()),
         );
         let request = ContextRequest {
             capabilities,
@@ -57,7 +58,7 @@ impl UsageAnalyzer {
             .map_err(failed)?;
         let active = history::active(history);
         let active: Vec<&Message> = active.iter().map(AsRef::as_ref).collect();
-        let wired = wire(&tools, &active, mode, step.is_on());
+        let wired = wire(&tools, &active, mode, step);
         let system: Vec<SystemBlock> = analysis
             .sections
             .iter()

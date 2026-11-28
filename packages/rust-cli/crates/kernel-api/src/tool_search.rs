@@ -145,6 +145,19 @@ pub fn referenced<'a>(history: impl IntoIterator<Item = &'a Message>) -> BTreeSe
     names
 }
 
+/// Fork (specs/fork-rust-tool-search-mode.md): the tools a compaction boundary carried over (Node
+/// `preCompactDiscoveredTools`). In the local mode these are the only deferred tools that reach the request: they are
+/// promoted to resident tools, while a tool a search merely referenced stays behind `DeferredToolCall`.
+pub fn carried<'a>(history: impl IntoIterator<Item = &'a Message>) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for message in history {
+        if let Message::System(SystemMessage::CompactBoundary(boundary)) = message {
+            names.extend(boundary.discovered_tools.iter().cloned());
+        }
+    }
+    names
+}
+
 /// 已加载的工具：[`referenced`] 加上历史里压缩边界带着的（压缩前已加载的，docs/specs/rust-cli/compact.md §3.5）。
 /// 调用方传活动历史（从最后一个边界开始，含边界）。发给模型的工具清单、`/context` 的计数与压缩都用它。
 pub fn loaded<'a>(history: impl IntoIterator<Item = &'a Message>) -> BTreeSet<String> {

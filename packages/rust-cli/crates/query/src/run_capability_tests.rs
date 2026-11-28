@@ -202,7 +202,7 @@ fn endpoint(tool_search: bool) -> Option<ModelCapabilities> {
 #[tokio::test]
 async fn tool_search_follows_the_endpoint_not_the_model_card() {
     let request = first_request_with(gateway_carded(), endpoint(false), search_tools()).await;
-    assert_eq!(names(&request), ["Read", "ToolSearch"]);
+    assert_eq!(names(&request), ["Read", "LocalToolSearch"]);
     assert!(
         request
             .options
@@ -232,7 +232,7 @@ async fn every_model_gets_local_tool_search() {
     };
     for capabilities in [endpoint(false), None] {
         let request = first_request_with(legacy.clone(), capabilities, search_tools()).await;
-        assert_eq!(names(&request), ["Read", "ToolSearch"]);
+        assert_eq!(names(&request), ["Read", "LocalToolSearch"]);
         assert!(request.options.tool_flags.is_empty());
     }
 }
@@ -243,7 +243,7 @@ async fn every_model_gets_local_tool_search() {
 async fn without_capabilities_tool_search_is_local() {
     for selection in [gateway_carded(), glm()] {
         let request = first_request_with(selection, None, search_tools()).await;
-        assert_eq!(names(&request), ["Read", "ToolSearch"]);
+        assert_eq!(names(&request), ["Read", "LocalToolSearch"]);
         assert!(request.options.tool_flags.is_empty());
     }
 }
@@ -288,7 +288,7 @@ async fn the_auto_setting_waits_for_enough_deferred_tools() {
     };
     let auto = ToolSearchSetting::Auto { percent: 10 };
     let request = first_request_set(gateway_carded(), window(100), search_tools(), auto).await;
-    assert_eq!(names(&request), ["Read", "ToolSearch"]);
+    assert_eq!(names(&request), ["Read", "LocalToolSearch"]);
     let request = first_request_set(gateway_carded(), window(1000), search_tools(), auto).await;
     assert_eq!(names(&request), ["Read", "TaskStop"]);
 }

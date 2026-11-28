@@ -12,10 +12,12 @@ use rust_cli_kernel_api::orchestration::{OrchestrationError, QueryError};
 use rust_cli_kernel_api::permission::PermissionMode;
 use rust_cli_kernel_api::provider::ModelCapabilities;
 use rust_cli_kernel_api::tool::PromptContext;
-use rust_cli_prompts::models;
+use rust_cli_prompts::models::{self, ToolSearchMode};
 
 use crate::RunScope;
-use crate::deferred::{ToolOrder, step_tool_search, tool_references, wire_tools};
+use crate::deferred::{
+    ToolOrder, local_projection, session_setting, step_tool_search, tool_references, wire_tools,
+};
 use crate::limits::RequestLimits;
 use crate::normalize::{NormalizeOptions, normalize};
 use crate::respond::mark_interrupted;
@@ -155,14 +157,18 @@ async fn assemble(
     // 延迟工具与 ToolSearch（tools-more.md §3.3）：排序、按需加载、占位工具与 `defer_loading`。这一步开不开看工具里有没有
     // ToolSearch 与 `ENABLE_TOOL_SEARCH`（自动时按门槛，工作线 F89，§3.2.1）；开着时的形式按端点的能力（§3.2.2：产品
     // 路径一律本地，F89；F84 时 z.ai / bigmodel 原生）。
+    // Fork (specs/fork-rust-tool-search-mode.md): under the desktop Host the session's own mode decides, never the process
+    // setting.
+    let setting = session_setting(
+        scope.parts.tool_search_modes.as_deref(),
+        scope.parts.limits.tool_search,
+        &scope.session,
+        capabilities,
+    );
     let tool_search = step_tool_search(
         &step.tools,
         &prompt,
-        (
-            scope.parts.limits.tool_search,
-            &selection.model,
-            capabilities,
-        ),
+        (setting, &selection.model, capabilities),
     );
     // 子代理点名的工具清单按清单的顺序发（agents.md §4.2，F16），其余按名字排序。
     let order = if scope.parts.tools.keeps_order() {
@@ -180,10 +186,17 @@ async fn assemble(
         &scope.default_machine,
     );
     step.declare(scope, source);
-    let active: Vec<_> = active
-        .iter()
-        .map(|message| tool_references(message, wired.mode, &prompt.tool_names))
-        .collect();
+    let active: Vec<_> = if wired.mode == ToolSearchMode::Local {
+        // Node's local projection: definitions instead of references, the local search name, the reminders.
+        let refs: Vec<&Message> = active.iter().map(AsRef::as_ref).collect();
+        let carried = rust_cli_kernel_api::tool_search::carried(refs.iter().copied());
+        local_projection(&refs, &step.tools, &prompt, &carried)
+    } else {
+        active
+            .iter()
+            .map(|message| tool_references(message, wired.mode, &prompt.tool_names))
+            .collect()
+    };
     let mut shape = model_shape(selection, capabilities, &scope.parts.limits);
     // 摘要请求不写缓存（context.md §3 第 7 条）。
     shape.normalize.skip_cache_write = *source == QuerySource::Compact;

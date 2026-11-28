@@ -234,6 +234,14 @@ pub(crate) fn base_tools(
         )),
         None => registry,
     };
+    // Fork (specs/fork-rust-tool-search-mode.md): ToolSearch and DeferredToolCall reach a session only through its Host mode.
+    let registry: Arc<dyn ToolRegistry> = match &extensions.tool_search_modes {
+        Some(modes) => Arc::new(crate::search_gate::SearchGated::new(
+            registry,
+            modes.clone(),
+        )),
+        None => registry,
+    };
     // 用户输入的提及与 bash 模式用基础注册表里的 Read 与 Bash（与模型的调用共用 readFileState 与 shell 状态）。
     let inputs: Arc<dyn UserInputs> = Arc::new(rust_cli_tools::UserInputTools::new(
         registry.as_ref(),
@@ -412,6 +420,7 @@ pub(crate) fn query_parts(
         },
         // Replaced by the main loop's store where the parts are bound (runtime lib.rs); child loops keep this one.
         compositions: Default::default(),
+        tool_search_modes: None,
     }
 }
 

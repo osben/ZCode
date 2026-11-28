@@ -166,7 +166,7 @@
       },
       {
         "type": "text",
-        "text": "<system-reminder>The following deferred tools are now available via ToolSearch. Their schemas are NOT loaded — calling them directly will fail with InputValidationError. Use ToolSearch with query \"select:<name>[,<name>...]\" to load tool schemas before calling them:"
+        "text": "<system-reminder>The following deferred tools are available via LocalToolSearch. Use query \"select:<name>[,<name>...]\" to load their complete schemas, then call them through DeferredToolCall with {name, input}. Call resident tools directly:"
       },
       {
         "type": "text",

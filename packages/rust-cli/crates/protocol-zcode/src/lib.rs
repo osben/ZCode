@@ -98,7 +98,7 @@ pub use headers::HostHeaders;
 pub use network_capture::{NetworkCapture, with_network_capture};
 pub use off_peak_port::HostOffPeak;
 pub use server::Defaults;
-pub use subagent_config::HostSubagentConfig;
+pub use subagent_config::{HostPreferences, HostSubagentConfig, HostToolSearchSource};
 pub use topic_resource::HostTopicResources;
 
 /// 存储的启动状态（`startup/storageState`，`zcodeStorageStartupStateSchema`）：checking → ready / failed。迁移与备份只由
