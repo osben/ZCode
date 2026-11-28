@@ -127,6 +127,14 @@ impl Assembler {
         Ok(None)
     }
 
+    /// Fork: whether a content block has finished (Node `committedContentBlock`); a failed compact stream is replayed
+    /// without streaming only while none has.
+    pub(crate) fn has_finished_block(&self) -> bool {
+        self.blocks
+            .iter()
+            .any(|block| matches!(block, Some(Partial::Done(_))))
+    }
+
     /// 流没有正常收尾（没有 `message_stop`，或还有没结束的块）时的错误。
     ///
     /// 修 bug（工作线 F90，query.md §1.9）：以前空槽（这个序号的块从没开始，例如模型适配器跳过的块，或序号乱序时还没

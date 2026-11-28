@@ -45,6 +45,7 @@ use crate::trace::ModelIoSink;
 use crate::trace::tape::{End, Trail, end};
 use crate::transport::idle::{Limits, StreamIdle};
 use crate::transport::read::{Next, Read};
+use rust_cli_kernel_api::failure_probe::FailurePhase;
 
 /// 错误响应正文最多读这么多字节（只用于分类与提示；与 MCP 的 HTTP 传输共用，只定义在 net）。
 const ERROR_BODY_LIMIT: usize = rust_cli_net::ERROR_BODY_LIMIT;
@@ -299,6 +300,7 @@ impl Start {
         let session = request.options.session_id.clone();
         // Fork (slice 3 layer B): an off-peak run's attempt is sent on its ticket; ordinary requests carry none.
         let ticket = request.options.off_peak_ticket.clone();
+        let probe = request.options.failure_probe.clone();
         let query = EndpointQuery {
             output_limit,
             session: session.as_ref(),
@@ -393,6 +395,7 @@ impl Start {
             cancel,
             trail,
             ticket,
+            probe,
             admission: None,
             admission_scope,
             admission_key,
@@ -463,6 +466,8 @@ pub(crate) struct Connect {
     /// Fork (slice 3 layer B): the off-peak ticket the request is sent on; a refusal as expired renews it (Node
     /// `retryExpired`), and the renewal re-resolves the endpoint with it.
     ticket: Option<rust_cli_kernel_api::off_peak_ticket::TicketSource>,
+    /// Fork: the request's failure probe; each attempt records how far it got.
+    probe: Option<rust_cli_kernel_api::failure_probe::FailureProbe>,
     /// Fork (slice 3 layer B): the ticket renewals this request has made. A renewal is a send that spends no retry
     /// budget, so the send ordinal of the model-io trace is `attempt + renewals`, which stays unique per send.
     renewals: u32,
@@ -492,6 +497,9 @@ enum Outcome {
 impl Connect {
     /// 发一次请求。失败时决定结束、换 fallback 模型，还是等待后重发。每次发送记一条模型轨迹（model-io.md §6）。
     async fn attempt(mut self: Box<Self>) -> Outcome {
+        // Fork: every attempt starts before its request exists (Node `streamIteratorCreated === false`); a phase left by
+        // an earlier attempt must not describe this one.
+        self.probe_phase(FailurePhase::SetupNoStatus);
         // 每次尝试（包括“马上重发”：静默重发、G 的流式重发、凭据续期后的重发）先取票：重发同样可能排队，与 Node 的
         // 每次尝试准入一致。退避睡眠不占名额；排队时可以被取消，取消即这次请求结束。
         if self.admission.is_none()
@@ -565,6 +573,7 @@ impl Connect {
         let verdict = match sent {
             Ok(response) if response.is_success() => {
                 // 前面发过重试通知：拿到响应头就清掉它（重试循环结束时清掉重试状态）。
+                self.probe_phase(FailurePhase::Body);
                 let resumed = std::mem::replace(&mut self.notified, false);
                 let mut decoder = self.protocol.decoder(self.vendor);
                 if let Some(tape) = &mut tape {
@@ -575,6 +584,7 @@ impl Connect {
             }
             Ok(response) => {
                 let status = response.status();
+                self.probe_phase(FailurePhase::Setup { status });
                 let headers = response.headers().clone();
                 match self
                     .cancel
@@ -601,11 +611,20 @@ impl Connect {
                     Some(Err(error)) => errors::classify_transport(&error),
                 }
             }
-            Err(error) => errors::classify_transport(&error),
+            Err(error) => {
+                self.probe_phase(FailurePhase::Unknown);
+                errors::classify_transport(&error)
+            }
         };
         match self.fail(verdict, Phase::Head, tape).await {
             Ok((notice, connect, delay)) => Outcome::Retry(notice, connect, delay),
             Err(error) => Outcome::Failed(error),
+        }
+    }
+
+    fn probe_phase(&self, phase: FailurePhase) {
+        if let Some(probe) = &self.probe {
+            probe.set(phase);
         }
     }
 

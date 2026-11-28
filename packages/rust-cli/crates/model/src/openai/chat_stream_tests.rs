@@ -34,6 +34,69 @@ fn decode(events: Vec<SseEvent>) -> Result<Vec<ModelEvent>, ModelError> {
     Ok(out.into_iter().collect())
 }
 
+fn whole(body: Value) -> Result<Vec<ModelEvent>, ModelError> {
+    let mut stream = ChatStream::default();
+    let mut out = VecDeque::new();
+    assert!(
+        stream
+            .whole(body, &mut out)
+            .map_err(|verdict| verdict.error)?,
+        "the body was not read as a response"
+    );
+    assert!(stream.finished(), "stream did not finish");
+    Ok(out.into_iter().collect())
+}
+
+#[test]
+fn a_whole_chat_completion_decodes_like_its_stream() {
+    // The reply of a request sent without `stream` (the compact summary's replay).
+    let body = json!({"id": "chatcmpl-1", "object": "chat.completion", "model": models::GLM_5,
+        "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+            "role": "assistant", "reasoning_content": "think", "content": "Let me look.",
+            "tool_calls": [{"id": "call_a", "type": "function",
+                "function": {"name": "Read", "arguments": "{\"file_path\":\"a\"}"}}]}}],
+        "usage": {"prompt_tokens": 120, "completion_tokens": 30,
+            "prompt_tokens_details": {"cached_tokens": 100}}});
+    let streamed = decode(vec![
+        chunk(json!({"role": "assistant", "reasoning_content": "think"})),
+        chunk(json!({"content": "Let me look."})),
+        chunk(
+            json!({"tool_calls": [{"index": 0, "id": "call_a", "type": "function",
+            "function": {"name": "Read", "arguments": "{\"file_path\":\"a\"}"}}]}),
+        ),
+        data(json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})),
+        data(
+            json!({"choices": [], "usage": {"prompt_tokens": 120, "completion_tokens": 30,
+            "prompt_tokens_details": {"cached_tokens": 100}}}),
+        ),
+        done(),
+    ])
+    .unwrap();
+    assert_eq!(whole(body).unwrap(), streamed);
+}
+
+#[test]
+fn a_whole_chat_error_body_is_an_error_and_other_json_is_not_read() {
+    let mut stream = ChatStream::default();
+    let mut out = VecDeque::new();
+    let error = stream
+        .whole(
+            json!({"error": {"message": "bad", "type": "invalid_request_error"}}),
+            &mut out,
+        )
+        .unwrap_err();
+    assert!(
+        matches!(error.error, ModelError::InvalidRequest { .. }),
+        "{:?}",
+        error.error
+    );
+    assert!(
+        !ChatStream::default()
+            .whole(json!({"hello": 1}), &mut out)
+            .unwrap()
+    );
+}
+
 fn chunk(delta: Value) -> SseEvent {
     data(
         json!({"id": "chatcmpl-1", "model": models::GLM_5, "choices": [{"index": 0, "delta": delta}]}),

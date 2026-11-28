@@ -407,6 +407,78 @@ async fn a_retry_of_a_ticketed_request_resolves_its_credentials_again() {
     assert_eq!(requests[1].header("x-api-key"), Some("token-2"));
 }
 
+/// Endpoints that serve the first resolve and refuse every later one (the refresh before a resend).
+struct RefreshRefused(TicketedEndpoints, Mutex<u32>);
+
+#[async_trait]
+impl ModelEndpoints for RefreshRefused {
+    async fn endpoint(&self, query: EndpointQuery<'_>) -> Result<ModelEndpoint, ModelError> {
+        let first = {
+            let mut calls = self.1.lock().unwrap();
+            *calls += 1;
+            *calls == 1
+        };
+        if first {
+            return self.0.endpoint(query).await;
+        }
+        Err(ModelError::Authentication {
+            message: "refresh refused".to_owned(),
+        })
+    }
+}
+
+/// A failure probe must describe the last attempt: attempt 1 opened (200) and failed early, attempt 2 failed in its
+/// endpoint refresh before any request went out. The compact replay reads `Body` as replayable, so a stale `Body` from
+/// attempt 1 would replay a setup failure (Node: `streamIteratorCreated === false` is `request_setup`).
+#[tokio::test]
+async fn a_refresh_failure_on_a_retry_does_not_keep_the_previous_attempts_phase() {
+    use rust_cli_kernel_api::failure_probe::{FailurePhase, FailureProbe};
+    let mut body = super::common::message_start();
+    body.push_str(&super::common::block_start(
+        0,
+        json!({"type": "text", "text": ""}),
+    ));
+    body.push_str(&super::common::event(
+        json!({"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}),
+    ));
+    let server = Fixture::start(vec![
+        Reply::new(200)
+            .header("content-type", "text/event-stream")
+            .send(body),
+        Reply::new(200).send(text_response(&["ok"])),
+    ])
+    .await;
+    let tickets = Arc::new(Tickets {
+        issued: Mutex::new(0),
+        refusals: Mutex::new(0),
+        renewed: Mutex::new(Vec::new()),
+    });
+    let source = rust_cli_kernel_api::off_peak_ticket::TicketSource(tickets.clone());
+    let egress = Arc::new(Egress::new(NetworkPolicy::default()).await.unwrap());
+    let model = ProviderModel::new(
+        egress,
+        Arc::new(RefreshRefused(
+            TicketedEndpoints {
+                base_url: server.url(),
+                ticket_header: true,
+            },
+            Mutex::new(0),
+        )),
+        clock(),
+        RouteOptions {
+            retry: fast_retry(3),
+            ..RouteOptions::default()
+        },
+    );
+    let probe = FailureProbe::new();
+    let mut ticketed = request("hi", QuerySource::Compact);
+    ticketed.options.off_peak_ticket = Some(source);
+    ticketed.options.failure_probe = Some(probe.clone());
+    let events = collect(&model, ticketed).await;
+    assert!(events.last().is_some_and(Result::is_err), "{events:?}");
+    assert_eq!(probe.phase(), FailurePhase::SetupNoStatus);
+}
+
 /// The watchdog's silent resend of a stalled stream is a send too: it resolves the ticket's credentials again.
 #[tokio::test]
 async fn a_watchdog_resend_of_a_ticketed_request_resolves_its_credentials_again() {

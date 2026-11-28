@@ -139,7 +139,10 @@ pub(crate) fn encode(
         body.insert("diagnostics".into(), Value::Object(diagnostics));
     }
     // 发送时在请求参数之后追加 `stream: true`（`{...params, stream: true}`）。
-    body.insert("stream".into(), Value::Bool(true));
+    // Fork: the compact summary's non-streaming fallback sends no `stream` key, like Node's `generateText`.
+    if !options.non_streaming {
+        body.insert("stream".into(), Value::Bool(true));
+    }
     let mut body = Value::Object(body);
     // 补丁显式改了 `messages`（或整个换掉请求体）：把写好的消息解析回值再合并，结果与以前相同；beta 按合并后的看。
     if patches
