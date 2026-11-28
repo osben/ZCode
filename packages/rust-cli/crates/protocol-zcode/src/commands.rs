@@ -472,19 +472,9 @@ pub(crate) async fn decide(server: &Server, envelope: &Envelope) -> Ack {
             // Node `forceStartNow`: every explicit `startNow` text takes the foreground lease, whatever the projected
             // phase (an idle projection may lag behind a promotion that holds the lease).
             let ack = if kind == QueuedKind::Text && requests_start_now(envelope) {
-                // Fork (slice 3 layer B): a `startNow` off-peak input is not ported; it is refused rather than sent on its
-                // model without a run (its turn would have no ticket).
-                if has_off_peak_run(&envelope.payload) {
-                    Ack::refused(
-                        &envelope.command_id,
-                        Status::Rejected,
-                        "off_peak_start_now_unsupported",
-                        "off_peak_start_now_unsupported",
-                        revision,
-                    )
-                } else {
-                    send_text_now(server, &live, envelope, phase, revision).await
-                }
+                // An off-peak input is admitted inside `send_text` after the preemption settled, so its run opens
+                // with its own turn (Node `prepareOffPeakTurn`) and a refused start withdraws it.
+                send_text_now(server, &live, envelope, phase, revision).await
             } else {
                 send_text(server, &live, envelope, kind, phase, revision, None).await
             };
@@ -1876,12 +1866,19 @@ fn unsteerable(with_attachments: bool, execution: Option<&InputExecution>) -> bo
     with_attachments || execution.is_some_and(|execution| !execution.limits.is_empty())
 }
 
-/// Fork: whether an input payload carries `modelExecution.offPeak`.
-fn has_off_peak_run(payload: &Value) -> bool {
-    payload
-        .get("modelExecution")
-        .and_then(|execution| execution.get("offPeak"))
-        .is_some()
+/// Fork: Node `resolveTurnOffPeakTaskId`. The explicit id wins. A resumed dispatch carries only its input id, of the
+/// form `offpeak-<id>[:resume:<id>]`, so that id (up to the first colon) names the task.
+fn resolve_off_peak_task_id(explicit: Option<&str>, input_id: &str) -> Option<String> {
+    const PREFIX: &str = "offpeak-";
+    if let Some(id) = explicit.map(str::trim).filter(|id| !id.is_empty()) {
+        return Some(id.to_owned());
+    }
+    let input_id = input_id.trim();
+    if !input_id.starts_with(PREFIX) {
+        return None;
+    }
+    let task = input_id.split(':').next().unwrap_or(input_id);
+    (task.len() > PREFIX.len()).then(|| task.to_owned())
 }
 
 /// Fork: `sendText` with `requestedDelivery: "startNow"` (the composer's modifier-key send in queue mode).
@@ -1989,11 +1986,12 @@ async fn send_text(
 ) -> Ack {
     let handle = bridged.handle.as_ref();
     let live = bridged.sink.as_ref();
-    let input: Input = match payload(envelope) {
+    let mut input: Input = match payload(envelope) {
         Ok(input) => without_goal_source(kind, input),
         Err(ack) => return *ack,
     };
     let command = envelope.command_id.as_str();
+    input.off_peak_task_id = resolve_off_peak_task_id(input.off_peak_task_id.as_deref(), command);
     // Fork: Node's `guard.planGoalMutuallyExclusive` (plan cannot create a goal).
     if kind == QueuedKind::Goal && input.plan_enabled == Some(true) {
         return Ack::refused(

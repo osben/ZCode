@@ -409,6 +409,13 @@ impl OffPeakRuns {
             && (failure.code == run.provider_error_code || is_expired_code(&failure.code))
     }
 
+    /// Whether `session` has a run that has not ended (Node `activeOffPeakTaskId` is set for the run's turns).
+    pub(crate) fn has_open_run(&self, session: &str) -> bool {
+        self.lock()
+            .get(session)
+            .is_some_and(|run| !run.lifecycle.terminal())
+    }
+
     /// The session of the open (not ended) run `execution`, whichever session asks for it.
     pub(crate) fn open_session(&self, execution: &str) -> Option<String> {
         self.lock()

@@ -287,9 +287,16 @@ Wire:
   `sessionId` = the calling session refuses; a list error fails closed with Node's text), then `offPeak/create`, then
   the Node error text for each `errorCategory`/`errorCode`. The 30 s deadline covers both requests.
 
-Node divergences kept: the session's `activeOffPeakTaskId` recursion guard is not ported yet (it belongs to layer B's
-session record). The turn denylist is the only guard here; the handler also refuses on an off-peak turn. The title is
-not frozen (Node `createProtocolOffPeakPort`). OffPeakCreate needs approval; OffPeakList does not.
+Recursion guards, three deep as in Node: the turn denylist hides OffPeakCreate, the handler refuses on an off-peak turn,
+and the port refuses with Node's text ("Cannot create an idle-time task while running an idle-time task.") before it
+sends anything when the owner session has a run that has not ended (`OffPeakRuns::has_open_run`). Node sets
+`activeOffPeakTaskId` at admission and restores it at turn end; here the run is the flag, it opens with its turn and
+closes when the run ends, which also covers a run kept open by background work. The turn's task id is the explicit
+`offPeakTaskId`, else the input id of a resumed dispatch (`offpeak-<id>[:resume:<id>]`, Node
+`resolveTurnOffPeakTaskId`), so such a turn hides OffPeakCreate too (`resolve_off_peak_task_id`).
+
+Node divergences kept: the title is not frozen (Node `createProtocolOffPeakPort`). OffPeakCreate needs approval;
+OffPeakList does not.
 
 Not built (layer B): `v4/offPeak/lifecycle` notifications, `v4/conversation/offPeakControl` (answers `-32601` as
 before), the ticket authority and model binding, takeover, and the session's off-peak record. The
@@ -331,9 +338,10 @@ its turn starts (`turn_started`, Node `prepareOffPeakTurn`), so an input refused
 queue, opens nothing and blocks nothing. An admitted input the kernel refuses (`guard.inputRejected`) or whose draft cannot
 be admitted is removed from the pending runs at once (`OffPeakRuns::discard`). A createSession whose `firstInput` carries
 `modelExecution.offPeak` is refused before anything is created (`off_peak_first_input_unsupported`), on every create
-route. `startNow` carrying `modelExecution.offPeak` is refused too (not ported; refusal rather than a model without a
-ticket). A queued off-peak input's edited model is the run's model, and
-its edited provider the run's provider (`set_pending_provider`).
+route. `startNow` carrying `modelExecution.offPeak` takes the foreground lease, preempts the running turn and then
+goes through the same admission as any other off-peak input (`send_text_now` calls `send_text`, Node `forceStartNow`):
+the run opens with the turn, and a start that fails withdraws the admission. A queued off-peak input's edited model is
+the run's model, and its edited provider the run's provider (`set_pending_provider`).
 
 Takeover is removed: no Rust caller existed, so the lifecycle has no `user_owned` state and no `UserTakeover` event.
 

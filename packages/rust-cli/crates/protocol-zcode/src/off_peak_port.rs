@@ -16,6 +16,10 @@ use crate::inbound::Inbound;
 use crate::off_peak_control::LIFECYCLE;
 use crate::off_peak_ticket::{LifecycleSink, RunTickets};
 
+/// Node `OFF_PEAK_CREATE_FROM_OFF_PEAK_RUN_ERROR`.
+const CREATE_FROM_OFF_PEAK_RUN: &str =
+    "Cannot create an idle-time task while running an idle-time task.";
+
 pub struct HostOffPeak {
     context: Arc<Context>,
 }
@@ -80,6 +84,13 @@ impl OffPeakPort for HostOffPeak {
             return Err(OffPeakError::new(
                 "The off-peak tools are not enabled for this session",
             ));
+        }
+        // Node `createProtocolOffPeakPort`: an off-peak run cannot queue more off-peak work. The turn denylist and the
+        // tool's own refusal come first; this is the third guard, checked before any request reaches the Host.
+        if method == rust_cli_kernel_api::off_peak::CREATE
+            && self.context.off_peak.has_open_run(session.as_str())
+        {
+            return Err(OffPeakError::new(CREATE_FROM_OFF_PEAK_RUN));
         }
         let Some(fields) = params.as_object_mut() else {
             return Err(OffPeakError::new(format!(
