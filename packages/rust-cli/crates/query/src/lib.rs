@@ -16,6 +16,7 @@ mod compaction;
 pub mod composition;
 mod defaults;
 mod deferred;
+mod deferred_call;
 mod executor;
 mod goal;
 mod limits;
@@ -34,7 +35,7 @@ mod step;
 mod stop_hooks;
 mod texts;
 
-pub use deferred::step_tool_search;
+pub use deferred::{session_setting, step_tool_search};
 /// Fork (desktop App): the transcript the goal completion verifier reads (as the stop-time `/goal` evaluation).
 pub use limits::{RequestLimits, StopContinuations, ThinkingTokens, ToolHookContexts};
 
@@ -102,6 +103,10 @@ pub struct QueryParts {
     pub limits: RequestLimits,
     /// 每个会话最近一次请求的组成（`v4/conversation/contextComposition`）：主循环在组好请求后写，runtime 读。
     pub compositions: Arc<rust_cli_kernel_api::context_composition::CompositionStore>,
+    /// Fork (desktop): the Host's per-session tool-search mode (specs/fork-rust-tool-search-mode.md). With it, every
+    /// consumer reads the session's value and the process `limits.tool_search` is not consulted; None (TUI, `-p`) keeps the
+    /// process setting.
+    pub tool_search_modes: Option<Arc<rust_cli_kernel_api::tool_search_mode::ToolSearchModes>>,
 }
 
 /// 一次运行内不变的上下文。

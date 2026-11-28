@@ -6,18 +6,23 @@
 //! 带的），不另存状态。这一步的形式见 [`step_tool_search`]（§3.2）。
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use rust_cli_kernel_api::message::{ContentBlock, Message, ToolResultContent, tool_reference_text};
+use rust_cli_kernel_api::ids::ToolUseId;
+use rust_cli_kernel_api::message::{
+    AssistantMessage, ContentBlock, Message, ToolResultContent, tool_reference_text,
+};
 use rust_cli_kernel_api::model::{ToolContract, ToolDefinition, ToolFlags};
 use rust_cli_kernel_api::provider::ModelCapabilities;
 use rust_cli_kernel_api::tool::{PromptContext, Tool};
-use rust_cli_kernel_api::tool_names::TOOL_SEARCH;
+use rust_cli_kernel_api::tool_names::{DEFERRED_TOOL_CALL, LOCAL_TOOL_SEARCH, TOOL_SEARCH};
 use rust_cli_kernel_api::tool_search::{
-    PLACEHOLDER, PLACEHOLDER_DESCRIPTION, is_deferred, loaded, model_order, search_applies,
+    PLACEHOLDER, PLACEHOLDER_DESCRIPTION, carried as boundary_carried, is_deferred, loaded,
+    model_order, search_applies_in,
 };
 use rust_cli_prompts::models::{self, ToolSearchMode, ToolSearchSetting};
+use rust_cli_prompts::tool_search_local as local;
 use serde_json::json;
 
 pub(crate) struct WireTools {
@@ -108,6 +113,176 @@ pub(crate) fn tool_references<'a>(
     Cow::Owned(Message::User(user))
 }
 
+/// Local mode (specs/fork-rust-tool-search-mode.md, Node `projectToolReferences` with `mode === "local"`): the request copy of
+/// the history. A search call is sent under the local name; a `tool_reference` in a tool result expands into the tool's
+/// definition (`<function>` lines in one `<functions>` block), and a successful search result adds Node's loaded or
+/// already-loaded reminder. Results of one batch have not been seen by the model, so they join the delivered set only
+/// at the next assistant message. The stored history is not touched.
+///
+/// `tools` is every tool of the session (deferred ones included); `carried` the tools a compaction boundary promoted to
+/// resident ones (they are not deferred any more).
+pub(crate) fn local_projection<'a>(
+    messages: &[&'a Message],
+    tools: &[Arc<dyn Tool>],
+    prompt: &PromptContext,
+    carried: &BTreeSet<String>,
+) -> Vec<Cow<'a, Message>> {
+    let mut catalog: HashMap<&str, &Arc<dyn Tool>> = HashMap::new();
+    for tool in tools {
+        catalog.insert(tool.name(), tool);
+    }
+    // Node maps both search names to the sent search tool.
+    if let Some(search) = catalog.get(TOOL_SEARCH).copied() {
+        catalog.insert(LOCAL_TOOL_SEARCH, search);
+    }
+    let deferred = |name: &str| {
+        !carried.contains(name)
+            && catalog
+                .get(name)
+                .is_some_and(|tool| is_deferred(tool.as_ref()))
+    };
+    let render = |tool: &Arc<dyn Tool>| {
+        // The search tool is sent as the local definition, so a reference to it renders that one.
+        if tool.name() == TOOL_SEARCH {
+            let sent = rust_cli_prompts::definition(LOCAL_TOOL_SEARCH);
+            return local::function_definition(LOCAL_TOOL_SEARCH, &sent.description, &sent.schema);
+        }
+        local::function_definition(tool.name(), &tool.description(prompt), &tool.input_schema())
+    };
+    let mut visible: BTreeSet<String> = BTreeSet::new();
+    let mut pending: BTreeSet<String> = BTreeSet::new();
+    let mut searches: HashSet<ToolUseId> = HashSet::new();
+    let mut projected = Vec::with_capacity(messages.len());
+    for message in messages {
+        match message {
+            Message::Assistant(assistant) => {
+                visible.append(&mut pending);
+                let mut copy: Option<AssistantMessage> = None;
+                for (index, block) in assistant.content.iter().enumerate() {
+                    let ContentBlock::ToolUse { id, name, .. } = block else {
+                        continue;
+                    };
+                    if !local::is_search_name(name) {
+                        continue;
+                    }
+                    searches.insert(id.clone());
+                    if name != LOCAL_TOOL_SEARCH {
+                        let copy = copy.get_or_insert_with(|| assistant.clone());
+                        if let ContentBlock::ToolUse { name, .. } = &mut copy.content[index] {
+                            LOCAL_TOOL_SEARCH.clone_into(name);
+                        }
+                    }
+                }
+                projected.push(match copy {
+                    Some(copy) => Cow::Owned(Message::Assistant(copy)),
+                    None => Cow::Borrowed(*message),
+                });
+            }
+            Message::User(user) if has_references(user) => {
+                let mut user = user.clone();
+                for block in &mut user.content {
+                    let ContentBlock::ToolResult {
+                        tool_use_id,
+                        content,
+                        is_error,
+                    } = block
+                    else {
+                        continue;
+                    };
+                    if !content
+                        .iter()
+                        .any(|item| matches!(item, ToolResultContent::ToolReference { .. }))
+                    {
+                        continue;
+                    }
+                    let successful = searches.contains(tool_use_id) && !*is_error;
+                    let mut out: Vec<ToolResultContent> = Vec::new();
+                    let mut definitions: Vec<String> = Vec::new();
+                    let mut newly: Vec<String> = Vec::new();
+                    let mut already: Vec<String> = Vec::new();
+                    let flush = |out: &mut Vec<ToolResultContent>,
+                                 definitions: &mut Vec<String>| {
+                        if !definitions.is_empty() {
+                            out.push(ToolResultContent::Text {
+                                text: local::functions_block(definitions),
+                            });
+                            definitions.clear();
+                        }
+                    };
+                    for item in std::mem::take(content) {
+                        let ToolResultContent::ToolReference { tool_name } = item else {
+                            flush(&mut out, &mut definitions);
+                            out.push(item);
+                            continue;
+                        };
+                        // A reference to a tool that is gone is dropped without breaking the run.
+                        let Some(tool) = catalog.get(tool_name.as_str()) else {
+                            continue;
+                        };
+                        let name = tool.name().to_owned();
+                        if successful && deferred(&name) && visible.contains(&name) {
+                            already.push(name.clone());
+                        } else {
+                            definitions.push(render(tool));
+                            // Resident and compaction-promoted tools are called directly; they stay out of the
+                            // first-search guidance for wrapped calls.
+                            if successful && deferred(&name) {
+                                newly.push(name.clone());
+                            }
+                        }
+                        if successful {
+                            pending.insert(name);
+                        }
+                    }
+                    flush(&mut out, &mut definitions);
+                    if !newly.is_empty() {
+                        out.push(ToolResultContent::Text {
+                            text: local::loaded_reminder(&newly),
+                        });
+                    }
+                    if !already.is_empty() {
+                        out.push(ToolResultContent::Text {
+                            text: local::already_loaded_reminder(&already),
+                        });
+                    }
+                    if out.is_empty() {
+                        out.push(ToolResultContent::Text {
+                            text: REMOVED_UNAVAILABLE.to_owned(),
+                        });
+                    }
+                    *content = out;
+                }
+                projected.push(Cow::Owned(Message::User(user)));
+            }
+            _ => projected.push(Cow::Borrowed(*message)),
+        }
+    }
+    projected
+}
+
+fn has_references(user: &rust_cli_kernel_api::message::UserMessage) -> bool {
+    user.content.iter().any(|block| {
+        matches!(block, ContentBlock::ToolResult { content, .. }
+            if content.iter().any(|item| matches!(item, ToolResultContent::ToolReference { .. })))
+    })
+}
+
+/// The tool-search setting of one step. Under the desktop Host (`modes` is Some) the session's Host mode decides, read per
+/// session and never the process `ENABLE_TOOL_SEARCH`; the TUI and `-p` keep the process setting.
+pub fn session_setting(
+    modes: Option<&rust_cli_kernel_api::tool_search_mode::ToolSearchModes>,
+    process: ToolSearchSetting,
+    session: &rust_cli_kernel_api::ids::SessionId,
+    capabilities: Option<&ModelCapabilities>,
+) -> ToolSearchSetting {
+    match modes {
+        Some(modes) => modes
+            .mode(session)
+            .setting(capabilities.is_none_or(|found| found.supports_tool_call)),
+        None => process,
+    }
+}
+
 /// 这一步的 ToolSearch 形式（docs/specs/rust-cli/tools-more.md §3.2，工作线 F89）：开不开见 [`tool_search_enabled`]，开着时
 /// 按端点的能力（`models::tool_search_mode`，产品路径一律本地）。主循环与子代理发请求、`/context` 的计数共用这一个判定；
 /// 发请求时另要有延迟工具（[`wire_tools`]）。`prompt` 是这一步的工具清单与模式（描述按它生成）。
@@ -176,26 +351,31 @@ pub(crate) fn wire_tools<'a>(
     if order == ToolOrder::ByName {
         sorted.sort_by(|left, right| model_order(left.as_ref(), right.as_ref()));
     }
-    let active = mode.is_on() && search_applies(tools);
+    let active = mode.is_on() && search_applies_in(tools, mode == ToolSearchMode::Local);
     let mode = if active { mode } else { ToolSearchMode::Off };
     // 本地 ToolSearch（工作线 F84，tools-more.md §3.2.2）：已加载的工具以普通定义发出，不带 `defer_loading`，也没有
     // 占位工具——端点不认这两样（F52 的起因：网关后面的 Bedrock 拒绝随之生成的 `advanced-tool-use` beta）。
     let native = mode == ToolSearchMode::Native;
     // 已加载 = 引用过的 + 活动历史开头那条压缩边界带下来的（docs/specs/rust-cli/compact.md §3.5）。
     // 修 bug（F82）：以前只看引用，压缩之后已加载的延迟工具从 tools 里消失。
-    let carried = if active {
-        loaded(history)
-    } else {
-        Default::default()
+    // Local (specs/fork-rust-tool-search-mode.md): only what a compaction boundary promoted is resident; a search reference
+    // does not load a tool, the model calls it through `DeferredToolCall`.
+    let history: Vec<&Message> = history.into_iter().collect();
+    let carried = match (active, mode) {
+        (false, _) => Default::default(),
+        (true, ToolSearchMode::Local) => boundary_carried(history.iter().copied()),
+        (true, _) => loaded(history.iter().copied()),
     };
     let mut definitions = Vec::new();
     let mut flags = BTreeMap::new();
     for tool in sorted {
         let deferred = active && is_deferred(tool.as_ref());
         let keep = if active {
-            !deferred || carried.contains(tool.name())
+            // The wrapper exists in the local mode only.
+            (tool.name() != DEFERRED_TOOL_CALL || mode == ToolSearchMode::Local)
+                && (!deferred || carried.contains(tool.name()))
         } else {
-            tool.name() != TOOL_SEARCH
+            tool.name() != TOOL_SEARCH && tool.name() != DEFERRED_TOOL_CALL
         };
         if !keep {
             continue;
@@ -219,11 +399,19 @@ pub(crate) fn wire_tools<'a>(
             destructive: Some(tool.is_destructive(&no_input)),
             ..ToolContract::default()
         };
+        // Local: the search tool is sent under its local name with Node's local description and schema.
+        let local_search = active && mode == ToolSearchMode::Local && tool.name() == TOOL_SEARCH;
+        let sent = local_search.then(|| rust_cli_prompts::definition(LOCAL_TOOL_SEARCH));
         definitions.push(ToolDefinition {
             contract,
-            name: tool.name().to_owned(),
-            description: tool.description(prompt),
-            input_schema: tool.input_schema(),
+            name: if local_search {
+                LOCAL_TOOL_SEARCH.to_owned()
+            } else {
+                tool.name().to_owned()
+            },
+            description: sent
+                .map_or_else(|| tool.description(prompt), |sent| sent.description.clone()),
+            input_schema: sent.map_or_else(|| tool.input_schema(), |sent| sent.schema.clone()),
             cache_control: None,
         });
     }

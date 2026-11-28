@@ -122,14 +122,15 @@ const OFF_PERCENT: f64 = rust_cli_base::units::PERCENT_F64;
 /// 不认识的值是开；`0` / `false` / `no` / `off`（去首尾空白、不分大小写）是关；`auto` 与 `auto:N` 按原值比较（不去空白、
 /// 区分大小写），N 按 `js_int` 读、夹到 0–100：0 是开，100 是关，其余自动；读不出时自动、门槛 10%。
 ///
-/// Fork (node_desktop): 没设时 app-server 关——Node 的桌面端按 Host 的 `toolSearchMode` 偏好跑，缺省 "off"（shared
-/// `DEFAULT_APP_TOOL_SEARCH_MODE`），插件的 MCP 工具于是内联进首个模型请求，不被 ToolSearch 的延迟清单藏掉；CLI 自己的
-/// 界面（TUI、`-p`）缺省仍开。Host 把偏好开起来的情形仍是既有已知缺口（specs/fork-rust-automations.md "Known gaps"）。
+/// Fork (node_desktop, specs/fork-rust-tool-search-mode.md): Node's app-server never reads `ENABLE_TOOL_SEARCH`. Its
+/// tool-search mode is the Host's `toolSearchMode`, read once per session (default "off"), so under the app-server the
+/// env is ignored and the process setting is "on": the tool exists, and the per-session gate (`ToolSearchModes`) hides it
+/// for a session the Host did not turn it on for. The CLI's own surfaces (TUI, `-p`) keep reading the env.
 pub(crate) fn tool_search(env: &EnvSnapshot, node_desktop: bool) -> ToolSearchSetting {
+    if node_desktop {
+        return ToolSearchSetting::On;
+    }
     let Some(value) = env.raw(rust_cli_base::names::env::ENABLE_TOOL_SEARCH) else {
-        if node_desktop {
-            return ToolSearchSetting::Off;
-        }
         return ToolSearchSetting::On;
     };
     if let Some(rest) = value.strip_prefix("auto:") {

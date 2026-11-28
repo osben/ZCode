@@ -23,6 +23,7 @@ use rust_cli_kernel_api::metering::{CallStatus, ToolCall};
 use rust_cli_kernel_api::orchestration::{QueryEvent, ToolExecution, ToolStart};
 use rust_cli_kernel_api::side_effect::is_workspace_mutating_call;
 use rust_cli_kernel_api::tool::{InterruptBehavior, Tool, ToolOutput, ToolUseContext};
+use rust_cli_kernel_api::tool_names::DEFERRED_TOOL_CALL;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -110,6 +111,13 @@ pub(crate) struct ToolBatch {
     held: Held,
 }
 
+/// What a call named `DeferredToolCall` becomes (see [`crate::deferred_call`]).
+enum Unwrapped {
+    Direct,
+    Target(String, Value),
+    Refused(String),
+}
+
 fn text_output(text: String) -> ToolOutput {
     ToolOutput {
         content: vec![ToolResultContent::Text { text }],
@@ -144,6 +152,16 @@ impl ToolBatch {
     }
 
     pub(crate) fn add(&mut self, id: ToolUseId, name: String, input: Value, assistant: MessageId) {
+        // Fork (specs/fork-rust-tool-search-mode.md): a `DeferredToolCall` runs as its target; a refused wrapper is the
+        // call's result, as an unknown tool is.
+        let (name, input) = match self.unwrap_deferred(&name, &input) {
+            Unwrapped::Direct => (name, input),
+            Unwrapped::Target(name, input) => (name, input),
+            Unwrapped::Refused(message) => {
+                self.refuse(id, name, input, assistant, &message);
+                return;
+            }
+        };
         // Fork: the session's tool for this name (an incognito profile may hide a namesake).
         let tool = self.scope.parts.tools.find_for(&self.scope.session, &name);
         // 找不到、它的服务器在首次连接时排成不可并发的调用，执行时再等。
@@ -177,6 +195,62 @@ impl ToolBatch {
             status,
             started_at: None,
             waits_for_mcp,
+        });
+        self.process_queue();
+    }
+
+    /// Whether this request carried `DeferredToolCall` (the session's Host mode is on and the registry has the tool for
+    /// the session), then Node's `resolveDeferredToolCall`.
+    fn unwrap_deferred(&self, name: &str, input: &Value) -> Unwrapped {
+        if name != DEFERRED_TOOL_CALL {
+            return Unwrapped::Direct;
+        }
+        let scope = &self.scope;
+        let setting = crate::deferred::session_setting(
+            scope.parts.tool_search_modes.as_deref(),
+            scope.parts.limits.tool_search,
+            &scope.session,
+            None,
+        );
+        let find = |target: &str| scope.parts.tools.find_for(&scope.session, target);
+        let available = setting.allows() && find(DEFERRED_TOOL_CALL).is_some();
+        match crate::deferred_call::resolve(available, find, name, input) {
+            crate::deferred_call::Resolved::Direct => Unwrapped::Direct,
+            crate::deferred_call::Resolved::Target { name, input } => {
+                Unwrapped::Target(name, input)
+            }
+            crate::deferred_call::Resolved::Refused(message) => Unwrapped::Refused(message),
+        }
+    }
+
+    /// A call that is answered at once with an error and never runs.
+    fn refuse(
+        &mut self,
+        id: ToolUseId,
+        name: String,
+        input: Value,
+        assistant: MessageId,
+        message: &str,
+    ) {
+        let output = text_output(format!("<tool_use_error>{message}</tool_use_error>"));
+        let call = self.tool_call(&id, &name, None, &output, CallStatus::Error);
+        let message = self.result(&id, &assistant, output);
+        self.tools.push(Tracked {
+            id,
+            name,
+            input,
+            tool: None,
+            safe: true,
+            assistant,
+            status: Status::Completed(
+                vec![Ready {
+                    message,
+                    call: Some(call),
+                }],
+                Held::default(),
+            ),
+            started_at: None,
+            waits_for_mcp: false,
         });
         self.process_queue();
     }

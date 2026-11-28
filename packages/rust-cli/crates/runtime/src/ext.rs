@@ -57,6 +57,9 @@ pub struct Extensions {
     /// gives one. None: the agent files apply.
     pub subagent_config:
         Option<Arc<dyn rust_cli_kernel_api::subagent_config::SubagentConfigSource>>,
+    /// Fork: the Host's per-session tool-search mode (specs/fork-rust-tool-search-mode.md); only the desktop
+    /// app-server gives it. None: the process setting (`ENABLE_TOOL_SEARCH`) applies.
+    pub tool_search_modes: Option<Arc<rust_cli_kernel_api::tool_search_mode::ToolSearchModes>>,
     /// Fork: the platform's model catalog, which a desktop subagent's own selection is checked against before it
     /// starts (specs/fork-rust-subagent-runtime-config.md rule 9). Only the desktop app-server gives it.
     pub models: Option<Arc<dyn rust_cli_kernel_api::provider::ModelDirectory>>,
@@ -94,6 +97,7 @@ impl Extensions {
             acp: None,
             code_intelligence: None,
             subagent_config: None,
+            tool_search_modes: None,
             models: None,
             hook_transcripts: None,
             agent_memory_root: None,

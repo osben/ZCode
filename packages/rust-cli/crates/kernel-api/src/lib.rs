@@ -150,6 +150,7 @@ pub mod title;
 pub mod tool;
 pub mod tool_names;
 pub mod tool_search;
+pub mod tool_search_mode;
 pub mod topic_resource;
 pub mod turn_duration;
 pub mod turn_limits;

@@ -28,6 +28,7 @@ mod lsp_tool;
 mod permissions;
 mod projects;
 mod sampling;
+mod search_gate;
 mod table;
 mod usage;
 pub mod workflow_assembly;
@@ -369,7 +370,7 @@ impl LocalKernel {
         // W7-6: the process's one residency ledger, owned with the session table; the close and the deletion read it.
         let residency = Arc::new(rust_cli_workflow::residency::SessionResidency::new());
         let pipeline = assemble::pipeline(&ports, &ext, &gate, &hooks, extensions.node_desktop);
-        let parts = assemble::query_parts(
+        let mut parts = assemble::query_parts(
             &ports,
             (&assembler, &ext, &gate, &hooks),
             (&late, operations, &pipeline),
@@ -380,6 +381,8 @@ impl LocalKernel {
                 .clone()
                 .map(|port| (port, off_peak_decisions.clone())),
         );
+        // Fork (specs/fork-rust-tool-search-mode.md): the main loop and every subagent loop read the session's Host mode.
+        parts.tool_search_modes = extensions.tool_search_modes.clone();
         let agents = Arc::new(assemble::agents(
             &ports,
             (&parts, tasks, &agent_catalog),
@@ -394,6 +397,11 @@ impl LocalKernel {
                 extensions.agent_memory_root.clone(),
             ),
         ));
+        // Fork: a subagent reads its root session's tool-search mode.
+        if let Some(modes) = &extensions.tool_search_modes {
+            let catalog = agent_catalog.clone();
+            modes.set_roots(Arc::new(move |session| catalog.root_of(session)));
+        }
         // Fork: ACP agent processes by session; a session close releases its process.
         let acp_host = extensions.acp.clone().map(|setup| {
             Arc::new(acp::AcpHost::new(
@@ -424,6 +432,7 @@ impl LocalKernel {
                 acp: acp_host.clone().map(|host| acp::AcpRelease { host }),
                 agent_catalog: agent_catalog.clone(),
                 off_peak: off_peak_decisions,
+                tool_search_modes: extensions.tool_search_modes.clone(),
             },
         });
         // 两处晚绑定（late.rs）：ToolSearch 的目录看 agents 的注册表；任务提醒读 agents 的清单（agents 要用上下文）。
@@ -438,6 +447,7 @@ impl LocalKernel {
             skills: ext.skills().clone(),
             compact: compact.clone(),
             tool_search: defaults.limits.request.tool_search,
+            tool_search_modes: extensions.tool_search_modes.clone(),
         });
         let file_states: Arc<dyn ReadFileStates> = base.read_files.clone();
         let compactor = assemble::compactor(

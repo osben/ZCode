@@ -22,6 +22,7 @@ const MAIN: &[&str] = &[
     "ScheduleWakeup",
     "Skill",
     "ToolSearch",
+    "DeferredToolCall",
     "Workflow",
     "Write",
     "CronCreate",
@@ -73,6 +74,7 @@ fn general_purpose_drops_only_the_main_thread_tools() {
             "ReportFindings",
             "Skill",
             "ToolSearch",
+            "DeferredToolCall",
             "Write",
             "CronCreate",
             "EnterWorktree",
@@ -97,6 +99,7 @@ fn explore_is_read_only_and_background_keeps_the_async_set() {
             "ReportFindings",
             "Skill",
             "ToolSearch",
+            "DeferredToolCall",
             "CronCreate",
             "EnterWorktree",
             "Monitor",
@@ -115,6 +118,7 @@ fn explore_is_read_only_and_background_keeps_the_async_set() {
             "Read",
             "Skill",
             "ToolSearch",
+            "DeferredToolCall",
             "EnterWorktree",
             "Monitor",
             "SendMessage",
@@ -909,4 +913,33 @@ mod workflow_denylists {
             ]
         );
     }
+}
+
+/// specs/fork-rust-tool-search-mode.md: Node adds `DeferredToolCall` only for the built-in Explore (`explore-tools.ts`) and
+/// leaves any other profile's `tools` list as written (`resolveAllowedTools`). A custom or plugin agent with
+/// `[ToolSearch, Read]` therefore has no wrapper, and the local mode is off for it.
+#[test]
+fn an_allowlist_is_not_given_the_wrapper() {
+    let with = |tools: &[&str]| {
+        let mut definition = builtins()
+            .into_iter()
+            .find(|definition| definition.agent_type == GENERAL_PURPOSE)
+            .unwrap();
+        definition.tools = Some(tools.iter().map(|name| (*name).to_owned()).collect());
+        let filtered = FilteredTools {
+            inner: registry(),
+            rule: ToolRule::new(&definition, false, 1),
+            child_tools: Vec::new(),
+        };
+        filtered
+            .tools()
+            .iter()
+            .map(|tool| tool.name().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(with(&["Read", "ToolSearch"]), ["Read", "ToolSearch"]);
+    assert_eq!(
+        with(&["Read", "ToolSearch", "DeferredToolCall"]),
+        ["Read", "ToolSearch", "DeferredToolCall"]
+    );
 }

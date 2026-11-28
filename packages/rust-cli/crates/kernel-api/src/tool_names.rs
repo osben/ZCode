@@ -98,6 +98,11 @@ pub const TASK_UPDATE: &str = "TaskUpdate";
 pub const TODO_WRITE: &str = "TodoWrite";
 /// 搜索并加载延迟工具。
 pub const TOOL_SEARCH: &str = "ToolSearch";
+/// Fork (specs/fork-rust-tool-search-mode.md): the model-facing name of the search tool in local mode (Node
+/// `LOCAL_TOOL_SEARCH_NAME`). The registry keeps [`TOOL_SEARCH`]; a call under this name resolves to it.
+pub const LOCAL_TOOL_SEARCH: &str = "LocalToolSearch";
+/// Fork: the local mode's wrapper that calls one deferred tool by name (Node `DEFERRED_TOOL_CALL_NAME`).
+pub const DEFERRED_TOOL_CALL: &str = "DeferredToolCall";
 /// 等连接中的 MCP 服务器。
 pub const WAIT_FOR_MCP_SERVERS: &str = "WaitForMcpServers";
 pub const WEB_FETCH: &str = "WebFetch";

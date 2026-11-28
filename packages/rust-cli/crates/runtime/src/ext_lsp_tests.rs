@@ -107,6 +107,7 @@ async fn the_code_intelligence_sees_the_session_profiles() {
             code_intelligence: Some(code.clone()),
             hook_transcripts: None,
             subagent_config: None,
+            tool_search_modes: None,
             models: None,
         },
     );

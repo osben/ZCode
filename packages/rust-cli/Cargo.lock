@@ -2244,6 +2244,7 @@ dependencies = [
  "icu_normalizer",
  "regex",
  "rust-cli-base",
+ "rust-cli-prompts",
  "serde",
  "serde_json",
  "sha2",

@@ -474,3 +474,94 @@ async fn a_huge_max_turns_is_clamped() {
     };
     assert_eq!(profiles[0].max_turns, Some(u32::MAX));
 }
+
+fn tool_search(source: &Arc<HostSubagentConfig>) -> HostToolSearchSource {
+    HostToolSearchSource::new(source.preferences())
+}
+
+fn reading_mode(
+    source: HostToolSearchSource,
+) -> tokio::task::JoinHandle<Result<HostToolSearchMode, String>> {
+    tokio::spawn(async move { source.read(&SessionId::new(SESSION)).await })
+}
+
+/// specs/fork-rust-tool-search-mode.md: the Host's `toolSearchMode` comes from the same preferences answer as the subagent
+/// gate, so one request serves both and the answer is remembered for the root session.
+#[tokio::test]
+async fn one_preferences_request_feeds_the_gate_and_the_tool_search_mode() {
+    for (wire, expected) in [
+        (json!("local"), HostToolSearchMode::Local),
+        (json!("auto"), HostToolSearchMode::Auto),
+        (json!("off"), HostToolSearchMode::Off),
+    ] {
+        let (source, mut host, _scope) = connect();
+        let mode = tool_search(&source);
+        let asking = reading_mode(tool_search(&source));
+        let request = host.next().await;
+        assert_eq!(request["method"], PREFERENCES);
+        let mut answer = preferences(Some(true));
+        answer["toolSearchMode"] = wire;
+        host.answer(&request, answer).await;
+        assert_eq!(asking.await.unwrap(), Ok(expected));
+        // No second request: the gate and the mode read the remembered answer.
+        assert_eq!(mode.read(&SessionId::new(SESSION)).await, Ok(expected));
+        let snapshot = reading(&source);
+        let snapshot_request = host.next().await;
+        assert_eq!(
+            snapshot_request["method"], READ,
+            "the gate was already open"
+        );
+        host.answer(&snapshot_request, json!({"kind": "built-in-fallback"}))
+            .await;
+        assert!(snapshot.await.unwrap().is_ok());
+    }
+}
+
+/// A Host that does not send the field (an unsynced Host) is off, as Node's shared default.
+#[tokio::test]
+async fn an_absent_tool_search_mode_is_off() {
+    let (source, mut host, _scope) = connect();
+    let asking = reading_mode(tool_search(&source));
+    let request = host.next().await;
+    host.answer(&request, preferences(None)).await;
+    assert_eq!(asking.await.unwrap(), Ok(HostToolSearchMode::Off));
+}
+
+/// -32601 and -32020 mean "off" (Node's compatibility fallback); another error fails the read and is not remembered.
+#[tokio::test]
+async fn a_host_without_the_preferences_means_off_and_another_error_fails() {
+    for code in [-32601, -32020] {
+        let (source, mut host, _scope) = connect();
+        let asking = reading_mode(tool_search(&source));
+        let request = host.next().await;
+        host.fail(&request, code).await;
+        assert_eq!(asking.await.unwrap(), Ok(HostToolSearchMode::Off), "{code}");
+    }
+    let (source, mut host, _scope) = connect();
+    let asking = reading_mode(tool_search(&source));
+    let request = host.next().await;
+    host.fail(&request, -32603).await;
+    assert!(asking.await.unwrap().is_err());
+    // Not remembered: the next read asks again.
+    let asking = reading_mode(tool_search(&source));
+    let again = host.next().await;
+    assert_eq!(again["method"], PREFERENCES);
+    host.answer(&again, preferences(None)).await;
+    assert_eq!(asking.await.unwrap(), Ok(HostToolSearchMode::Off));
+}
+
+/// A value outside `auto | local | off` fails the reply's validation (the generated inbound schema), so the run fails.
+#[tokio::test]
+async fn an_unknown_tool_search_mode_fails_the_reply() {
+    let (source, mut host, _scope) = connect();
+    let asking = reading_mode(tool_search(&source));
+    let request = host.next().await;
+    let mut answer = preferences(None);
+    answer["toolSearchMode"] = json!("native");
+    host.answer(&request, answer).await;
+    let error = asking.await.unwrap().unwrap_err();
+    assert!(
+        error.starts_with("invalid session/requestRuntimePreferences reply"),
+        "{error}"
+    );
+}

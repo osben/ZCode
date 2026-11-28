@@ -205,3 +205,69 @@ async fn context_usage_counts_only_the_tools_an_incognito_session_keeps() {
     let locked = names(&kernel.context_usage(query(Some(locked))).await.unwrap());
     assert!(!locked.iter().any(|name| name == cron), "{locked:?}");
 }
+
+struct HostLocal;
+
+#[async_trait::async_trait]
+impl rust_cli_kernel_api::tool_search_mode::ToolSearchModeSource for HostLocal {
+    async fn read(
+        &self,
+        _session: &rust_cli_kernel_api::ids::SessionId,
+    ) -> Result<rust_cli_prompts::models::HostToolSearchMode, String> {
+        Ok(rust_cli_prompts::models::HostToolSearchMode::Local)
+    }
+}
+
+/// specs/fork-rust-tool-search-mode.md (Node `preview.ts`): the first `/context` of a session reads the Host's mode before it
+/// takes the tool snapshot. Before the fix the snapshot came first and the session still looked off, so the preview
+/// counted a request the first run would not send.
+#[tokio::test]
+async fn the_first_context_preview_counts_the_hosts_local_mode() {
+    let store = Arc::new(MemoryStore::default());
+    let kernel = LocalKernel::with_extensions(
+        Ports {
+            model: counting(Vec::new()),
+            environments: environments(Arc::new(UnusedEnvironment)),
+            store: store.clone(),
+            artifacts: store,
+            clock: Arc::new(FixedClock(1_000)),
+            ids: Arc::new(SequentialIds::default()),
+        },
+        Defaults {
+            selection: carded().into(),
+            mode: PermissionMode::Default,
+            max_turns: None,
+            search_tools: false,
+            task_tools: None,
+            limits: Default::default(),
+        },
+        crate::ContextConfig::new(crate::Surface::Print),
+        crate::CompactConfig::default(),
+        Arc::new(rust_cli_agents::MemoryTaskLists::default()),
+        crate::Extensions {
+            tool_search_modes: Some(Arc::new(
+                rust_cli_kernel_api::tool_search_mode::ToolSearchModes::new(Arc::new(HostLocal)),
+            )),
+            ..crate::Extensions::none()
+        },
+    );
+    let id = kernel
+        .create_session(CreateSession {
+            id: None,
+            workspace: workspace(),
+            selection: carded(),
+            mode: PermissionMode::Default,
+            plan: false,
+            incognito: None,
+        })
+        .await
+        .unwrap();
+    let usage = kernel.context_usage(query(Some(id))).await.unwrap();
+    let listed: Vec<&str> = usage
+        .system_tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert!(listed.contains(&"LocalToolSearch"), "{listed:?}");
+    assert!(listed.contains(&"DeferredToolCall"), "{listed:?}");
+}

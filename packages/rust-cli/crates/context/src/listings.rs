@@ -12,7 +12,7 @@ use rust_cli_kernel_api::listing::ListingEntry;
 use rust_cli_kernel_api::mcp_state::PENDING_LISTED;
 use rust_cli_kernel_api::message::Message;
 use rust_cli_kernel_api::orchestration::ContextRequest;
-use rust_cli_kernel_api::tool_names::TOOL_SEARCH;
+use rust_cli_kernel_api::tool_names::{DEFERRED_TOOL_CALL, LOCAL_TOOL_SEARCH, TOOL_SEARCH};
 use rust_cli_kernel_api::tool_search::compare_names;
 use rust_cli_prompts::texts::{self, render};
 use serde_json::{Value, json};
@@ -94,7 +94,7 @@ fn announced_pending(history: &[Message]) -> Vec<String> {
 const PENDING_KEY: &str = "pendingMcpServers";
 
 /// 连接中服务器的那一段：多于 30 个时前 30 个用 `, ` 连接，接 `, …and <n> more`。
-fn pending_section(pending: &[String]) -> String {
+fn pending_section(pending: &[String], local: bool) -> String {
     let lines = if pending.len() > PENDING_LISTED {
         format!(
             "{}, \u{2026}and {} more",
@@ -104,7 +104,10 @@ fn pending_section(pending: &[String]) -> String {
     } else {
         pending.join("\n")
     };
-    render(texts::deferred_tools_pending(), &[("lines", &lines)])
+    render(
+        &search_name(texts::deferred_tools_pending(), local),
+        &[("lines", &lines)],
+    )
 }
 
 /// 延迟工具里列过行的名字：每条的 `addedNames` 里不在本条 `readdedNames` 的；撤回不去掉（context.md §4.3）。
@@ -159,14 +162,14 @@ fn verb(count: usize) -> &'static str {
 }
 
 /// 重新可用的工具（`readdedNames` 的两段）：MCP 的按服务器归组，其余逐个列名。
-fn readded_sections(readded: &[String]) -> Vec<String> {
+fn readded_sections(readded: &[String], local: bool) -> Vec<String> {
     let (mcp, other): (Vec<&String>, Vec<&String>) =
         readded.iter().partition(|name| mcp_name::is_mcp(name));
     let mut sections = Vec::new();
     if !mcp.is_empty() {
         let count = mcp.len().to_string();
         sections.push(render(
-            texts::deferred_tools_readded_mcp(),
+            &search_name(texts::deferred_tools_readded_mcp(), local),
             &[
                 ("count", &count),
                 ("verb", verb(mcp.len())),
@@ -178,7 +181,7 @@ fn readded_sections(readded: &[String]) -> Vec<String> {
         let count = other.len().to_string();
         let listed: Vec<&str> = other.iter().map(|name| name.as_str()).collect();
         sections.push(render(
-            texts::deferred_tools_readded(),
+            &search_name(texts::deferred_tools_readded(), local),
             &[
                 ("count", &count),
                 ("verb", verb(other.len())),
@@ -190,31 +193,80 @@ fn readded_sections(readded: &[String]) -> Vec<String> {
 }
 
 /// 撤回的工具：MCP 的用“服务器断开”的模板（多于 30 个时按服务器归组），其余用原来的模板。
-fn removed_sections(removed: &[String]) -> Vec<String> {
+fn removed_sections(removed: &[String], local: bool) -> Vec<String> {
     let (mcp, other): (Vec<&String>, Vec<&String>) =
         removed.iter().partition(|name| mcp_name::is_mcp(name));
     let mut sections = Vec::new();
     if mcp.len() > MCP_LISTED {
         let count = mcp.len().to_string();
         sections.push(render(
-            texts::deferred_tools_removed_mcp_many(),
+            &search_name(texts::deferred_tools_removed_mcp_many(), local),
             &[("count", &count), ("servers", &servers(&mcp))],
         ));
     } else if !mcp.is_empty() {
         let lines: Vec<&str> = mcp.iter().map(|name| name.as_str()).collect();
         sections.push(render(
-            texts::deferred_tools_removed_mcp(),
+            &search_name(texts::deferred_tools_removed_mcp(), local),
             &[("lines", &lines.join("\n"))],
         ));
     }
     if !other.is_empty() {
         let lines: Vec<&str> = other.iter().map(|name| name.as_str()).collect();
         sections.push(render(
-            texts::deferred_tools_removed(),
+            &search_name(texts::deferred_tools_removed(), local),
             &[("lines", &lines.join("\n"))],
         ));
     }
     sections
+}
+
+/// The template with the search tool named as the request names it: `LocalToolSearch` in the local mode (Node
+/// `toolSearchNameForMode`), otherwise `ToolSearch`. Only the templates are rewritten, never the tool names in them.
+fn search_name(template: &str, local: bool) -> String {
+    if local {
+        template.replace("ToolSearch", LOCAL_TOOL_SEARCH)
+    } else {
+        template.to_owned()
+    }
+}
+
+/// Whether the request is the local mode: Node sends `DeferredToolCall` in that mode only.
+pub(crate) fn is_local(request: &ContextRequest) -> bool {
+    request
+        .tool_names
+        .iter()
+        .any(|name| name == DEFERRED_TOOL_CALL)
+}
+
+/// The deferred listing for a request. Node announces nothing in an off mode (`buildToolSearchAnnouncement` returns early
+/// without the controls): a request without the search tool, which is what a session whose Host mode is off sends, gets
+/// no listing, so names a local session announced earlier are not reported as removed.
+pub(crate) fn deferred_for_request(
+    history: &[Message],
+    current: &[ListingEntry],
+    request: &ContextRequest,
+) -> Option<(String, Value)> {
+    // Node `controlsAvailable`: the search tool, and in the local mode the wrapper too (`search_applies_in`).
+    let has = |wanted: &str| request.tool_names.iter().any(|name| name == wanted);
+    if !has(TOOL_SEARCH) || !has(DEFERRED_TOOL_CALL) {
+        return None;
+    }
+    deferred_tools_for(
+        history,
+        current,
+        pending_servers(request).as_deref(),
+        is_local(request),
+    )
+}
+
+/// The announcement of the off mode (the tests of the shared text).
+#[cfg(test)]
+pub(crate) fn deferred_tools(
+    history: &[Message],
+    current: &[ListingEntry],
+    pending: Option<&[String]>,
+) -> Option<(String, Value)> {
+    deferred_tools_for(history, current, pending, false)
 }
 
 /// 延迟工具（context.md §4.3）：没列过的按清单顺序列行（经 ToolSearch 加载）；列过、撤回后又回来的只说重新可用；
@@ -222,10 +274,11 @@ fn removed_sections(removed: &[String]) -> Vec<String> {
 /// 与上次宣布的不同也算变化；不为空时排在最后加一段（修复线 F36）。
 ///
 /// 修 bug（F82）：以前撤回只有一个模板（不说服务器断开），重连后的工具按新增再列一遍行。
-pub(crate) fn deferred_tools(
+pub(crate) fn deferred_tools_for(
     history: &[Message],
     current: &[ListingEntry],
     pending: Option<&[String]>,
+    local: bool,
 ) -> Option<(String, Value)> {
     let (known, _) = announced(history, DEFERRED_TOOLS, "addedNames");
     let listed = listed(history);
@@ -250,18 +303,20 @@ pub(crate) fn deferred_tools(
     }
     let mut sections = Vec::new();
     if !lines.is_empty() {
-        sections.push(render(
-            texts::deferred_tools(),
-            &[("lines", &self::lines(&lines))],
-        ));
+        let template = if local {
+            texts::deferred_tools_local()
+        } else {
+            texts::deferred_tools()
+        };
+        sections.push(render(template, &[("lines", &self::lines(&lines))]));
     }
-    sections.extend(readded_sections(&readded));
-    sections.extend(removed_sections(&removed));
+    sections.extend(readded_sections(&readded, local));
+    sections.extend(removed_sections(&removed, local));
     if !removed.is_empty() {
         sections.push(texts::ambient().to_owned());
     }
     if let Some(now) = pending.filter(|now| !now.is_empty()) {
-        sections.push(pending_section(now));
+        sections.push(pending_section(now, local));
     }
     let mut added_names: Vec<&str> = added.iter().map(|entry| entry.name.as_str()).collect();
     for entry in &lines {
@@ -350,6 +405,10 @@ pub(crate) fn skills(history: &[Message], current: &[ListingEntry]) -> Option<(S
 #[cfg(test)]
 #[path = "listings_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "listings_local_tests.rs"]
+mod local_tests;
 
 #[cfg(test)]
 #[path = "listings_reconnect_tests.rs"]

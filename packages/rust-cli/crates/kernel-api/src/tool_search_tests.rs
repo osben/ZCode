@@ -299,3 +299,18 @@ fn search_falls_back_only_without_an_enabled_bash() {
     );
     assert!(search_fallback(&[read], ["Glob"], |_| None).is_empty());
 }
+
+/// Fork (specs/fork-rust-tool-search-mode.md, port-3.16.3 R2 and R8): a call under the local model-facing name resolves to
+/// the search tool, so a deny rule or an allowlist naming `LocalToolSearch` means `ToolSearch`.
+#[test]
+fn the_local_search_name_is_an_alias_of_the_search_tool() {
+    assert_eq!(
+        crate::tool::canonical_tool_name(crate::tool_names::LOCAL_TOOL_SEARCH),
+        TOOL_SEARCH
+    );
+    // The wrapper is its own tool, not an alias.
+    assert_eq!(
+        crate::tool::canonical_tool_name(crate::tool_names::DEFERRED_TOOL_CALL),
+        crate::tool_names::DEFERRED_TOOL_CALL
+    );
+}

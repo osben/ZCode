@@ -34,6 +34,7 @@ pub mod reminder;
 pub mod remote;
 pub mod texts;
 pub mod title;
+pub mod tool_search_local;
 mod words;
 pub mod workflow_actor;
 pub mod workflow_notice;
@@ -95,6 +96,10 @@ const TOOL_FILES: &[&str] = &[
     include_lf!("../../../prompts/tools/EnterPlanMode.json"),
     include_lf!("../../../prompts/tools/ExitPlanMode.json"),
     include_lf!("../../../prompts/tools/ToolSearch.json"),
+    // Fork (specs/fork-rust-tool-search-mode.md): Node's local tool-search shape, generated from Node's contracts
+    // (`prompts/tests/golden/tool_search_local.json`): the model-facing `LocalToolSearch` and `DeferredToolCall`.
+    include_lf!("../../../prompts/tools/LocalToolSearch.json"),
+    include_lf!("../../../prompts/tools/DeferredToolCall.json"),
     include_lf!("../../../prompts/tools/WebFetch.json"),
     // Monitor（docs/specs/rust-cli/tools-more.md §19，F83）。
     include_lf!("../../../prompts/tools/Monitor.json"),

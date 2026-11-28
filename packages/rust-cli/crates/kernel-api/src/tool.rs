@@ -46,7 +46,13 @@ pub const DISCARDED_PROGRESS_CAPACITY: usize = 16;
 
 /// 旧工具名 → 现在的名字：hook 的 matcher 与权限规则用同一张表（F58：以前 hooks 一份 8 项、policy 一份旧版本的
 /// 4 项）。
-pub const LEGACY_TOOL_NAMES: [(&str, &str); 8] = [
+pub const LEGACY_TOOL_NAMES: [(&str, &str); 9] = [
+    // Fork (specs/fork-rust-tool-search-mode.md): the local mode's model-facing name of the search tool (Node
+    // `normalizeToolNameAlias`, port-3.16.3 R8).
+    (
+        crate::tool_names::LOCAL_TOOL_SEARCH,
+        crate::tool_names::TOOL_SEARCH,
+    ),
     ("Task", crate::tool_names::AGENT),
     ("KillShell", crate::tool_names::TASK_STOP),
     ("KillBash", crate::tool_names::TASK_STOP),

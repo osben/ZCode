@@ -74,6 +74,11 @@ impl ToolCatalog {
         Ok((tools, snapshot.mcp.unwrap_or_default()))
     }
 
+    /// The process setting lets the search tools exist (the per-session Host gate may still hide them).
+    pub fn allows(&self) -> bool {
+        self.setting.allows()
+    }
+
     /// 建好主线程注册表后绑定一次；再绑定是组装的缺陷，留着第一个、记 error 日志（工作线 F131：以前静默忽略）。
     pub fn bind(&self, registry: &Arc<dyn ToolRegistry>) {
         if self.registry.bind(Arc::downgrade(registry)).is_err() {

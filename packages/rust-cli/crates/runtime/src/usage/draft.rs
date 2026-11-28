@@ -27,6 +27,8 @@ impl UsageAnalyzer {
         history: &[Message],
     ) -> Result<Breakdown, KernelError> {
         let capabilities = self.model.capabilities(selection).await;
+        // The session's Host mode is in before the tool snapshot (Node `preview.ts`).
+        self.load_mode(session).await;
         let registered = self.tools.snapshot(session).tools;
         let tools = visible_tools(registered, capabilities.as_ref());
         let tool_names: Vec<String> = tools.iter().map(|tool| tool.name().to_owned()).collect();
@@ -34,10 +36,11 @@ impl UsageAnalyzer {
             tool_names: tool_names.clone(),
             mode,
         };
+        let setting = self.setting(session, capabilities.as_ref()).await;
         let step = rust_cli_query::step_tool_search(
             &tools,
             &prompt,
-            (self.tool_search, &selection.model, capabilities.as_ref()),
+            (setting, &selection.model, capabilities.as_ref()),
         );
         let request = ContextRequest {
             capabilities,
@@ -57,7 +60,7 @@ impl UsageAnalyzer {
             .map_err(failed)?;
         let active = history::active(history);
         let active: Vec<&Message> = active.iter().map(AsRef::as_ref).collect();
-        let wired = wire(&tools, &active, mode, step.is_on());
+        let wired = wire(&tools, &active, mode, step);
         let system: Vec<SystemBlock> = analysis
             .sections
             .iter()

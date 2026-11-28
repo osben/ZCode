@@ -1,6 +1,8 @@
-//! Fork (desktop App): the subagent snapshot from the Host (specs/fork-rust-subagent-runtime-config.md). The gate is
-//! `session/requestRuntimePreferences` (`subagentRuntimeConfigEnabled`), asked once per root session; the snapshot is
-//! `subagents/readRuntimeConfig`. Both are reverse requests like the credential cipher's.
+//! Fork (desktop App): the Host's runtime preferences and the subagent snapshot
+//! (specs/fork-rust-subagent-runtime-config.md, specs/fork-rust-tool-search-mode.md). One reverse request,
+//! `session/requestRuntimePreferences`, is asked once per root session; its answer feeds both the subagent gate
+//! (`subagentRuntimeConfigEnabled`) and the tool-search mode (`toolSearchMode`), as Node's one startup snapshot does. The
+//! snapshot itself is `subagents/readRuntimeConfig`. Both are reverse requests like the credential cipher's.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,6 +17,8 @@ use rust_cli_kernel_api::permission::PermissionMode;
 use rust_cli_kernel_api::subagent_config::{
     ProfileSource, SubagentConfigSource, SubagentProfile, SubagentSnapshot,
 };
+use rust_cli_kernel_api::tool_search_mode::ToolSearchModeSource;
+use rust_cli_prompts::models::HostToolSearchMode;
 use serde_json::{Value, json};
 
 use crate::context::Context;
@@ -28,25 +32,33 @@ const LIMIT: Duration = Duration::from_secs(15);
 /// compatibility fallback).
 const NOT_OFFERED: [i64; 2] = [-32601, -32020];
 
-/// Reads the snapshot through the Host (desktop app-server).
-pub struct HostSubagentConfig {
-    context: Arc<Context>,
-    limit: Duration,
-    /// Per root session: whether the Host offers the snapshot. Only answers are remembered, never failures.
-    gates: Mutex<HashMap<SessionId, bool>>,
+/// What a root session's preferences answer holds. A Host without the feature answers the defaults (Node's fallback:
+/// subagent config off, tool search off).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Answer {
+    subagent_config: bool,
+    tool_search: HostToolSearchMode,
 }
 
-impl HostSubagentConfig {
-    pub fn new(context: Arc<Context>) -> Self {
+/// The one reader of `session/requestRuntimePreferences`: asks once per root session and remembers the answer (never a
+/// failure), so the subagent gate and the tool-search mode share one request.
+pub struct HostPreferences {
+    context: Arc<Context>,
+    limit: Duration,
+    answers: Mutex<HashMap<SessionId, Answer>>,
+}
+
+impl HostPreferences {
+    pub fn new(context: Arc<Context>) -> Arc<Self> {
         Self::with_limit(context, LIMIT)
     }
 
-    pub(crate) fn with_limit(context: Arc<Context>, limit: Duration) -> Self {
-        Self {
+    pub(crate) fn with_limit(context: Arc<Context>, limit: Duration) -> Arc<Self> {
+        Arc::new(Self {
             context,
             limit,
-            gates: Mutex::default(),
-        }
+            answers: Mutex::default(),
+        })
     }
 
     /// `Ok(Err((code, message)))` is the Host's JSON-RPC error. A Host that promised the attach acknowledgement drops
@@ -74,8 +86,8 @@ impl HostSubagentConfig {
         }
     }
 
-    async fn offered(&self, session: &SessionId, workspace: &Value) -> Result<bool, String> {
-        if let Some(known) = self.gates.lock_unpoisoned().get(session) {
+    async fn answer(&self, session: &SessionId, workspace: &Value) -> Result<Answer, String> {
+        if let Some(known) = self.answers.lock_unpoisoned().get(session) {
             return Ok(*known);
         }
         let params = json!({
@@ -83,8 +95,8 @@ impl HostSubagentConfig {
             "scope": "runtime-materialization",
             "workspace": workspace,
         });
-        let offered = match self.ask(PREFERENCES, &params).await? {
-            Err((code, _)) if NOT_OFFERED.contains(&code) => false,
+        let answer = match self.ask(PREFERENCES, &params).await? {
+            Err((code, _)) if NOT_OFFERED.contains(&code) => Answer::default(),
             Err((code, message)) => {
                 return Err(format!(
                     "{PREFERENCES} failed (JSON-RPC error {code}: {message})"
@@ -94,13 +106,84 @@ impl HostSubagentConfig {
                 Inbound::get()
                     .reply(PREFERENCES, &result)
                     .map_err(|error| format!("invalid {PREFERENCES} reply: {error}"))?;
-                result["subagentRuntimeConfigEnabled"] == true
+                Answer {
+                    subagent_config: result["subagentRuntimeConfigEnabled"] == true,
+                    // An absent field is off (shared compat default); the inbound check already refused other values.
+                    tool_search: result["toolSearchMode"]
+                        .as_str()
+                        .and_then(HostToolSearchMode::parse)
+                        .unwrap_or_default(),
+                }
             }
         };
-        self.gates
+        self.answers
             .lock_unpoisoned()
-            .insert(session.clone(), offered);
-        Ok(offered)
+            .insert(session.clone(), answer);
+        Ok(answer)
+    }
+
+    fn forget(&self, session: &SessionId) {
+        self.answers.lock_unpoisoned().remove(session);
+    }
+}
+
+/// Reads the snapshot through the Host (desktop app-server).
+pub struct HostSubagentConfig {
+    preferences: Arc<HostPreferences>,
+}
+
+impl HostSubagentConfig {
+    pub fn new(preferences: Arc<HostPreferences>) -> Self {
+        Self { preferences }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_limit(context: Arc<Context>, limit: Duration) -> Self {
+        Self::new(HostPreferences::with_limit(context, limit))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn preferences(&self) -> Arc<HostPreferences> {
+        self.preferences.clone()
+    }
+
+    async fn offered(&self, session: &SessionId, workspace: &Value) -> Result<bool, String> {
+        Ok(self
+            .preferences
+            .answer(session, workspace)
+            .await?
+            .subagent_config)
+    }
+}
+
+/// The tool-search mode of a root session from the same preferences answer.
+pub struct HostToolSearchSource {
+    preferences: Arc<HostPreferences>,
+}
+
+impl HostToolSearchSource {
+    pub fn new(preferences: Arc<HostPreferences>) -> Self {
+        Self { preferences }
+    }
+}
+
+#[async_trait]
+impl ToolSearchModeSource for HostToolSearchSource {
+    async fn read(&self, session: &SessionId) -> Result<HostToolSearchMode, String> {
+        let workspace = self
+            .preferences
+            .context
+            .workspace_ref(session.as_str())
+            .ok_or_else(|| "the session is not open in this agent".to_owned())?;
+        Ok(self
+            .preferences
+            .answer(session, &workspace)
+            .await?
+            .tool_search)
+    }
+
+    fn forget(&self, session: &SessionId) {
+        self.preferences.forget(session);
     }
 }
 
@@ -108,6 +191,7 @@ impl HostSubagentConfig {
 impl SubagentConfigSource for HostSubagentConfig {
     async fn read(&self, session: &SessionId) -> Result<Option<SubagentSnapshot>, String> {
         let workspace = self
+            .preferences
             .context
             .workspace_ref(session.as_str())
             .ok_or_else(|| "the session is not open in this agent".to_owned())?;
@@ -115,9 +199,13 @@ impl SubagentConfigSource for HostSubagentConfig {
             return Ok(None);
         }
         let params = json!({"sessionId": session.as_str(), "workspace": workspace});
-        let result = self.ask(READ, &params).await?.map_err(|(code, message)| {
-            format!("{READ} failed (JSON-RPC error {code}: {message})")
-        })?;
+        let result = self
+            .preferences
+            .ask(READ, &params)
+            .await?
+            .map_err(|(code, message)| {
+                format!("{READ} failed (JSON-RPC error {code}: {message})")
+            })?;
         Inbound::get()
             .reply(READ, &result)
             .map_err(|error| format!("invalid {READ} reply: {error}"))?;
@@ -125,7 +213,7 @@ impl SubagentConfigSource for HostSubagentConfig {
     }
 
     fn forget(&self, session: &SessionId) {
-        self.gates.lock_unpoisoned().remove(session);
+        self.preferences.forget(session);
     }
 }
 

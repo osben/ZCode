@@ -458,12 +458,8 @@ impl PromptAssembler {
                 .map(|found| self.attachment(input_reminders::ULTRATHINK, found)),
         );
         out.extend(
-            listings::deferred_tools(
-                history,
-                &listings.deferred_tools,
-                listings::pending_servers(request).as_deref(),
-            )
-            .map(|found| self.attachment(listings::DEFERRED_TOOLS, found)),
+            listings::deferred_for_request(history, &listings.deferred_tools, request)
+                .map(|found| self.attachment(listings::DEFERRED_TOOLS, found)),
         );
         if has_tool(AGENT_TOOL) {
             out.extend(

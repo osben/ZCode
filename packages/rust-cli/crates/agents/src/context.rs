@@ -201,6 +201,13 @@ impl AgentCatalog {
         let _ = self.roots.set(roots);
     }
 
+    /// Fork: the subagent tree's root of `session` (itself for a root session, or before `Agents::new` set the lookup).
+    pub fn root_of(&self, session: &SessionId) -> SessionId {
+        self.roots
+            .get()
+            .map_or_else(|| session.clone(), |roots| roots(session))
+    }
+
     /// Fork: `session` closed: drop its cached snapshot and the source's gate (rule 11). A subagent's session holds no
     /// entry of its own, so releasing one drops nothing.
     pub fn forget(&self, session: &SessionId) {

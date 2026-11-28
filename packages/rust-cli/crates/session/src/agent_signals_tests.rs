@@ -64,6 +64,7 @@ async fn an_agent_notice_starts_a_turn_and_is_acked_after_the_commit() {
     let env = Arc::new(UnusedEnvironment);
     let runner = Arc::new(QueryLoop::new(QueryParts {
         compositions: Default::default(),
+        tool_search_modes: None,
         model,
         context: Arc::new(FixedContext(Vec::new())),
         tools: Arc::new(NoTools),
@@ -189,6 +190,7 @@ async fn open_with(signals: Arc<FakeSignals>, scope: &TaskScope) -> Session {
     let env = Arc::new(UnusedEnvironment);
     let runner = Arc::new(QueryLoop::new(QueryParts {
         compositions: Default::default(),
+        tool_search_modes: None,
         model,
         context: Arc::new(FixedContext(Vec::new())),
         tools: Arc::new(NoTools),

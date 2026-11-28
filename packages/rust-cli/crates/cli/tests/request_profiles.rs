@@ -108,13 +108,24 @@ fn tool_search(body: &Value, beta: Option<&str>) -> Search {
     let placeholder = tools
         .iter()
         .any(|tool| tool["name"] == "DeferredToolPlaceholder");
-    let search = tools.iter().any(|tool| tool["name"] == "ToolSearch");
+    let native_name = tools.iter().any(|tool| tool["name"] == "ToolSearch");
+    // The local shape (specs/fork-rust-tool-search-mode.md): the search tool under its local name, with the wrapper.
+    let local_name = tools.iter().any(|tool| tool["name"] == "LocalToolSearch");
+    let wrapper = tools.iter().any(|tool| tool["name"] == "DeferredToolCall");
     let advanced = beta.is_some_and(|beta| beta.contains("advanced-tool-use"));
     assert_eq!(defer, placeholder, "{body}");
     assert_eq!(defer, advanced, "{body} {beta:?}");
-    match (search, defer) {
+    assert_eq!(local_name, wrapper, "{body}");
+    assert!(!(local_name && native_name), "{body}");
+    match (native_name || local_name, defer) {
         (false, false) => Search::Off,
-        (true, false) => Search::Local,
+        (true, false) => {
+            assert!(
+                local_name,
+                "local tool search is named LocalToolSearch: {body}"
+            );
+            Search::Local
+        }
         (true, true) => Search::Native,
         (false, true) => panic!("deferred tools without ToolSearch: {body}"),
     }
@@ -267,17 +278,18 @@ async fn a_custom_gateway_provider_gets_local_tool_search() {
     assert!(listed_as_deferred(&body, "WebFetch"), "{body}");
 }
 
-/// 工作线 F84（tools-more.md §3.2.2）：网关上 ToolSearch 选中的工具，下一个请求以普通定义进 tools（不带 `defer_loading`，
-/// 没有占位工具与 `advanced-tool-use`），ToolSearch 的结果是文字 `Tool loaded: <name>`，后面照样有 `Tool loaded.`。
-/// 修改：F52 到 F84 之间网关上没有 ToolSearch，模型调用它只会得到未知工具。
+/// Fork (specs/fork-rust-tool-search-mode.md, Node's local shape): a tool the model selected with `LocalToolSearch` is not
+/// added to `tools` (no `defer_loading`, placeholder or `advanced-tool-use` either). The search result carries its
+/// definition as text and Node's loaded reminder, and the model calls the tool through `DeferredToolCall`. The stored call
+/// is sent under the local name.
 #[tokio::test]
-async fn a_tool_loaded_on_a_gateway_is_sent_as_a_plain_definition() {
+async fn a_tool_loaded_on_a_gateway_is_sent_as_text_and_called_through_the_wrapper() {
     let sandbox = Sandbox::new();
     let fixture = sse::serve(vec![
         sse::tools_reply(&[sse::tool_block(
             0,
             "toolu_search",
-            "ToolSearch",
+            "LocalToolSearch",
             r#"{"query":"select:WebFetch"}"#,
         )]),
         sse::text_reply("done"),
@@ -315,13 +327,17 @@ async fn a_tool_loaded_on_a_gateway_is_sent_as_a_plain_definition() {
         Search::Local,
         "{body}"
     );
-    let web_fetch = body["tools"]
+    // The deferred tool stays out of `tools`; the wrapper is in.
+    assert!(!sent_inline(body, "WebFetch"), "{body}");
+    assert!(sent_inline(body, "DeferredToolCall"), "{body}");
+    let call = body["messages"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|tool| tool["name"] == "WebFetch")
-        .unwrap_or_else(|| panic!("WebFetch is not on the wire: {body}"));
-    assert!(web_fetch.get("defer_loading").is_none(), "{web_fetch}");
+        .flat_map(|message| message["content"].as_array().into_iter().flatten())
+        .find(|block| block["type"] == "tool_use")
+        .unwrap_or_else(|| panic!("no tool call: {body}"));
+    assert_eq!(call["name"], "LocalToolSearch", "{call}");
     let carrier = body["messages"]
         .as_array()
         .unwrap()
@@ -337,15 +353,20 @@ async fn a_tool_loaded_on_a_gateway_is_sent_as_a_plain_definition() {
         .iter()
         .find(|block| block["type"] == "tool_result")
         .unwrap();
-    assert_eq!(
-        result["content"],
-        serde_json::json!([{"type": "text", "text": "Tool loaded: WebFetch"}]),
-        "{carrier}"
+    let parts = result["content"].as_array().unwrap();
+    assert_eq!(parts.len(), 2, "{carrier}");
+    let definitions = parts[0]["text"].as_str().unwrap();
+    assert!(
+        definitions.starts_with("<functions>\n<function>{\"description\":")
+            && definitions.contains("\"name\":\"WebFetch\"")
+            && definitions.ends_with("</function>\n</functions>"),
+        "{definitions}"
     );
     assert!(
-        blocks
-            .iter()
-            .any(|block| block["type"] == "text" && block["text"] == "Tool loaded."),
+        parts[1]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("<system-reminder>\nLoaded: WebFetch. Call it now with DeferredToolCall"),
         "{carrier}"
     );
 }

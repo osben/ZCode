@@ -66,6 +66,8 @@ const ASYNC_ALLOWED: &[&str] = &[
     tool_names::SKILL,
     "StructuredOutput",
     tool_names::TOOL_SEARCH,
+    // The wrapper of the local tool-search mode goes with the search tool (Node `explore-tools.ts`).
+    tool_names::DEFERRED_TOOL_CALL,
     tool_names::ENTER_WORKTREE,
     tool_names::EXIT_WORKTREE,
     tool_names::SEND_MESSAGE,
