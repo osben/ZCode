@@ -481,7 +481,7 @@ async fn a_compaction_request_carries_the_runs_inject_agents_md() {
             ..request("q")
         };
         let (scope, _) = scope(parts(model.clone(), Vec::new()), &request, Abort::new());
-        let compact = super::request(&scope, &[], &request.selection, CompactTrigger::Auto);
+        let compact = super::request(&scope, &[], &request.selection, CompactTrigger::Auto, None);
         assert_eq!(compact.inject_agents_md, inject);
     }
 }

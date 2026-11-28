@@ -41,6 +41,7 @@ fn hook_event_round_trips_and_old_payloads_get_defaults() {
                 rust_cli_base::models::GLM_5_3.to_owned(),
             )),
             session_mode: Some(PermissionMode::Plan),
+            node: crate::hooks::NodeHookFields::default(),
         },
         ..HookEvent::new(
             HookEventName::Stop,

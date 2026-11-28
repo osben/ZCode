@@ -1139,3 +1139,41 @@ async fn an_automation_create_limit_gives_the_model_the_fixed_text_and_sets_the_
         .payload;
     assert_eq!(payload["error"], raw);
 }
+
+/// Fork: under Node hooks the PreToolUse and PermissionRequest events carry Node's `riskLevel` and
+/// `sideEffectScope` of the tool (`tool/executor/hook-flow.ts`); the Claude Code path leaves them off.
+#[tokio::test]
+async fn under_node_hooks_the_tool_events_name_the_risk_and_scope() {
+    for node_hooks in [true, false] {
+        let ran = run_ordered(ask_gate(), &[], node_hooks).await;
+        for name in [HookEventName::PreToolUse, HookEventName::PermissionRequest] {
+            let event = ran
+                .events
+                .iter()
+                .find(|event| event.name == name)
+                .unwrap_or_else(|| panic!("{name:?} ran"));
+            let node = &event.context.node;
+            if node_hooks {
+                // The tool is named Bash: Node's handler says high risk, system scope.
+                assert_eq!(node.risk_level.as_deref(), Some("high"), "{name:?}");
+                assert_eq!(
+                    node.side_effect_scope.as_deref(),
+                    Some("system"),
+                    "{name:?}"
+                );
+            } else {
+                assert_eq!(node.risk_level, None, "{name:?}");
+                assert_eq!(node.side_effect_scope, None, "{name:?}");
+            }
+        }
+        // The post events carry no risk fields in Node.
+        for event in ran.events.iter().filter(|event| {
+            matches!(
+                event.name,
+                HookEventName::PostToolUse | HookEventName::PostToolUseFailure
+            )
+        }) {
+            assert_eq!(event.context.node.risk_level, None);
+        }
+    }
+}

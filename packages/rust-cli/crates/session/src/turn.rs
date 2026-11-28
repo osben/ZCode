@@ -461,6 +461,7 @@ impl Actor {
                 .as_ref()
                 .map(|running| running.limits.clone())
                 .unwrap_or_default(),
+            turn_id: self.running.as_ref().map(|running| running.turn.clone()),
             ..RunView::new(self.mode(), self.meta.workspace.clone())
         }
     }

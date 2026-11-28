@@ -3,11 +3,14 @@
 //! 事件的 payload 固定；PreToolUse 的决定与判决链的先后见 hooks.md §6。hook 的消息与停止请求随
 //! [`ToolExecution`] 交给主循环。
 
-use rust_cli_kernel_api::hooks::{HookContext, HookEvent, HookEventName, HookOutcome};
+use rust_cli_kernel_api::hooks::{
+    HookContext, HookEvent, HookEventName, HookOutcome, NodeHookFields,
+};
 use rust_cli_kernel_api::message::{Message, ToolResultContent};
 use rust_cli_kernel_api::orchestration::ToolExecution;
 use rust_cli_kernel_api::permission::PermissionRule;
-use rust_cli_kernel_api::tool::{ToolOutput, ToolUseContext};
+use rust_cli_kernel_api::side_effect;
+use rust_cli_kernel_api::tool::{Tool, ToolOutput, ToolUseContext};
 use serde_json::{Value, json};
 
 /// 一次调用里 hook 产生的消息（排在 tool_result 前后）。
@@ -68,11 +71,9 @@ pub(crate) async fn event(
     context: &ToolUseContext,
     payload: Value,
 ) -> HookEvent {
-    let selection = context
-        .session_ops
-        .view()
-        .await
-        .and_then(|view| view.selection);
+    let view = context.session_ops.view().await;
+    let turn = view.as_ref().and_then(|view| view.turn_id.clone());
+    let selection = view.and_then(|view| view.selection);
     HookEvent {
         context: HookContext {
             mode: Some(context.mode),
@@ -82,6 +83,10 @@ pub(crate) async fn event(
             run: Some(context.run.clone()),
             selection,
             session_mode: None,
+            node: NodeHookFields {
+                turn,
+                ..NodeHookFields::default()
+            },
         },
         ..HookEvent::new(
             name,
@@ -90,6 +95,20 @@ pub(crate) async fn event(
             payload,
         )
     }
+}
+
+/// Fork: Node's `riskLevel` and `sideEffectScope` of the PreToolUse and PermissionRequest inputs
+/// (`tool/executor/hook-flow.ts`; specs/fork-rust-hook-node-fields.md). Only the Node-compatible stdin reads them.
+pub(crate) fn with_risk(event: &mut HookEvent, tool: &dyn Tool, input: &Value) {
+    let (read_only, destructive) = (tool.is_read_only(input), tool.is_destructive(input));
+    let node = &mut event.context.node;
+    node.risk_level = Some(side_effect::risk_level(tool.name(), read_only, destructive).to_owned());
+    node.side_effect_scope = match event.name {
+        HookEventName::PermissionRequest => {
+            Some(side_effect::permission_scope(tool.name(), read_only).to_owned())
+        }
+        _ => side_effect::declared_scope(tool.name()).map(str::to_owned),
+    };
 }
 
 pub(crate) fn pre_tool_use(tool: &str, input: &Value, context: &ToolUseContext) -> Value {
