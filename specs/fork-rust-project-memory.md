@@ -1,0 +1,419 @@
+# Rust app-server: Node project memory (extraction, dream, index)
+
+Status: plan, written 2026-11-28 against origin/fork 2a6be7026. Nothing is implemented. This is the row "Memory: recall,
+extraction and dream" of [fork-node-agent-removal.md](fork-node-agent-removal.md). Parent spec:
+[fork-rust-agent-parity.md](fork-rust-agent-parity.md), section "No zcode-rs auto-memory on the desktop app-server".
+
+Scope: the desktop app-server (`node_desktop`). The TUI and `-p` keep the zcode-rs auto-memory exactly as it is. Paths
+below are relative to `apps/zcode-cli/packages/` for Node, to `packages/rust-cli/crates/` for Rust, and to the repository root
+when they start with `packages/`, `apps/` or `specs/`.
+
+Prompt texts are not copied here. They contain long dashes and are frozen in files that are the goldens:
+`packages/shared/src/system-prompt.ts` (constants) and `core/tests/fixtures/memory/*` (rendered output).
+
+## 0. What Node's code already decides
+
+These are not open questions.
+
+| Item                                                                      | Decision                                                                                                                                                                                                                                                               |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Semantic recall (selector request, `relevant_memory` reminder)            | Dormant: `core/src/memory/project-memory-retrieval-branch.ts:4` is the constant `false`, with no setting, flag or protocol field behind it. Not ported. Its fixtures (`selector-request.json`, `recalled-memory.md`, `main-memory-semantic-recall.md`) are not copied. |
+| Automatic Dream (`runProjectMemoryDream`, the 24 h and 5 session gate)    | No caller (`core/src/runtime/helpers/project-memory-dream.ts:91` says so). Not ported. The timing evaluator (`core/src/memory/dream.ts:21`) is dropped with it.                                                                                                        |
+| Manual `/dream`                                                           | Live: turn dispatch `core/src/runtime/methods/turn.ts:185,506`, slash entry `packages/shared/src/zcode-slash-command-help.ts:45`. Ported. `apps/zcode-cli/docs/design/v2/memory/README.md` is stale here (it says there is no `/dream`).                               |
+| Index truncation text                                                     | The code wins: `core/src/memory/index-content.ts` elides the middle. README section "索引截断提示" and Rust `memory/src/entrypoint.rs` describe an older algorithm.                                                                                                    |
+| `-p` and `--memory-bench`                                                 | Node CLI only (`cli/src/prompt-command.ts:277`). Not ported; they go with the Node CLI.                                                                                                                                                                                |
+| `adapters/src/memory-diagnostics/**`                                      | Unrelated: V8 heap and crash evidence of the Node process (its `CONTRACT.md`). Not memory of the agent. Not ported.                                                                                                                                                    |
+| Agent execution telemetry (`project_memory_extract`, `_dream`, `_recall`) | `contracts/src/telemetry/agent-execution.ts:11`. Rust emits no agent execution telemetry for any operation (title, compact, goal). Same here.                                                                                                                          |
+| Storage                                                                   | No DB tables, no migrations, no `setting.json` keys. Files only, under the CLI storage root. The Dream journal directory is already `fork_`-prefixed (`.fork_dream-journal`). `memoryEnabled` is an existing Host setting.                                             |
+
+## 1. Node facts
+
+### 1.1 Switches
+
+Env vars: none. Node project memory reads no `ZCODE_*` variable (`ZCODE_DISABLE_AUTO_MEMORY` is a Rust auto-memory name).
+
+| Switch                                                             | Default         | Read at                                                                                                                                                                                                                                          | Effect                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Host `memoryEnabled` (Settings, Memory, "Workspace Memory")        | false           | `packages/shared/src/validationAppSettings.ts:596`; Host answer of `session/requestRuntimePreferences` (`packages/shared/src/zcode-protocol/index.ts:2255`); `bootstrap/src/zcode-protocol/server-operations.ts:3736,3857-3865,4062`             | Read once at root runtime creation or cold resume and frozen. Off writes `memory: {enabled: false}` into the runtime config. Fork, selection side chat and subagent copy the parent's value (`:3835-3838`). A Host that answers -32601 or -32020 gives off (`:3811`). |
+| Host `memoryIndexAsContext`                                        | false           | same answer (`index.ts:2256`), `server-operations.ts:4059`                                                                                                                                                                                       | `memory.indexAsContext`: the index renders as its own background block, not under the instructions banner (`core/src/context/sections/request-user-context.ts:27,80`).                                                                                                |
+| `features.memory`                                                  | true            | `contracts/src/config/index.ts:330`, `adapters/src/config/index.ts:290`, `bootstrap/src/app/runtime-config.ts:202-204`                                                                                                                           | Off disables everything below.                                                                                                                                                                                                                                        |
+| `memory.use`                                                       | true            | `adapters/src/config/index.ts:295`, `runtime-config.ts:209`                                                                                                                                                                                      | Off: no root, no prompt, no extraction, no dream.                                                                                                                                                                                                                     |
+| Incognito profile key `memory`                                     | profile         | `runtime-config.ts:202` (forces `enabled` false); `core/src/runtime/helpers/project-memory-dream.ts:80` (the session is not a Dream source)                                                                                                      | An incognito session without `memory` neither reads, writes nor feeds Dream.                                                                                                                                                                                          |
+| `memory.extractionEnabled`                                         | true            | `core/src/runtime/helpers/project-memory-extraction.ts:41`                                                                                                                                                                                       | Only the Node `-p` path sets false. Not a desktop input.                                                                                                                                                                                                              |
+| `modelExecution.memoryExtraction: "skip"`                          | absent          | `core/src/runtime/methods/turn.ts:1098`; set for off-peak child turns (`core/src/runtime/methods/subagent.ts:597`)                                                                                                                               | No extraction after that turn.                                                                                                                                                                                                                                        |
+| Task type                                                          | `interactive`   | `core/src/runtime/helpers/project-memory.ts:10,21-28`                                                                                                                                                                                            | Main-equivalent only: `interactive`, `fork`, `selection_side_chat`, `workflow_parent`. Workflow and subagent children get no project memory.                                                                                                                          |
+| Storage root                                                       | `<storage>/cli` | `runtime-config.ts:201`                                                                                                                                                                                                                          | `memory.cliStorageRoot`; none means no memory.                                                                                                                                                                                                                        |
+| System prompt overrides `memory-guidance`, `-extraction`, `-dream` | none            | `bootstrap/src/system-prompt.ts:30` reads `$HOME/.zcode/system-prompt/<key>.md` (trimmed, empty ignored); not applied to subagent and workflow children (`core/src/runtime/methods/context.ts:152`); off under incognito `systemPromptOverrides` | Replace the guidance body, the extraction body, the dream body. The dream tail is never replaceable.                                                                                                                                                                  |
+
+The gate function is `resolveEnabledProjectMemoryRoot` (`core/src/runtime/helpers/project-memory.ts:4-19`): `enabled` and
+`use !== false` and a storage root and a main task type. Foreground prompt, permission, extraction and dream all call it.
+
+### 1.2 Storage layout and file formats
+
+```text
+<cli-storage-root>/memories/projects/<slug>-<hash16>/memory/
+  MEMORY.md                  index, one line per memory, no front matter
+  <name>.md                  one fact per file, lower-case .md, top level
+  .consolidate-lock          Dream lock (JSON marker, or "0" after a failed run)
+  .consolidated-at           empty file; its mtime is the last successful Dream (the Host viewer reads it)
+  .fork_dream-journal/       one JSON file per Dream run
+```
+
+- Key (`core/src/memory/project-root.ts:10-24`): source is `workspaceIdentity?.trim()` or the resolved absolute workspace path
+  (lower-cased on Windows). `hash16` is the first 16 hex of sha256 of the source. The slug is the lower-cased basename
+  (`[^a-z0-9._-]+` to `-`, trimmed, 48 chars, empty gives `project`), and is always `project` when an identity is used.
+  Example: sha256 of `/Users/dev/My Project` starts with `d1a4e7359d303977`, so the directory is `my-project-d1a4e7359d303977`.
+- Inputs of the root (`project-memory.ts:12-18`): the persisted workspace path (`config.workspacePath ?? workspaceRoot`), not the
+  command cwd. An execution worktree session and a `cd` do not change the root. Siblings share it.
+- Fact file: front matter `name`, `description`, `metadata.type` (`user`, `feedback`, `project`, `reference`), body. Written by
+  the model through Write/Edit. The runtime stamps `metadata.node_type: memory` and `metadata.originSessionId` once, only when
+  the origin is missing or empty (`core/src/memory/origin-session.ts:8-51`, called from `core/src/tool/handlers/write.ts:131` and
+  `edit.ts:535`): the front matter is parsed with the `yaml` package `Document`, `node_type` is put first in `metadata`, the
+  document is serialized again, CRLF is kept. A file whose front matter is missing, broken, or whose `metadata` is not a map is
+  written untouched. The same stamp applies to a custom agent's own root.
+- Index (`core/src/memory/index-content.ts:16-130`): drop a leading YAML block, drop top-level HTML comment tokens found by
+  `marked` `Lexer` (`gfm: false`), trim, then cap at 200 lines and 25,000 UTF-16 units. Over the cap the middle is replaced by a marker
+  line, 30 percent of the budget stays at the head, 70 percent at the tail, and a fixed warning line is appended.
+- Sensitive path segments and the journal directory are never writable by the memory tools
+  (`core/src/memory/memory-file-path.ts:7-33`).
+
+### 1.3 Where memory shows up in a Main request
+
+All of it only when the gate is open.
+
+| Where                                            | What                                                                                                                                                                                                                                                                        | Source                                                                                                                                                            |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| System, section `# Memory`                       | Node default body with `{{memoryRoot}}/`. Sent even when the directory is empty. Order: after session guidance, before Context management. Override key `memory-guidance`.                                                                                                  | `core/src/context/builder.ts:191-201`, `core/src/context/sections/memory.ts`, `packages/shared/src/system-prompt.ts:131`. Golden: `main-memory-default-index.md`. |
+| System, section `# Memory, notes and feedback`   | Fixed text, sent for every main session whether memory is on or not. Order: after Context management and Finishing work.                                                                                                                                                    | `core/src/context/builder.ts:208`, `core/src/context/dynamic-sections.ts:13`                                                                                      |
+| First user context (announcement `instructions`) | `Contents of <root>/MEMORY.md (user's auto-memory, persists across conversations):` plus the formatted index, after any AGENTS.md sources. A non-empty index alone makes the preamble appear. With `indexAsContext` it is a separate block with its own heading and footer. | `request-user-context.ts:31-121`. Golden: `main-memory-index.md`.                                                                                                 |
+| Read state                                       | The index is seeded into `readFileState` (full content, revision, `isPartialView` when the formatted text differs from disk), so Write/Edit of an unchanged full index needs no Read.                                                                                       | `core/src/runtime/methods/context.ts:259-296`                                                                                                                     |
+| Context init and compaction                      | Root created best effort (mkdir failure only logs), index read once at init and again at each compaction; a read error other than not-found keeps the already announced text.                                                                                               | `context.ts:232-250,345-440`                                                                                                                                      |
+| `memory_update` reminder                         | Added once to the next request after a Dream touched files.                                                                                                                                                                                                                 | `core/src/runtime/methods/turn-loop.ts:427-445`. Golden: `memory-update.md`.                                                                                      |
+
+### 1.4 Foreground write boundary
+
+`applyMemoryFilePermission` (`core/src/tool/executor/memory-file-permission.ts:19-46`, called at `permission-flow.ts:193` and at the
+`updatedInput` recheck `permission-input-recheck.ts:58-74`): a Write or Edit whose resolved path is inside the memory root, ends in
+`.md`, and has no sensitive segment is allowed (`ruleId memory.file.markdown`), also in plan mode. It never overrides an
+explicit deny (except `mode.plan.nonReadOnly`), `alwaysAsk`, a project ask rule or a PreToolUse ask. Everything else keeps the
+normal decision. The root comes from the tool executor's `getMemoryRoot`; for a custom agent it is that agent's own root
+(`core/src/runtime/methods/subagent.ts:470`).
+
+### 1.5 Extraction
+
+- Trigger: after a successful turn of a main-equivalent session (`core/src/runtime/methods/turn.ts:1096-1104`), unless the turn was
+  an external-agent turn or carried `memoryExtraction: "skip"`. Fire and forget; the foreground answer does not wait.
+- Gates inside `scheduleProjectMemoryExtraction` (`core/src/runtime/helpers/project-memory-extraction.ts:35-86`): not shutting down,
+  `extractionEnabled !== false`, root resolved, session store and file port present, a latest conversation message id exists.
+  Remote workspaces extract like local ones (the CLI is on the remote host).
+- Snapshot, taken at the schedule moment: Main's provider entries, the durable messages of the active branch cut at the turn's last
+  message, the turn's model (`loopState.model`), the tool catalog without `ToolSearch`, a copy of `readFileState`, the shell selection.
+- Scheduler (`core/src/memory/extraction.ts:79-175`): one running slot and one latest-pending slot (a new snapshot replaces the
+  pending one). The cursor (a message id, in memory only) moves on success, on "Nothing to save", and on a skip; it does not move on
+  error or abort. After a restart the cursor is empty, so the first extraction counts the whole history.
+- Eligibility (`extraction.ts:62-77,231-300`): skip and advance when the new segment holds a Write or Edit tool part whose `file_path`
+  resolves inside the root (success or not, `.md` not required); skip and advance when no non-meta user text part of at least 3 words
+  exists (split on whitespace, parts judged one by one, synthetic and ignored parts excluded). Message count for the prompt counts
+  conversation messages after the cursor; hidden reminder records do not count, interrupt markers do, and tool results inside an
+  assistant message are not separate messages.
+- Prompt: default body with `{{messageCount}}` and `{{existingMemories}}` (`extraction.ts:45-60`); the existing block lists the manifest:
+  all `.md` files except `MEMORY.md` found recursively, the journal directory skipped, newest first, at most 200, first 30 lines
+  parsed for `description` and `metadata.type` or `type`, one line each (`core/src/memory/recall/manifest.ts:16-77`). Override key
+  `memory-extraction`.
+- Loop (`core/src/memory/memory-agent-loop.ts:91-219`): at most 5 model requests; the 5th response's tool calls still run. Entries
+  start as Main's provider entries plus the prompt as the last user message; each step is rendered by Main's own renderer, so the first
+  request has Main's system, context prefix, history and tools, and only the prompt is new. Tools run through Main's scheduler with
+  the permission mode `yolo`, a broker that denies every ask, and a clone of the read state. No retry; a throw ends the run.
+- Policy (`memory-agent-loop.ts:221-374`), checked per call before execution. Unknown tool name: `<tool_use_error>` text. `Agent`, any
+  `mcp__` tool, or a tool with network side effects: denied. Write and Edit: only a `.md` inside the root without sensitive segments.
+  Bash: read-only commands (`isRuntimeReadOnlyBashCommand`, or the CMD rules when the shell may be cmd.exe) or a single non-recursive
+  `rm` of absolute `.md` paths inside the root with no glob, redirect or env. `Read`, `Grep`, `Glob`: allowed. Everything else: denied
+  with the two fixed texts. A denial goes back to the model as a tool result.
+- Close: `shutdown()` aborts the running work and drops the pending one (`core/src/runtime/agent-runtime.ts:624`); a bounded drain of
+  60 s waits for the abort to settle (`project-memory-extraction.ts:88-116`); `retire()` drains without a deadline.
+
+### 1.6 Dream (manual `/dream`)
+
+- Dispatch: input exactly `/dream` runs; `/dream` plus arguments is a usage reply; `/dreamer` falls through
+  (`core/src/runtime/helpers/commands.ts:17-30`). The launch is its own turn (`core/src/runtime/methods/dream.ts:36-169`): input
+  `model-only`, phase `dream`, the reply text (started, usage, or one of four skip sentences, `:217-236`) emitted as streaming events
+  with a non-main `querySource: "dream"`, the turn completes without waiting for the run.
+- Skips: memory off or no root (`disabled`) and remote workspace (`remote`) are only logged; another dream of this runtime running or the
+  lock held (`lock_held`) and no model-io transcript newer than the last dream (`no_new_turns`) also write a journal skip row. Gate order
+  and the session filter are in `project-memory-dream.ts:409-480` and `:72-90` (excludes the current session, non-main task types,
+  incognito sessions without `memory`, other workspaces; matched by identity or resolved directory). The minimum is 1 session.
+- Transcripts: `model-io-<sessionId>.jsonl` in `modelIoDir` (`debug` or `rollout` under the CLI storage); a file counts when its mtime
+  is newer than the lock file mtime (`:724-748`, `core/src/memory/dream-lock.ts:55`). The prompt names the whole `modelIoDir` as
+  `transcriptRoot`, so the model can read other projects' transcripts.
+- Lock (`dream-lock.ts`, spec `specs/dream-lock-lease.md`): `.consolidate-lock` guarded by the directory lock of
+  `packages/shared/src/node/atomicFileLock.ts` (`<file>.lock/owner-<token>.json`). Refused when a `succeeded` marker is younger than 1 h,
+  or a `running` marker has a live pid and is younger than 7 days, or a legacy marker without pid is fresh. Otherwise writes
+  `{pid, token, status: "running"}` (mode 0600) and sets the mtime to now. Success rewrites the marker as `succeeded` keeping that mtime
+  and writes `.consolidated-at`. Failure unlinks a first lock or rewrites a prior one as `0` with its old mtime.
+- Run: prompt is the default body (`{{memoryRoot}}`, `{{transcriptRoot}}`) plus a fixed tail with the tool constraint line and the
+  session id list (`core/src/memory/dream.ts:35-57`), through the same loop and policy as extraction with 50 requests at most
+  (`project-memory-dream.ts:50`). Every Write, Edit and `rm` of a `.md` is snapshotted to the journal before the tool runs
+  (`collectDreamTouchedPaths`, `dream.ts:59-106`).
+- Background task: registry type `local_dream`, events `BackgroundTaskStarted/Updated/Completed` with `taskKind: "dream"`, progress text
+  per request and tool (`:260-300,655-690`); the panel can cancel it (`core/src/runtime/methods/background.ts:326`). Unless cancelled,
+  completion enqueues a background notification with `originMeta.backgroundSource: "dream"` (`:300-308`), which opens a model turn that
+  carries the summary and the changed files (`:692-715`).
+- After success with touched files: the pending `memory_update` is set, the session's `readFileState` entries for those paths are
+  removed (`core/src/runtime/helpers/project-memory-recall.ts:157-176`), so the next Edit needs a Read.
+- Journal (`core/src/memory/dream-journal/*`, `CONTRACT.md`): one JSON per run, at most 30 runs and 10 skip rows, atomic writes,
+  corrupt files renamed aside, before-snapshot recorded before the tool runs, failures never fail the run.
+- Shutdown: `drainBackgroundDreams(60 s)` before the stores close (`bootstrap/src/app/session-facade.ts:320`).
+
+### 1.7 Model requests
+
+Everything below is a model request. The E2E replay matches request bodies by substring lists, not whole bodies
+(section 3), and the desktop spec also compares the `# Memory` section and the index block to the fixtures text exactly.
+
+| Request                 | Wire                                                          | Options                                                                                                 | System, messages, tools                                                                                                                                                                                          | Usage row `query_source` | Model-io record                                              |
+| ----------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ | ------------------------------------------------------------ |
+| Extraction, step 1 to 5 | Non-streaming `generateText` (the fixtures answer plain JSON) | Lowest reasoning level; max output `min(5000, model max)` (`core/src/model/auxiliary-model-options.ts`) | Main's system and context prefix and history, plus the prompt as the last user message; later steps append the assistant turn, tool results and batch attachments; tools are Main's catalog without `ToolSearch` | `project_memory_extract` | Not written (`skipTranscript`, `project-memory-agent.ts:69`) |
+| Dream, step 1 to 50     | same                                                          | same                                                                                                    | same, with the dream prompt                                                                                                                                                                                      | `dream`                  | Written, `querySource: project_memory_dream`                 |
+| Selector                | dormant                                                       |                                                                                                         |                                                                                                                                                                                                                  |                          |                                                              |
+| Dream notification turn | normal streaming Main turn                                    | normal                                                                                                  | the background notice as input                                                                                                                                                                                   | `main_turn`              | normal                                                       |
+
+The usage row is written per request, attributed to the scheduling session (`project-memory-agent.ts:183-203`). The two name
+families differ on purpose: usage says `dream`, the request metadata says `project_memory_dream`.
+
+### 1.8 Host surface
+
+- `session/requestRuntimePreferences` answer: `memoryEnabled`, `memoryIndexAsContext` (both default false when absent).
+- V4 command ACK and live telemetry fact carry an optional `memoryEnabled` boolean, filled from the session's frozen Host value
+  (`bootstrap/src/zcode-protocol/v4-bridge.ts:2469`, `v4-gateway.ts:1014,1024`). The Host maps it to `memory_enabled` `"0"` or `"1"`.
+- Slash catalog lists `dream` last of the five built-ins (`bootstrap/src/slash-command-surface.ts:13`).
+- Snapshot `backgroundWorks[].kind` has the value `dream` (`packages/shared/src/zcode-protocol-v4/snapshot.ts:451`); a notification row has
+  `backgroundSource: "dream"` (`rows.ts:149`).
+- The Settings viewer (`specs/memory-viewer-v2.md`, `packages/services/src/memory/`) reads the files on disk in the Host. It lists only
+  the top level, skips the journal directory, reads `.consolidated-at`. No protocol method of the agent is involved.
+
+## 2. What zcode-rs has today
+
+| Item                          | State                                                                                                                                                                                                                                                                                                                                                             | Gap                                                                                                                                                                                                                         |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Host preferences              | `HostPreferences` (`protocol-zcode/src/subagent_config.rs:38-130`) asks once per root session and keeps `subagentRuntimeConfigEnabled` and `toolSearchMode`. Fork and side chat inherit through `Context::inherit_tool_search_mode` (`protocol-zcode/src/context.rs:207`).                                                                                        | No `memoryEnabled`, no `memoryIndexAsContext`.                                                                                                                                                                              |
+| Gate flags                    | `features.memory` and `memory.use` parsed (`cli/src/config/merge.rs:294-312`, `config/mod.rs:81-83`). Used only for the custom agent root (`cli/src/assemble/mod.rs:756`, `agents/src/persistent_memory.rs:276`).                                                                                                                                                 | The Host master switch is ignored: a child memory root is offered with the switch off. Incognito is handled (`agents/src/spawn.rs:415`).                                                                                    |
+| Root                          | `rust_cli_memory::project_root` finds the git root (`memory/src/project.rs`), used for the TUI directory under `.zcode/projects/`. The directory is one per process (`cli/src/assemble/options.rs:64`, `context/src/config.rs:45`).                                                                                                                               | No Node key (`<slug>-<hash16>` under `cli/memories/projects`). A process-wide directory cannot serve an app-server with many workspaces; this is the failure #665 removed.                                                  |
+| `# Memory` text               | `prompts/system/memory_lean.txt`, rendered in `context/src/system.rs:158` when `memory_dir` is set. It is None on the desktop (`options.rs:58`, #665).                                                                                                                                                                                                            | The text differs from Node's in wording, in the type definitions, in the trailing slash of the path and in the instruction file name. Desktop needs Node's text. No `# Memory, notes and feedback` section exists anywhere. |
+| Index announcement            | `Scope::auto_memory` (`context/src/rules_load.rs:117`) reads `<dir>/MEMORY.md`, truncates with `memory/src/entrypoint.rs`, announces kind `AutoMem` with the same label text as Node (`prompts/context/instructions_automem.txt`). Rule files reload at compaction.                                                                                               | Different truncation. No front matter or comment stripping. No `indexAsContext` block. No read-state seed. Root is the process directory.                                                                                   |
+| Write boundary                | None. `policy` has no memory rule; `tools` stamps nothing.                                                                                                                                                                                                                                                                                                        | No allow rule, no `originSessionId` stamp, for the main root and for the custom agent root.                                                                                                                                 |
+| Custom agent memory (rule 18) | Prompt, Write and Edit projection and the incognito gate are ported (`agents/src/persistent_memory.rs`, `spawn.rs:411-440`).                                                                                                                                                                                                                                      | Stamp and permission above; Host switch.                                                                                                                                                                                    |
+| Extraction                    | Absent. Building blocks exist: `RequestOptions.non_streaming` (`kernel-api/src/model.rs:211`), side requests (`kernel-api/src/side_request.rs`), a post-turn session job with a model call (`session/src/goal_verify.rs`), the per-session `ReadFileState` with `fork` (`tools/src/file_state.rs:216`), `rust_cli_policy::is_read_only` (`policy/src/lib.rs:60`). | Scheduler, loop, policy, manifest, prompt, `QuerySource` variants, close handling.                                                                                                                                          |
+| Dream                         | Absent. Building blocks: Node compatible directory lock (`fs/src/lock.rs:151,253`), model-io files in the same directory and naming as Node (`cli/src/assemble/model_io.rs`, `paths/src/lib.rs:315`), background work projection for bash, subagent and workflow (`protocol-zcode/src/fork/background_work.rs`).                                                  | `/dream` turn, run, lock marker, journal, `dream` background kind, notification, `memory_update` source, read-state invalidation. The catalog hides `dream` (`fork/slash_builtins.rs:19`, divergence 893).                  |
+| Telemetry                     | ACK has `memory_enabled` but it is a constant false (`protocol-zcode/src/inbox.rs:63-93`). Live facts omit `memoryEnabled` (parity spec, "Conversation telemetry facts").                                                                                                                                                                                         | Both must carry the frozen Host value.                                                                                                                                                                                      |
+| Prompt overrides              | None. Rust reads no file under `$HOME/.zcode/system-prompt/`. The removal plan has no row for it.                                                                                                                                                                                                                                                                 | At least the three memory keys (open question 1).                                                                                                                                                                           |
+| Usage names                   | `QuerySource::node_name` feeds both the usage table and the request header (`kernel-api/src/model.rs:252`).                                                                                                                                                                                                                                                       | Node needs `dream` in usage and `project_memory_dream` in the request metadata.                                                                                                                                             |
+
+## 3. The desktop E2E
+
+Spec: `packages/desktop/test/e2e/conversation-session/context/conversation-session-memory.test.ts`, case file
+`fixtures/cases/conversation-session/conversation-session-memory.json`, replay fixtures
+`fixtures/upstream/conversation-session/conversation-session-memory.json` (15 fixtures). It seeds `features.memory: true`, `memory.use: true`,
+one existing fact and index, a second project root for the viewer, and a custom agent profile with a `project` memory scope. Matching is
+by `bodyIncludes`, `bodyExcludes` and `lastUserMessageIncludes`. A request that matches no fixture fails the run (every captured record
+must carry a fixture id). The spec reads its two golden files from `apps/zcode-cli/packages/core/tests/fixtures/memory/`.
+
+| Turn (session)                               | Memory           | Requests the fixtures expect                                                                                                                                                          | Other asserts                                                                                                                                                         |
+| -------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A: `E2E_MEMORY_WDIO_DISABLED` (session 1)    | off (switch off) | one title, one main request that must not contain `# Memory\n` or the index source text                                                                                               | Settings switch is off and persisted off; telemetry `memory_enabled` is `"0"` on `send_btn`, `message_completion`, `agent_step`; the Settings viewer sends no request |
+| (switch on, viewer checks, new session 2)    |                  |                                                                                                                                                                                       | viewer: two projects, index chip `1/200`, preview, refresh, search (Host only)                                                                                        |
+| B: `..._DEFAULT_BRANCH check` (session 2)    | on               | main with a `Bash pwd` tool call, then a final main. Both carry `# Memory\n`, the pointer sentence and the index line. Extraction: 2 words fail the 3 word gate, so no request        | telemetry `"1"`; the seeded fact file is not modified                                                                                                                 |
+| C: `..._EXTRACTION <sentence>` (session 2)   | on               | main (no extraction marker in it), then extraction step 1 (Write of a new fact plus Read of `MEMORY.md`, two parallel calls), step 2 (Edit of the index), step 3 ("Nothing to save.") | the new fact has `node_type: memory` and `originSessionId` equal to session 2's id; the index is the old line plus the new pointer                                    |
+| D: `..._EXTRACTED_DEFAULT check` (session 3) | on               | main with both pointers in the index block; no extraction (2 words)                                                                                                                   | none                                                                                                                                                                  |
+| E: `..._CUSTOM <sentence>` (session 4)       | on               | parent main (tool call `Agent`), child main (Write into its own root), child final, parent final, then one extraction request that answers "Nothing to save."                         | child tools include `Grep`, `Write`, `Edit` and not `Read`; the child file has `node_type` and an origin that starts with `sess_subagent_`                            |
+| (switch off while session 4 is open)         |                  |                                                                                                                                                                                       | the open session keeps memory                                                                                                                                         |
+| F: `..._ACTIVE_AFTER_DISABLE` (session 4)    | on (frozen)      | one main request with `# Memory\n` and the index; 1 word, so no extraction                                                                                                            |                                                                                                                                                                       |
+| G: `..._DISABLED` (new session 5)            | off              | one main request without memory text                                                                                                                                                  | none                                                                                                                                                                  |
+
+End asserts: the seven main fixtures each match exactly one request; the `# Memory` section (from `# Memory\n\n` to `\n\n# Context management`)
+equals `main-memory-default-index.md` with the root filled in; the index block (preamble, blank line, the `Contents of <root>/MEMORY.md`
+source up to `\n</system-reminder>`) equals `main-memory-index.md`; neither `# agentsMd` nor `# claudeMd` appears; the pointer sentence appears exactly
+once per request; no selector text and no `relevant_memory` text anywhere.
+
+The related specs: `conversation-session-remote-memory-settings.test.ts` (Settings switch on a remote device, Host only, no agent) and the
+manual review case `conversation-session-dream-background.test.ts` (`.../background/manual-review/pending/`, outside the gate; it
+expects a `dream` row with a result, a model-io record with `querySource: project_memory_dream` and at least two `model_usage` rows with
+`query_source = 'dream'`). `apps/zcode-cli/e2e/memory/` runs against Node's `createZCodeApp` and goes with Node; its scenarios are the
+list for the Rust integration tests (section 6, slice 4).
+
+The note that the first turn fails on Rust "because memory is not ported" is a hypothesis, not a finding. Turn A has memory off, and since
+#665 the app-server offers no auto-memory section, so the cause may be different. Two candidates to confirm with a box run before the first
+slice lands: (1) the first request carried `# Memory\n` from zcode-rs auto-memory before #665 (the matcher excludes it); (2) the telemetry
+check after turn A fails because the Rust ACK is a constant and the live facts omit `memoryEnabled`, so the report has an empty value
+instead of `"0"`. Also not ruled out: other text differences of the Rust system prompt against the fixtures' `bodyIncludes`.
+
+## 4. Design
+
+### 4.1 Relation to the zcode-rs auto-memory
+
+One mechanism, two profiles. The profile is chosen per process by `node_desktop`.
+
+| Part                                                        | Auto profile (TUI, `-p`)                                | Project profile (desktop app-server)                                           | Shared code                                                                          |
+| ----------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| Directory                                                   | `StoragePaths::memory_dir` of the git root, per process | `<cli>/memories/projects/<key>/memory`, per session                            | the slot `ContextRequest -> Option<MemoryRoot>` replaces `ContextConfig::memory_dir` |
+| `# Memory` text                                             | `memory_lean.txt`                                       | Node's text constant plus the `memory-guidance` override                       | the section renderer                                                                 |
+| Index read and format                                       | `entrypoint::truncate`                                  | Node's formatter (new, `memory` crate)                                         | the `AutoMem` announcement, delta and post-compact exclusion                         |
+| Write allow rule, stamp, extraction, dream, update reminder | none                                                    | yes                                                                            | none                                                                                 |
+| Gate                                                        | `ZCODE_DISABLE_AUTO_MEMORY`                             | Host switch and `features.memory` and `memory.use` and incognito and task type | none                                                                                 |
+
+The TUI and `-p` behavior does not change. The profile is a closed enum on the root, so a TUI path cannot reach the extraction code and the
+app-server cannot reach `entrypoint::truncate`.
+
+### 4.2 Owners
+
+| Fact                                                       | Owner                                                                                                                                                            | Writers                                                                                                                                           |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Host switch and `indexAsContext`, per root session, frozen | new kernel-api table `ProjectMemoryGates`, same shape as `ToolSearchModes` (`kernel-api/src/tool_search_mode.rs`)                                                | the Host reader of `session/requestRuntimePreferences`; fork and side chat copy (`Context::inherit_*`); a child reads its root; `forget` on close |
+| Root of a session                                          | pure function in `memory` (`ProjectMemoryRoot::resolve(identity, workspace_path)`); the port `MemoryRoots` composes the gate, task type, incognito, storage root | none (derived)                                                                                                                                    |
+| Index text and its read state                              | context crate (announcement) and tools `ReadFileState`                                                                                                           | the context load, at init and at the compaction boundary                                                                                          |
+| Extraction state (running, pending, cursor)                | the session actor, one per session                                                                                                                               | the actor on a successful turn end; close                                                                                                         |
+| Memory agent loop                                          | `memory` crate, generic over `ModelPort`, `ToolExecutor`, `ContextBuilder` and `QueryRunner::transcript`                                                         | called by the actor's detached task                                                                                                               |
+| Memory tool gate                                           | runtime, an implementation of `ScopedGate` that holds the two allow lists                                                                                        | none                                                                                                                                              |
+| Dream run (`backgroundDreamRuns`)                          | the session actor                                                                                                                                                | `/dream` turn; cancel; close                                                                                                                      |
+| Dream lock, marker, journal                                | `memory` crate over `fs::lock`                                                                                                                                   | the run only                                                                                                                                      |
+| Pending `memory_update`                                    | the session actor                                                                                                                                                | the dream run sets it; the next context step takes it once                                                                                        |
+| Memory files                                               | the files; Host viewer reads, nobody else caches                                                                                                                 | Write/Edit of main, child, extraction, dream                                                                                                      |
+
+### 4.3 Event order
+
+A turn, with extraction (one session):
+
+```text
+Host          session actor                      context / query loop            memory loop (detached task)
+ | send ----> | start_turn                        |
+ |            | root = MemoryRoots(session)       |
+ |            | ensure_dir(root), log on failure  |
+ |            |  -- build ----------------------> | system: Memory ... Context management, notes
+ |            |                                   | announce MEMORY.md (read once), seed read state
+ |            |  main loop -----------------------| Write/Edit memory file: allow rule, stamp
+ |            | TurnFinished(Success)             |
+ |            | schedule(snapshot) if: not ACP, not off-peak, not child, extraction on
+ |            |   running empty -> spawn --------------------------------------> manifest scan, prompt
+ |            |   running busy  -> replace latest pending                         transcript(history) + prompt
+ |            |                                                                   request (non-streaming) x <= 5
+ |            |                                                                   tools through MemoryGate
+ |            |                                                                   usage row per request
+ |            |   cursor moves on success / no-op / skip, not on error / abort
+ | close ---> | abort token, drop pending, drain <= 60 s, then release stores
+```
+
+Dream (`/dream`):
+
+```text
+Host         session actor                                   detached run
+ | /dream -> | dream turn starts (model-only input)
+ |           | gate: root? local? no run in this session? transcripts newer than lock mtime?
+ |           |   skip -> journal skip row, reply text, turn ends
+ |           | acquire lock (dir lock, marker running)   journal begin
+ |           | register task local_dream, BackgroundTaskStarted, reply "started", turn ends
+ |           |                                           loop <= 50 requests, snapshot before each touch
+ |           |                                           success: journal finalize -> pending memory_update,
+ |           |                                                    drop read state of touched paths, marker succeeded,
+ |           |                                                    .consolidated-at
+ |           |                                           failure/abort: journal failed, restore marker
+ |           | BackgroundTaskCompleted; notification turn unless cancelled
+ |           | next request: memory_update reminder, once
+```
+
+Across sessions of one project: no shared state except files. Each session has its own extraction cursor and read state.
+
+### 4.4 Idempotency and concurrency
+
+- Two sessions, same project, extraction: both may run at once. Each loop uses a clone of its own session's read state, and Write and
+  Edit check the file version, so a write over a file changed by the other session fails as a tool error and the model sees it. The last
+  atomic replace wins. There is no cross-session extraction lock (Node has none).
+- Index: each session reads it once at init and at compaction. A change by another session reaches a running session only at its next
+  compaction or through its own Read.
+- Dream: the lock marker plus the directory lock decide across sessions and across runtimes. The pid of the app-server is live for every
+  session in it, so a second `/dream` in another session of the same app-server is refused as `lock_held`. The in-session check
+  (`backgroundDreamRuns`) is separate.
+- Mixed runtimes (Node and Rust on the same data directory): the marker JSON, the `0` restore form, the directory lock name and the
+  journal JSON stay identical, so either runtime honors the other's lock and journal.
+- Restart: the extraction cursor and the pending update are memory only, as in Node. After a restart the first successful turn counts the
+  whole history in `~N messages`. A dream killed with the process leaves a `running` marker that is reclaimed when its pid is gone.
+- A failed request, a denied tool or a missing root never fails the foreground turn.
+
+## 5. Port rules
+
+1. Gate: root exists only when all hold: frozen Host switch on, `features.memory`, `memory.use`, the incognito profile keeps `memory`, the
+   session is main-equivalent, the agent has a storage root, the session's primary environment is local. Inheritance: fork and side chat
+   copy the parent's frozen value; a subagent or workflow child gets no project root (a custom agent root follows its own rule).
+   Main-equivalent in Rust: a root session, a fork, a selection side chat, the session that launched a workflow.
+2. Root: Node's derivation, from the session's listing workspace key (`workspace_id ?? directory`, the key of `StoreQueries::session_workspace_key`), not the cwd, so an
+   execution worktree and `/cd` do not move it. Directory creation is best effort and silent; the prompt names the root regardless.
+3. Prompt: Node's guidance text and override, Node's section order. `# Memory, notes and feedback` is added after Context management and only
+   when the gate is open (Node sends it always; the Rust prompt is its own text and no E2E asserts the difference). The `# Memory` section must
+   sit directly before `# Context management`: no section may be placed between them (the desktop spec slices on those two headings).
+4. Index: Node's formatter, read at init and at the compaction boundary, announced as `AutoMem` (and in the `indexAsContext` form when the Host
+   asked), seeded into the read state with the partial flag exactly as Node; a read error other than not-found keeps the last announced text.
+5. Write boundary: the allow rule and the stamp of section 1.2 and 1.4, for the main root and the custom agent roots, including the `updatedInput`
+   recheck and plan mode.
+6. Extraction: schedule, cursor, eligibility and policy as in 1.5. The request is Main's system and transcript plus the prompt, the model of the
+   turn, non-streaming, lowest reasoning level, max output `min(5000, model max)`. Do not copy the goal verifier shortcut of an identity-only system
+   block. The message count maps Node messages to Rust ones: assistant messages and human user messages count; tool result messages and
+   attachment messages do not; interrupt markers count.
+7. Memory tool gate: the policy of 1.5 on Rust names (`Read`, `Grep`, `Glob`, `Write`, `Edit`, `Bash`), with `rust_cli_policy::is_read_only` for Bash plus the
+   `rm` rule. The deny texts are Node's. The loop runs with a read-state fork and no hooks, no hook events, no persistence, no UI rows.
+8. Close and abort: close aborts the detached task and drops pending work; a late response is discarded and runs no tool.
+9. Dream: all of 1.6 for the manual command. `/dream` joins the slash catalog (divergence 893) and `dream` joins `backgroundWorks` kinds. The usage name
+   is `dream`, the request metadata name is `project_memory_dream`; extraction uses `project_memory_extract` for both.
+10. Model-io: extraction requests are not recorded, dream requests are.
+11. Telemetry: ACK and live facts carry the frozen Host value as a boolean, also when it is false.
+12. Byte equality is required for everything the model or the Host reads as text: the guidance text, the notes section, the index (formatter and
+    announcement), the extraction and dream prompts, the manifest lines, the update reminder, the deny texts, the skip sentences, the file names and the
+    lock marker. For stamped files, byte equality is required for the shapes a model writes (flat scalar keys, one-line values, a `metadata` map); other
+    shapes need semantic equality only.
+
+## 6. Slices
+
+Each slice merges alone and leaves the desktop on Node as the default. Under Rust the switch is off by default, so a half-ported state shows nothing
+to a user. The desktop `memory` E2E can pass only after slice 4.
+
+Goldens are produced by Node's real code. A one-off generator under `scripts/rust-cli/` (run as `pnpm exec tsx scripts/rust-cli/<name>.ts` from the
+root; the nested workspace breaks a `--dir` exec) writes JSON under `crates/memory/tests/golden/`. The frozen files in `core/tests/fixtures/memory/` are copied
+into the same crate in slice 2, because the Node tree and the desktop spec's path to them disappear with Node.
+
+| #   | Slice                                                | Size | Crates and files                                                                                                                                                                                                                                                                                                                                                         | Acceptance                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --- | ---------------------------------------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Host switch, per-session gate, root, telemetry value | M    | `kernel-api` (`project_memory` table and `MemoryRoots` port); `memory` (`ProjectMemoryRoot`); `protocol-zcode` (`subagent_config.rs` answer, `context.rs` inherit, `inbox.rs` ACK, `telemetry.rs` fact); `agents` (child root gated by the switch); `cli` (`app_server.rs` wiring)                                                                                       | Unit: root goldens from Node for about 25 inputs (identity, spaces, unicode, trailing slash, `..`, Windows lower-casing, empty slug, long basename); answer parse (absent gives false, -32601 and -32020 give false, non-boolean refused); fork and side chat inherit, child reads root, close forgets; ACK and fact carry `memoryEnabled` true and false; child root absent with the switch off. Box run of the spec up to the telemetry check of turn A (hypotheses 1 and 2 of section 3 are decided here).                                                                                                                                                                                                                                                                                                                    |
+| 2   | `# Memory` text, notes section, index, overrides     | M    | `memory` (Node formatter, section texts); `prompts` (new text files, generated or checked against the Node constants); `context` (slot replaces `memory_dir`, section order, `indexAsContext` block, read-state seed, `/context` and post-compact exclusion use the root); `cli` (override loader for the three keys, incognito off-switch)                              | Unit: `main-memory-default-index.md` and `main-memory-index.md` equal the render; formatter goldens (front matter, HTML comments incl. nested and in code, exactly 200 and 201 lines, 25,000 and 25,001 units, CRLF, multi-byte, an over-long first line, empty); a differential test of the comment stripper against `marked` on a generated corpus; section order test (Memory directly before Context management); announcement test with and without AGENTS.md; compaction reread; seed with and without partial flag. E2E: turns B, D and F requests match when run by hand.                                                                                                                                                                                                                                                |
+| 3   | Write boundary: allow rule and stamp                 | M    | `policy` (the `memory.file.markdown` rule in the decision chain and in the `updatedInput` recheck); `tools` (Write and Edit stamp); `memory` (stamp function, sensitive segments, containment)                                                                                                                                                                           | Unit: the permission matrix of Node's `memory-file-permission` tests (root containment, case of `.md`, sensitive segments, journal directory, deny and ask precedence, plan mode, recheck after `updatedInput`); stamp goldens from Node for about 20 files (no front matter, broken YAML, `metadata` not a map, origin present or empty, CRLF, comments, long values, flow style); a child's own root. E2E: turn E child file assertions.                                                                                                                                                                                                                                                                                                                                                                                       |
+| 4   | Memory agent loop and extraction                     | L    | `memory` (manifest, scheduler, eligibility, prompt, loop); `kernel-api` (`QuerySource` variants with the two name families, a model-io skip flag on the request); `session` (schedule on turn end, running and pending slots, close and drain); `runtime` (the `ScopedGate`, tool executor with a read-state fork); `model` (flag handling, non-streaming already there) | Unit: scheduler tests mirrored from Node (`core/tests` extraction cases: coalescing, cursor on success, no-op, skip, error, abort, boundary missing); eligibility and word count; message count mapping; policy cases mirrored from `memory-agent-loop.test.ts` including the CMD rules and the two deny texts; prompt golden `extraction-prompt.md` with a manifest; request-shape golden taken from a Node scripted run (system, tools, last user message, options, `non_streaming`); close aborts and a late tool call does not run; two sessions on one project. Integration (Rust): the scenarios of `apps/zcode-cli/e2e/memory` (headless gate not applicable, close during a blocked request, new session reads the new pointer). E2E: `conversation-session-memory` passes in the box on `ZCODE_E2E_AGENT_RUNTIME=rust`. |
+| 5   | `/dream`                                             | L    | `memory` (prompt tail, touched-path observer, lock, marker, journal, `memory_update` text); `session` (command turn, run, task events, notification, cancel, read-state drop); `protocol-zcode` (catalog entry, `dream` kind in `backgroundWorks`, row origin); `prompts`/`context` (`memory_update` reminder source)                                                    | Unit: `dream-prompt.md` and `memory-update.md` goldens; lock scenarios of `specs/dream-lock-lease.md` plus a marker written by Node read by Rust and the reverse; journal JSON written by Node read by Rust and the reverse; skip sentences and reasons; session filter; `/dream x` usage and `/dreamer` fall through; read-state drop; cancel. E2E: run the pending `conversation-session-dream-background` once in the box.                                                                                                                                                                                                                                                                                                                                                                                                    |
+| 6   | Gate, fixtures move, spec cleanup                    | S    | `packages/desktop/test/e2e/.../conversation-session-memory.test.ts` (golden paths), the copied fixtures, `specs/fork-rust-agent-parity.md`, `specs/fork-node-agent-removal.md`                                                                                                                                                                                           | Full desktop E2E gate on Rust in the box with the memory spec added to the curated list; the spec reads its goldens from the Rust crate; the parity section "No zcode-rs auto-memory on the desktop app-server" is rewritten to describe the two profiles; the removal row is marked done.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+
+Order: 1, then 2, then 3, then 4, then 5, then 6. Slices 2 and 3 can run in parallel after 1. Slice 4 needs 2 and 3. Slice 5 needs 4 for the loop.
+
+## 7. Decisions (2026-11-28)
+
+All four follow Node's code or are technical, so they were taken without a user question:
+
+- Overrides: (a), only the three memory keys; the other five get a removal-plan row.
+- Dream transcript root: (a), the whole `modelIoDir`, as in Node.
+- Remote or non-local primary environment: (a), no project memory, as Node's `runProjectMemoryDream` and the extraction gate return early on `isRemoteWorkspace()`.
+- Byte equality on exotic input: (a), exact on the shapes models write, with goldens, a differential corpus and a documented divergence.
+
+The options considered:
+
+1. System prompt overrides. Rust reads nothing under `$HOME/.zcode/system-prompt/`, and the removal plan has no row for it. The memory port needs the keys
+   `memory-guidance`, `memory-extraction` and `memory-dream`.
+   - (a) Read only those three keys in slice 2 and add a removal-plan row for the other five (recommended). The Settings page keeps working for the memory
+     keys; the other five stay ignored on Rust until that row is done.
+   - (b) Read none. The three memory overrides are silently ignored on Rust.
+   - (c) All eight keys now. The Rust prompt is its own text, so five keys have no one-to-one section to replace; this grows the work well beyond memory.
+2. Dream transcript root. Node names the whole product-wide `modelIoDir` as `transcriptRoot`, and the read-only shell can read any file, so the model can see other
+   projects' transcripts.
+   - (a) Same as Node (recommended for parity; the dream request body matches).
+   - (b) Build a per-run directory that links only the selected sessions' files and name it as `transcriptRoot`. Removes the cross-project reach, changes the path in the
+     prompt, needs cleanup on every exit path.
+3. Remote or non-local primary environment. Node's remote devices run their own agent with their own memory root, and `fork-agent-runtime-selection.md` rule 6 keeps those on
+   Node. A Rust session could still run with a remote execution environment.
+   - (a) Offer no project memory there (recommended; matches rule 1 above; Write and Edit would otherwise reach the remote disk, not the agent's storage).
+   - (b) Route the memory root's file access through the local machine for such sessions, as the auto-memory index read does. More code, and the model's Write
+     tool is not local-machine bound today.
+4. Byte equality for exotic input (rule 12). The stamp needs a YAML round trip like the `yaml` package, and the index needs the block lexing of `marked`.
+   - (a) Exact on the shapes models write, goldens plus a differential corpus for the rest, documented divergence on exotic input (recommended).
+   - (b) Exact on any input: a YAML serializer and a Markdown lexer compatible with those two libraries. Large, and the gain is files nobody compares byte by byte.
