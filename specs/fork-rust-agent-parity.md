@@ -1935,7 +1935,7 @@ Unit tests are in `crates/context/src/rules_lookup_tests.rs`, `rules_lookup_edge
 17. The delta text equals Node's `renderInstructionDelta`.
 18. The first announcement, `/context`, an auxiliary request, a cold-resume delta, a compaction reread, `/cd` and `nested_memory` all see the same two startup files and the one nested file on the desktop, and every source in the TUI.
 
-Box result of the first change (2026-11-29, OrbStack box): the instruction file delta spec passes 1 of 1 and the memory spec passes 1 of 1. The box result of the sources change is in the pull request.
+Box result of the first change (2026-11-29, OrbStack box): the instruction file delta spec passes 1 of 1 and the memory spec passes 1 of 1. Box result of the sources change (2026-11-29, OrbStack box, Rust binary built from the change): the instruction file delta spec passes 1 of 1 and the memory spec passes 1 of 1. `conversation-session/subagents/conversation-session-subagent-prompt-assembly` fails on Rust with and without the change (the replay answers 500 "Missing Upstream e2e fixture" for the child request), so it is not a regression of this change. No desktop spec uses `AGENTS.local.md`, `.zcode/rules` or `@include`.
 
 ## Known differences kept on purpose
 
