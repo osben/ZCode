@@ -88,7 +88,7 @@ fn compile(source: &str, flags: &str) -> Option<Regex> {
     Regex::with_flags(source, flags).ok()
 }
 
-struct Rules {
+pub(crate) struct Rules {
     newline: Regex,
     code: Regex,
     fences: Regex,
@@ -104,6 +104,11 @@ struct Rules {
     blockquote_start: Regex,
     blockquote_setext: Regex,
     blockquote_strip: Regex,
+    /// The item regex of each bullet (`\-`, `\*`, `\+`, `\d{1,9}\.`, `\d{1,9}\)`), compiled once: building regexes per
+    /// list item made a large index minutes slow.
+    item_bullets: std::collections::HashMap<String, Regex>,
+    /// The continuation regexes by indent width 0..=3.
+    item_rules: Vec<ItemRules>,
 }
 
 impl Rules {
@@ -170,11 +175,22 @@ impl Rules {
             blockquote_start: compile(r"^ {0,3}>", "")?,
             blockquote_setext: compile(r"\n {0,3}((?:=+|-+) *)(?=\n|$)", "")?,
             blockquote_strip: compile(r"^ {0,3}>[ \t]?", "m")?,
+            item_bullets: [r"\-", r"\*", r"\+", r"\d{1,9}\.", r"\d{1,9}\)"]
+                .into_iter()
+                .map(|pattern| {
+                    compile(
+                        &format!(r"^( {{0,3}}{pattern})((?:[\t ][^\n]*)?(?:\n|$))"),
+                        "",
+                    )
+                    .map(|regex| (pattern.to_owned(), regex))
+                })
+                .collect::<Option<_>>()?,
+            item_rules: (0..=3).map(ItemRules::new).collect(),
         })
     }
 }
 
-fn rules() -> Option<&'static Rules> {
+pub(crate) fn rules() -> Option<&'static Rules> {
     static CELL: OnceLock<Option<Rules>> = OnceLock::new();
     CELL.get_or_init(Rules::build).as_ref()
 }
@@ -189,8 +205,7 @@ struct ItemRules {
 }
 
 impl ItemRules {
-    fn new(indent: usize) -> Self {
-        let width = indent.saturating_sub(1).min(3);
+    fn new(width: usize) -> Self {
         Self {
             next_bullet: compile(
                 &format!(r"^ {{0,{width}}}(?:[*+-]|\d{{1,9}}[.)])((?:[ \t][^\n]*)?(?:\n|$))"),
@@ -208,7 +223,7 @@ impl ItemRules {
 }
 
 fn is_match(regex: Option<&Regex>, text: &str) -> bool {
-    regex.is_some_and(|regex| regex.find(text).is_some())
+    regex.is_some_and(|regex| exec(regex, text).is_some())
 }
 
 /// The match of `regex` at the start of `text`: the whole text matched and the ranges of the groups.
@@ -217,7 +232,42 @@ struct Hit {
     groups: Vec<Option<std::ops::Range<usize>>>,
 }
 
+/// Windows tried before the whole text. regress costs O(length of the text) for a successful match, however short the match,
+/// so lexing a large index token by token was quadratic (minutes for a 2 MB file). A match that ends before the end of a
+/// window cannot depend on the text after it: every alternative that reads on until a terminator ends at the end of input
+/// (`$`) when the terminator is missing, and that end is the window's end, which is not accepted.
+const WINDOWS: [usize; 2] = [4 * 1024, 64 * 1024];
+
+thread_local! {
+    /// Tests turn the windows off to compare against the plain whole-text match.
+    static WINDOWED: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// The largest index not past `at` that is a character boundary.
+fn char_floor(text: &str, at: usize) -> usize {
+    let mut cut = at.min(text.len());
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    cut
+}
+
 fn exec(regex: &Regex, text: &str) -> Option<Hit> {
+    if WINDOWED.with(std::cell::Cell::get) {
+        for window in WINDOWS {
+            if text.len() <= window {
+                break;
+            }
+            let cut = char_floor(text, window);
+            if let Some(hit) = exec_whole(regex, &text[..cut]).filter(|hit| hit.whole < cut) {
+                return Some(hit);
+            }
+        }
+    }
+    exec_whole(regex, text)
+}
+
+fn exec_whole(regex: &Regex, text: &str) -> Option<Hit> {
     let found = regex.find(text)?;
     if found.start() != 0 {
         return None;
@@ -267,10 +317,29 @@ struct Lexer<'r> {
     rules: &'r Rules,
     links: HashSet<String>,
     top: bool,
+    /// How many `block_tokens` calls are open (a quote or a list item nests the lexer).
+    depth: usize,
+    /// Set when the nesting went past [`MAX_DEPTH`]: the result is not trusted.
+    too_deep: bool,
 }
 
+/// marked recurses without a limit and throws a `RangeError` when the JS stack is gone, which Node's index read reports as
+/// unreadable. A native stack overflow would abort the process here, so past this depth the lexer gives up and the text is
+/// left as it is (comments included). Real indexes nest two or three levels.
+const MAX_DEPTH: usize = 48;
+
 impl Lexer<'_> {
-    fn block_tokens(&mut self, source: &str, tokens: &mut Vec<Token>, mut merge: bool) {
+    fn block_tokens(&mut self, source: &str, tokens: &mut Vec<Token>, merge: bool) {
+        if self.depth >= MAX_DEPTH {
+            self.too_deep = true;
+            return;
+        }
+        self.depth += 1;
+        self.block_tokens_at_depth(source, tokens, merge);
+        self.depth -= 1;
+    }
+
+    fn block_tokens_at_depth(&mut self, source: &str, tokens: &mut Vec<Token>, mut merge: bool) {
         let mut src = source;
         while !src.is_empty() {
             if let Some(hit) = exec(&self.rules.newline, src).filter(|hit| hit.whole > 0) {
@@ -525,15 +594,13 @@ impl Lexer<'_> {
         } else {
             format!("\\{bullet}")
         };
-        let item_regex = compile(
-            &format!(r"^( {{0,3}}{pattern})((?:[\t ][^\n]*)?(?:\n|$))"),
-            "",
-        )?;
+        let rules = self.rules;
+        let item_regex = rules.item_bullets.get(&pattern)?;
         let mut rest = source;
         let mut raw = String::new();
         let mut items: Vec<(String, String)> = Vec::new();
         while !rest.is_empty() {
-            let Some(hit) = exec(&item_regex, rest) else {
+            let Some(hit) = exec(item_regex, rest) else {
                 break;
             };
             if is_match(Some(&self.rules.hr), rest) {
@@ -570,7 +637,7 @@ impl Lexer<'_> {
                 finished = true;
             }
             if !finished {
-                let around = ItemRules::new(indent);
+                let around = &rules.item_rules[indent.saturating_sub(1).min(3)];
                 while !rest.is_empty() {
                     let line = first_line(rest).to_owned();
                     next = line.clone();
@@ -669,6 +736,15 @@ fn collapse_spaces(text: &str) -> String {
     out
 }
 
+/// [`lex`] with the windows off or on (tests compare the two).
+#[cfg(test)]
+pub(crate) fn lex_windowed(text: &str, windowed: bool) -> Option<Vec<Token>> {
+    WINDOWED.with(|cell| cell.set(windowed));
+    let tokens = lex(text);
+    WINDOWED.with(|cell| cell.set(true));
+    tokens
+}
+
 /// `new Lexer({ gfm: false }).lex(text)` reduced to the top-level tokens. `None` when the regexes did not compile (a
 /// build defect the unit tests would catch).
 pub(crate) fn lex(text: &str) -> Option<Vec<Token>> {
@@ -678,10 +754,12 @@ pub(crate) fn lex(text: &str) -> Option<Vec<Token>> {
         rules,
         links: HashSet::new(),
         top: true,
+        depth: 0,
+        too_deep: false,
     };
     let mut tokens = Vec::new();
     lexer.block_tokens(&normalized, &mut tokens, false);
-    Some(tokens)
+    (!lexer.too_deep).then_some(tokens)
 }
 
 #[cfg(test)]

@@ -15,7 +15,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { composeMemoryGuidanceDefault } from "../../packages/shared/src/system-prompt.ts";
-import { buildMemoryNotesSection } from "../../apps/zcode-cli/packages/core/src/context/dynamic-sections.ts";
+import {
+  buildFinishingWorkSection,
+  buildMemoryNotesSection,
+} from "../../apps/zcode-cli/packages/core/src/context/dynamic-sections.ts";
 import { buildMemorySection } from "../../apps/zcode-cli/packages/core/src/context/sections/memory.ts";
 import { buildRequestUserContextSection } from "../../apps/zcode-cli/packages/core/src/context/sections/request-user-context.ts";
 import { formatProjectMemoryIndexContent } from "../../apps/zcode-cli/packages/core/src/memory/index-content.ts";
@@ -39,6 +42,8 @@ function write(path: string, value: unknown): void {
 
 const guidance = composeMemoryGuidanceDefault("default-index");
 const notes = buildMemoryNotesSection().content;
+const finishing = buildFinishingWorkSection().content;
+writeFileSync(join(prompts, "finishing_work.txt"), `${finishing}\n`);
 writeFileSync(join(prompts, "project_memory_guidance.txt"), `${guidance}\n`);
 writeFileSync(join(prompts, "project_memory_notes.txt"), `${notes}\n`);
 
@@ -78,6 +83,7 @@ const sectionCases = [
 write(join(golden, "project-memory-sections.json"), {
   guidanceTemplate: guidance,
   notes,
+  finishing,
   sections: sectionCases,
 });
 

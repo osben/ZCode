@@ -60,17 +60,97 @@ async fn a_registered_session_whose_open_read_failed_asks_again_before_its_first
     assert_eq!(source.reads.load(Ordering::SeqCst), 2);
 }
 
-/// A run whose read still fails is not failed here: the memory stays off for it and the next run asks again.
+/// Node fails the run when the Host's startup preferences cannot be read: the memory branch propagates like tool search.
 #[tokio::test]
-async fn a_read_that_keeps_failing_does_not_fail_the_run() {
+async fn a_read_that_keeps_failing_fails_the_run_before_any_request() {
     let source = Arc::new(Flaky {
         reads: AtomicUsize::new(0),
         failures: usize::MAX,
     });
     let gates = Arc::new(ProjectMemoryGates::new(source));
     gates.open(&SessionId::new("sess_1"));
-    assert_eq!(run_with(gates.clone()).await, 1);
+    let model = Arc::new(ScriptedModel::new(vec![text_response(&["ok"])]));
+    let request = request("hi");
+    let mut parts = parts(model.clone(), Vec::new());
+    parts.project_memory = Some(gates.clone());
+    let (scope, _sink) = scope(parts, &request, Abort::new());
+    let error = super::run(scope, request).await.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("memory switch could not be read"),
+        "{error}"
+    );
+    assert!(model.requests().is_empty());
     assert_eq!(gates.known(&SessionId::new("sess_1")), None);
+}
+
+/// One preferences answer feeds the tool-search mode and the memory switch. With both wired to a source that fails, the run
+/// fails once, at the first read (tool search), and with a source that answers both pass.
+#[derive(Default)]
+struct Shared {
+    fail: bool,
+    reads: AtomicUsize,
+}
+
+#[async_trait]
+impl ProjectMemorySource for Shared {
+    async fn read(&self, _session: &SessionId) -> Result<HostMemory, String> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        if self.fail {
+            Err("the host is gone".to_owned())
+        } else {
+            Ok(HostMemory::default())
+        }
+    }
+}
+
+#[async_trait]
+impl rust_cli_kernel_api::tool_search_mode::ToolSearchModeSource for Shared {
+    async fn read(
+        &self,
+        _session: &SessionId,
+    ) -> Result<rust_cli_prompts::models::HostToolSearchMode, String> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        if self.fail {
+            Err("the host is gone".to_owned())
+        } else {
+            Ok(rust_cli_prompts::models::HostToolSearchMode::Off)
+        }
+    }
+}
+
+async fn run_shared(fail: bool) -> (Result<(), String>, usize) {
+    let shared = Arc::new(Shared {
+        fail,
+        reads: AtomicUsize::new(0),
+    });
+    let gates = Arc::new(ProjectMemoryGates::new(shared.clone()));
+    gates.open(&SessionId::new("sess_1"));
+    let modes = Arc::new(rust_cli_kernel_api::tool_search_mode::ToolSearchModes::new(
+        shared,
+    ));
+    let model = Arc::new(ScriptedModel::new(vec![text_response(&["ok"])]));
+    let request = request("hi");
+    let mut parts = parts(model.clone(), Vec::new());
+    parts.project_memory = Some(gates);
+    parts.tool_search_modes = Some(modes);
+    let (scope, _sink) = scope(parts, &request, Abort::new());
+    let outcome = super::run(scope, request)
+        .await
+        .map(|_| ())
+        .map_err(|error| error.to_string());
+    (outcome, model.requests().len())
+}
+
+#[tokio::test]
+async fn a_failed_shared_preferences_read_fails_the_run_and_a_good_one_passes() {
+    let (outcome, requests) = run_shared(true).await;
+    assert!(outcome.unwrap_err().contains("could not be read"));
+    assert_eq!(requests, 0);
+    let (outcome, requests) = run_shared(false).await;
+    assert!(outcome.is_ok());
+    assert_eq!(requests, 1);
 }
 
 /// A session that did not come through the open that registers a generation (an internal helper session) is not read for.

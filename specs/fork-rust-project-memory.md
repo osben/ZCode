@@ -351,7 +351,10 @@ Across sessions of one project: no shared state except files. Each session has i
 2. Root: Node's derivation, from the session's listing workspace key (`workspace_id ?? directory`, the key of `StoreQueries::session_workspace_key`), not the cwd, so an
    execution worktree and `/cd` do not move it. Directory creation is best effort and silent; the prompt names the root regardless.
 3. Prompt: Node's guidance text and override, Node's section order. `# Memory, notes and feedback` is added after Context management and only
-   when the gate is open (Node sends it always; the Rust prompt is its own text and no E2E asserts the difference). The `# Memory` section sits
+   whatever the gate says, with Node's `# Finishing work` before it, for the desktop app-server's main requests with the default prompt (Node
+   `core/src/context/builder.ts:205-208` sends both for every main session that is not a workflow actor, "even without a Memory directory";
+   the desktop E2E `conversation-session-total-tokens-reminder` needs the prompt to end with the notes text; the first draft said the
+   Rust prompt could differ and no E2E asserts it, which was wrong). TUI and `-p` keep their own prompt. The `# Memory` section sits
    where Node puts it, directly before `# Context management`. Node itself puts the execution worktree notice between the two, and the
    desktop spec slices from `# Memory\n\n` to `\n\n# Context management` only for sessions without a worktree, so the notice is the one section
    allowed in between (this corrects the first draft, which forbade any section there).
@@ -454,17 +457,18 @@ Order: 1, then 2, then 3, then 4, then 5, then 6. Slices 2 and 3 can run in para
   the slug differs). The cli storage root is the storage root itself when its last segment is `cli`, else its `cli` directory (Node
   `getCliStorageRoot`). The directory is created best effort once per session when the answer is first built; a failure is logged and the
   root is named anyway. A session whose row cannot be read gets no project memory.
-- `ensure`. `query::run` calls `ProjectMemoryGates::ensure` beside the tool-search one, only for a registered session. Unlike the tool-search
-  read it does not fail the run: the shared preferences answer has failed that one already, and a failure here is logged, leaving the session
-  without project memory for that request (the next run asks again). The rule file cache is keyed by session and compaction boundary, so a
-  session whose first request ran without the Host's answer has no index announced until its next compaction or reopen (Node fails the run
-  instead; the case needs a Host that dies between the open and the first turn).
+- `ensure`. `query::run` calls `ProjectMemoryGates::ensure` beside the tool-search one, only for a registered session. Like the tool-search
+  read it fails the run when the Host's preferences cannot be read (Node fails the runtime the same way; the two reads share one answer
+  per session generation). A session whose open read failed asks again here, so the value is in before the first request and the rule file
+  cache never holds a snapshot made without it.
 - Prompt. `prompts/system/project_memory_guidance.txt` and `project_memory_notes.txt` are written by the generator from Node's constants
   (`composeMemoryGuidanceDefault("default-index")` and `buildMemoryNotesSection`), so they are never typed by hand; `crates/context` compares
   them and the rendered sections with Node's output. Substitution is `renderSystemPromptTemplate` (`/\{\{(\w+)\}\}/g`) as `texts::render_words`:
   `{{x{{memoryRoot}}` substitutes the inner name, `{{ memoryRoot }}` stays. Order in the session text: Memory, then the execution worktree
-  notice if any, Context management, Working style, `# Memory, notes and feedback`, Token budget. The notes section is sent only with an open
-  gate (rule 3). `/context` lists "Memory" and "Memory notes".
+  notice if any, Context management, Working style, `# Finishing work`, `# Memory, notes and feedback`, Token budget. Finishing work and
+  the notes are sent with every desktop main request (and its compaction request) that uses the default prompt, memory on or off, from
+  texts written by the generator out of Node's constants. Rust's own "Working style" text is the third paragraph of Node's Context
+  management and stays. `/context` lists "Memory" (gate open), "Finishing work" and "Memory notes".
 - Index. `rust_cli_memory::format_project_memory_index` is Node's formatter. The comment stripper is a port of marked 16.4's block lexer
   (`memory/src/blocks.rs`, regexes kept verbatim and run by `regress`, which has JS semantics), including the places where raw text is merged or
   dropped. Agreement with marked is tested on 79 hand-written cases and a seeded corpus of 700 mixes of block shapes next to comments
@@ -472,13 +476,20 @@ Order: 1, then 2, then 3, then 4, then 5, then 6. Slices 2 and 3 can run in para
   differences: a cut that lands inside a surrogate pair (an index line with an emoji at exactly the cap) leaves U+FFFD where Node leaves a lone
   surrogate; inside a list item, positions are counted in characters and not UTF-16 units, which matters only for astral characters that
   feed nested link definitions; marked throws `Infinite loop on byte` on input no regex can consume, the port stops instead (no such input
-  exists, `text` takes any line).
+  exists, `text` takes any line). Limits for a hostile or huge file, tested under a time limit: regress costs O(text length) for a successful
+  match, so the lexer first tries windows of 4 KiB and 64 KiB and accepts a match that ends before the window's end (large documents lex
+  to the same tokens with and without the windows, tested); marked recurses without a limit and Node's index read reports a `RangeError`
+  as unreadable, while here a nesting deeper than 48 levels makes the lexer give up and leave the text as it is, comments included.
 - Announcement. The index is an `AutoMem` rule file at `<root>/MEMORY.md`, the last one, read when the rule cache misses (session start and
   each compaction boundary, as Node reads at context initialization and at each compaction). With `memoryIndexAsContext` the full
   announcement is `# agentsMd`, the instructions text, a blank line, then `# Project Memory (background context)` with the index and the
   footer; without instruction files only the memory block. The delta text after a change is the same in both layouts (Node's
   `renderInstructionDelta` takes no flag). A read error other than not-found (Rust: any `EnvError` but `NotFound`) keeps what was announced:
-  the path is remembered as unreadable and left out of the removed list. Known difference: a directory at that path is an `Io` error here
+  the path is remembered as unreadable and left out of the removed list. After a compaction the earlier announcement is gone from the
+  window, so a held index that cannot be read abandons the whole reread, as Node's `rereadInstructionSources` does, and the previous snapshot
+  is announced again; a changed index is announced with its new text. Node rereads when the compaction completes and Rust at the first
+  request after the boundary (the rule cache keys on the boundary); the text of that request is the same, and nothing reads the files in
+  between. Known difference: a directory at that path is an `Io` error here
   (kept) and `is_directory` in Node (removed).
 - Read state. The announced index counts as read. `ReadSeed` (kernel-api) is implemented in `runtime/src/memory_seed.rs` over the tools'
   `ReadFileState`: the full text, the file's version as baseline, `partial` when the announced text differs from the file (so an index with

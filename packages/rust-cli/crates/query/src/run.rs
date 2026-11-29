@@ -361,18 +361,16 @@ pub(crate) async fn run(
         }));
     }
     // Fork (specs/fork-rust-project-memory.md, slice 2): the Host's memory values of the session are in before its first
-    // request, so a session whose open read failed asks again. The tool-search read above already fails a run that cannot
-    // reach the Host, so a failure here is logged and the session stays without project memory for this request. A session
-    // that never registered a generation (an internal helper session) is not read for.
+    // request, so a session whose open read failed asks again. A failure fails the run, as the Host's preferences do in Node
+    // (the same answer feeds the tool-search mode above). A session that never registered a generation (an internal helper
+    // session) is not read for.
     if let Some(gates) = &scope.parts.project_memory
         && gates.registered(&scope.session)
         && let Err(error) = gates.ensure(&scope.session).await
     {
-        tracing::warn!(
-            event = "query.project_memory.unavailable",
-            error = %error,
-            "the Host's memory switch could not be read; the session has no project memory for this request"
-        );
+        return Err(QueryError::Model(ModelError::Protocol {
+            message: format!("the Host's memory switch could not be read: {error}"),
+        }));
     }
     // 这一步的工具快照（query.md §1.3）：运行开始与每个工具批之后各取一次，附件与请求共用。
     let mut step = StepTools::refresh(&scope, &inputs.selection).await;

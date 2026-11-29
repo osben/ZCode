@@ -22,6 +22,7 @@ fn facts(tool_names: &[String]) -> PromptFacts<'_> {
         has_skills: true,
         memory_dir: Some("/m/"),
         project: None,
+        node_tail: false,
         output_style: None,
         custom: None,
         append: None,

@@ -60,3 +60,82 @@ fn an_empty_or_blank_index_formats_to_nothing() {
     assert_eq!(format_project_memory_index(" \n\t\n"), "");
     assert_eq!(format_project_memory_index("<!-- only -->\n"), "");
 }
+
+/// A request must not hang on a hostile or huge MEMORY.md: the regexes of the lexer are backtracking ones. Each shape is
+/// formatted under a time limit (a generous one, since the test build is unoptimized).
+mod bounded {
+    use std::time::{Duration, Instant};
+
+    use super::format_project_memory_index;
+
+    const LIMIT: Duration = Duration::from_secs(20);
+
+    fn within(name: &str, input: &str) {
+        let started = Instant::now();
+        let _ = format_project_memory_index(input);
+        let took = started.elapsed();
+        assert!(took < LIMIT, "{name} took {took:?}");
+    }
+
+    #[test]
+    fn a_large_index_with_comments_between_entries() {
+        let mut text = String::new();
+        for n in 0..40_000 {
+            text.push_str(&format!("- [Entry {n}](entry-{n}.md) - a hook line\n"));
+            if n % 7 == 0 {
+                text.push_str("<!-- note -->\n");
+            }
+        }
+        within("40k entries", &text);
+    }
+
+    #[test]
+    fn deep_nesting() {
+        within(
+            "nested quotes",
+            &format!("{}x <!-- c -->\n", "> ".repeat(2_000)),
+        );
+        let mut lists = String::new();
+        for depth in 0..300 {
+            lists.push_str(&format!("{}- item\n", "  ".repeat(depth)));
+        }
+        lists.push_str("<!-- c -->\n");
+        within("nested lists", &lists);
+        within(
+            "alternating",
+            &"> - > - > - item <!-- c -->\n".repeat(2_000),
+        );
+    }
+
+    /// Past the nesting limit the lexer gives up and the text is left as it is, comments included.
+    #[test]
+    fn nesting_past_the_limit_leaves_the_text_unstripped() {
+        let deep = format!("{}x\n\n<!-- c -->\n", "> ".repeat(100));
+        assert!(format_project_memory_index(&deep).contains("<!-- c -->"));
+        let shallow = format!("{}x\n\n<!-- c -->\n", "> ".repeat(3));
+        assert!(!format_project_memory_index(&shallow).contains("<!-- c -->"));
+    }
+
+    #[test]
+    fn pathological_runs() {
+        within(
+            "one long line",
+            &format!("{} <!-- c -->", "a".repeat(2_000_000)),
+        );
+        within("unclosed comments", &"<!-- ".repeat(200_000));
+        within("brackets", &format!("{}\n<!-- c -->", "[".repeat(100_000)));
+        within(
+            "definitions",
+            &format!("{}<!-- c -->\n", "[a]: b\n".repeat(50_000)),
+        );
+        within(
+            "html tags",
+            &format!("{}\n<!-- c -->", "<div ".repeat(50_000)),
+        );
+        within("backticks", &format!("{}\n<!-- c -->", "`".repeat(200_000)));
+        within(
+            "blank lines",
+            &format!("a\n{}<!-- c -->", "\n \n".repeat(100_000)),
+        );
+    }
+}

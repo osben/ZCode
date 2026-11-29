@@ -42,6 +42,9 @@ pub(crate) struct PromptFacts<'a> {
     /// Fork (specs/fork-rust-project-memory.md, slice 2): the desktop app-server's project memory of this session. Never set
     /// together with `memory_dir`.
     pub project: Option<ProjectFacts<'a>>,
+    /// Fork: the desktop app-server's main request with the default prompt gets Node's `# Finishing work` and
+    /// `# Memory, notes and feedback` sections whatever the memory gate says (core `context/builder.ts`).
+    pub node_tail: bool,
     pub output_style: Option<&'a OutputStyle>,
     /// `--system-prompt` 的文字（cli-args.md §4）：有它时缺省段落不出现。
     pub custom: Option<&'a str>,
@@ -203,9 +206,13 @@ fn session_sections(facts: &PromptFacts<'_>) -> Vec<PromptSection> {
         "Working style",
         texts::act_dont_rederive().to_owned(),
     ));
-    // Fork: Node's "# Memory, notes and feedback" follows Context management (and Finishing work, which this prompt does
-    // not have). Node sends it to every main session; here only a session with project memory gets it.
-    if facts.project.is_some() {
+    // Fork: Node's `# Finishing work` and `# Memory, notes and feedback` follow Context management for every main session
+    // with the default prompt, with or without a memory directory (core `context/builder.ts`, `dynamic-sections.ts`).
+    if facts.node_tail {
+        sections.push(section(
+            "Finishing work",
+            texts::finishing_work().to_owned(),
+        ));
         sections.push(section(
             "Memory notes",
             texts::project_memory_notes().to_owned(),

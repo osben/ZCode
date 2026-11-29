@@ -65,6 +65,7 @@ impl PromptAssembler {
                 .as_ref()
                 .and_then(MemoryView::project)
                 .map(ProjectView::facts),
+            node_tail: self.node_tail(request),
             output_style: self.output_style(request),
             custom: self.prompt_overrides(request).0,
             append: self.prompt_overrides(request).1,

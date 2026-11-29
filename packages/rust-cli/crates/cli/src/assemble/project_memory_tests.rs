@@ -300,6 +300,14 @@ fn the_cli_storage_root_is_not_nested_twice() {
     );
 }
 
+/// Node falls back to `os.homedir()` when neither variable is set.
+#[cfg(unix)]
+#[test]
+fn the_override_home_falls_back_to_the_system_home() {
+    let empty: rust_cli_base::secret::EnvSnapshot = Vec::<(String, String)>::new().into();
+    assert!(super::overrides_home(&empty).is_some());
+}
+
 #[test]
 fn the_override_home_follows_nodes_order() {
     use rust_cli_base::secret::EnvSnapshot;

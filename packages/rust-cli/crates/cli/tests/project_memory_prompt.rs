@@ -206,10 +206,17 @@ fn the_index_as_context_flag_gives_the_index_its_own_block() {
 }
 
 #[test]
-fn the_switch_off_sends_no_memory_text_at_all() {
+fn the_switch_off_sends_no_memory_section_or_index_but_nodes_notes_section() {
     for host in [json!({}), json!({"memoryEnabled": false})] {
         let run = run(host);
-        assert!(!run.system.contains("# Memory"), "{}", run.system);
+        assert!(!run.system.contains("# Memory\n"), "{}", run.system);
         assert!(!run.messages.contains("MEMORY.md"));
+        // Node sends these two for every main session with the default prompt, with or without memory.
+        assert!(run.system.contains("# Finishing work"), "{}", run.system);
+        assert!(
+            run.system.contains("# Memory, notes and feedback"),
+            "{}",
+            run.system
+        );
     }
 }

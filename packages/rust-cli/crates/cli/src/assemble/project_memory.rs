@@ -59,7 +59,7 @@ pub(crate) fn overrides_home(env: &EnvSnapshot) -> Option<PathBuf> {
         .or_else(|| {
             rust_cli_paths::home_dir_with(
                 |name| env.get(name).map(std::ffi::OsString::from),
-                || None,
+                super::setup::windows_profile,
             )
             .ok()
         })

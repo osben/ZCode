@@ -103,6 +103,8 @@ impl ReadSeed for Seeds {
 struct Flaky {
     inner: Arc<MemoryEnvironment>,
     broken: Mutex<bool>,
+    /// Served instead of the file for MEMORY.md (the file changed on disk).
+    replacement: Mutex<Option<String>>,
 }
 
 #[async_trait]
@@ -115,6 +117,14 @@ impl Files for Flaky {
         if *self.broken.lock().unwrap() && request.path.as_str().ends_with("/MEMORY.md") {
             return Err(EnvError::Io {
                 message: "device busy".to_owned(),
+            });
+        }
+        if request.path.as_str().ends_with("/MEMORY.md")
+            && let Some(text) = self.replacement.lock().unwrap().clone()
+        {
+            return Ok(FileContent {
+                bytes: text.into_bytes(),
+                version: FileVersion::new("v2"),
             });
         }
         self.inner.read_file(workspace, request).await
@@ -154,10 +164,15 @@ struct Setup {
 }
 
 fn setup(env: MemoryEnvironment, roots: Arc<Roots>) -> Setup {
+    setup_budget(env, roots, true)
+}
+
+fn setup_budget(env: MemoryEnvironment, roots: Arc<Roots>, token_budget: bool) -> Setup {
     let env = Arc::new(env);
     let flaky = Arc::new(Flaky {
         inner: env.clone(),
         broken: Mutex::new(false),
+        replacement: Mutex::new(None),
     });
     let seeds = Arc::new(Seeds::default());
     let context = PromptAssembler::new(
@@ -170,7 +185,11 @@ fn setup(env: MemoryEnvironment, roots: Arc<Roots>) -> Setup {
             ids: Arc::new(SequentialIds::default()),
             listings: Arc::new(NoListings),
         },
-        ContextConfig::new(Surface::Print),
+        {
+            let mut config = ContextConfig::new(Surface::Print);
+            config.token_budget = token_budget;
+            config
+        },
     )
     .with_memory_roots(roots.clone())
     .with_read_seed(seeds.clone());
@@ -427,7 +446,7 @@ async fn the_worktree_notice_is_the_only_section_between_memory_and_context_mana
 async fn a_closed_gate_sends_no_memory_text_and_no_notes_and_no_index() {
     let run = setup(environment(), Roots::closed());
     let (system, attachments) = step(&run.context, &[human()]).await;
-    assert!(!system.contains("# Memory"));
+    assert!(!system.contains("# Memory\n"));
     assert!(instructions(&attachments).is_none());
     assert!(run.seeds.0.lock().unwrap().is_empty());
     // A closed answer is not cached: the gate may open once the Host's answer is in.
@@ -463,7 +482,7 @@ async fn an_incognito_session_without_memory_asks_nothing_and_ignores_the_overri
     );
     let context = run.context.with_incognito(profiles);
     let (system, attachments) = step(&context, &[human()]).await;
-    assert!(!system.contains("# Memory"));
+    assert!(!system.contains("# Memory\n"));
     assert!(instructions(&attachments).is_none());
     assert_eq!(run.roots.asked.load(Ordering::SeqCst), 0);
 
@@ -730,4 +749,138 @@ async fn the_auto_profile_keeps_its_own_text() {
     );
     assert!(system.contains(&lean));
     assert!(!system.contains("# Memory, notes and feedback"));
+}
+
+fn sections_golden() -> Value {
+    golden(include_str!(
+        "../../memory/tests/golden/project-memory-sections.json"
+    ))
+}
+
+fn auto_context(incognito: Option<IncognitoProfiles>) -> PromptAssembler {
+    let env = Arc::new(MemoryEnvironment::new(facts()));
+    let mut config = ContextConfig::new(Surface::Print);
+    config.memory_dir = Some("/m/".to_owned());
+    let context = PromptAssembler::new(
+        ContextPorts {
+            info: env.clone(),
+            files: env.clone(),
+            shell: env.clone(),
+            git: env,
+            clock: Arc::new(FixedClock(1_792_224_000_000)),
+            ids: Arc::new(SequentialIds::default()),
+            listings: Arc::new(NoListings),
+        },
+        config,
+    );
+    match incognito {
+        Some(profiles) => context.with_incognito(profiles),
+        None => context,
+    }
+}
+
+/// Node `builder.ts` pushes the finishing work and memory notes sections for every main session with the default
+/// prompt, "even without a Memory directory" (`dynamic-sections.ts`); the desktop E2E needs the prompt to end with them.
+#[tokio::test]
+async fn a_memory_off_desktop_request_ends_with_nodes_finishing_work_and_notes_text() {
+    let golden = sections_golden();
+    let finishing = golden["finishing"].as_str().unwrap();
+    let notes = golden["notes"].as_str().unwrap();
+    for roots in [Roots::closed(), Roots::new(false, None)] {
+        let run = setup_budget(environment(), roots, false);
+        let (system, _) = step(&run.context, &[human()]).await;
+        assert!(
+            system.ends_with(&format!("\n\n{finishing}\n\n{notes}")),
+            "{system}"
+        );
+    }
+    // Node's order: Context management, Finishing work, Memory notes, then the token budget line.
+    let run = setup(environment(), Roots::closed());
+    let (system, _) = step(&run.context, &[human()]).await;
+    let at = |text: &str| system.find(text).unwrap();
+    assert!(at("# Context management") < at("# Finishing work"));
+    assert!(at("# Finishing work") < at("# Memory, notes and feedback"));
+    assert!(at("# Memory, notes and feedback") < at("tokens left</total_tokens>"));
+}
+
+#[tokio::test]
+async fn subagent_and_side_requests_do_not_get_the_main_tail_or_the_project_memory() {
+    let run = setup(environment(), Roots::new(false, None));
+    // Warm the per-session cache with a main request first.
+    step(&run.context, &[human()]).await;
+    for source in [
+        QuerySource::Subagent("Explore".to_owned()),
+        QuerySource::Side(rust_cli_kernel_api::side_request::SideSource::SessionTitle),
+    ] {
+        let mut request = request();
+        request.source = source.clone();
+        let built = run.context.step(request, &[human()]).await.unwrap();
+        let system: String = built
+            .system
+            .iter()
+            .map(|block| block.text.as_str())
+            .collect();
+        assert!(!system.contains("# Memory\n"), "{source:?}");
+        assert!(
+            !system.contains("# Memory, notes and feedback"),
+            "{source:?}"
+        );
+        assert!(!system.contains("# Finishing work"), "{source:?}");
+    }
+    assert_eq!(run.roots.asked.load(Ordering::SeqCst), 1);
+}
+
+/// The auto profile (TUI, `-p`) never sends Node's tail.
+#[tokio::test]
+async fn the_auto_profile_sends_no_finishing_work_section() {
+    let (system, _) = step(&auto_context(None), &[human()]).await;
+    assert!(!system.contains("# Finishing work"));
+}
+
+/// The Auto profile excludes its MEMORY.md from the post-compaction restore whatever the incognito profile says.
+#[tokio::test]
+async fn the_auto_profile_exclusion_does_not_depend_on_incognito() {
+    let profiles = IncognitoProfiles::default();
+    profiles.record(
+        &SessionId::new("s"),
+        Some(IncognitoProfile {
+            memory: false,
+            ..IncognitoProfile::LOCKDOWN
+        }),
+    );
+    let excluded = auto_context(Some(profiles))
+        .restore_exclusions(&request())
+        .await;
+    assert!(
+        excluded.contains(&"/m/MEMORY.md".to_owned()),
+        "{excluded:?}"
+    );
+}
+
+/// Node `rereadInstructionSources`: a held file that cannot be read abandons the whole reread. After a compaction the
+/// earlier announcement is gone from the window, so the previous snapshot is announced again.
+#[tokio::test]
+async fn an_unreadable_index_after_a_real_compaction_is_announced_from_the_previous_snapshot() {
+    let run = setup(environment(), Roots::new(false, None));
+    let (_, first) = step(&run.context, &[human()]).await;
+    let first_text = instructions(&first).unwrap();
+    let mut history = vec![human()];
+    history.extend(first.into_iter().map(Message::Attachment));
+    history.push(boundary());
+    *run.flaky.broken.lock().unwrap() = true;
+    let (_, after) = step(&run.context, &history).await;
+    assert_eq!(instructions(&after), Some(first_text));
+}
+
+/// The compaction boundary rereads the file: the announcement after it carries the new text.
+#[tokio::test]
+async fn a_changed_index_after_a_real_compaction_is_announced_with_the_new_text() {
+    let run = setup(environment(), Roots::new(false, None));
+    let (_, first) = step(&run.context, &[human()]).await;
+    let mut history = vec![human()];
+    history.extend(first.into_iter().map(Message::Attachment));
+    history.push(boundary());
+    *run.flaky.replacement.lock().unwrap() = Some("- [New](new.md) \u{2014} fresh".to_owned());
+    let (_, after) = step(&run.context, &history).await;
+    assert!(instructions(&after).unwrap().contains("[New](new.md)"));
 }

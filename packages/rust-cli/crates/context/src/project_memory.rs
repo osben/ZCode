@@ -78,6 +78,16 @@ impl MemoryView {
     }
 }
 
+/// A request of the session's own main loop or its compaction (not a subagent's, and not a side request).
+pub(crate) fn is_main_request(request: &ContextRequest) -> bool {
+    request.agent.is_none()
+        && matches!(
+            request.source,
+            rust_cli_kernel_api::model::QuerySource::MainThread
+                | rust_cli_kernel_api::model::QuerySource::Compact
+        )
+}
+
 /// The open answers of the port, by session.
 #[derive(Default)]
 pub(crate) struct Projects(Mutex<HashMap<SessionId, ProjectMemory>>);
@@ -209,6 +219,11 @@ impl PromptAssembler {
             return None;
         }
         if let Some(roots) = &self.memory_roots {
+            // Eligibility comes before the cache: a title, a hook or a subagent request of a session that has project
+            // memory gets none.
+            if !is_main_request(request) {
+                return None;
+            }
             let memory = match self.projects.get(&request.session) {
                 Some(memory) => memory,
                 None => {
@@ -223,6 +238,11 @@ impl PromptAssembler {
             return Some(MemoryView::Project(ProjectView::new(&memory, overrides)));
         }
         self.config.memory_dir.clone().map(MemoryView::Auto)
+    }
+
+    /// Fork: Node's `# Finishing work` and `# Memory, notes and feedback` sections: the desktop profile's main requests.
+    pub(crate) fn node_tail(&self, request: &ContextRequest) -> bool {
+        self.memory_roots.is_some() && is_main_request(request)
     }
 
     /// The session's read state takes the announced index (Node `setReadFileStateEntry` of the seeded record).

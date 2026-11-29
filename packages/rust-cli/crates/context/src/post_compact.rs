@@ -115,15 +115,21 @@ impl PostCompactContext for PromptAssembler {
         if let Some(files) = self.rules.current(&request.session) {
             out.extend(files.iter().map(|file| file.path.clone()));
         }
-        if let Some(memory) = self.memory(request).await
-            && let Some(facts) = self.facts(request).await
-        {
+        // The auto profile excludes its MEMORY.md whatever the incognito profile says; the project profile only when the
+        // session has project memory.
+        if let Some(facts) = self.facts(request).await {
             let style = PathStyle::of_platform(&facts.platform);
-            match &memory {
-                MemoryView::Auto(dir) => {
-                    out.push(style.join(dir.trim_end_matches(['/', '\\']), &[ENTRYPOINT]));
+            match self.memory_roots {
+                None => {
+                    if let Some(dir) = &self.config.memory_dir {
+                        out.push(style.join(dir.trim_end_matches(['/', '\\']), &[ENTRYPOINT]));
+                    }
                 }
-                MemoryView::Project(project) => out.push(project.index_path(style)),
+                Some(_) => {
+                    if let Some(MemoryView::Project(project)) = self.memory(request).await {
+                        out.push(project.index_path(style));
+                    }
+                }
             }
         }
         out.sort();

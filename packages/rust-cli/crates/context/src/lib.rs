@@ -359,10 +359,23 @@ impl PromptAssembler {
         };
         let memory = self.memory(request).await;
         let loaded = self.load_rule_files(request, facts, memory.as_ref()).await;
-        self.seed_index(&request.session, loaded.seed);
+        // Node `rereadInstructionSources`: a file the runtime holds that cannot be read abandons the whole reread, so the
+        // previous snapshot is announced again (a compaction has dropped the earlier announcement from the window).
+        let held = self.rules.current(&request.session).filter(|previous| {
+            loaded
+                .unreadable
+                .iter()
+                .any(|path| previous.iter().any(|file| &file.path == path))
+        });
         self.rules
             .keep_unreadable(&request.session, loaded.unreadable);
-        let files = Arc::new(loaded.files);
+        let files = match held {
+            Some(previous) => previous,
+            None => {
+                self.seed_index(&request.session, loaded.seed);
+                Arc::new(loaded.files)
+            }
+        };
         let session = request.session.clone();
         self.rules.store(session, boundary, files.clone(), reason);
         (files, reason)
@@ -656,6 +669,7 @@ impl ContextBuilder for PromptAssembler {
                 .as_ref()
                 .and_then(MemoryView::project)
                 .map(project_memory::ProjectView::facts),
+            node_tail: self.node_tail(&request),
             output_style: self.output_style(&request),
             custom: self.prompt_overrides(&request).0,
             append: self.prompt_overrides(&request).1,

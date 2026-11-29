@@ -116,6 +116,7 @@ texts! {
     // `crates/context` checks the rendered output against Node's.
     project_memory_guidance => "system/project_memory_guidance",
     project_memory_notes => "system/project_memory_notes",
+    finishing_work => "system/finishing_work",
     project_memory_context => "context/project_memory_context",
     instructions_agents_md => "context/instructions_agents_md",
     refresh_session_start => "context/refresh_session_start",
