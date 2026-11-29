@@ -77,6 +77,7 @@ impl<'a> Scope<'a> {
             style: self.style,
             cwd,
             home: self.home.clone(),
+            lookup: self.lookup,
         }
     }
 }

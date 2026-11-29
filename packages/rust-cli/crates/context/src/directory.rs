@@ -13,20 +13,23 @@ use crate::instructions;
 use crate::rules::{Kind, RULES_DIR, RuleFile, Scope, Walk, unconditional};
 
 impl Scope<'_> {
-    async fn directory(&self) -> Vec<RuleFile> {
+    pub(crate) async fn directory(&self) -> Vec<RuleFile> {
         let style = self.style;
         let mut walk = Walk::new(self);
         let mut out = Vec::new();
-        for dir in style.ancestors(&self.cwd) {
+        let layers = self.layers().await;
+        for dir in &layers.dirs {
             for file in [
-                style.join(&dir, &[RULES_FILE]),
-                style.join(&dir, &[DOT_DIR, RULES_FILE]),
+                style.join(dir, &[RULES_FILE]),
+                style.join(dir, &[DOT_DIR, RULES_FILE]),
             ] {
-                out.extend(walk.file(file, Kind::Project, false).await);
+                if layers.takes(style, &file) {
+                    out.extend(walk.file(file, Kind::Project, false).await);
+                }
             }
-            let local = style.join(&dir, &[LOCAL_RULES_FILE]);
+            let local = style.join(dir, &[LOCAL_RULES_FILE]);
             out.extend(walk.file(local, Kind::Local, false).await);
-            let rules = style.join(&dir, &[DOT_DIR, RULES_DIR]);
+            let rules = style.join(dir, &[DOT_DIR, RULES_DIR]);
             out.extend(unconditional(walk.rules(rules, Kind::Project, false).await));
         }
         out
@@ -56,6 +59,7 @@ impl PromptAssembler {
             style: PathStyle::of_platform(&facts.platform),
             cwd: workspace.root.as_str().to_owned(),
             home: facts.home.as_ref().map(|home| home.as_str().to_owned()),
+            lookup: self.config.instruction_lookup,
         };
         let known: Vec<String> = instructions::announced(history)
             .unwrap_or_default()

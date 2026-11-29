@@ -3,11 +3,13 @@
 
 use rust_cli_base::glob::Globs;
 use rust_cli_base::names::{DOT_DIR, LOCAL_RULES_FILE, RULES_FILE, managed_dir};
-use rust_cli_kernel_api::env_files::FileKind;
+use rust_cli_kernel_api::env::{EnvError, EnvPath};
 use rust_cli_kernel_api::env_files::GIT_DIR;
+use rust_cli_kernel_api::env_files::{FileKind, StatFile};
 use rust_cli_kernel_api::env_git::{gitdir_pointer, marks_git_root};
 use rust_cli_memory::entrypoint::ENTRYPOINT;
 
+use crate::config::InstructionLookup;
 use crate::rules::{Kind, RULES_DIR, RuleFile, Scope, Walk, unconditional};
 
 /// 工作区根是主仓库里面的 git worktree 时：`(worktree 根, 主仓库根)`。
@@ -16,7 +18,122 @@ pub(crate) struct Worktree {
     main: String,
 }
 
+/// Fork: the directories whose Project layers load (top down) and which Project instruction file counts. The one owner of
+/// the profile choice: startup, `/cd`, the nested conditional rules and the reread at a compaction boundary all read it
+/// (specs/fork-rust-agent-parity.md, "Project instruction file lookup on the desktop app-server").
+pub(crate) struct Layers {
+    pub dirs: Vec<String>,
+    /// Node's lookup: only `nearest` is a Project instruction file. Off: every candidate in `dirs` loads.
+    nearest_only: bool,
+    nearest: Option<String>,
+}
+
+impl Layers {
+    /// Whether this `AGENTS.md` candidate loads.
+    pub(crate) fn takes(
+        &self,
+        style: rust_cli_kernel_api::env_files::PathStyle,
+        path: &str,
+    ) -> bool {
+        !self.nearest_only
+            || self
+                .nearest
+                .as_deref()
+                .is_some_and(|nearest| style.key(nearest) == style.key(path))
+    }
+}
+
 impl Scope<'_> {
+    /// Node `findGitRoot`: the nearest directory at or above the workspace root with a `.git` entry, file or directory.
+    async fn git_root(&self) -> Option<(String, FileKind)> {
+        let style = self.style;
+        let mut dir = Some(self.cwd.clone());
+        loop {
+            let current = dir?;
+            let dot_git = style.join(&current, &[GIT_DIR]);
+            match self.stat_kind(&dot_git).await {
+                Some((kind, _)) if marks_git_root(kind) => return Some((current, kind)),
+                _ => dir = style.parent(&current),
+            }
+        }
+    }
+
+    /// Node `findGitRoot` (`hasGitEntry`): the nearest directory at or above the workspace root whose `.git` stats at all,
+    /// whatever its kind. The worktree detection keeps [`marks_git_root`].
+    async fn node_git_root(&self) -> Option<String> {
+        let style = self.style;
+        let mut dir = Some(self.cwd.clone());
+        loop {
+            let current = dir?;
+            let request = StatFile {
+                path: EnvPath::new(style.join(&current, &[GIT_DIR])),
+            };
+            if matches!(self.files.stat(self.workspace, request).await, Ok(Some(_))) {
+                return Some(current);
+            }
+            dir = style.parent(&current);
+        }
+    }
+
+    /// Node `isInstructionFileCandidate`: a file is a hit, a directory or a missing path is not, and any other error is a hit
+    /// too (the walk stops there; the read then fails and nothing loads). Kept difference: the port reports Node's ENOTDIR as
+    /// an I/O error, so it counts as a hit; it cannot arise for `<ancestor>/AGENTS.md` of an existing workspace root.
+    async fn is_candidate(&self, path: &str) -> bool {
+        let request = StatFile {
+            path: EnvPath::new(path),
+        };
+        match self.files.stat(self.workspace, request).await {
+            Ok(found) => found.is_some_and(|stat| stat.kind == FileKind::File),
+            Err(EnvError::NotFound { .. }) => false,
+            Err(error) => {
+                tracing::debug!(path, %error, "instruction file candidate unreadable");
+                true
+            }
+        }
+    }
+
+    /// The layers of the process's lookup profile. Node's rule (`findInstructionFile`): from the workspace root up, each
+    /// directory tries `AGENTS.md` (the only priority file Node's production config has), the first path that is a hit wins
+    /// (whatever its content), and the walk ends after the nearest git root. Without a git root, or when the git root is the
+    /// filesystem root, the root itself is searched too (`PathStyle::ancestors` leaves it out).
+    pub(crate) async fn layers(&self) -> Layers {
+        let style = self.style;
+        let all = style.ancestors(&self.cwd);
+        if self.lookup == InstructionLookup::AllAncestors {
+            return Layers {
+                dirs: all,
+                nearest_only: false,
+                nearest: None,
+            };
+        }
+        let root = self.node_git_root().await;
+        let mut top = self.cwd.clone();
+        while let Some(parent) = style.parent(&top) {
+            top = parent;
+        }
+        let mut dirs: Vec<String> = all
+            .into_iter()
+            .filter(|dir| root.as_ref().is_none_or(|root| style.is_within(dir, root)))
+            .collect();
+        if root.as_ref().is_none_or(|root| style.same(root, &top)) {
+            dirs.insert(0, top);
+        }
+        let mut nearest = None;
+        for dir in dirs.iter().rev() {
+            let file = style.join(dir, &[RULES_FILE]);
+            if self.is_candidate(&file).await {
+                nearest = Some(file);
+                break;
+            }
+        }
+        tracing::debug!(?root, ?nearest, "node instruction file lookup");
+        Layers {
+            dirs,
+            nearest_only: true,
+            nearest,
+        }
+    }
+
     fn managed(&self, platform: &str) -> String {
         self.style.normalize(managed_dir(platform))
     }
@@ -32,15 +149,7 @@ impl Scope<'_> {
     /// `worktrees/<name>`、且回指本目录时，主仓库根是 commondir 的上一层。
     pub(crate) async fn worktree(&self) -> Option<Worktree> {
         let style = self.style;
-        let mut dir = Some(self.cwd.clone());
-        let (root, kind) = loop {
-            let current = dir?;
-            let dot_git = style.join(&current, &[GIT_DIR]);
-            match self.stat_kind(&dot_git).await {
-                Some((kind, _)) if marks_git_root(kind) => break (current, kind),
-                _ => dir = style.parent(&current),
-            }
-        };
+        let (root, kind) = self.git_root().await?;
         if kind != FileKind::File {
             return None;
         }
@@ -93,18 +202,21 @@ impl Scope<'_> {
             let rules = style.join(&user, &[RULES_DIR]);
             out.extend(unconditional(walk.rules(rules, Kind::User, true).await));
         }
-        for dir in style.ancestors(&self.cwd) {
-            if !self.outside_worktree(&dir, worktree.as_ref()) {
+        let layers = self.layers().await;
+        for dir in &layers.dirs {
+            if !self.outside_worktree(dir, worktree.as_ref()) {
                 for file in [
-                    style.join(&dir, &[RULES_FILE]),
-                    style.join(&dir, &[DOT_DIR, RULES_FILE]),
+                    style.join(dir, &[RULES_FILE]),
+                    style.join(dir, &[DOT_DIR, RULES_FILE]),
                 ] {
-                    out.extend(walk.file(file, Kind::Project, false).await);
+                    if layers.takes(style, &file) {
+                        out.extend(walk.file(file, Kind::Project, false).await);
+                    }
                 }
-                let rules = style.join(&dir, &[DOT_DIR, RULES_DIR]);
+                let rules = style.join(dir, &[DOT_DIR, RULES_DIR]);
                 out.extend(unconditional(walk.rules(rules, Kind::Project, false).await));
             }
-            let local = style.join(&dir, &[LOCAL_RULES_FILE]);
+            let local = style.join(dir, &[LOCAL_RULES_FILE]);
             out.extend(walk.file(local, Kind::Local, false).await);
         }
         out
@@ -180,12 +292,18 @@ impl Scope<'_> {
             dir = style.parent(&current);
         }
         for dir in nested.into_iter().rev() {
+            // Node's nested discovery reads `AGENTS.md` only (core `nested-instructions/discover.ts`), so the Node profile
+            // skips `.zcode/AGENTS.md`.
+            let dot_zcode = (self.lookup == InstructionLookup::AllAncestors)
+                .then(|| style.join(&dir, &[DOT_DIR, RULES_FILE]));
             for (file, kind) in [
-                (style.join(&dir, &[RULES_FILE]), Kind::Project),
-                (style.join(&dir, &[DOT_DIR, RULES_FILE]), Kind::Project),
-                (style.join(&dir, &[LOCAL_RULES_FILE]), Kind::Local),
+                (Some(style.join(&dir, &[RULES_FILE])), Kind::Project),
+                (dot_zcode, Kind::Project),
+                (Some(style.join(&dir, &[LOCAL_RULES_FILE])), Kind::Local),
             ] {
-                out.extend(walk.file(file, kind, false).await);
+                if let Some(file) = file {
+                    out.extend(walk.file(file, kind, false).await);
+                }
             }
             let files = walk
                 .rules(
@@ -200,7 +318,7 @@ impl Scope<'_> {
             out.extend(self.matching(conditional, &dir, target));
         }
         // 从根的下一层到工作区根：各层 `.zcode/rules` 里命中的条件规则。
-        for dir in style.ancestors(&self.cwd) {
+        for dir in self.layers().await.dirs {
             if self.outside_worktree(&dir, worktree) {
                 continue;
             }

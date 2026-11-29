@@ -74,7 +74,9 @@ use rust_cli_prompts::{models, reminder};
 use serde_json::Value;
 
 pub use analysis::{Analysis, MemoryFile, PromptSection};
-pub use config::{Attribution, ContextConfig, DesktopContext, OutputStyle, Surface};
+pub use config::{
+    Attribution, ContextConfig, DesktopContext, InstructionLookup, OutputStyle, Surface,
+};
 
 use crate::instructions::{Lookup, Memo};
 use crate::project_memory::{Loaded, MemoryView, Projects};
@@ -315,6 +317,7 @@ impl PromptAssembler {
             style: PathStyle::of_platform(&facts.platform),
             cwd: request.workspace.root.as_str().to_owned(),
             home: facts.home.as_ref().map(|home| home.as_str().to_owned()),
+            lookup: self.config.instruction_lookup,
         }
     }
 
@@ -815,6 +818,14 @@ mod tests;
 #[cfg(test)]
 #[path = "rules_flow_tests.rs"]
 mod rules_flow_tests;
+
+#[cfg(test)]
+#[path = "rules_lookup_tests.rs"]
+mod rules_lookup_tests;
+
+#[cfg(test)]
+#[path = "rules_lookup_edge_tests.rs"]
+mod rules_lookup_edge_tests;
 
 #[cfg(test)]
 #[path = "automem_tests.rs"]

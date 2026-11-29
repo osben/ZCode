@@ -712,6 +712,7 @@ pub(crate) async fn kernel(
     // Fork: the Node desktop agent gives no subagent the git status (rule 15 of
     // specs/fork-rust-subagent-runtime-config.md).
     context.subagent_git_status = !spec.node_desktop;
+    context.instruction_lookup = options::instruction_lookup(spec.node_desktop);
     // Fork: the Host decides the Gen UI output root for every agent it starts (`zcodeAgentProcessManager.ts`).
     context.desktop = spec.desktop_context.then(|| DesktopContext {
         gen_ui_root: env

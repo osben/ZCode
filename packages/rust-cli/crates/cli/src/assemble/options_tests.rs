@@ -384,3 +384,10 @@ fn the_desktop_app_server_offers_no_auto_memory() {
     assert!(offers_auto_memory(&empty, false));
     assert!(!offers_auto_memory(&disabled, false));
 }
+
+#[test]
+fn only_the_desktop_app_server_uses_the_node_instruction_lookup() {
+    use rust_cli_runtime::InstructionLookup;
+    assert_eq!(instruction_lookup(true), InstructionLookup::Node);
+    assert_eq!(instruction_lookup(false), InstructionLookup::AllAncestors);
+}

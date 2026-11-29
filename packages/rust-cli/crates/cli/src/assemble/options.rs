@@ -59,6 +59,17 @@ pub(crate) fn offers_auto_memory(snapshot: &EnvSnapshot, node_desktop: bool) -> 
     !node_desktop && !snapshot.flag(rust_cli_base::names::env::ZCODE_DISABLE_AUTO_MEMORY)
 }
 
+/// Fork: how this process picks Project instruction files. The desktop app-server follows Node (nearest `AGENTS.md`, nothing
+/// above the git root); the TUI and `-p` keep loading every ancestor (specs/fork-rust-agent-parity.md, "Project
+/// instruction file lookup on the desktop app-server").
+pub(crate) fn instruction_lookup(node_desktop: bool) -> rust_cli_runtime::InstructionLookup {
+    if node_desktop {
+        rust_cli_runtime::InstructionLookup::Node
+    } else {
+        rust_cli_runtime::InstructionLookup::AllAncestors
+    }
+}
+
 /// 自动记忆目录：建好后返回给提示词的展示文本（末尾带分隔符）；关闭或建不了时为 None。项目根经主 env 的文件端口
 /// 找，目录的位置与建法由 `layout` 决定（deployment.md §19.1）。
 pub(crate) async fn memory_dir(

@@ -64,6 +64,19 @@ pub struct ContextConfig {
     /// (core `runtime/methods/context.ts`, `createSubagentContextBuilder`) has no project context
     /// (specs/fork-rust-subagent-runtime-config.md rule 15).
     pub subagent_git_status: bool,
+    /// Fork: which Project instruction files load (specs/fork-rust-agent-parity.md, "Project instruction file lookup on the
+    /// desktop app-server"). The one owner of the choice; every consumer of the loaded set reads it through `Scope`.
+    pub instruction_lookup: InstructionLookup,
+}
+
+/// Fork: how the loader picks Project instruction files.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum InstructionLookup {
+    /// Every ancestor's files up to the filesystem root (the TUI and `-p`).
+    #[default]
+    AllAncestors,
+    /// Node's rule (the desktop app-server): the nearest `AGENTS.md` only, nothing above the nearest git root.
+    Node,
 }
 
 /// Fork: the facts behind Node's "ZCode Desktop Context" text (core `context/sections/desktop.ts`).
@@ -86,6 +99,7 @@ impl ContextConfig {
             token_budget: true,
             desktop: None,
             subagent_git_status: true,
+            instruction_lookup: InstructionLookup::AllAncestors,
         }
     }
 }

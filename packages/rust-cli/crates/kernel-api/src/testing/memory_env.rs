@@ -49,6 +49,8 @@ pub struct MemoryEnvironment {
     finished: Mutex<Vec<OperationId>>,
     /// `background_foreground` 收到的原因，按顺序（修复线 F105：低延迟投递转不转后台）。没有前台命令，转了 0 个。
     moved: Mutex<Vec<crate::env_command::BackgroundReason>>,
+    /// Paths whose `stat` fails with an I/O error (not "missing"), as a permission or device error would.
+    stat_errors: Mutex<std::collections::HashSet<String>>,
 }
 
 fn separator(path: &str) -> char {
@@ -89,6 +91,7 @@ impl MemoryEnvironment {
             shell_cwd: Mutex::default(),
             rewinds: Mutex::default(),
             moved: Mutex::default(),
+            stat_errors: Mutex::default(),
         }
     }
 
@@ -108,6 +111,13 @@ impl MemoryEnvironment {
     #[must_use]
     pub fn with_special(self, path: &str) -> Self {
         self.specials.lock_unpoisoned().insert(path.to_owned());
+        self
+    }
+
+    /// `stat` of `path` fails with an I/O error that is not "missing".
+    #[must_use]
+    pub fn with_stat_error(self, path: &str) -> Self {
+        self.stat_errors.lock_unpoisoned().insert(path.to_owned());
         self
     }
 
@@ -470,6 +480,11 @@ impl MemoryEnvironment {
         request: StatFile,
     ) -> Result<Option<FileStat>, EnvError> {
         let path = request.path.as_str();
+        if self.stat_errors.lock_unpoisoned().contains(path) {
+            return Err(EnvError::Io {
+                message: format!("stat failed: {path}"),
+            });
+        }
         let file = self
             .files
             .lock_unpoisoned()

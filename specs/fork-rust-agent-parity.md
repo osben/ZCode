@@ -117,7 +117,7 @@ Filled from the Rust E2E run; one row per method family or command group. Status
 
 The PR gate is the curated spec list below, run one spec at a time (`pnpm test:e2e -- --spec <file>` with `ZCODE_E2E_AGENT_RUNTIME=rust`), never with `ZCODE_E2E_MAX_INSTANCES>1` on the shared `.e2e-home` (workers wipe each other's HOME). A failing gate spec is rerun under Node: a failure on both runtimes is not a parity gap.
 
-`first-send`, `stop-empty`, `v4-vertical-slice`, `v4-permission`, `permission-full-access`, `ask-user-question-keyboard-navigation`, `v4-model-switch`, `model-config`, `v4-rename`, `v4-compact`, `compact`, `v4-edit`, `v4-fork`, `v4-rewind-files`, `v4-delete`, `v4-queue`, `queue-operations`, `running-queue`, `v4-sendnow`, `v4-attachment`, `attachment-resume`, `v4-goal`, `tool-actions`, `bash-direct-output`, `v4-plan-shortcut`, `plan-mode-capabilities`, `v4-input-control`, `v4-load-older`, `context-window-cold-resume`, `tool-history-order`, `v4-stop-queue`, `interrupted-actions`, `background-file-diff`, `guarded-batch-delete`, `subagent-parallel-projection`, `send-message-resume-stop`, `v4-background-work`, `v4-rewind-queue-background`, `running-send-now`, `compact-manual-queue`, `running-actions`, `subagent-interaction-delegate`, `background-bash-output`, `background` (all under `test/e2e/conversation-session/conversation-session-*.test.ts`), and `context/conversation-session-memory` (`test/e2e/conversation-session/context/conversation-session-memory.test.ts`; passes 1 of 1 on Rust and on Node, 2026-11-29, [fork-rust-project-memory.md](fork-rust-project-memory.md) section 6.6).
+`first-send`, `stop-empty`, `v4-vertical-slice`, `v4-permission`, `permission-full-access`, `ask-user-question-keyboard-navigation`, `v4-model-switch`, `model-config`, `v4-rename`, `v4-compact`, `compact`, `v4-edit`, `v4-fork`, `v4-rewind-files`, `v4-delete`, `v4-queue`, `queue-operations`, `running-queue`, `v4-sendnow`, `v4-attachment`, `attachment-resume`, `v4-goal`, `tool-actions`, `bash-direct-output`, `v4-plan-shortcut`, `plan-mode-capabilities`, `v4-input-control`, `v4-load-older`, `context-window-cold-resume`, `tool-history-order`, `v4-stop-queue`, `interrupted-actions`, `background-file-diff`, `guarded-batch-delete`, `subagent-parallel-projection`, `send-message-resume-stop`, `v4-background-work`, `v4-rewind-queue-background`, `running-send-now`, `compact-manual-queue`, `running-actions`, `subagent-interaction-delegate`, `background-bash-output`, `background` (all under `test/e2e/conversation-session/conversation-session-*.test.ts`), and `context/conversation-session-memory` (`test/e2e/conversation-session/context/conversation-session-memory.test.ts`; passes 1 of 1 on Rust and on Node, 2026-11-29, [fork-rust-project-memory.md](fork-rust-project-memory.md) section 6.6), and `context/conversation-session-instruction-file-delta` (same directory; passes 1 of 1 on Rust after the lookup change below, 2026-11-29).
 
 `hooks/conversation-session-hooks-lifecycle` (in the `hooks/` subfolder, which the list above does not cover) is not in the gate: HK-LC-01 fails on Node too (container run on 6d9b41880), and HK17 and the other cases in "Open gaps" fail only on Rust. HK17 fails on both runtimes, at different points: Node runs the first-input `/compact` and fails later at the SessionStart details of the follow-up turn (`assertHookTurnDetails` finds 0 of 5 rows; the coverage matrix's 5/5 is the strict-case-local replay `desktop-e2e-20260828-081558-366`, not a current run), while Rust stopped at the `/compact` itself: an empty history made the manual compaction fail with `NoMessages` instead of Node's healthy no-op — fixed (a manual compaction with no history is `Skipped`, like too little history; `compact` crate).
 
@@ -921,8 +921,8 @@ Two memory profiles exist, one per surface. They never run in the same session.
 - Why the desktop does not take the auto-memory directory: it is computed once per process from the git root at start. The E2E `instruction-file-delta` runs `git init` after the app
   starts, so the live prompt named the parent repo's directory and a cold resume named a new one. Node passes because it has no such section.
 - Acceptance: `cli` `options` unit tests (desktop offers no auto-memory directory even without the disable flag; TUI offers one; the disable flag still wins on TUI). E2E
-  `conversation-session-memory` on Rust and on Node in the box, 1 of 1 each (2026-11-29). `instruction-file-delta` still fails on Rust for a different reason (the rules loader reads
-  ancestor files above the git root, [fork-rust-project-memory.md](fork-rust-project-memory.md) section 6.6), not because of memory.
+  `conversation-session-memory` on Rust and on Node in the box, 1 of 1 each (2026-11-29). `instruction-file-delta` failed on Rust for a different reason (the rules loader read
+  ancestor files above the git root, [fork-rust-project-memory.md](fork-rust-project-memory.md) section 6.6), not because of memory; see "Project instruction file lookup on the desktop app-server".
 
 ## Gen UI widget state (`sendText.genUiContext`, Node `gen-ui-model-context.md`, `attachGenUiContext`)
 
@@ -1844,6 +1844,65 @@ Direction: CLI → Host. See `specs/fork-rust-subagent-runtime-config.md`.
 - `built-in-fallback` leaves the built-ins only.
 - A failed read fails the turn.
 - Request shaping and RespondToCoordinator are done (`query` `normalize.rs` marks the latest non-system message; `agents` `respond.rs` has the tool). Plugin agents of PluginHost plugins load when the Host configured a Node helper. Without a helper, and for plugins whose server needs official auth, `select.rs` still skips the plugin whole, agents included; loading only their agents is an open product decision.
+
+## Project instruction file lookup on the desktop app-server
+
+Status: user decision 2026-11-29. Found by the box run of `conversation-session/context/conversation-session-instruction-file-delta` (case IFD02), which failed on Rust only ([fork-rust-project-memory.md](fork-rust-project-memory.md) section 6.6).
+
+### Node's rule
+
+`resolveUserInstructions` (`apps/zcode-cli/packages/adapters/src/context/index.ts:120-163`) builds at most two sources and merges them:
+
+- The user file `~/.zcode/AGENTS.md` (`findDefaultUserInstructionFile`, `:266-275`). The home directory is `HOME`, then `USERPROFILE`, then the OS home (`resolveUserHomeDir`, `:277-280`). It is looked up only when the priority files include `AGENTS.md`.
+- One workspace file (`findInstructionFile`, `:232-259`). The walk starts at the working directory. Each directory is tried with the priority files. The production config has one priority file, `AGENTS.md` (`DEFAULT_PRIORITY_FILES`, `:26`; no production caller passes `priorityFiles`, bootstrap `runtime-config.ts:64`), so `.zcode/AGENTS.md` is not a candidate. The first path that is a hit ends the search, whatever its content (an empty file counts). A hit is a file, or any stat error other than ENOENT, EISDIR and ENOTDIR (`isInstructionFileCandidate`, `:371-377`). The check of a directory comes before the stop test (`:243-255`), so the project root is searched, and so is the filesystem root when the walk reaches it. The walk stops after the project root, the nearest directory whose `.git` stats, of any kind (`findProjectRoot`, `:354-356`; `findGitRoot` and `hasGitEntry`, `git-snapshot.ts:41-47`, `:112-118`). It is null outside a repository, so the walk then goes to the filesystem root.
+- `dedupeInstructionFileCandidates` (`:187-201`) drops a later candidate with the same resolved path as an earlier one (the user file wins).
+- Nested discovery (core `context/nested-instructions/discover.ts`) reads `AGENTS.md` only.
+
+### The two profiles
+
+| Profile       | Where                                                                   | Project instruction files                                          |
+| ------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Node lookup   | The desktop app-server (`spec.node_desktop`, `cli/src/assemble/mod.rs`) | Node's rule: the nearest file only, nothing above the project root |
+| All ancestors | The TUI and `-p`                                                        | Every ancestor's file up to the filesystem root (unchanged)        |
+
+The owner of the profile is `ContextConfig::instruction_lookup`, set once in `assemble`. It travels in `Scope` and is read by one function in `rules_load.rs` (`Scope::layers`) and by the nested walk, so every consumer sees the same Project instruction file: the first announcement and the cold-resume delta, `/context`, the reread at a compaction boundary, the auxiliary requests, the `/cd` directory rules, and the nested walks (ancestors and descendants).
+
+### Node lookup in Rust
+
+- The only candidate of a directory is `AGENTS.md`. The all-ancestors profile keeps `AGENTS.md` and `.zcode/AGENTS.md`. The first hit is the only Project instruction file. Its `@include` files load as before.
+- The range is the directories from the working directory up to the nearest git root, inclusive; the git root is the nearest directory whose `.git` stats, of any kind (the worktree detection keeps its file-or-directory rule). Without a git root, or when the git root is the filesystem root, the range also includes the root itself (`/` or a drive root), which `PathStyle::ancestors` leaves out.
+- A stat error other than "missing" counts as a hit and ends the search, as in Node; the read then fails and nothing loads. A directory named `AGENTS.md` and a missing path are not hits. Kept difference: the Files port reports ENOTDIR as an I/O error, so it counts as a hit. It cannot arise for `<ancestor>/AGENTS.md` of an existing workspace root.
+- A directory outside the range loads no Project file, no `AGENTS.local.md` and no `.zcode/rules`. Inside the range those two sources still load.
+- In the nested descendant walk the Project instruction file of a directory is `AGENTS.md` only; `.zcode/AGENTS.md` is skipped.
+- The user file is deduplicated against the project file by path, as Node does (the user file wins; a project file equal to it also ends the search).
+
+### Known differences pending a user decision
+
+The Rust desktop loads sources that Node's instruction lookup has no counterpart for. This change does not touch them:
+
+- the Managed `AGENTS.md` and `rules` directory;
+- the user `~/.zcode/rules` directory;
+- `AGENTS.local.md` and `.zcode/rules` inside the range;
+- `@include` expansion of the files above;
+- the size cap: Node reads the first 100 KiB of a file (`DEFAULT_MAX_BYTES`, `:27`), Rust skips a file over 4 MiB.
+
+### Acceptance cases
+
+Unit tests are in `crates/context/src/rules_lookup_tests.rs` and `rules_lookup_edge_tests.rs`. Cases 1 to 6 are replayed from the golden `crates/context/tests/golden/instruction-lookup.json`, written by Node's own code with its production config (`scripts/rust-cli/instruction-lookup-goldens.ts`).
+
+1. A stray `AGENTS.md` above the git root is ignored.
+2. The first match wins over deeper parents (an `AGENTS.md` in the git root beats the one above it; a nearer one beats the git root's).
+3. Only `AGENTS.md` counts: with `/repo/AGENTS.md` and `/repo/src/.zcode/AGENTS.md` and a workspace root of `/repo/src`, the result is `/repo/AGENTS.md`.
+4. No git root: the walk goes to the filesystem root and takes the nearest file, root included (POSIX root, Windows drive root, workspace root equal to the root, git root equal to the root).
+5. The user file is included next to the project file.
+6. Dedupe: a project file that is the user file loads once; an empty first match still ends the search.
+7. A stat error other than "missing" ends the search; a directory named `AGENTS.md` does not.
+8. A `.git` of any kind marks the git root on the desktop.
+9. The TUI profile still loads every ancestor and both file names.
+10. `/cd` directory rules, the nested ancestor rules and the nested descendant walk follow the profile.
+11. Box: `conversation-session/context/conversation-session-instruction-file-delta` passes on Rust, and `conversation-session/context/conversation-session-memory` still passes.
+
+Box result (2026-11-29, OrbStack box, Rust binary built from the change): the instruction file delta spec passes 1 of 1 and the memory spec passes 1 of 1.
 
 ## Known differences kept on purpose
 

@@ -7,6 +7,7 @@ use rust_cli_kernel_api::message::{
 use rust_cli_kernel_api::testing::MemoryEnvironment;
 
 use super::*;
+use crate::config::InstructionLookup;
 
 fn assistant(calls: &[(&str, &str, Value)]) -> Message {
     Message::Assistant(AssistantMessage {
@@ -135,6 +136,7 @@ async fn directory_rules_are_announced_once_per_file() {
         style: PathStyle::Posix,
         cwd: "/w".to_owned(),
         home: Some("/Users/dev".to_owned()),
+        lookup: InstructionLookup::AllAncestors,
     };
     // 当前规则里有 `.zcode/AGENTS.md`，并且已经以同样的内容宣布过。
     let files = [RuleFile {
@@ -235,6 +237,7 @@ async fn trigger_paths_are_resolved_like_the_tools_resolve_them() {
         style: PathStyle::Posix,
         cwd: "/w".to_owned(),
         home: Some("/Users/dev".to_owned()),
+        lookup: InstructionLookup::AllAncestors,
     };
     let history = vec![
         assistant(&[("t1", "Read", path(" /w/src/a.rs\n"))]),
@@ -272,6 +275,7 @@ async fn relative_triggers_follow_the_session_directory() {
         style: PathStyle::Posix,
         cwd: "/w".to_owned(),
         home: None,
+        lookup: InstructionLookup::AllAncestors,
     };
     let history = vec![
         assistant(&[("t1", "Read", path("a.rs"))]),
@@ -327,6 +331,7 @@ fn the_incremental_known_set_matches_a_full_scan_at_every_step() {
         style: PathStyle::Posix,
         cwd: cwd.to_owned(),
         home: Some("/Users/dev".to_owned()),
+        lookup: InstructionLookup::AllAncestors,
     };
     let noted = |path: &str| {
         recorded((

@@ -808,7 +808,8 @@ from the same tree; the runtime log of each run shows the zcode-rs agent.
   (`context/src/rules_load.rs`, `Scope::startup`) loads every ancestor's file up to the filesystem root and only knows git worktrees. The test's expected path is the first file of the
   announcement, so on Rust it names the box's repository file, and the cold-resume delta names the project's. Not changed here: matching Node means a rule about which ancestors
   load (nearest file only, stop at the git root) for every desktop session, which is a design decision for the rules loader and not a memory change. The file `rules_load.rs` has not
-  changed since #382, so this is not new with slice 2.
+  changed since #382, so this is not new with slice 2. Resolved afterwards by the user decision of 2026-11-29: the desktop app-server follows Node's lookup, the TUI and `-p` do not
+  ([fork-rust-agent-parity.md](fork-rust-agent-parity.md), "Project instruction file lookup on the desktop app-server"); the spec passes on Rust after that change.
 
 ## 7. Decisions (2026-11-28)
 
