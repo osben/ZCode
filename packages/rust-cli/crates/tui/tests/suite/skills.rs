@@ -110,6 +110,23 @@ async fn a_model_only_skill_answers_locally_and_unknown_names_stay_local() {
     assert!(model.requests().is_empty());
 }
 
+/// Review round 2: Node's TUI submits `/dream` and shows the turn's response. Without a memory agent the answer is the disabled
+/// sentence, and arguments get the usage sentence; neither reaches the model.
+#[tokio::test(flavor = "multi_thread")]
+async fn dream_shows_its_reply_in_the_transcript() {
+    let model = GatedModel::scripted(Vec::new());
+    with_ui(model.clone(), setup(), |mut ui| async move {
+        ui.wait_for("Ask before changes").await;
+        ui.submit("/dream");
+        ui.wait_for("Dream skipped: project memory is not enabled")
+            .await;
+        ui.submit("/dream now");
+        ui.wait_for("takes no arguments").await;
+    })
+    .await;
+    assert!(model.requests().is_empty());
+}
+
 /// 空闲时 esc 取消本会话的 loop 唤醒（tools-more.md §18.1）：之后模型停止循环时没有可取消的唤醒。
 #[tokio::test(flavor = "multi_thread")]
 async fn esc_while_idle_cancels_the_pending_loop_wakeup() {

@@ -335,3 +335,107 @@ async fn plan_over_bypass_waits_until_plan_is_off() {
         .unwrap();
     assert!(sources(&after).contains(&SOURCE));
 }
+
+/// Slice 5 (the reminder a finished dream leaves; this module has the assembler fixtures): it goes out once, on the next request of
+/// the main thread, wrapped like every reminder, and never to a subagent.
+#[tokio::test]
+async fn a_finished_dreams_update_goes_out_once_on_the_next_main_request() {
+    use rust_cli_kernel_api::dream::{MemoryUpdate, MemoryUpdates};
+    let updates = Arc::new(MemoryUpdates::default());
+    let assembler = assembler().with_memory_updates(updates.clone());
+    let leave = || {
+        updates.set(
+            &SessionId::new("sess_1"),
+            MemoryUpdate {
+                paths: vec!["/m/a.md".to_owned()],
+                in_context_paths: Vec::new(),
+                summary: "consolidated 1 memory file".to_owned(),
+            },
+        );
+    };
+    let history = vec![human()];
+    // Nothing pending: no reminder.
+    let none = assembler
+        .turn_attachments(request(PermissionMode::Default, false), &history)
+        .await
+        .unwrap();
+    assert!(!sources(&none).contains(&"memory_update"));
+    leave();
+    // A subagent's request leaves it for the main thread.
+    let child = assembler
+        .turn_attachments(request(PermissionMode::Default, true), &history)
+        .await
+        .unwrap();
+    assert!(!sources(&child).contains(&"memory_update"));
+    let first = assembler
+        .turn_attachments(request(PermissionMode::Default, false), &history)
+        .await
+        .unwrap();
+    let reminder = first
+        .iter()
+        .find(|attachment| attachment.source == "memory_update")
+        .expect("the reminder");
+    assert!(reminder.text.starts_with("<system-reminder>"));
+    assert!(reminder.text.contains(
+        "Background memory consolidation updated your memory directory: consolidated 1 memory file\nFiles changed: /m/a.md"
+    ));
+    let second = assembler
+        .turn_attachments(request(PermissionMode::Default, false), &history)
+        .await
+        .unwrap();
+    assert!(!sources(&second).contains(&"memory_update"));
+}
+
+/// Review round 1 (item 4): a batch that could not be stored gives the reminder back, and a newer update that arrived meanwhile wins
+/// (Node `??=`).
+#[tokio::test]
+async fn an_unsaved_batch_gives_the_memory_update_back_once() {
+    use rust_cli_kernel_api::dream::{MemoryUpdate, MemoryUpdates};
+    let updates = Arc::new(MemoryUpdates::default());
+    let assembler = assembler().with_memory_updates(updates.clone());
+    let session = SessionId::new("sess_1");
+    let update = |summary: &str| MemoryUpdate {
+        paths: vec!["/m/a.md".to_owned()],
+        in_context_paths: Vec::new(),
+        summary: summary.to_owned(),
+    };
+    let history = vec![human()];
+    updates.set(&session, update("first"));
+    let taken = assembler
+        .turn_attachments(request(PermissionMode::Default, false), &history)
+        .await
+        .unwrap();
+    assert!(sources(&taken).contains(&"memory_update"));
+    // The batch is not stored: the next request carries the reminder again, once.
+    assembler.attachments_unsaved(&session, &taken);
+    let again = assembler
+        .turn_attachments(request(PermissionMode::Default, false), &history)
+        .await
+        .unwrap();
+    assert!(sources(&again).contains(&"memory_update"));
+    assembler.attachments_unsaved(&session, &again);
+    // A newer update from a dream that finished meanwhile is kept over the one given back.
+    updates.set(&session, update("newer"));
+    let newer = assembler
+        .turn_attachments(request(PermissionMode::Default, false), &history)
+        .await
+        .unwrap();
+    updates.set(&session, update("newest"));
+    assembler.attachments_unsaved(&session, &newer);
+    let last = assembler
+        .turn_attachments(request(PermissionMode::Default, false), &history)
+        .await
+        .unwrap();
+    let text = &last
+        .iter()
+        .find(|attachment| attachment.source == "memory_update")
+        .unwrap()
+        .text;
+    assert!(text.contains("newest"), "{text}");
+    // Stored batches report nothing: no reminder is left to give back.
+    let none = assembler
+        .turn_attachments(request(PermissionMode::Default, false), &history)
+        .await
+        .unwrap();
+    assert!(!sources(&none).contains(&"memory_update"));
+}

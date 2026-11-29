@@ -156,7 +156,25 @@ impl Actor {
         // The held SessionStart result is written first: Node's `session_persistence` phase runs before the
         // turn's `TurnStarted`, the UserPromptSubmit hook and the input. Bash and compaction are not turns in Node
         // (`turn.ts` returns before that phase for `/compact`), so they do not write it.
-        if !matches!(input, TurnInput::Bash { .. } | TurnInput::Compact { .. }) {
+        // Fork (slice 5): `/dream` returns before that phase as well (`turn.ts` runs its branch first), so a held result waits for
+        // the next real input.
+        // Both input shapes carry the command, as `start_human_turn` reads it (the text blocks, joined).
+        let dream = match &input {
+            TurnInput::Human { text, .. } => crate::dream::command(text).is_some(),
+            TurnInput::Content { content, .. } => {
+                let text = content
+                    .iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                crate::dream::command(&text).is_some()
+            }
+            _ => false,
+        };
+        if !dream && !matches!(input, TurnInput::Bash { .. } | TurnInput::Compact { .. }) {
             self.commit_pending_session_start().await?;
         }
         let meta = |source: &str| UserOrigin::Meta {
@@ -242,6 +260,8 @@ impl Actor {
             .iter()
             .map(|notice| match notice {
                 Waiting::WorkflowNotice { workflow, .. } => workflow.clone(),
+                // Fork (slice 5): a dream's origin meta travels whole in the same slot (`origin_meta_for` takes it).
+                Waiting::DreamNotice { origin, .. } => Some(origin.clone()),
                 _ => None,
             })
             .collect();
@@ -687,7 +707,13 @@ impl Actor {
             usage,
         });
         self.turn_duration(turn, running.timing, interrupted).await;
-        if succeeded && main_loop && !external {
+        // Fork (slice 5): the `/dream` command is not a conversation turn Node extracts from; its run starts here when the turn
+        // completed (Node registers it before the reply).
+        let dream = self.dreams.handoff.take();
+        if let Some(handoff) = &dream {
+            self.finish_dream_turn(handoff.clone(), completed).await;
+        }
+        if succeeded && main_loop && !external && dream.is_none() {
             self.schedule_extraction(running_run, selection).await;
         }
         self.goal_touched = true;

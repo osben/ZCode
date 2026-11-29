@@ -259,6 +259,16 @@ impl PromptAssembler {
         self
     }
 
+    /// Fork (slice 5): attach the table of a finished dream's one-shot reminders.
+    #[must_use]
+    pub fn with_memory_updates(
+        mut self,
+        updates: Arc<rust_cli_kernel_api::dream::MemoryUpdates>,
+    ) -> Self {
+        self.memory_updates = Some(updates);
+        self
+    }
+
     /// Fork: attach the read state of the tool owner, so the announced index counts as read.
     #[must_use]
     pub fn with_read_seed(mut self, seed: Arc<dyn ReadSeed>) -> Self {

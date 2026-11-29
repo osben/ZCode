@@ -206,7 +206,9 @@ impl<W: AsyncWrite + Unpin> Driver<'_, '_, W> {
                         }
                     }
                 }
-                KernelEvent::MessageDone { message } => {
+                // Fork (slice 5): the `/dream` reply is the turn's response text; `-p` prints it like any assistant message.
+                KernelEvent::MessageDone { message }
+                | KernelEvent::DisplayReply { message, .. } => {
                     self.message(&mut turn, &mut partial, &model, message)
                         .await?;
                 }

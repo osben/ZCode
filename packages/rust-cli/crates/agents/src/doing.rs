@@ -42,6 +42,7 @@ impl Doing {
             QueryEvent::ToolProgress { .. }
             | QueryEvent::HookInvocation { .. }
             | QueryEvent::PromptBlocked { .. }
+            | QueryEvent::DisplayReply { .. }
             | QueryEvent::ExternalAgentContextReset { .. }
             | QueryEvent::ExternalAgentStatus { .. } => return None,
             QueryEvent::ModelNotice { notice } => match notice {

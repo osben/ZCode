@@ -97,6 +97,25 @@ struct Writer {
     dropped: Arc<AtomicU64>,
 }
 
+/// Fork (project memory, slice 5): the directory the model-io files are written to (Node `getModelIoDir`), which the manual `/dream`
+/// names as the transcript root and looks in for `model-io-<session>.jsonl`. The test mode writes nothing and names the production
+/// directory.
+pub(crate) fn directory(
+    env: &rust_cli_base::secret::EnvSnapshot,
+    paths: &rust_cli_paths::StoragePaths,
+    storage_dir: Option<&str>,
+    base: &Path,
+) -> std::path::PathBuf {
+    let development = matches!(
+        mode(env.get(RUNTIME_ENV), cfg!(debug_assertions)),
+        Mode::Development
+    );
+    paths
+        .model_io(storage_dir, base, development)
+        .as_path()
+        .to_path_buf()
+}
+
 impl ModelIo {
     /// 按模式给模型端口的记录方；测试环境没有。
     pub(crate) fn sink_for(&self, target: Target<'_>) -> Option<Arc<dyn ModelIoSink>> {

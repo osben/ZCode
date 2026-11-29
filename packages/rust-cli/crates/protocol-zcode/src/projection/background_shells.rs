@@ -62,6 +62,9 @@ pub(super) struct Shells {
     pub(super) works: Vec<Value>,
     /// Fork (9.52): the live dynamic workflow runs as `backgroundWorks` items, after the commands.
     pub(super) runs: Vec<Value>,
+    /// Fork (project memory, slice 5): the session's `/dream` entry, from the actor's `DreamWork` events (Node's
+    /// `BackgroundTaskStarted/Updated/Completed` with `taskKind: "dream"`), after the workflow runs.
+    pub(super) dreams: Vec<Value>,
     /// The Bash call's `description` of each backgrounded command (Node's work title).
     titles: HashMap<String, String>,
     /// Fork: the terminal status each background command's notification reported (`completed`, `failed`,
@@ -146,10 +149,51 @@ impl Projection {
                 .works
                 .iter()
                 .chain(&self.shells.runs)
+                .chain(&self.shells.dreams)
                 .chain(&self.subagents.works)
                 .cloned()
                 .collect(),
         )
+    }
+
+    /// Fork (slice 5): the dream's entry changed. A completed dream waits as `resultPending` (Node maps the event status as it
+    /// does a task's), has no result summary, and keeps its place in start order. Returns whether the list changed.
+    pub(super) fn dream_work(&mut self, work: &rust_cli_kernel_api::dream::DreamWork) -> bool {
+        use rust_cli_kernel_api::dream::DreamStatus;
+        let status = match work.status {
+            DreamStatus::Running => "running",
+            DreamStatus::Completed => "resultPending",
+            DreamStatus::Failed => "failed",
+            DreamStatus::Cancelled => "cancelled",
+        };
+        let mut item = json!({
+            "workId": work.id,
+            "kind": "dream",
+            "title": work.title,
+            "status": status,
+            "startedAt": work.started_at_ms,
+            "cancellable": work.cancellable,
+            "anchorRowId": Value::Null,
+        });
+        if let Some(ended) = work.ended_at_ms {
+            item["endedAt"] = json!(ended);
+        }
+        match self
+            .shells
+            .dreams
+            .iter_mut()
+            .find(|existing| existing["workId"] == work.id.as_str())
+        {
+            Some(existing) if *existing == item => false,
+            Some(existing) => {
+                *existing = item;
+                true
+            }
+            None => {
+                self.shells.dreams.push(item);
+                true
+            }
+        }
     }
 
     /// Fork: the works the activity boundary reads (specs/fork-rust-background-and-context-usage.md rule 7). A command

@@ -120,6 +120,19 @@ texts! {
     // `scripts/rust-cli/project-memory-extraction-goldens.ts` from `DEFAULT_MEMORY_EXTRACTION_PROMPT`.
     project_memory_extraction => "system/project_memory_extraction",
     project_memory_extraction_existing => "system/project_memory_extraction_existing",
+    // Slice 5: the manual `/dream`. The default body, the fixed tail (`{{count}}`, `{{sessions}}`), the command's replies and the
+    // two fixed lines of the `memory_update` reminder, all written by `scripts/rust-cli/project-memory-dream-goldens.ts` from
+    // Node's code (the dashes in them are Node's own).
+    project_memory_dream => "system/project_memory_dream",
+    project_memory_dream_tail => "system/project_memory_dream_tail",
+    project_memory_dream_usage => "system/project_memory_dream_usage",
+    project_memory_dream_started => "system/project_memory_dream_started",
+    project_memory_dream_skip_disabled => "system/project_memory_dream_skip_disabled",
+    project_memory_dream_skip_remote => "system/project_memory_dream_skip_remote",
+    project_memory_dream_skip_lock => "system/project_memory_dream_skip_lock",
+    project_memory_dream_skip_empty => "system/project_memory_dream_skip_empty",
+    project_memory_update_stale => "system/project_memory_update_stale",
+    project_memory_update_ambient => "system/project_memory_update_ambient",
     finishing_work => "system/finishing_work",
     project_memory_context => "context/project_memory_context",
     instructions_agents_md => "context/instructions_agents_md",

@@ -12,6 +12,7 @@ mod artifacts;
 mod attached_images;
 mod compaction;
 mod drafts;
+mod dream_sources;
 mod facts;
 mod fork;
 mod fork_acp_binding;
@@ -899,6 +900,14 @@ impl StoreQueries for NodeStore {
             None => Ok(Default::default()),
         })
         .await
+    }
+
+    /// Fork (slice 5): the rows a dream's session filter reads (Node `listSessions()`).
+    async fn dream_sources(
+        &self,
+    ) -> Result<Vec<rust_cli_kernel_api::dream::DreamSource>, StoreError> {
+        self.with_db(|conn, _| dream_sources::dream_sources(conn))
+            .await
     }
 
     /// Fork: the workspace key the row is listed under (Node `workspaceID ?? directory`).

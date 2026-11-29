@@ -151,7 +151,9 @@ impl Transcript {
                 self.notice = None;
                 self.delta(response, index, delta, now_ms);
             }
-            KernelEvent::MessageDone { message } => {
+            // Fork (slice 5): the `/dream` reply is the assistant text of its turn, shown and never stored (Node's TUI prints the
+            // turn's response).
+            KernelEvent::MessageDone { message } | KernelEvent::DisplayReply { message, .. } => {
                 self.message(message, now_ms);
                 for title in std::mem::take(&mut self.returned) {
                     self.push(Body::Returned { title }, now_ms);
@@ -319,6 +321,8 @@ impl Transcript {
             | KernelEvent::PromptBlocked { .. }
             | KernelEvent::ToolInputStarted { .. }
             | KernelEvent::ModelRequestCompleted { .. }
+            // Fork (slice 5): the desktop's `/dream` entry; the TUI has no dream.
+            | KernelEvent::DreamWork { .. }
             | KernelEvent::TurnControlOnly { .. } => {}
             // HistoryRewritten 由 runner 处理（丢弃视图后重新 view()）；后台任务的快照由 runner 在
             // BackgroundWork 之后重取（tui-display.md §1）；其余不显示（tui.md §9）。

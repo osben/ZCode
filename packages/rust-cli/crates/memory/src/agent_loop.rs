@@ -71,6 +71,11 @@ pub trait AgentHost: Send + Sync {
     async fn execute(&self, calls: Vec<AgentCall>, cancel: &CancellationToken) -> Vec<Executed>;
 
     fn message_id(&self) -> MessageId;
+
+    /// The request `index` (zero based) was built and is about to be sent (Node `onRequestStart`; the dream's progress label).
+    fn request_started(&self, index: usize) {
+        let _ = index;
+    }
 }
 
 /// How a run ended.
@@ -92,14 +97,27 @@ pub async fn run_agent_loop(
     scope: &AgentScope<'_>,
     cancel: &CancellationToken,
 ) -> Ending {
+    run_agent_loop_in_place(host, &mut entries, max_requests, scope, cancel).await
+}
+
+/// [`run_agent_loop`] on entries the caller keeps, so it can read what the loop added (the dream's summary is the last assistant
+/// text).
+pub async fn run_agent_loop_in_place(
+    host: &dyn AgentHost,
+    entries: &mut Vec<Message>,
+    max_requests: usize,
+    scope: &AgentScope<'_>,
+    cancel: &CancellationToken,
+) -> Ending {
     for index in 0..max_requests {
         if cancel.is_cancelled() {
             return Ending::Aborted;
         }
-        let request = match host.render(&entries).await {
+        let request = match host.render(entries).await {
             Ok(request) => request,
             Err(message) => return Ending::Failed(message),
         };
+        host.request_started(index);
         let reply = match host.generate(request, cancel).await {
             Ok(reply) => reply,
             Err(_) if cancel.is_cancelled() => return Ending::Aborted,

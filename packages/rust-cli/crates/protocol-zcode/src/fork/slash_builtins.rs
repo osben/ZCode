@@ -14,8 +14,8 @@ mod tests;
 
 /// `(name, summary, usage)`, the text of `packages/shared/src/zcode-slash-command-help.ts`, in Node's order
 /// (`APP_PROTOCOL_VISIBLE_BUILTIN_SLASH_COMMAND_NAMES`: goal, workflow, compact, init, dream). This table holds the three
-/// built-in commands Rust runs itself. `init` is not here: Rust runs `/init` as its built-in skill, and that skill reaches the
-/// catalog through the custom-command list with its built-in flag. `dream` is not run by Rust, so it is not listed (divergence 893).
+/// built-in commands Rust runs itself before `init`. `init` is not here: Rust runs `/init` as its built-in skill, and that skill
+/// reaches the catalog through the custom-command list with its built-in flag. `dream` follows it ([`DREAM`]).
 const BUILTINS: [(&str, &str, &str); 3] = [
     (
         "goal",
@@ -34,6 +34,10 @@ const BUILTINS: [(&str, &str, &str); 3] = [
     ),
 ];
 
+/// Fork (project memory, slice 5): the manual `/dream`, last of Node's five (`zcode-slash-command-help.ts`). Listed whether or not
+/// memory is on, as Node lists it: a session without memory answers it with the skip sentence.
+const DREAM: (&str, &str, &str) = ("dream", "Consolidate project memory now.", "/dream");
+
 /// The catalog: the built-ins (`workflow` only while `workflow_enabled`), then the custom entries. Each custom entry is a
 /// catalog object with a `name`, and a flag that is true for the runtime's own built-in skill. A reserved name is dropped
 /// unless its entry is a built-in skill.
@@ -41,19 +45,29 @@ pub(crate) fn catalog_commands(
     workflow_enabled: bool,
     custom: impl IntoIterator<Item = (Value, bool)>,
 ) -> Vec<Value> {
-    let builtins = BUILTINS
+    let builtin_entry = |(name, summary, usage): &(&str, &str, &str)| json!({"name": name, "description": summary, "inputHint": usage, "source": "builtin"});
+    let mut commands: Vec<Value> = BUILTINS
         .iter()
         .filter(|(name, _, _)| *name != "workflow" || workflow_enabled)
-        .map(|(name, summary, usage)| {
-            json!({"name": name, "description": summary, "inputHint": usage, "source": "builtin"})
-        });
-    let custom = custom
-        .into_iter()
-        .filter(|(command, builtin)| {
-            command["name"]
-                .as_str()
-                .is_none_or(|name| offered(name, *builtin))
-        })
-        .map(|(command, _)| command);
-    builtins.chain(custom).collect()
+        .map(builtin_entry)
+        .collect();
+    let first_custom = commands.len();
+    commands.extend(
+        custom
+            .into_iter()
+            .filter(|(command, builtin)| {
+                command["name"]
+                    .as_str()
+                    .is_none_or(|name| offered(name, *builtin))
+            })
+            .map(|(command, _)| command),
+    );
+    // Node's order ends goal, workflow, compact, init, dream: `dream` follows the runtime's `init` skill when the custom list
+    // has it, else it follows `compact`.
+    let after_init = commands[first_custom..]
+        .iter()
+        .position(|command| command["name"] == "init")
+        .map(|at| first_custom + at + 1);
+    commands.insert(after_init.unwrap_or(first_custom), builtin_entry(&DREAM));
+    commands
 }

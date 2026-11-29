@@ -319,6 +319,11 @@ pub enum KernelEvent {
         work: String,
         status: crate::env_shell::BackgroundStatus,
     },
+    /// Fork (slice 5): the manual `/dream`'s `backgroundWorks` entry changed (Node's `BackgroundTaskStarted`, `Updated` and
+    /// `Completed` with `taskKind: "dream"`). Live only: a dream that ended before a restart is not replayed.
+    DreamWork {
+        work: crate::dream::DreamWork,
+    },
     CompactStarted {
         trigger: CompactTrigger,
     },
@@ -378,6 +383,13 @@ pub enum KernelEvent {
     /// Fork: the human input of `turn` a UserPromptSubmit hook blocked: the message it would have committed, shown as
     /// the turn's `userInput` row. Not stored, not sent to the model.
     PromptBlocked {
+        turn: crate::ids::TurnId,
+        message: crate::message::Message,
+    },
+    /// Fork (slice 5): the reply of a local command that leaves nothing in the conversation (Node's `/dream` streams its text
+    /// with a non-main `querySource` and never touches `messageHistory`): shown as an assistant row of `turn`. Not stored, not
+    /// sent to the model, and gone from a cold load, as it is in Node (the cold rebuild reads only stored messages).
+    DisplayReply {
         turn: crate::ids::TurnId,
         message: crate::message::Message,
     },

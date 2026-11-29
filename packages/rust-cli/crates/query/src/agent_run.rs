@@ -50,6 +50,8 @@ pub struct AgentRunSpec {
     pub files: IsolatedFiles,
     /// Tools of Main's catalog the agent does not get (`ToolSearch`).
     pub excluded_tools: Vec<String>,
+    /// The requests leave no model-io record (the extraction's do not; the dream's do).
+    pub skip_transcript: bool,
 }
 
 /// One whole reply and when it started and ended.
@@ -78,6 +80,7 @@ pub struct AgentRun {
     selection: ModelSelection,
     source: QuerySource,
     max_tokens: u32,
+    skip_transcript: bool,
 }
 
 impl QueryLoop {
@@ -122,6 +125,7 @@ impl QueryLoop {
             selection: spec.selection,
             source: spec.source,
             max_tokens: spec.max_tokens,
+            skip_transcript: spec.skip_transcript,
         }
     }
 }
@@ -159,7 +163,7 @@ impl AgentRun {
         request.max_tokens = self.max_tokens;
         request.options.provider_max_output_tokens = Some(self.max_tokens);
         request.options.non_streaming = true;
-        request.options.skip_transcript = true;
+        request.options.skip_transcript = self.skip_transcript;
         Ok(request)
     }
 

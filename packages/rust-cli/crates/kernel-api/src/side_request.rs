@@ -50,11 +50,14 @@ pub enum SideSource {
     /// Fork (project memory, specs/fork-rust-project-memory.md slice 4): the extraction agent's requests (Node
     /// `project_memory_extract`, the same name in the usage table and in the request header).
     ProjectMemoryExtract,
+    /// Fork (project memory, slice 5): the manual `/dream` agent's requests. Node names them `dream` in the usage table and
+    /// `project_memory_dream` in the request metadata and the model-io record ([`Self::request_name`]).
+    ProjectMemoryDream,
 }
 
 impl SideSource {
     /// 全部来源（`from_wire` 按它查；测试核对它列全了）。
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::SessionTitle,
         Self::Rename,
         Self::HookPrompt,
@@ -68,6 +71,7 @@ impl SideSource {
         Self::McpSampling,
         Self::InputPrediction,
         Self::ProjectMemoryExtract,
+        Self::ProjectMemoryDream,
     ];
 
     /// 本工程的来源名（`QuerySource` 序列化后的 `name`；用量表与请求头另经 [`Self::node_name`]）。
@@ -86,6 +90,7 @@ impl SideSource {
             Self::McpSampling => "mcp_app_sampling",
             Self::InputPrediction => "input_prediction",
             Self::ProjectMemoryExtract => "project_memory_extract",
+            Self::ProjectMemoryDream => "project_memory_dream",
         }
     }
 
@@ -101,6 +106,8 @@ impl SideSource {
         match self {
             Self::SessionTitle => "session_title",
             Self::WebFetch => "web_fetch_processing",
+            // Node's usage row says `dream`; the request says `project_memory_dream` (section 1.7 of the project memory spec).
+            Self::ProjectMemoryDream => "dream",
             Self::Rename
             | Self::HookPrompt
             | Self::WebSearch
@@ -112,6 +119,15 @@ impl SideSource {
             | Self::McpSampling
             | Self::InputPrediction
             | Self::ProjectMemoryExtract => self.as_wire(),
+        }
+    }
+
+    /// Fork (slice 5): the name the request carries (`x-zcode-query-source`, the model-io record). It differs from
+    /// [`Self::node_name`], the usage table's name, for the dream only.
+    pub const fn request_name(self) -> &'static str {
+        match self {
+            Self::ProjectMemoryDream => "project_memory_dream",
+            other => other.node_name(),
         }
     }
 
@@ -131,7 +147,8 @@ impl SideSource {
             Self::SessionTitle
             | Self::Rename
             | Self::GoalSummaryTitle
-            | Self::ProjectMemoryExtract => false,
+            | Self::ProjectMemoryExtract
+            | Self::ProjectMemoryDream => false,
         }
     }
 
@@ -149,7 +166,8 @@ impl SideSource {
             | Self::ConnectivityProbe
             | Self::McpSampling
             | Self::InputPrediction
-            | Self::ProjectMemoryExtract => false,
+            | Self::ProjectMemoryExtract
+            | Self::ProjectMemoryDream => false,
         }
     }
 
@@ -168,7 +186,8 @@ impl SideSource {
             | Self::ConnectivityProbe
             | Self::McpSampling
             | Self::InputPrediction
-            | Self::ProjectMemoryExtract => false,
+            | Self::ProjectMemoryExtract
+            | Self::ProjectMemoryDream => false,
         }
     }
 
@@ -189,7 +208,8 @@ impl SideSource {
             | Self::WebSearch
             | Self::GoalSummaryTitle
             | Self::GoalVerification
-            | Self::ProjectMemoryExtract => false,
+            | Self::ProjectMemoryExtract
+            | Self::ProjectMemoryDream => false,
         }
     }
 }

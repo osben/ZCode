@@ -300,3 +300,72 @@ async fn a_send_now_abort_before_the_request_leaves_no_marker() {
     assert_eq!(ids(&sink.messages()), ["turn-1", "announce-1"]);
     assert!(model.requests().is_empty());
 }
+
+/// A context that leaves one `memory_update` attachment and records the batches the loop reported as unsaved.
+#[derive(Default)]
+struct Leaving {
+    unsaved: Mutex<Vec<(String, Vec<String>)>>,
+}
+
+#[async_trait]
+impl ContextBuilder for Leaving {
+    async fn build(
+        &self,
+        _request: ContextRequest,
+        _history: &[Message],
+    ) -> Result<BuiltContext, OrchestrationError> {
+        Ok(BuiltContext {
+            system: vec![SystemBlock {
+                text: "system".to_owned(),
+                cache_control: None,
+            }],
+            attachments: Vec::new(),
+        })
+    }
+
+    async fn turn_attachments(
+        &self,
+        _request: ContextRequest,
+        _history: &[Message],
+    ) -> Result<Vec<AttachmentMessage>, OrchestrationError> {
+        Ok(vec![attachment("update-1".to_owned(), "memory_update")])
+    }
+
+    fn attachments_unsaved(
+        &self,
+        session: &rust_cli_kernel_api::ids::SessionId,
+        attachments: &[AttachmentMessage],
+    ) {
+        self.unsaved.lock().unwrap().push((
+            session.as_str().to_owned(),
+            attachments
+                .iter()
+                .map(|attachment| attachment.source.clone())
+                .collect(),
+        ));
+    }
+}
+
+/// Review round 1 (item 4): when the batch of attachments cannot be stored, the context is told, so what it took once (a finished
+/// dream's reminder) goes out with the next request. A stored batch reports nothing.
+#[tokio::test]
+async fn an_attachment_batch_that_cannot_be_stored_is_given_back_to_the_context() {
+    for (fails, reported) in [(true, 1), (false, 0)] {
+        let model = Arc::new(ScriptedModel::new(vec![text_response(&["done"])]));
+        let mut parts = parts(model, Vec::new());
+        let context = Arc::new(Leaving::default());
+        parts.context = context.clone();
+        let request = request("hi");
+        let (scope, sink) = scope(parts, &request, Abort::new());
+        if fails {
+            sink.fail_commit_message_after(0);
+        }
+        let outcome = crate::run::run(scope, request).await;
+        assert_eq!(outcome.is_err(), fails);
+        let unsaved = context.unsaved.lock().unwrap().clone();
+        assert_eq!(unsaved.len(), reported, "{unsaved:?}");
+        if fails {
+            assert_eq!(unsaved[0].1, vec!["memory_update".to_owned()]);
+        }
+    }
+}

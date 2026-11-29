@@ -44,6 +44,9 @@ mod task_reminder;
 #[cfg(test)]
 mod worktree_tests;
 
+/// Fork (slice 5): the attachment source of the reminder a finished dream leaves (Node `memory_update`).
+pub const MEMORY_UPDATE: &str = "memory_update";
+
 use std::sync::Arc;
 
 use crate::desktop::DesktopFacts;
@@ -142,6 +145,8 @@ pub struct PromptAssembler {
     /// Fork (specs/fork-rust-project-memory.md, slice 2): the project memory profile of the desktop app-server. Without it
     /// the process wide `memory_dir` of the config is the auto profile.
     memory_roots: Option<Arc<dyn rust_cli_kernel_api::project_memory::MemoryRoots>>,
+    /// Fork (slice 5): the one-shot `memory_update` reminders a finished dream leaves for a session's next request.
+    memory_updates: Option<Arc<rust_cli_kernel_api::dream::MemoryUpdates>>,
     /// Fork: where the announced index is recorded as read.
     read_seed: Option<Arc<dyn rust_cli_kernel_api::project_memory::ReadSeed>>,
     /// Fork: the open answers of `memory_roots`, by session.
@@ -200,6 +205,7 @@ impl PromptAssembler {
             incognito: IncognitoProfiles::default(),
             gen_ui_dirs: desktop::Directories::default(),
             memory_roots: None,
+            memory_updates: None,
             read_seed: None,
             projects: Projects::default(),
         }
@@ -595,6 +601,17 @@ impl PromptAssembler {
             };
             out.push(self.attachment(announce::TOTAL_TOKENS, tokens));
         }
+        // Fork (slice 5): a finished dream's reminder goes out once, on the next request of a main session (Node collects it at
+        // every request of a turn and takes it then).
+        if thread == Thread::Main
+            && let Some(updates) = &self.memory_updates
+            && let Some(update) = updates.take(&request.session)
+        {
+            out.push(self.attachment(
+                MEMORY_UPDATE,
+                (rust_cli_memory::format_memory_update(&update), Value::Null),
+            ));
+        }
         out
     }
 
@@ -740,6 +757,22 @@ impl ContextBuilder for PromptAssembler {
     ///
     /// 修 bug（F16）：以前子代理在每一步的 `build` 里给出全部 attachment，工具轮之后没有 agent
     /// 清单与剩余 token，计划模式提醒提前到第一个请求。
+    /// Fork (slice 5): a batch that held a finished dream's `memory_update` could not be stored, so the update is put back for
+    /// the next request (Node's catch around `persistAnnouncements`).
+    fn attachments_unsaved(
+        &self,
+        session: &rust_cli_kernel_api::ids::SessionId,
+        attachments: &[AttachmentMessage],
+    ) {
+        if attachments
+            .iter()
+            .any(|attachment| attachment.source == MEMORY_UPDATE)
+            && let Some(updates) = &self.memory_updates
+        {
+            updates.give_back(session);
+        }
+    }
+
     async fn start_attachments(
         &self,
         request: ContextRequest,

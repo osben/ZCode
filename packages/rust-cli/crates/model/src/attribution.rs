@@ -42,7 +42,7 @@ impl Origin {
         // `query_source` 同一个映射（工作线 F71）。
         Self {
             workspace: matches!(&request.source, QuerySource::Side(side) if side.workspace_scoped()),
-            ..Self::sourced(request.source.node_name(), &request.options)
+            ..Self::sourced(request.source.request_name(), &request.options)
         }
     }
 

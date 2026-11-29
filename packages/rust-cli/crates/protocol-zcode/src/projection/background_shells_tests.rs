@@ -581,3 +581,175 @@ fn the_boundary_counts_an_end_the_table_has_not_caught_up_with() {
         "resultPending"
     );
 }
+
+fn dream(
+    status: rust_cli_kernel_api::dream::DreamStatus,
+    title: &str,
+    cancellable: bool,
+    ended: Option<u64>,
+) -> KernelEvent {
+    KernelEvent::DreamWork {
+        work: rust_cli_kernel_api::dream::DreamWork {
+            id: "dream-1".to_owned(),
+            title: title.to_owned(),
+            status,
+            cancellable,
+            started_at_ms: 7000,
+            ended_at_ms: ended,
+        },
+    }
+}
+
+fn works_of(deltas: &[serde_json::Value]) -> Option<serde_json::Value> {
+    deltas
+        .iter()
+        .find_map(|delta| delta["patch"].get("backgroundWorks").cloned())
+}
+
+/// Slice 5: the manual dream is a `dream` work. It runs cancellable with the last activity as its title, a cancel request keeps it
+/// running but not cancellable, and a completed one waits as `resultPending` with the end time and no result summary.
+#[test]
+fn a_dream_is_a_work_that_runs_is_asked_to_stop_and_ends() {
+    use rust_cli_kernel_api::dream::DreamStatus;
+    let mut feed = Feed::new();
+    let started = feed.apply(dream(
+        DreamStatus::Running,
+        "Consolidating project memory\u{2026}",
+        true,
+        None,
+    ));
+    let expected = json!([{
+        "workId": "dream-1",
+        "kind": "dream",
+        "title": "Consolidating project memory\u{2026}",
+        "status": "running",
+        "startedAt": 7000,
+        "cancellable": true,
+        "anchorRowId": null,
+    }]);
+    assert_eq!(works_of(&started), Some(expected));
+    // A label is the same work with a new title; the same event again is no patch.
+    feed.apply(dream(
+        DreamStatus::Running,
+        "Model request 1\u{2026}",
+        true,
+        None,
+    ));
+    let again = feed.apply(dream(
+        DreamStatus::Running,
+        "Model request 1\u{2026}",
+        true,
+        None,
+    ));
+    assert_eq!(works_of(&again), None);
+    feed.apply(dream(
+        DreamStatus::Running,
+        "Model request 1\u{2026}",
+        false,
+        None,
+    ));
+    let completed = feed.apply(dream(
+        DreamStatus::Completed,
+        "Dream summary",
+        false,
+        Some(9000),
+    ));
+    let works = works_of(&completed).unwrap();
+    assert_eq!(
+        works,
+        json!([{
+            "workId": "dream-1",
+            "kind": "dream",
+            "title": "Dream summary",
+            "status": "resultPending",
+            "startedAt": 7000,
+            "cancellable": false,
+            "anchorRowId": null,
+            "endedAt": 9000,
+        }])
+    );
+    assert_eq!(
+        feed.projection.snapshot(feed.seq, "e")["backgroundWorks"],
+        works
+    );
+    // A failed and a cancelled end have their own statuses.
+    let failed = feed.apply(dream(
+        DreamStatus::Failed,
+        "Dream failed",
+        false,
+        Some(9500),
+    ));
+    assert_eq!(works_of(&failed).unwrap()[0]["status"], "failed");
+    let cancelled = feed.apply(dream(
+        DreamStatus::Cancelled,
+        "Dream cancelled",
+        false,
+        Some(9600),
+    ));
+    assert_eq!(works_of(&cancelled).unwrap()[0]["status"], "cancelled");
+}
+
+/// Review round 1 (item 3): the `/dream` reply is an assistant row of its turn with no user row before it, as Node's model-only
+/// input and non-main stream render. The row is not a stored message, so a rebuild from the view does not bring it back (Node's
+/// cold rebuild reads stored messages only).
+#[test]
+fn a_display_reply_is_an_assistant_row_without_a_user_row() {
+    use rust_cli_kernel_api::ids::{CommandId, MessageId};
+    use rust_cli_kernel_api::message::{AssistantMessage, ContentBlock, Message, StopReason};
+    use rust_cli_kernel_api::session_api::TurnOutcome;
+    let mut feed = Feed::new();
+    let turn = TurnId::new("turn_1");
+    let mut deltas = feed.apply(KernelEvent::TurnStarted {
+        turn: turn.clone(),
+        command: Some(CommandId::new("c1")),
+    });
+    deltas.extend(feed.apply(KernelEvent::DisplayReply {
+        turn: turn.clone(),
+        message: Message::Assistant(AssistantMessage {
+            id: MessageId::new("msg_a1"),
+            content: vec![ContentBlock::Text {
+                text: "Dream started in background.".to_owned(),
+            }],
+            model: "dream".to_owned(),
+            stop_reason: Some(StopReason::EndTurn),
+            usage: None,
+        }),
+    }));
+    deltas.extend(feed.apply(KernelEvent::TurnFinished {
+        turn,
+        outcome: TurnOutcome::Success,
+        usage: None,
+    }));
+    let appended: Vec<&serde_json::Value> = deltas
+        .iter()
+        .filter(|delta| delta["op"] == "row.appended")
+        .map(|delta| &delta["row"])
+        .collect();
+    assert!(
+        appended.iter().all(|row| row["kind"] != "userInput"),
+        "{appended:?}"
+    );
+    let reply = appended
+        .iter()
+        .find(|row| row["kind"] == "assistantText")
+        .unwrap_or_else(|| panic!("no assistant row in {appended:?}"));
+    assert_eq!(reply["text"], "Dream started in background.");
+}
+
+/// Review round 1 (item 5): the `dream` entry lives only in this projection's shells. A rebuild after a rewind, edit or retry starts
+/// them empty and the registries refill the commands and the workflow runs, so the dream entry has to be carried over.
+#[test]
+fn a_rebuild_keeps_the_dream_entry() {
+    use rust_cli_kernel_api::dream::DreamStatus;
+    let mut feed = Feed::new();
+    feed.apply(dream(
+        DreamStatus::Running,
+        "Consolidating project memory\u{2026}",
+        true,
+        None,
+    ));
+    let before = feed.projection.snapshot(feed.seq, "e")["backgroundWorks"].clone();
+    assert_eq!(before[0]["kind"], "dream");
+    let rebuilt = feed.projection.rebuilt(&super::view(Vec::new()));
+    assert_eq!(rebuilt.snapshot(feed.seq, "e")["backgroundWorks"], before);
+}

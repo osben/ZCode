@@ -47,6 +47,8 @@ pub(crate) fn order_for_parsing(notices: &mut [Waiting]) {
     notices.sort_by_key(|notice| match notice {
         // Terminal notifications: a finished command, a finished subagent, or a monitor's final line.
         Waiting::Shell(_) | Waiting::Agent(_) | Waiting::MonitorEnd { .. } => 0,
+        // A dream's completion is a terminal notification too.
+        Waiting::DreamNotice { .. } => 0,
         // Not terminal, but they have always sorted with the terminal group. Keep them there.
         Waiting::Peer(_) | Waiting::MonitorEvent(_) => 0,
         // A subagent's message to its coordinator is not a result either: it keeps the arrival order with the peers.
@@ -73,6 +75,13 @@ pub(crate) enum Waiting {
     Agent(AgentNotice),
     /// 无进展提醒（Node `task-notification` 命令的 stall 形式）：全文原样，不 ack，不计入后台工作。
     Stall(AgentStall),
+    /// Fork (slice 5): a finished dream's completion notice (Node's background notification with `originMeta`
+    /// `{backgroundSource: "dream", title, workId}`): the full text, no ack, not background work. The origin travels with it,
+    /// because the text is not a `<task-notification>` block the projection could title.
+    DreamNotice {
+        text: String,
+        origin: serde_json::Value,
+    },
     Peer(PeerItem),
     /// 子代理经 RespondToCoordinator 发来的消息（`<subagent-message>` 块，全文）：不 ack，不计入后台工作。
     SubagentMessage(String),
@@ -118,6 +127,7 @@ impl Waiting {
             Self::Shell(notice) => task_notification(&notice.notice),
             Self::Agent(notice) => notice.text.clone(),
             Self::Stall(stall) => stall.text.clone(),
+            Self::DreamNotice { text, .. } => text.clone(),
             Self::WorkflowNotice { text, .. } => text.clone(),
             Self::Peer(item) => item.text(),
             Self::SubagentMessage(text) => subagent_message_text(text, true),
@@ -163,6 +173,7 @@ impl Waiting {
             }
             (Self::Agent(a), Self::Agent(b)) => a.seq == b.seq,
             (Self::Stall(a), Self::Stall(b)) => a == b,
+            (Self::DreamNotice { origin: a, .. }, Self::DreamNotice { origin: b, .. }) => a == b,
             (Self::Peer(a), Self::Peer(b)) => a == b,
             (Self::SubagentMessage(a), Self::SubagentMessage(b)) => a == b,
             (Self::WorkflowNotice { text: a, .. }, Self::WorkflowNotice { text: b, .. }) => a == b,
@@ -225,6 +236,7 @@ impl Actor {
             Waiting::MonitorEnd { notice, .. } => self.ack(notice).await,
             Waiting::Agent(notice) => self.ack_agent(notice.seq).await,
             Waiting::Stall(_)
+            | Waiting::DreamNotice { .. }
             | Waiting::WorkflowNotice { .. }
             | Waiting::Peer(_)
             | Waiting::SubagentMessage(_)

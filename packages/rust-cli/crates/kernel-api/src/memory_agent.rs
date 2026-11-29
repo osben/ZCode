@@ -10,6 +10,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
+use crate::dream::{DreamAdmission, DreamOutcome, DreamSlot};
 use crate::ids::{RunId, SessionId};
 use crate::message::Message;
 use crate::metering::ModelCall;
@@ -84,6 +85,28 @@ impl std::fmt::Debug for ReadStateCopy {
     }
 }
 
+/// What the session hands the run of a manual `/dream` (slice 5): Main's state as the command found it, and the slot its admission
+/// took.
+#[derive(Clone, Debug)]
+pub struct DreamJob {
+    pub session: SessionId,
+    /// The run of the `/dream` turn (the request headers and the agent catalog's once-per-run read use it).
+    pub run: RunId,
+    /// Main's history before the command (Node's dream turn adds nothing to the model's history).
+    pub history: Vec<Message>,
+    pub view: RunView,
+    pub selection: ModelSelection,
+    /// Main's shell directory when the dream was launched.
+    pub working_directory: String,
+    /// The run's own copy of Main's read state, taken when the dream was launched.
+    pub read_state: Arc<ReadStateCopy>,
+}
+
+/// Where the run reports what it is doing (the label of the `backgroundWorks` entry). Never blocks the run.
+pub trait DreamProgress: Send + Sync {
+    fn activity(&self, label: String);
+}
+
 /// How a run ended. The session moves its cursor on `Success` only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExtractionOutcome {
@@ -109,6 +132,35 @@ pub trait ProjectMemoryAgents: Send + Sync {
     /// run does to the copy reaches the session, and what the session does afterwards does not reach the copy.
     fn copy_read_state(&self, session: &SessionId) -> ReadStateCopy {
         ReadStateCopy::shared(session)
+    }
+
+    /// A manual `/dream` asks to start (slice 5). The gate, the sessions with fresh transcripts and the lock marker are decided
+    /// here, in Node's order, and a skip leaves its journal row. `running_here` is whether the session already has a run of its
+    /// own. An admitted slot holds the lock: the session runs it ([`Self::dream_run`]) or gives it back
+    /// ([`Self::dream_abandon`]). A port with no project memory skips as disabled.
+    async fn dream_admit(&self, session: &SessionId, running_here: bool) -> DreamAdmission {
+        let _ = (session, running_here);
+        DreamAdmission::Skipped(crate::dream::DreamSkip::Disabled)
+    }
+
+    /// An admitted slot that will not run (the turn did not complete): the marker is restored.
+    async fn dream_abandon(&self, slot: DreamSlot) {
+        let _ = slot;
+    }
+
+    /// Runs the consolidation of an admitted slot to its end. `cancel` is the user's stop or the session's close.
+    async fn dream_run(
+        &self,
+        job: DreamJob,
+        slot: DreamSlot,
+        progress: Arc<dyn DreamProgress>,
+        usage: Arc<dyn UsageSink>,
+        cancel: CancellationToken,
+    ) -> DreamOutcome {
+        let _ = (job, slot, progress, usage, cancel);
+        DreamOutcome::Failed {
+            message: "dream is not available".to_owned(),
+        }
     }
 
     /// Runs one extraction to its end. `cancel` is the session's close: once it is cancelled no further request is sent and no tool

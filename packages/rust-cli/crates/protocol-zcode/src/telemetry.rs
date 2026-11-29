@@ -460,7 +460,7 @@ impl Telemetry {
         fact.insert("requestId".into(), json!(call.message.as_str()));
         fact.insert("providerId".into(), json!(call.selection.provider));
         fact.insert("modelId".into(), json!(call.selection.model));
-        fact.insert("querySource".into(), json!(call.source.node_name()));
+        fact.insert("querySource".into(), json!(call.source.request_name()));
         let main_turn = call.source == QuerySource::MainThread && self.role == Role::Main;
         if let Some(command) = self.turn.as_ref().map(|turn| turn.command.clone())
             && main_turn

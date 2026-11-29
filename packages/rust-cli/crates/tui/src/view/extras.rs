@@ -99,6 +99,7 @@ impl AgentActivity {
             | QueryEvent::ExternalAgentConfig { .. }
             | QueryEvent::HookInvocation { .. }
             | QueryEvent::PromptBlocked { .. }
+            | QueryEvent::DisplayReply { .. }
             | QueryEvent::ExternalAgentContextReset { .. }
             | QueryEvent::ExternalAgentStatus { .. } => {}
         }

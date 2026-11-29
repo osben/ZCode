@@ -314,6 +314,7 @@ pub(crate) fn context(
     incognito: &rust_cli_kernel_api::incognito::IncognitoProfiles,
     code: Option<Arc<dyn rust_cli_kernel_api::lsp::CodeIntelligence>>,
     memory_roots: Option<Arc<dyn rust_cli_kernel_api::project_memory::MemoryRoots>>,
+    memory_updates: Option<Arc<rust_cli_kernel_api::dream::MemoryUpdates>>,
 ) -> Arc<PromptAssembler> {
     let machine = ports.environments.primary_machine();
     let assembler = PromptAssembler::new(
@@ -345,6 +346,10 @@ pub(crate) fn context(
         Some(roots) => assembler.with_memory_roots(roots).with_read_seed(Arc::new(
             crate::memory_seed::IndexSeed(tools.read_files.clone()),
         )),
+        None => assembler,
+    };
+    let assembler = match memory_updates {
+        Some(updates) => assembler.with_memory_updates(updates),
         None => assembler,
     };
     Arc::new(assembler)

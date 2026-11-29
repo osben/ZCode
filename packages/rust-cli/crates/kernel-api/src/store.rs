@@ -1302,6 +1302,15 @@ pub trait StoreQueries: Send + Sync {
         })
     }
 
+    /// Fork (slice 5): the rows of the shared session index a dream's session filter reads (Node `listSessions()`): not deleted and
+    /// not purging, of any task type, with their workspace id, directory and incognito profile. Stores without that read answer
+    /// `Unsupported`.
+    async fn dream_sources(&self) -> Result<Vec<crate::dream::DreamSource>, StoreError> {
+        Err(StoreError::Unsupported {
+            what: "dream sources".to_owned(),
+        })
+    }
+
     /// Fork: the session's execution worktree (`None`: an ordinary session). Stores without the columns answer
     /// `None`: they cannot hold one.
     async fn execution_worktree(

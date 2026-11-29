@@ -60,7 +60,7 @@ impl Trail {
             session: options.session_id.as_ref().map(|id| id.as_str().to_owned()),
             turn: options.run.as_ref().map(|run| run.as_str().to_owned()),
             trace: trace.map(str::to_owned),
-            query_source: request.source.node_name().to_owned(),
+            query_source: request.source.request_name().to_owned(),
             class: class_of(&request.source),
             route: route_of(endpoint.protocol),
             model: endpoint.model.clone(),
