@@ -206,10 +206,10 @@ impl Scalar {
         }
     }
 
-    fn render(&self, key: &str, indent: &str) -> String {
+    fn render(&self, key: &str, indent: &str) -> Option<String> {
         match self {
-            Self::Null => String::new(),
-            Self::Source(text) => text.clone(),
+            Self::Null => Some(String::new()),
+            Self::Source(text) => Some(text.clone()),
             Self::Text(value, style) => fold::scalar(
                 value,
                 *style,
@@ -223,26 +223,26 @@ impl Scalar {
 }
 
 /// The document as `Document.toString()` writes it, without the final line break, lines joined by `\n`.
-pub(crate) fn render(pairs: &[(String, Node)]) -> String {
+pub(crate) fn render(pairs: &[(String, Node)]) -> Option<String> {
     let mut lines = Vec::new();
     for (key, node) in pairs {
         match node {
-            Node::Scalar(scalar) => lines.push(pair_line(key, scalar, STEP)),
+            Node::Scalar(scalar) => lines.push(pair_line(key, scalar, STEP)?),
             Node::Map(entries) => {
                 lines.push(format!("{key}:"));
                 let nested = format!("{STEP}{STEP}");
                 for (child, scalar) in entries {
-                    lines.push(format!("{STEP}{}", pair_line(child, scalar, &nested)));
+                    lines.push(format!("{STEP}{}", pair_line(child, scalar, &nested)?));
                 }
             }
         }
     }
-    lines.join("\n")
+    Some(lines.join("\n"))
 }
 
-fn pair_line(key: &str, scalar: &Scalar, indent: &str) -> String {
-    match scalar.render(key, indent) {
+fn pair_line(key: &str, scalar: &Scalar, indent: &str) -> Option<String> {
+    Some(match scalar.render(key, indent)? {
         text if text.is_empty() => format!("{key}:"),
         text => format!("{key}: {text}"),
-    }
+    })
 }

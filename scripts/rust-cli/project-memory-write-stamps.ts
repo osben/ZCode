@@ -17,6 +17,7 @@ export interface StampCase {
   root: string;
   sessionId: string;
   expected: string;
+  loneSurrogate?: true;
 }
 
 export function stamp(
@@ -28,6 +29,10 @@ export function stamp(
   const filePath = extra.filePath ?? `${STAMP_ROOT}/fact.md`;
   const root = extra.root ?? STAMP_ROOT;
   const sessionId = extra.sessionId ?? SESSION;
+  const expected = stampMemoryOriginSessionId({ content, filePath, memoryRoot: root, sessionId });
+  // Node can cut a long run of characters outside the BMP inside a pair and write a lone surrogate, which no Rust string and
+  // no JSON golden can hold: the case then has no expected text and Rust must leave the file untouched.
+  const loneSurrogate = !expected.isWellFormed();
   return {
     name,
     shape,
@@ -35,7 +40,8 @@ export function stamp(
     filePath,
     root,
     sessionId,
-    expected: stampMemoryOriginSessionId({ content, filePath, memoryRoot: root, sessionId }),
+    expected: loneSurrogate ? "" : expected,
+    ...(loneSurrogate ? { loneSurrogate: true } : {}),
   };
 }
 
@@ -371,4 +377,6 @@ export const named: StampCase[] = [
     plain(`${"y".repeat(60)} ${"z".repeat(60)} ${"q".repeat(60)}`),
   ),
   stamp("plain value that needs quotes after parsing", "exotic", plain("- x")),
+  stamp("double quoted emoji run is cut inside a pair", "exotic", plain(`"${"😀".repeat(80)}"`)),
+  stamp("single quoted emoji run has no space to cut at", "exotic", plain(`'${"😀".repeat(80)}'`)),
 ];

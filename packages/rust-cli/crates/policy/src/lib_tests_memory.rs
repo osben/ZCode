@@ -35,6 +35,89 @@ fn denied(decision: &PermissionDecision) -> bool {
     matches!(decision, PermissionDecision::Deny { .. })
 }
 
+/// Node's permission matrix (goldens from the real code) through the real decision chain: each Node base decision is produced
+/// by the gate itself, in the mode or with the rule or tool answer that gives it, then the memory rule decides.
+#[tokio::test]
+async fn nodes_matrix_runs_through_the_real_decision_chain() {
+    const GOLDEN: &str = include_str!("../tests/golden/memory-file-permission.json");
+    // Rust trims a path argument (spec 6.3, known difference 2).
+    const SKIPPED: &[&str] = &["leading space in the path", "trailing space in the path"];
+    let golden: Value = serde_json::from_str(GOLDEN).expect("golden");
+    let always = PermissionDecision::Ask {
+        message: "always".to_owned(),
+        suggestions: Vec::new(),
+        once: false,
+        independent: false,
+        always_ask: true,
+    };
+    let mut checked = 0;
+    for case in golden["cases"].as_array().expect("cases") {
+        let tool = match case["tool"].as_str().expect("tool") {
+            "Write" => "Write",
+            "Edit" => "Edit",
+            _ => continue,
+        };
+        let name = case["name"].as_str().expect("name");
+        let Some(root) = case["root"].as_str().filter(|root| !root.is_empty()) else {
+            continue;
+        };
+        // The gate reads the working directory from the session's shell, which a test machine does not have.
+        if case["cwd"] != case["workspaceRoot"] || SKIPPED.contains(&name) {
+            continue;
+        }
+        let input = case["input"].clone();
+        for (base, mode, rule, own) in [
+            ("build ask", PermissionMode::Default, None, None),
+            (
+                "project ask rule",
+                PermissionMode::Default,
+                Some(RuleBehavior::Ask),
+                None,
+            ),
+            (
+                "always ask",
+                PermissionMode::Default,
+                None,
+                Some(always.clone()),
+            ),
+            (
+                "project deny rule",
+                PermissionMode::Default,
+                Some(RuleBehavior::Deny),
+                None,
+            ),
+            ("plan deny", PermissionMode::Plan, None, None),
+        ] {
+            let table = Arc::new(MemoryFileRootTable::new());
+            table.set(&SessionId::new("s1"), std::path::PathBuf::from(root));
+            let gate = PolicyGate::new(match rule {
+                Some(behavior) => rules(&[(behavior, tool)]),
+                None => PermissionRules::default(),
+            })
+            .with_node_plan_mode(true)
+            .with_memory_roots(table);
+            let mut ctx = context(mode);
+            ctx.base_mode = mode;
+            ctx.workspace.root = EnvPath::new(case["workspaceRoot"].as_str().expect("workspace"));
+            let decision = gate
+                .decide(
+                    &Named(tool, own.unwrap_or(PermissionDecision::Passthrough)),
+                    &input,
+                    &ctx,
+                )
+                .await;
+            let overridden = case["overridden"][base].as_bool().expect("overridden");
+            assert_eq!(
+                matches!(decision, PermissionDecision::Allow { .. }),
+                overridden,
+                "{name}: {base}: {decision:?}"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 300, "{checked}");
+}
+
 #[tokio::test]
 async fn a_markdown_file_in_the_root_is_allowed_where_the_mode_asks() {
     let (gate, _) = gate_with(PermissionRules::default());
@@ -143,6 +226,23 @@ async fn the_rule_keeps_denies_ask_rules_and_always_asks() {
     ));
 }
 
+/// Node asks about a project ask rule before its plan gate (`service.ts` checks the rule first), and the memory rule keeps that
+/// ask. This holds for every path, not only memory files.
+#[tokio::test]
+async fn an_ask_rule_asks_in_plan_mode_for_a_memory_file_and_any_other_path() {
+    let path = format!("{ROOT}/fact.md");
+    for rule in ["Write", "Edit(//home/u/**)", "Edit(//w/**)"] {
+        let (gate, _) = gate_with(rules(&[(RuleBehavior::Ask, rule)]));
+        for target in [path.as_str(), "/w/notes.md"] {
+            let decision = write_decision(&gate, PermissionMode::Plan, target).await;
+            let covered = rule == "Write"
+                || (rule.contains("/home/u") && target == path)
+                || (rule.contains("//w/") && target == "/w/notes.md");
+            assert_eq!(asked(&decision), covered, "{rule} {target}: {decision:?}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn auto_mode_denies_everything_and_the_rule_stays_out() {
     let (gate, _) = gate_with(PermissionRules::default());
@@ -194,20 +294,68 @@ async fn a_call_on_an_extra_machine_is_not_a_memory_write() {
     assert!(asked(&decision));
 }
 
+/// A PreToolUse hook's ask over a memory file the rule allows: Node merges the hook into the static decision first, so the
+/// ask survives only where that decision is an allow.
 #[tokio::test]
-async fn the_hook_allow_path_does_not_stop_at_the_safety_ask_of_a_memory_file() {
+async fn a_hook_ask_over_a_safe_memory_file_applies_only_over_a_static_allow() {
     let (gate, _) = gate_with(PermissionRules::default());
     let tool = Named("Write", PermissionDecision::Passthrough);
-    let context = context(PermissionMode::Default);
-    // The root has a `.zcode` ancestor: the safety check of the file tools would ask.
-    let safe = gate
-        .check_rules(&tool, &write(&format!("{ROOT}/fact.md")), &context)
-        .await;
-    assert_eq!(safe, None);
-    let sensitive = gate
-        .check_rules(&tool, &write(&format!("{ROOT}/skills/fact.md")), &context)
-        .await;
-    assert!(matches!(sensitive, Some(PermissionDecision::Ask { .. })));
+    let safe = write(&format!("{ROOT}/fact.md"));
+    for (mode, applies) in [
+        (PermissionMode::Default, false),
+        (PermissionMode::AcceptEdits, false),
+        (PermissionMode::Plan, false),
+        (PermissionMode::BypassPermissions, true),
+    ] {
+        assert_eq!(
+            gate.hook_ask_applies(&tool, &safe, &context(mode)).await,
+            applies,
+            "{mode:?}"
+        );
+    }
+    // Any other call keeps the hook's ask.
+    for input in [
+        write(&format!("{ROOT}/skills/fact.md")),
+        write("/w/notes.md"),
+    ] {
+        assert!(
+            gate.hook_ask_applies(&tool, &input, &context(PermissionMode::Default))
+                .await
+        );
+    }
+}
+
+/// Node's recheck is the whole static decision: plan mode denies what it would ask, dont-ask turns an ask into a denial, and
+/// yolo allows before any rule is read. The texts are the ones of the decision itself.
+#[tokio::test]
+async fn the_recheck_runs_the_whole_static_decision_with_node_s_texts() {
+    let tool = Named("Write", PermissionDecision::Passthrough);
+    let input = write("/w/notes.md");
+    let gate = PolicyGate::default().with_node_plan_mode(true);
+    assert_eq!(
+        gate.recheck_updated_input(&tool, &input, &context(PermissionMode::Plan))
+            .await,
+        Some(deny(texts::PLAN_MODE_READ_ONLY))
+    );
+    assert_eq!(
+        gate.recheck_updated_input(&tool, &input, &context(PermissionMode::DontAsk))
+            .await,
+        Some(deny(texts::dont_ask_rejected("Write")))
+    );
+    // Yolo allows before a project deny rule.
+    let denied = PolicyGate::new(rules(&[(RuleBehavior::Deny, "Write")])).with_node_plan_mode(true);
+    assert_eq!(
+        denied
+            .recheck_updated_input(&tool, &input, &context(PermissionMode::BypassPermissions))
+            .await,
+        None
+    );
+    assert_eq!(
+        denied
+            .recheck_updated_input(&tool, &input, &context(PermissionMode::Default))
+            .await,
+        Some(deny("Permission to use Write has been denied."))
+    );
 }
 
 #[tokio::test]

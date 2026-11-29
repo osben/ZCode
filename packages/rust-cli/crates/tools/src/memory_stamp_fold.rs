@@ -31,7 +31,7 @@ pub(crate) struct Place<'a> {
 }
 
 /// `value` as a scalar of `style` in a block mapping value position (never a key, never inside a flow collection).
-pub(crate) fn scalar(value: &str, style: Style, place: Place<'_>) -> String {
+pub(crate) fn scalar(value: &str, style: Style, place: Place<'_>) -> Option<String> {
     match style {
         Style::Plain => plain(value, place),
         Style::Single => single_quoted(value, place),
@@ -41,7 +41,7 @@ pub(crate) fn scalar(value: &str, style: Style, place: Place<'_>) -> String {
 
 /// `plainString`: a value that would not read back as the same string is quoted instead. The caller never gives a value with a
 /// line break or a document marker.
-fn plain(value: &str, place: Place<'_>) -> String {
+fn plain(value: &str, place: Place<'_>) -> Option<String> {
     if needs_quotes(value) || looks_like_other_type(value) {
         return quoted(value, place);
     }
@@ -173,7 +173,7 @@ fn is_float(unsigned: &str) -> bool {
 
 /// `quotedString` with the default options: a single quoted string when the value has a double quote and no single quote,
 /// otherwise a double quoted one.
-fn quoted(value: &str, place: Place<'_>) -> String {
+fn quoted(value: &str, place: Place<'_>) -> Option<String> {
     if value.contains('"') && !value.contains('\'') {
         single_quoted(value, place)
     } else {
@@ -181,24 +181,24 @@ fn quoted(value: &str, place: Place<'_>) -> String {
     }
 }
 
-fn single_quoted(value: &str, place: Place<'_>) -> String {
+fn single_quoted(value: &str, place: Place<'_>) -> Option<String> {
     let text = format!("'{}'", value.replace('\'', "''"));
     fold(&text, place, Mode::Flow)
 }
 
 /// `doubleQuotedString` for a value without control characters: JSON's escapes only cover the quote and the backslash.
-fn double_quoted(value: &str, place: Place<'_>) -> String {
+fn double_quoted(value: &str, place: Place<'_>) -> Option<String> {
     let text = format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""));
     fold(&text, place, Mode::Quoted)
 }
 
 /// `foldFlowLines` (the `flow` and `quoted` modes; the text has no line break).
-fn fold(text: &str, place: Place<'_>, mode: Mode) -> String {
+fn fold(text: &str, place: Place<'_>, mode: Mode) -> Option<String> {
     let units: Vec<u16> = text.encode_utf16().collect();
     let indent_len = place.indent.encode_utf16().count();
     let end_step = (1 + MIN_CONTENT_WIDTH).max((1 + LINE_WIDTH).saturating_sub(indent_len));
     if units.len() <= end_step {
-        return text.to_owned();
+        return Some(text.to_owned());
     }
     let at = |index: isize| -> Option<u16> {
         usize::try_from(index)
@@ -269,7 +269,7 @@ fn fold(text: &str, place: Place<'_>, mode: Mode) -> String {
                         esc_start - 1
                     };
                     if escaped.contains(&j) {
-                        return text.to_owned();
+                        return Some(text.to_owned());
                     }
                     folds.push(j);
                     escaped.insert(j);
@@ -291,9 +291,25 @@ fn assemble(
     indent: &str,
     mode: Mode,
     text: &str,
-) -> String {
+) -> Option<String> {
     if folds.is_empty() {
-        return text.to_owned();
+        return Some(text.to_owned());
+    }
+    // JavaScript cuts between UTF-16 units, so a long run of characters outside the BMP can be cut inside one. Node then writes
+    // a lone surrogate, which a Rust string cannot hold: decline the stamp instead of writing something else.
+    let splits_a_pair = |at: isize| {
+        usize::try_from(at)
+            .ok()
+            .filter(|at| *at > 0 && *at < units.len())
+            .is_some_and(|at| {
+                (0xd800..0xdc00).contains(&units[at - 1]) && (0xdc00..0xe000).contains(&units[at])
+            })
+    };
+    if folds
+        .iter()
+        .any(|fold| splits_a_pair(*fold) || splits_a_pair(*fold + 1))
+    {
+        return None;
     }
     let slice = |from: isize, to: isize| {
         let from = usize::try_from(from).unwrap_or(0).min(units.len());
@@ -318,5 +334,5 @@ fn assemble(
             result.push_str(&format!("\n{indent}{}", slice(*fold + 1, end)));
         }
     }
-    result
+    Some(result)
 }

@@ -732,6 +732,25 @@
       "expected": "---\nname: a\ndescription: - x\nmetadata:\n  type: user\n---\nbody"
     },
     {
+      "name": "double quoted emoji run is cut inside a pair",
+      "shape": "exotic",
+      "content": "---\nname: a\ndescription: \"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\"\nmetadata:\n  type: user\n---\nbody",
+      "filePath": "/storage/memories/projects/project-0123456789abcdef/memory/fact.md",
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "sessionId": "sess_0198aa11-bb22-7cc3-8d44-eeff00112233",
+      "expected": "",
+      "loneSurrogate": true
+    },
+    {
+      "name": "single quoted emoji run has no space to cut at",
+      "shape": "exotic",
+      "content": "---\nname: a\ndescription: '😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀'\nmetadata:\n  type: user\n---\nbody",
+      "filePath": "/storage/memories/projects/project-0123456789abcdef/memory/fact.md",
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "sessionId": "sess_0198aa11-bb22-7cc3-8d44-eeff00112233",
+      "expected": "---\nname: a\ndescription: '😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀'\nmetadata:\n  node_type: memory\n  type: user\n  originSessionId: sess_0198aa11-bb22-7cc3-8d44-eeff00112233\n---\nbody"
+    },
+    {
       "name": "corpus 0",
       "shape": "exotic",
       "content": "---\nname: fact-0\r\nmetadata:\r\n  type: reference\r\n  originSessionId: sess_c49d770\r\n---\r\nBody text.\r\n",

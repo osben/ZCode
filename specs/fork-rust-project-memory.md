@@ -457,14 +457,23 @@ Order: 1, then 2, then 3, then 4, then 5, then 6. Slices 2 and 3 can run in para
   ancestor, which every real root has) of a safe target becomes an allow. A deny, an ask rule, an always-ask and any call in auto mode
   stay as they were. The safety ask is why the rule must sit before the outer chain: under Node's plan mode the outer chain would turn
   that ask into the plan denial. A call on an extra machine, and any tool but Write and Edit, are not memory writes.
-  `check_rules` (the check after a hook allows or asks) applies the same step, so a PreToolUse hook's own ask still reaches the user
-  with the hook's message, as Node keeps `hook.PreToolUse.ask`.
+- A PreToolUse hook's ask. Node merges the hook into the static decision first and applies the memory rule after
+  (`permission-flow.ts`, `hook-flow.ts`): the hook's ask only turns an allow into an ask (`hook.PreToolUse.ask`, which the rule
+  keeps); over an ask or a plan denial it changes nothing, and the rule then allows the write. So for a memory file the rule allows,
+  the hook's ask survives only where the static decision without the rule is an allow (yolo, or an allow rule), and not in default,
+  acceptEdits or plan mode. `PermissionGate::hook_ask_applies` (default: true, an additive kernel-api method) answers that and the
+  pipeline asks the user for the hook's ask only when it is true.
+- Ask rules in plan mode (a general fix). Node checks a project ask rule before its plan gate, so the rule's ask is put to the user in
+  plan mode, for every path. Rust's outer chain denied it with the plan text under the Node plan semantics; it now asks (an ask rule
+  is treated like the asks the plan gate lets through). A whole-tool ask rule on Write over a memory file keeps its ask in plan mode.
 - The recheck. `PermissionGate::recheck_updated_input` (default: none; an additive method on the kernel-api trait, so no
-  implementor changes) runs the inner chain with the memory step on the input a PermissionRequest hook rewrote: deny gives deny, an
-  ask rule or a target anywhere under the root (also a sensitive path or a name that is not lower-case `.md`) gives an ask that the
-  pipeline puts to the user without running the hooks again, anything else lets the hook's answer stand (also in plan mode, where
-  only the calls the plan gate lets through can reach a prompt). Not in guarded mode. This is Node's whole recheck, so for every
-  tool a hook rewrite into a path with a deny rule is now refused (before, Rust ran it).
+  implementor changes) is Node's `recheckPermissionHookModifiedInput`: the whole static decision of the rewritten input (mode, plan
+  gate, dont-ask, rules, then the memory rule), and then Node's filter. A deny is a deny, with the decision's own text (the plan
+  text in plan mode, the dont-ask text in dont-ask mode); an ask is put to the user again, without running the hooks, only when a
+  project ask rule asked or the target is anywhere under the memory root (also a sensitive path or a name that is not lower-case
+  `.md`); anything else lets the hook's answer stand. Yolo allows before any rule is read, as in Node's service. Not in guarded mode.
+  This holds for every tool, with no memory table: a PermissionRequest hook that rewrites `Bash pwd` into `Bash touch x` is now
+  denied in plan mode (before, Rust ran it). Node's deny also carries a rule id and a mode; Rust's tool error carries the text only.
 - Read before write. `FileTools::auto_allowed` (Rust only, the rule that skips the read check when a permission rule already allows
   the write) is false for anything under the memory root: Node requires a Read before an existing memory file is overwritten, and the
   allow rule must not turn that off.
@@ -478,15 +487,22 @@ Order: 1, then 2, then 3, then 4, then 5, then 6. Slices 2 and 3 can run in para
   boolean, a null or a plain integer. It reproduces the 80 column fold of `foldFlowLines` in UTF-16 units, the quoting a plain value
   needs, and the style of a replaced origin. Anything outside that set is declined and the file is written untouched (no stamp): a
   comment, a blank line, a flow collection, a block scalar, an anchor, a tab, a multi-line scalar, a double quoted escape other than
-  `\"` and `\\`, a number that is not a plain integer, a nested map other than `metadata`. Node stamps most of those, so this is the
-  documented divergence on exotic input. Where Node reports a YAML error it also writes the file untouched, so declining is never
+  `\"` and `\\`, a number that is not a plain integer, a nested map other than `metadata`, a fold that would cut a surrogate pair (a
+  long run of characters outside the BMP in a double quoted value: Node writes a lone surrogate, which a Rust string cannot hold).
+  Node stamps most of those, so this is the documented divergence on exotic input. Where Node reports a YAML error it also writes the file untouched, so declining is never
   stricter than Node on a broken file.
 - Goldens. `scripts/rust-cli/project-memory-write-goldens.ts` (with three helper modules, run with
   `TSX_TSCONFIG_PATH=$PWD/scripts/rust-cli/tsconfig.memory-write-goldens.json pnpm exec tsx ...`) writes
-  `policy/tests/golden/memory-file-permission.json` (88 inputs by 8 base decisions, Node's `targetsMemoryFile` too) and
-  `tools/tests/golden/memory-stamp.json` (about 80 named files and 420 seeded cases, 416 stamped by Node, yaml 2.9.1). The tests
-  require byte equality on every case marked as a model shape (218 cases) and "exact or untouched" on the rest (283 cases: 268 are
-  exact, 15 are untouched).
+  `policy/tests/golden/memory-file-permission.json` (90 inputs by 8 base decisions, Node's `targetsMemoryFile` too) and
+  `tools/tests/golden/memory-stamp.json` (about 80 named files and 420 seeded cases, 418 stamped by Node, yaml 2.9.1). The tests
+  require byte equality on every case marked as a model shape (218 cases) and "exact or untouched" on the rest (285 cases, most of
+  them exact). The permission matrix runs through the real decision chain: each Node base decision is produced by the gate itself
+  (default mode, a project ask rule, an always-ask tool answer, a deny rule, plan mode); Node's yolo and auto cases are covered by
+  separate tests, since Rust's auto mode has its own fast path. Containment follows Node's `isContainedRelativePath`, also for a
+  name that starts with `..\` on POSIX.
+- Children. A child registers its root in `drive`, the only caller of the run loop, so a resumed child registers again for each run;
+  between runs (parked) it has no entry. A guard forgets the root on a panic and on a cancelled run, and two children running at the
+  same time have separate entries (tested).
 - Known differences. (1) No table is given in production yet, so no session, main or child, gets the rule or the stamp (see
   above). (2) The rule judges the path the tool writes: Rust trims a path argument (`" /root/x.md"` is `/root/x.md`), Node's rule
   does not, so Node's rule would not have matched that string. (3) Node's `relative` check on Windows is not covered (the generator

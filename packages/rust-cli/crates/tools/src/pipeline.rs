@@ -611,6 +611,12 @@ impl Pipeline {
                 independent,
                 always_ask: _,
             }) => match self.gate.check_rules(tool, &input, context).await {
+                // Fork (project memory): a hook's ask over a memory file that the rule allows changes nothing (Node merges the
+                // hook into the static decision before its memory rule).
+                _ if !self.gate.hook_ask_applies(tool, &input, context).await => self
+                    .decide(tool, &schema, input, &call, messages)
+                    .await
+                    .map_err(other),
                 Some(PermissionDecision::Deny { message }) => Err(other(error(message))),
                 Some(PermissionDecision::Ask { .. }) => self
                     .decide(tool, &schema, input, &call, messages)

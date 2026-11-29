@@ -129,7 +129,7 @@ fn stamped_front_matter(front: &str, session: &str) -> Option<String> {
             Scalar::Text(session.to_owned(), crate::memory_stamp_fold::Style::Plain),
         )),
     }
-    Some(yaml::render(&pairs))
+    yaml::render(&pairs)
 }
 
 #[cfg(test)]

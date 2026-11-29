@@ -25,6 +25,9 @@ struct Case {
     #[serde(rename = "sessionId")]
     session_id: String,
     expected: String,
+    /// Node cut a pair in two: no expected text exists, and the file must stay untouched.
+    #[serde(default, rename = "loneSurrogate")]
+    lone_surrogate: bool,
 }
 
 fn run(case: &Case) -> String {
@@ -79,7 +82,7 @@ fn an_exotic_shape_is_exact_or_untouched() {
     let mut failures = Vec::new();
     for case in golden.cases.iter().filter(|case| case.shape == "exotic") {
         let got = run(case);
-        if got == case.expected {
+        if got == case.expected && !case.lone_surrogate {
             exact += 1;
         } else if got == case.content {
             untouched += 1;
@@ -92,6 +95,22 @@ fn an_exotic_shape_is_exact_or_untouched() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(exact > 250 && untouched > 5, "{exact} {untouched}");
+}
+
+/// A fold inside a surrogate pair cannot be written as a Rust string, so the stamp is declined rather than written differently.
+#[test]
+fn a_fold_inside_a_surrogate_pair_declines_the_stamp() {
+    let emoji = "\u{1F600}".repeat(80);
+    let content =
+        format!("---\nname: a\ndescription: \"{emoji}\"\nmetadata:\n  type: user\n---\nbody");
+    let got = stamp(
+        &content,
+        "/s/memory/x.md",
+        Some("/s/memory"),
+        "sess_1",
+        PathStyle::Posix,
+    );
+    assert_eq!(got, content);
 }
 
 #[test]

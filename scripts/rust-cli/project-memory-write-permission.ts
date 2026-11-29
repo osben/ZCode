@@ -124,6 +124,8 @@ const targets: Target[] = [
   sensitive("dream journal prefix only", ".fork_dream-journal-old"),
   { name: "backslash separator", input: f(`${ROOT}/a\\.git\\x.md`) },
   { name: "backslash in a safe name", input: f(`${ROOT}/a\\b.md`) },
+  { name: "name starting with dot dot and a backslash", input: f(`${ROOT}/..\\x.md`) },
+  { name: "name starting with two dots", input: f(`${ROOT}/..x.md`) },
   sensitive("git notes", ".git-notes"),
   { name: "git file", input: f(`${ROOT}/.git`) },
   sensitive("zero width in a segment", `.g${zeroWidth}it`),

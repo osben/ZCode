@@ -52,9 +52,14 @@ const SENSITIVE_SEGMENTS: &[&str] = &[
 
 /// `path` relative to `root` when it is strictly inside it (Node's `isContainedRelativePath`: not empty, not `..`).
 pub fn contained_relative(style: PathStyle, root: &str, path: &str) -> Option<String> {
-    style
-        .relative(root, path)
-        .filter(|relative| !relative.is_empty())
+    // A name that starts with `..\` is contained for `relative` on POSIX but not for Node's check, which also looks for a
+    // backslash after the two dots.
+    style.relative(root, path).filter(|relative| {
+        !relative.is_empty()
+            && relative != ".."
+            && !relative.starts_with("../")
+            && !relative.starts_with("..\\")
+    })
 }
 
 /// Node `containsSensitiveMemoryPathSegment`: segments are split on both separators on every platform.

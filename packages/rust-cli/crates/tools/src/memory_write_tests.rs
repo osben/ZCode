@@ -438,8 +438,10 @@ async fn a_child_writes_its_own_root_with_its_own_session_and_never_the_parents(
     assert!(after.is_error);
 }
 
+/// Node merges a PreToolUse hook's ask into the static decision first and applies the memory rule after: the ask survives only
+/// where the static decision is an allow (yolo here); in every other mode the memory write runs without a question.
 #[tokio::test]
-async fn a_pre_tool_use_hook_ask_still_reaches_the_user_for_a_memory_file() {
+async fn a_pre_tool_use_hook_ask_follows_nodes_order_in_each_mode() {
     let hooks = [(
         HookEventName::PreToolUse,
         HookOutcome {
@@ -447,17 +449,113 @@ async fn a_pre_tool_use_hook_ask_still_reaches_the_user_for_a_memory_file() {
             ..HookOutcome::default()
         },
     )];
-    let rig = rig(MemoryEnvironment::new(facts()), &hooks, deny());
-    let output = run(
-        &rig,
-        &rig.write,
-        MAIN,
-        PermissionMode::Default,
-        json!({"file_path": format!("{ROOT}/hooked.md"), "content": FACT}),
-    )
-    .await;
-    assert!(output.is_error);
-    assert_eq!(asked_messages(&rig), ["hook asks"]);
+    for (mode, asked) in [
+        (PermissionMode::Default, false),
+        (PermissionMode::AcceptEdits, false),
+        (PermissionMode::Plan, false),
+        (PermissionMode::BypassPermissions, true),
+    ] {
+        let rig = rig(MemoryEnvironment::new(facts()), &hooks, deny());
+        let output = run(
+            &rig,
+            &rig.write,
+            MAIN,
+            mode,
+            json!({"file_path": format!("{ROOT}/hooked.md"), "content": FACT}),
+        )
+        .await;
+        assert_eq!(output.is_error, asked, "{mode:?}: {}", text(&output));
+        let expected: &[&str] = if asked { &["hook asks"] } else { &[] };
+        assert_eq!(asked_messages(&rig), expected, "{mode:?}");
+    }
+}
+
+/// A shell tool: `pwd` is read-only, anything else is not.
+struct Shell;
+
+#[async_trait]
+impl Tool for Shell {
+    fn name(&self) -> &str {
+        "Bash"
+    }
+    fn input_schema(&self) -> Value {
+        json!({"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]})
+    }
+    fn description(&self, _context: &rust_cli_kernel_api::tool::PromptContext) -> String {
+        String::new()
+    }
+    fn is_read_only(&self, input: &Value) -> bool {
+        input["command"] == "pwd"
+    }
+    fn permission_subject(
+        &self,
+        input: &Value,
+    ) -> Option<rust_cli_kernel_api::permission::PermissionSubject> {
+        Some(rust_cli_kernel_api::permission::PermissionSubject::Shell {
+            command: input["command"].as_str().unwrap_or_default().to_owned(),
+        })
+    }
+    async fn call(
+        &self,
+        input: Value,
+        _context: ToolUseContext,
+        _progress: mpsc::Sender<rust_cli_kernel_api::tool::ToolProgress>,
+    ) -> Result<ToolOutput, rust_cli_kernel_api::tool::ToolError> {
+        Ok(rust_cli_kernel_api::tool::text(format!(
+            "ran {}",
+            input["command"].as_str().unwrap_or_default()
+        )))
+    }
+}
+
+/// Node's recheck is the whole static decision, with no memory table anywhere: a hook that turns an allow into an ask and a
+/// PermissionRequest hook that rewrites `pwd` into `touch x`. Plan mode denies it, dont-ask denies it, yolo lets it run.
+#[tokio::test]
+async fn the_recheck_applies_the_whole_static_decision_without_a_memory_table() {
+    let hooks = [
+        (
+            HookEventName::PreToolUse,
+            HookOutcome {
+                decision: Some(PermissionDecision::ask("hook asks", Vec::new())),
+                ..HookOutcome::default()
+            },
+        ),
+        (
+            HookEventName::PermissionRequest,
+            HookOutcome {
+                decision: Some(PermissionDecision::Allow {
+                    updated_input: None,
+                }),
+                updated_input: Some(json!({"command": "touch x"})),
+                ..HookOutcome::default()
+            },
+        ),
+    ];
+    let shell: Arc<dyn Tool> = Arc::new(Shell);
+    for (mode, expected) in [
+        (
+            PermissionMode::Plan,
+            "Plan mode only allows read-only, non-destructive tools".to_owned(),
+        ),
+        (
+            PermissionMode::DontAsk,
+            rust_cli_policy::texts::dont_ask_rejected("Bash"),
+        ),
+        (PermissionMode::BypassPermissions, "ran touch x".to_owned()),
+    ] {
+        let rig = rig(MemoryEnvironment::new(facts()), &hooks, deny());
+        let output = run(&rig, &shell, "sess_none", mode, json!({"command": "pwd"})).await;
+        assert!(
+            text(&output).contains(&expected),
+            "{mode:?}: {}",
+            text(&output)
+        );
+        assert_eq!(
+            output.is_error,
+            mode != PermissionMode::BypassPermissions,
+            "{mode:?}"
+        );
+    }
 }
 
 fn rewrite(to: &str) -> [(HookEventName, HookOutcome); 1] {

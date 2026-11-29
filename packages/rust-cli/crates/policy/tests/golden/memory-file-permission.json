@@ -972,6 +972,48 @@
       }
     },
     {
+      "name": "name starting with dot dot and a backslash",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/..\\x.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": false,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "name starting with two dots",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/..x.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
       "name": "git notes",
       "tool": "Write",
       "input": {
