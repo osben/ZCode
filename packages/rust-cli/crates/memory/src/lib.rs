@@ -8,11 +8,19 @@
 
 mod blocks;
 pub mod entrypoint;
+#[cfg(test)]
+mod extraction_golden;
+mod extraction_gate;
+mod extraction_prompt;
+mod extraction_scheduler;
 mod index;
 mod js;
+mod manifest;
 mod overrides;
 mod project;
 mod project_root;
+
+pub use extraction_prompt::{ManifestEntry, build_extraction_prompt, format_manifest};
 
 pub use index::format_project_memory_index;
 pub use overrides::{MemoryOverrides, load_memory_overrides};

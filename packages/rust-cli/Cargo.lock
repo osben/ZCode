@@ -2276,14 +2276,20 @@ dependencies = [
 name = "rust-cli-memory"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "regress",
  "rust-cli-base",
  "rust-cli-fs",
  "rust-cli-kernel-api",
+ "rust-cli-policy",
+ "rust-cli-prompts",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
  "tracing",
+ "yaml-rust2",
 ]
 
 [[package]]
