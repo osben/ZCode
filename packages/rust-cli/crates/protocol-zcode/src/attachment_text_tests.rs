@@ -1,26 +1,9 @@
+use encoding_rs::{GBK, UTF_8};
+
 use super::*;
 
 fn gbk(text: &str) -> Vec<u8> {
     GBK.encode(text).0.into_owned()
-}
-
-#[test]
-fn encodings_are_detected_in_nodes_order() {
-    assert_eq!(detect(b"\xef\xbb\xbfplain"), Some(UTF_8));
-    // A UTF-16LE BOM wins over the NUL bytes that would make it binary.
-    assert_eq!(detect(b"\xff\xfea\x00b\x00"), Some(UTF_16LE));
-    assert_eq!(detect(b"a\x00b"), None);
-    assert_eq!(detect(b"\x01\x02\x03a"), None);
-    assert_eq!(detect("中文 text".as_bytes()), Some(UTF_8));
-    assert_eq!(detect(&gbk("中文 text")), Some(GBK));
-    // A GBK file cut inside a two-byte character still round-trips once the cut byte is dropped.
-    let mut cut = gbk("中文");
-    cut.push(0xd6);
-    assert_eq!(detect(&cut), Some(GBK));
-    // Four-byte GB18030 sequences have no GBK form.
-    let gb18030 = GB18030.encode("中😀").0.into_owned();
-    assert_eq!(detect(&gb18030), Some(GB18030));
-    assert_eq!(detect(b"\x81"), None);
 }
 
 #[test]

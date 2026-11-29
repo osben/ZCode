@@ -633,6 +633,7 @@ fn an_unreadable_index_is_not_announced_as_removed() {
         crate::instructions::Layout {
             unreadable: &unreadable,
             index_as_context: false,
+            js_trim: false,
         },
     );
     assert!(kept.is_none());
@@ -682,6 +683,7 @@ fn a_changed_index_is_the_same_delta_in_both_layouts() {
         let layout = crate::instructions::Layout {
             unreadable: &[],
             index_as_context: as_context,
+            js_trim: false,
         };
         let history = announced(layout, &[rule(&path, INDEX)]);
         let (text, _) = crate::instructions::announce_with(

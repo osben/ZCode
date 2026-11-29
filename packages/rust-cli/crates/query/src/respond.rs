@@ -298,7 +298,7 @@ pub(crate) async fn respond(
         scope,
         (request, composition),
         (response, text_only.is_some()),
-        &assistant_id,
+        (&assistant_id, history),
     )
     .await;
     let mut aborted_streaming = scope.abort.is_aborted();
@@ -327,7 +327,7 @@ pub(crate) async fn respond(
             scope,
             (request, composition),
             (response, text_only.is_some()),
-            &assistant_id,
+            (&assistant_id, history),
         )
         .await;
         aborted_streaming = scope.abort.is_aborted();
@@ -361,7 +361,7 @@ pub(crate) async fn respond(
                 .sink
                 .commit_metered(None, Metered::Model(call))
                 .await?;
-            while batch.next_completion().await {}
+            while batch.next_completion(history).await {}
             Err(error.into())
         }
         Ending::Commit { assistant, call } => {
@@ -389,7 +389,7 @@ async fn stream(
     scope: &Arc<RunScope>,
     (request, composition): (ModelRequest, crate::composition::Breakdown),
     (response, text_only): (usize, bool),
-    assistant_id: &MessageId,
+    (assistant_id, history): (&MessageId, &[Message]),
 ) -> Streamed {
     let started = scope.parts.clock.now_ms();
     crate::request::record_composition(scope, &request, &composition, started);
@@ -498,7 +498,7 @@ async fn stream(
                 }
             },
             Some((index, output)) = batch.next_done(), if batch.has_running() => {
-                batch.complete(index, output).await;
+                batch.complete(index, output, history).await;
                 hand_out(scope, &mut batch, &mut handed);
             }
         }
@@ -801,7 +801,7 @@ async fn commit_batch(
         for ready in batch.take_ready() {
             commit_ready(scope, history, ready).await?;
         }
-        if !batch.has_unfinished() || !batch.next_completion().await {
+        if !batch.has_unfinished() || !batch.next_completion(history).await {
             break;
         }
     }

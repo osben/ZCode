@@ -5,9 +5,10 @@
 
 use std::path::Path;
 
-use encoding_rs::{Encoding, GB18030, GBK, UTF_8, UTF_16LE};
+use encoding_rs::Encoding;
 use rust_cli_base::js::string::{trim, utf16_len, utf16_prefix};
 // Node's `estimateTokens`, the shared base implementation (tokens.rs `estimate_text`).
+use rust_cli_base::text_encoding::detect;
 use rust_cli_base::tokens::estimate_text as estimate_tokens;
 use rust_cli_kernel_api::message::{AttachedBody, TextRead};
 use tokio::io::AsyncReadExt;
@@ -26,63 +27,6 @@ const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 const PARTIAL_VIEW_FIT_RATIO: f64 = 0.85;
 const PARTIAL_VIEW_SHRINK_RATIO: f64 = 0.7;
 const PARTIAL_VIEW_SHRINK_STEPS: usize = 6;
-const BINARY_CONTROL_BYTE_THRESHOLD: f64 = 0.3;
-const MAX_DETECTION_TRAILING_DROP_BYTES: usize = 3;
-
-/// Node `detectTextEncoding`: `None` is Node's "Unsupported or binary text encoding". The BOMs are checked before the
-/// binary test (UTF-16 holds NUL bytes).
-pub(crate) fn detect(buffer: &[u8]) -> Option<&'static Encoding> {
-    if buffer.starts_with(&[0xef, 0xbb, 0xbf]) {
-        return Some(UTF_8);
-    }
-    if buffer.starts_with(&[0xff, 0xfe]) {
-        return Some(UTF_16LE);
-    }
-    if looks_like_binary(buffer) {
-        return None;
-    }
-    if std::str::from_utf8(buffer).is_ok() {
-        return Some(UTF_8);
-    }
-    // Node tries gb2312, gbk, gb18030 (iconv-lite); in encoding_rs gb2312 is a label of GBK.
-    [GBK, GB18030]
-        .into_iter()
-        .find(|encoding| round_trips(buffer, encoding))
-}
-
-fn looks_like_binary(buffer: &[u8]) -> bool {
-    if buffer.is_empty() {
-        return false;
-    }
-    let mut control = 0usize;
-    for &byte in buffer {
-        if byte == 0 {
-            return true;
-        }
-        if byte < 0x09 || (byte > 0x0d && byte < 0x20) {
-            control += 1;
-        }
-    }
-    control as f64 / buffer.len() as f64 > BINARY_CONTROL_BYTE_THRESHOLD
-}
-
-/// Node `roundTripsWithOptionalTrailingDrop`: the bytes, less up to 3 trailing ones (a cut multi-byte character),
-/// decode and encode back to themselves. encoding_rs encodes an unmappable character as `&#…;`, so that is a failure
-/// too.
-fn round_trips(buffer: &[u8], encoding: &'static Encoding) -> bool {
-    (0..=MAX_DETECTION_TRAILING_DROP_BYTES.min(buffer.len())).any(|drop| {
-        let candidate = &buffer[..buffer.len() - drop];
-        if candidate.is_empty() {
-            return false;
-        }
-        let (decoded, malformed) = encoding.decode_without_bom_handling(candidate);
-        if malformed {
-            return false;
-        }
-        let (encoded, _, unmappable) = encoding.encode(&decoded);
-        !unmappable && encoded.as_ref() == candidate
-    })
-}
 
 /// Node `getUtf8CompletionBytes`: the bytes a UTF-8 sequence cut at the end of `buffer` still lacks.
 fn utf8_completion_bytes(buffer: &[u8]) -> usize {

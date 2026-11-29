@@ -58,6 +58,7 @@ mod scope;
 pub mod secret;
 pub mod sync;
 pub mod text;
+pub mod text_encoding;
 pub mod tokens;
 pub mod ui_prefs;
 pub mod units;

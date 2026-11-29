@@ -40,3 +40,6 @@ packages/rust-cli/** -whitespace linguist-vendored=true
 apps/zcode-cli/packages/design-plugin/skills/design/design-resources/** -text -whitespace linguist-vendored=true
 apps/zcode-cli/packages/design-plugin/hooks/design-rules text eol=lf
 apps/zcode-cli/packages/design-plugin/hooks/run-hook.cmd text eol=lf
+
+# Written by scripts/rust-cli/nested-agents-md-goldens.ts from Node's own code (specs/fork-rust-nested-agents-md.md).
+packages/rust-cli/crates/context/tests/golden/nested-agents-md.json linguist-generated=true

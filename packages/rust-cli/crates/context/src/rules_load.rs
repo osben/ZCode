@@ -11,7 +11,6 @@ use rust_cli_memory::entrypoint::ENTRYPOINT;
 
 use crate::config::InstructionLookup;
 use crate::rules::{Kind, RULES_DIR, RuleFile, Scope, Walk, unconditional};
-use crate::rules_node::Cap;
 
 /// 工作区根是主仓库里面的 git worktree 时：`(worktree 根, 主仓库根)`。
 pub(crate) struct Worktree {
@@ -234,7 +233,7 @@ impl Scope<'_> {
         let mut out = Vec::new();
         if let Some(home) = &self.home {
             let file = style.join(&style.join(home, &[DOT_DIR]), &[RULES_FILE]);
-            out.extend(walk.node_file(file, Kind::User, Cap::Startup).await);
+            out.extend(walk.node_file(file, Kind::User).await);
         }
         out.extend(self.node_project(&mut walk).await);
         out
@@ -247,7 +246,7 @@ impl Scope<'_> {
         for dir in &layers.dirs {
             let file = style.join(dir, &[RULES_FILE]);
             if layers.takes(style, &file) {
-                return walk.node_file(file, Kind::Project, Cap::Startup).await;
+                return walk.node_file(file, Kind::Project).await;
             }
         }
         None
@@ -297,21 +296,23 @@ impl Scope<'_> {
         target: &str,
         worktree: Option<&Worktree>,
     ) -> Vec<RuleFile> {
+        // Fork: under the Node profile nested files are not a walk of rule files: `nested_node` delivers them with the tool
+        // result that touched the folder (specs/fork-rust-nested-agents-md.md).
+        if self.lookup == InstructionLookup::Node {
+            return Vec::new();
+        }
         let style = self.style;
         let mut walk = Walk::new(self);
         let mut out = Vec::new();
-        let node = self.lookup == InstructionLookup::Node;
-        // Managed、User 规则目录里的条件规则，路径相对工作区根。Fork: Node has no such source.
-        if !node {
-            let managed = style.join(&self.managed(platform), &[DOT_DIR, RULES_DIR]);
-            let files = walk.rules(managed, Kind::Managed, false).await;
+        // Managed、User 规则目录里的条件规则，路径相对工作区根。
+        let managed = style.join(&self.managed(platform), &[DOT_DIR, RULES_DIR]);
+        let files = walk.rules(managed, Kind::Managed, false).await;
+        out.extend(self.matching(files, &self.cwd, target));
+        if let Some(home) = &self.home {
+            let files = walk
+                .rules(style.join(home, &[DOT_DIR, RULES_DIR]), Kind::User, true)
+                .await;
             out.extend(self.matching(files, &self.cwd, target));
-            if let Some(home) = &self.home {
-                let files = walk
-                    .rules(style.join(home, &[DOT_DIR, RULES_DIR]), Kind::User, true)
-                    .await;
-                out.extend(self.matching(files, &self.cwd, target));
-            }
         }
         // 触及文件所在目录到工作区根之间（不含工作区根）的每一层，从上往下。
         let mut nested = Vec::new();
@@ -324,15 +325,6 @@ impl Scope<'_> {
                 nested.push(current.clone());
             }
             dir = style.parent(&current);
-        }
-        if node {
-            // Fork: Node's nested discovery reads the first `AGENTS.md` of each folder only (core
-            // `nested-instructions/discover.ts`): no `.zcode/AGENTS.md`, no local file, no rules, no include.
-            for dir in nested.into_iter().rev() {
-                let file = style.join(&dir, &[RULES_FILE]);
-                out.extend(walk.node_file(file, Kind::Project, Cap::Nested).await);
-            }
-            return out;
         }
         for dir in nested.into_iter().rev() {
             for (file, kind) in [

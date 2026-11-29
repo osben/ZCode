@@ -43,6 +43,8 @@ mod interrupted_reply;
 mod marks;
 #[path = "model_change_tests.rs"]
 mod model_change;
+#[path = "nested_reminder_tests.rs"]
+mod nested_reminder;
 #[path = "rebuild_running_tests.rs"]
 mod rebuild_running;
 #[path = "side_chat_tests.rs"]

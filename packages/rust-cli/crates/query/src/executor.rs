@@ -20,6 +20,7 @@ use rust_cli_kernel_api::message::{
     ContentBlock, Message, READ_TRUNCATION_NOTICE, ToolResultContent, UserMessage, UserOrigin,
 };
 use rust_cli_kernel_api::metering::{CallStatus, ToolCall};
+use rust_cli_kernel_api::nested_instructions::{self, NestedCall, NestedReservation};
 use rust_cli_kernel_api::orchestration::{QueryEvent, ToolExecution, ToolStart};
 use rust_cli_kernel_api::side_effect::is_workspace_mutating_call;
 use rust_cli_kernel_api::tool::{InterruptBehavior, Tool, ToolOutput, ToolUseContext};
@@ -109,6 +110,9 @@ pub(crate) struct ToolBatch {
     /// Fork (node batch order): the held attachments of the results handed out so far, in their order; committed
     /// after the batch's last result ([`Self::take_held`]).
     held: Held,
+    /// Fork (specs/fork-rust-nested-agents-md.md, N8): the nested AGENTS.md files this response delivered, which the
+    /// history does not show yet. The batch is one model response, so it is the settlement point.
+    reservation: NestedReservation,
 }
 
 /// What a call named `DeferredToolCall` becomes (see [`crate::deferred_call`]).
@@ -148,6 +152,7 @@ impl ToolBatch {
             stop_requested: false,
             automation_limit: false,
             held: Held::default(),
+            reservation: NestedReservation::default(),
         }
     }
 
@@ -398,11 +403,11 @@ impl ToolBatch {
     }
 
     /// 等下一个执行中的调用结束并处理它；没有执行中的调用时立即返回 false。
-    pub(crate) async fn next_completion(&mut self) -> bool {
+    pub(crate) async fn next_completion(&mut self, history: &[Message]) -> bool {
         let Some((index, output)) = self.next_done().await else {
             return false;
         };
-        self.complete(index, output).await;
+        self.complete(index, output, history).await;
         true
     }
 
@@ -416,8 +421,38 @@ impl ToolBatch {
         self.automation_limit
     }
 
-    /// 处理一个结束的调用（[`Self::next_done`] 的结果）。
-    pub(crate) async fn complete(&mut self, index: usize, execution: ToolExecution) {
+    /// Fork (specs/fork-rust-nested-agents-md.md, N9): the nested AGENTS.md reminder for the result of call `index`, as the
+    /// context builder finds it from the run's `history`. Only a call that returned and was not cancelled, and only a
+    /// result of text blocks.
+    async fn nested_reminder(
+        &mut self,
+        index: usize,
+        output: &ToolOutput,
+        history: &[Message],
+    ) -> Option<String> {
+        let tracked = &self.tools[index];
+        let text = nested_instructions::result_text(&output.content)?;
+        let call = NestedCall {
+            session: &self.scope.session,
+            workspace: &self.scope.workspace,
+            tool: &tracked.name,
+            input: &tracked.input,
+            text: &text,
+        };
+        self.scope
+            .parts
+            .context
+            .tool_result_reminder(call, history, &mut self.reservation)
+            .await
+    }
+
+    /// 处理一个结束的调用（[`Self::next_done`] 的结果）。`history` is the run's messages so far.
+    pub(crate) async fn complete(
+        &mut self,
+        index: usize,
+        execution: ToolExecution,
+        history: &[Message],
+    ) {
         // 修 bug（缺陷 D3，hooks.md §6）：以前这里用 `..` 丢掉了 `prevent_continuation`，hook 的停止说明照常提交，
         // 回合却继续请求模型。现在记下来，本批结果都提交后由 `respond` 以 `hook_stopped` 结束。
         let ToolExecution {
@@ -427,6 +462,7 @@ impl ToolBatch {
             prevent_continuation,
             automation_limit,
             hook_invocations,
+            returned,
         } = execution;
         // 被中止的调用只交付拒绝结果，不带执行管线的其他消息与停止请求；写入的 checkpoint 保留。
         let (output, before, after, status) = match self.abort_text(&self.tools[index]) {
@@ -497,6 +533,18 @@ impl ToolBatch {
                 })
                 .await;
         }
+        // Fork: the reminder is part of the result the model sees, not of the row the UI shows (the event above carried
+        // the raw output).
+        let reminder = if returned && status != CallStatus::Cancelled {
+            self.nested_reminder(index, &output, history).await
+        } else {
+            None
+        };
+        let mut output = output;
+        if let Some(reminder) = &reminder {
+            nested_instructions::append(&mut output.content, reminder);
+        }
+        let tracked = &self.tools[index];
         let message = self.result(&tracked.id, &tracked.assistant, output);
         let mut messages: Vec<Ready> = before.into_iter().map(Ready::plain).collect();
         messages.push(Ready {
@@ -781,3 +829,7 @@ mod checkpoint_tests;
 #[cfg(test)]
 #[path = "executor_limit_tests.rs"]
 mod limit_tests;
+
+#[cfg(test)]
+#[path = "executor_nested_tests.rs"]
+mod nested_tests;

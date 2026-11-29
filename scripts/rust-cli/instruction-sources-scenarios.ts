@@ -13,15 +13,6 @@ export interface SourceScenario {
   home: string;
 }
 
-export interface NestedScenario {
-  name: string;
-  files: Record<string, FileSpec>;
-  /** The workspace root, relative to the scenario's root. */
-  workspace: string;
-  /** The file a tool call touched, relative to the scenario's root. */
-  touched: string;
-}
-
 const KIB = 1024;
 
 export const sourceScenarios: SourceScenario[] = [
@@ -46,6 +37,13 @@ export const sourceScenarios: SourceScenario[] = [
     files: {
       "proj/AGENTS.md": '---\nglobs: ["a"]\n---\nbody <!-- a comment -->\n<!--\nblock\n-->\nend\n',
     },
+    git: ["proj"],
+    cwd: "proj",
+    home: "home",
+  },
+  {
+    name: "JavaScript trim stops at U+0085, so the BOM behind it stays",
+    files: { "proj/AGENTS.md": "\u0085 ﻿body﻿ \u0085\n" },
     git: ["proj"],
     cwd: "proj",
     home: "home",
@@ -146,100 +144,5 @@ export const sourceScenarios: SourceScenario[] = [
     git: ["proj"],
     cwd: "proj",
     home: "home",
-  },
-];
-
-export const nestedScenarios: NestedScenario[] = [
-  {
-    name: "a nested AGENTS.md of a touched folder",
-    files: { "ws/pkg/AGENTS.md": "pkg rules\n", "ws/pkg/src/a.ts": "" },
-    workspace: "ws",
-    touched: "ws/pkg/src/a.ts",
-  },
-  {
-    name: "the workspace root file is not a nested file",
-    files: { "ws/AGENTS.md": "root rules", "ws/pkg/src/a.ts": "" },
-    workspace: "ws",
-    touched: "ws/pkg/src/a.ts",
-  },
-  {
-    name: "two levels come root first",
-    files: {
-      "ws/pkg/AGENTS.md": "outer",
-      "ws/pkg/sub/AGENTS.md": "inner",
-      "ws/pkg/sub/a.ts": "",
-    },
-    workspace: "ws",
-    touched: "ws/pkg/sub/a.ts",
-  },
-  {
-    name: "the local file, the rules and the dot zcode file are not read",
-    files: {
-      "ws/pkg/AGENTS.local.md": "local",
-      "ws/pkg/.zcode/rules/r.md": "rule",
-      "ws/pkg/.zcode/rules/c.md": '---\nglobs: ["src/**"]\n---\nconditional',
-      "ws/pkg/.zcode/AGENTS.md": "dot zcode",
-      "ws/pkg/src/a.ts": "",
-    },
-    workspace: "ws",
-    touched: "ws/pkg/src/a.ts",
-  },
-  {
-    name: "includes stay text and the body is not processed",
-    files: {
-      "ws/pkg/AGENTS.md": '---\nglobs: ["a"]\n---\n@./inc.md <!-- c -->\n',
-      "ws/pkg/inc.md": "included",
-      "ws/pkg/src/a.ts": "",
-    },
-    workspace: "ws",
-    touched: "ws/pkg/src/a.ts",
-  },
-  {
-    name: "CRLF becomes LF and trailing newlines go",
-    files: { "ws/pkg/AGENTS.md": "one\r\ntwo\r\n\r\n\r\n", "ws/pkg/a.ts": "" },
-    workspace: "ws",
-    touched: "ws/pkg/a.ts",
-  },
-  {
-    name: "a file of exactly 16 KiB is not cut",
-    files: {
-      "ws/pkg/AGENTS.md": { parts: [["a", 16 * KIB]] },
-      "ws/pkg/a.ts": "",
-    },
-    workspace: "ws",
-    touched: "ws/pkg/a.ts",
-  },
-  {
-    name: "a file of 16 KiB plus one byte is cut with a notice",
-    files: { "ws/pkg/AGENTS.md": { parts: [["a", 16 * KIB + 1]] }, "ws/pkg/a.ts": "" },
-    workspace: "ws",
-    touched: "ws/pkg/a.ts",
-  },
-  {
-    name: "the 16 KiB cut falls inside a three byte character",
-    files: {
-      "ws/pkg/AGENTS.md": {
-        parts: [
-          ["a", 16 * KIB - 2],
-          ["€", 1],
-          ["tail", 1],
-        ],
-      },
-      "ws/pkg/a.ts": "",
-    },
-    workspace: "ws",
-    touched: "ws/pkg/a.ts",
-  },
-  {
-    name: "a file over 4 MiB still loads its first 16 KiB",
-    files: { "ws/pkg/AGENTS.md": { parts: [["0123456\n", 700_000]] }, "ws/pkg/a.ts": "" },
-    workspace: "ws",
-    touched: "ws/pkg/a.ts",
-  },
-  {
-    name: "a touched file directly in the workspace root finds nothing",
-    files: { "ws/AGENTS.md": "root", "ws/a.ts": "" },
-    workspace: "ws",
-    touched: "ws/a.ts",
   },
 ];

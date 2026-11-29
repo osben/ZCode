@@ -667,6 +667,8 @@ impl Pipeline {
                 stop_turn,
             }) => {
                 messages.stop_turn |= stop_turn;
+                // Node appends its nested AGENTS.md reminder once the handler returned, error-shaped output included.
+                messages.returned = true;
                 let payload = tag(
                     hooks::post_tool_use(tool.name(), &input, &output, &context),
                     machine,
@@ -861,3 +863,7 @@ mod message_tests;
 #[cfg(test)]
 #[path = "pipeline_machine_tests.rs"]
 mod machine_tests;
+
+#[cfg(test)]
+#[path = "pipeline_returned_tests.rs"]
+mod returned_tests;

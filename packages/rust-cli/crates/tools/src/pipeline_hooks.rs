@@ -33,6 +33,8 @@ pub(crate) struct HookMessages {
     /// Fork (node_desktop): `before` goes to the front of `after`, so a PreToolUse context reaches the model after the
     /// tool result like Node's post-batch reminders; the call's outcome does not matter.
     pub pre_after_result: bool,
+    /// Fork: the tool's call returned a result, error-shaped or not ([`ToolExecution::returned`]).
+    pub returned: bool,
     /// Fork: the dispatches this call's hooks ran, in dispatch order (specs/fork-rust-agent-parity.md HK-UP-01);
     /// filled only under `hook_rows`, so the executor can report them around the call's result.
     pub dispatches: Vec<rust_cli_kernel_api::hooks::HookInvocation>,
@@ -62,6 +64,7 @@ impl HookMessages {
             prevent_continuation,
             automation_limit: self.automation_limit,
             hook_invocations: self.dispatches,
+            returned: self.returned,
         }
     }
 }

@@ -129,6 +129,17 @@ impl ContextBuilder for ForkContext {
     fn attachments_unsaved(&self, session: &SessionId, attachments: &[AttachmentMessage]) {
         self.inner.attachments_unsaved(session, attachments);
     }
+
+    async fn tool_result_reminder(
+        &self,
+        call: rust_cli_kernel_api::nested_instructions::NestedCall<'_>,
+        history: &[Message],
+        reservation: &mut rust_cli_kernel_api::nested_instructions::NestedReservation,
+    ) -> Option<String> {
+        self.inner
+            .tool_result_reminder(call, history, reservation)
+            .await
+    }
 }
 
 #[cfg(test)]
