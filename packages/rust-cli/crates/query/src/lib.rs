@@ -10,6 +10,7 @@
 //! 已实现：文本回路、工具执行器与中断语义。恢复分支、自动压缩、Stop hooks、中途输入属于
 //! 工作线 L1 的后续步骤。
 
+mod agent_run;
 mod assembler;
 mod compaction;
 // Classifier for `v4/conversation/contextComposition`; its consumer (the protocol handler) follows in the next PR.
@@ -35,6 +36,7 @@ mod step;
 mod stop_hooks;
 mod texts;
 
+pub use agent_run::{AgentMessage, AgentReply, AgentRun, AgentRunSpec};
 pub use deferred::{session_setting, step_tool_search};
 /// Fork (desktop App): the transcript the goal completion verifier reads (as the stop-time `/goal` evaluation).
 pub use limits::{RequestLimits, StopContinuations, ThinkingTokens, ToolHookContexts};
@@ -133,6 +135,8 @@ pub(crate) struct RunScope {
     /// Fork (slice 3 layer B): the user took the off-peak run over and this run moved to their model, so its requests
     /// no longer carry the ticket (see [`RunScope::user_took_over`]).
     pub(crate) off_peak_left: std::sync::atomic::AtomicBool,
+    /// Fork (project memory, slice 4): where the loop reports the model it moved to when the user took the run over.
+    pub(crate) taken_over_model: Option<rust_cli_kernel_api::orchestration::TakenOverModel>,
     /// Workflow: the workflow run this run's model requests are admitted under (a workflow actor's); None otherwise.
     pub(crate) admission_run: Option<rust_cli_kernel_api::ids::WorkflowRunId>,
 }
@@ -159,6 +163,7 @@ impl RunScope {
             exhausted: Default::default(),
             off_peak_ticket: None,
             off_peak_left: std::sync::atomic::AtomicBool::new(false),
+            taken_over_model: request.taken_over_model.clone(),
             admission_run: request.admission_run.clone(),
         }
     }

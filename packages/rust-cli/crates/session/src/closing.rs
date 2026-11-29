@@ -141,6 +141,8 @@ impl crate::actor::Actor {
     pub(crate) async fn close(&mut self, reply: oneshot::Sender<()>, reason: AbortReason) {
         tracing::info!(event = "session.closing", session = %self.meta.id, busy = self.busy(), "session closing");
         self.closing = Some(reply);
+        // Fork (slice 4): the extraction run is cancelled and the waiting snapshot dropped; the loop waits for the task.
+        self.shutdown_extraction();
         // `/clear`、`/resume`（用户中止）之后旧会话的后台子代理照样询问（agents.md §4.1.2，工作线 F72）：先登记这个会话
         // 与它的标题，下面取消的会话级询问与之后的询问都转到进程级的入口。退出程序时不登记。
         if reason == AbortReason::User

@@ -23,6 +23,7 @@ mod hook_transcripts;
 mod kernel;
 mod late;
 mod listings;
+mod memory_agent;
 mod memory_seed;
 // Fork: the `LSP` tool's availability before a main-thread run (specs/fork-rust-lsp.md "Tool (D2)").
 mod lsp_tool;
@@ -209,6 +210,9 @@ pub struct LocalKernel {
     pipeline: Arc<rust_cli_tools::Pipeline>,
     /// Fork (9.35): the child-session agents, shared with the workflow run service: an actor's turn runs on them.
     workflow_agents: Arc<rust_cli_agents::Agents>,
+    /// Fork (specs/fork-rust-project-memory.md, slice 4): the project memory agent the session actors start their extraction
+    /// through; only the desktop app-server gives one.
+    memory_agents: Option<Arc<dyn rust_cli_kernel_api::memory_agent::ProjectMemoryAgents>>,
 }
 
 impl LocalKernel {
@@ -492,6 +496,22 @@ impl LocalKernel {
             compositions: compositions.clone(),
             ..parts
         };
+        // Fork (slice 4): the memory agent builds its requests with Main's loop parts (the same model, context, tools and
+        // limits) and runs its tools through a pipeline of its own.
+        let memory_agents: Option<Arc<dyn rust_cli_kernel_api::memory_agent::ProjectMemoryAgents>> =
+            match (&extensions.memory_files, &extensions.project_memory) {
+                (Some(roots), Some(_)) => Some(Arc::new(memory_agent::MemoryAgents {
+                    query: Arc::new(QueryLoop::new(parts.clone())),
+                    roots: roots.clone(),
+                    directory: extensions.models.clone(),
+                    read_files: base.read_files.clone(),
+                    copies: std::sync::atomic::AtomicU64::new(0),
+                    incognito: incognito.clone(),
+                    home: extensions.memory_overrides_home.clone(),
+                    environments: ports.environments.clone(),
+                })),
+                _ => None,
+            };
         let main_loop: Arc<dyn QueryRunner> =
             Arc::new(QueryLoop::new(parts).with_off_peak(off_peak_port));
         // Fork: the session's `LSP` tool fact is settled before the run's first tool snapshot.
@@ -559,6 +579,7 @@ impl LocalKernel {
             hook_rows: extensions.node_desktop,
             pipeline,
             workflow_agents: agents,
+            memory_agents,
         }
     }
 

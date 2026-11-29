@@ -144,6 +144,7 @@ fn spawn(
             session_start_extras: true,
             typed_compact: false,
             hook_rows: false,
+            memory_agents: None,
         },
         SessionState {
             preserved_usage: Vec::new(),

@@ -364,9 +364,14 @@ impl Start {
             "request profile selected"
         );
         // 模型轨迹（model-io.md §6）：请求的共用信息在编码之前取（编码会消费请求）。
-        let trail = route.recorder().map(|recorder| {
-            Trail::for_request(recorder, &request, &endpoint, profile.name, route.trace())
-        });
+        // Fork: the memory extraction's requests are not recorded (Node `skipTranscript`: the extraction reads these records, and
+        // writing its own would feed back into the next one).
+        let trail = route
+            .recorder()
+            .filter(|_| !request.options.skip_transcript)
+            .map(|recorder| {
+                Trail::for_request(recorder, &request, &endpoint, profile.name, route.trace())
+            });
         let encoded = protocol.encode(&endpoint, request, profile)?;
         let limits = route.options.idle.limits(profile.byte_idle);
         Ok(Connect {

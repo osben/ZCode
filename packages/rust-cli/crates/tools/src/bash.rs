@@ -473,13 +473,21 @@ impl BashTool {
         // tools-files.md §3.3）、结束后不保留。
         // 修复线 F68（审计 T3）：主线程的后台命令也这样。以前后台命令用会话范围，结束时把 cwd 写回会话；后台命令
         // 什么时候结束不确定，会话的当前目录会在之后任意两个工具调用之间跳走（竞态）。
-        let (cwd, cwd_scope) = if context.agent.is_some() || background {
-            let current = env_shell::current_dir(
-                context.machine.shell().as_ref(),
-                workspace,
-                &context.session,
-            )
-            .await;
+        // Fork (project memory, slice 4): the memory agent's command starts where its extraction was scheduled and, like a
+        // subagent's, leaves Main's shell directory alone.
+        let isolated = context.session_ops.isolated_files();
+        let (cwd, cwd_scope) = if context.agent.is_some() || background || isolated.is_some() {
+            let current = match isolated {
+                Some(files) => files.working_directory,
+                None => {
+                    env_shell::current_dir(
+                        context.machine.shell().as_ref(),
+                        workspace,
+                        &context.session,
+                    )
+                    .await
+                }
+            };
             (current, CwdScope::Pinned)
         } else {
             let roots = vec![workspace.root.clone()];

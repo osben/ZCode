@@ -116,6 +116,10 @@ texts! {
     // `crates/context` checks the rendered output against Node's.
     project_memory_guidance => "system/project_memory_guidance",
     project_memory_notes => "system/project_memory_notes",
+    // Slice 4: Node's extraction prompt body and its existing-memories block (`{{manifest}}` is the list), written by
+    // `scripts/rust-cli/project-memory-extraction-goldens.ts` from `DEFAULT_MEMORY_EXTRACTION_PROMPT`.
+    project_memory_extraction => "system/project_memory_extraction",
+    project_memory_extraction_existing => "system/project_memory_extraction_existing",
     finishing_work => "system/finishing_work",
     project_memory_context => "context/project_memory_context",
     instructions_agents_md => "context/instructions_agents_md",

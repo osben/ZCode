@@ -144,3 +144,41 @@ fn clearing_for_compaction_returns_the_paths_most_recent_first() {
     );
     assert!(ReadFileStates::clear(&store, &SessionId::new("none")).is_empty());
 }
+
+#[test]
+fn a_pinned_copy_survives_other_sessions_and_does_not_count_toward_their_eviction() {
+    let store = ReadFileState::default();
+    let machine = MachineName::primary();
+    let main = SessionId::new("main");
+    store.set_at(&main, &machine, "/w/x", state("x", "v1"));
+    let copy = SessionId::new("main/memory-agent-0");
+    store.fork_pinned(&main, &copy);
+    // The copy waits while other sessions are touched, one fewer than the limit besides Main.
+    for n in 0..(MAX_SESSIONS - 1) {
+        store.set_at(
+            &SessionId::new(format!("other-{n}")),
+            &machine,
+            "/w/y",
+            state("y", "v1"),
+        );
+    }
+    assert!(
+        store.get_at(&main, &machine, "/w/x").is_some(),
+        "the copy took a slot of Main's"
+    );
+    // Many more sessions evict the oldest ordinary ones, never the copy.
+    for n in 0..(MAX_SESSIONS * 2) {
+        store.set_at(
+            &SessionId::new(format!("later-{n}")),
+            &machine,
+            "/w/y",
+            state("y", "v1"),
+        );
+    }
+    let kept = store.get_at(&copy, &machine, "/w/x").unwrap();
+    assert_eq!(kept.content, "x");
+    assert_eq!(kept.baseline, Baseline::Version(FileVersion::new("v1")));
+    // Forgetting the copy frees it.
+    store.forget(&copy);
+    assert!(store.get_at(&copy, &machine, "/w/x").is_none());
+}

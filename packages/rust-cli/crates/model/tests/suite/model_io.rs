@@ -386,3 +386,23 @@ async fn nothing_is_recorded_without_a_sink() {
     let events = collect(&model, main_request()).await;
     assert!(events.iter().all(Result::is_ok), "{events:?}");
 }
+
+/// Fork (project memory, slice 4): a request marked `skip_transcript` (the memory extraction's) is sent as usual and leaves no
+/// record, while the next ordinary request on the same model does.
+#[tokio::test]
+async fn a_request_marked_skip_transcript_is_not_recorded() {
+    let server = Fixture::start(vec![
+        stream_reply(event(json!({"type": "ping"})) + &text_response(&["ok"])),
+        stream_reply(event(json!({"type": "ping"})) + &text_response(&["ok"])),
+    ])
+    .await;
+    let (model, sink) = recorded(&server, 0).await;
+    let mut skipped = main_request();
+    skipped.options.skip_transcript = true;
+    let events = collect(&model, skipped).await;
+    assert!(events.iter().all(Result::is_ok), "{events:?}");
+    assert!(sink.take().is_empty(), "the skipped request was recorded");
+    let events = collect(&model, main_request()).await;
+    assert!(events.iter().all(Result::is_ok), "{events:?}");
+    assert_eq!(sink.take().len(), 1);
+}

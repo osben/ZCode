@@ -84,10 +84,24 @@ impl RunView {
     }
 }
 
+/// Fork (project memory, slice 4): what a run keeps apart from the session it works for. Node hands the memory agent a copy of
+/// Main's read state and the working directory captured when the extraction was scheduled; neither follows Main afterwards.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IsolatedFiles {
+    /// The key of the run's own read-state table (a copy of the session's, made at scheduling).
+    pub read_state: SessionId,
+    /// The directory relative paths of the file tools, the search tools and Bash resolve against, whatever Main's shell does.
+    pub working_directory: EnvPath,
+}
+
 /// 会话的读与命令。会话 actor 实现（经回合的提交通道，状态的唯一 owner）；子代理的输出端（agents）按前台、后台
 /// 转给父会话或自己处理；不持有会话的输出端（压缩的摘要请求）一律没有。
 #[async_trait]
 pub trait SessionOps: Send + Sync {
+    /// Fork (project memory, slice 4): the run's own read state and working directory; None for every run that shares the
+    /// session's (all of them but the memory agent's).
+    fn isolated_files(&self) -> Option<IsolatedFiles>;
+
     /// 会话现在的状态；输出端不持有会话的状态时为 None，主循环用请求里的值。
     async fn view(&self) -> Option<RunView>;
 

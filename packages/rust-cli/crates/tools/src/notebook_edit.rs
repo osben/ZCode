@@ -17,7 +17,9 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
-use crate::common::{FileTools, cwd, env_failure, resolve_input, stable_path, unstable_input};
+use crate::common::{
+    FileTools, cwd, env_failure, read_key, resolve_input, stable_path, unstable_input,
+};
 use crate::encoding::{decode, encode};
 use crate::file_state::{Baseline, FileState};
 use crate::{checkpoint, notebook, texts};
@@ -134,10 +136,10 @@ impl Tool for NotebookEditTool {
         if mode(&input) == "insert" && input.cell_type.is_none() {
             return invalid(texts::NOTEBOOK_INSERT_TYPE.to_owned());
         }
-        let Some(prior) = self
-            .files
-            .state
-            .get_at(&context.session, context.machine.name(), &path)
+        let Some(prior) =
+            self.files
+                .state
+                .get_at(&read_key(context), context.machine.name(), &path)
         else {
             return invalid(texts::NOT_READ.to_owned());
         };
@@ -289,7 +291,7 @@ impl Tool for NotebookEditTool {
         let prior = self
             .files
             .state
-            .get_at(&context.session, context.machine.name(), &path);
+            .get_at(&read_key(&context), context.machine.name(), &path);
         let request = PutFile {
             path: EnvPath::new(path.clone()),
             bytes: bytes.clone(),
@@ -314,7 +316,7 @@ impl Tool for NotebookEditTool {
             .as_ref()
             .is_some_and(|prior| prior.baseline == Baseline::Version(file.version.clone()));
         self.files.state.set_at(
-            &context.session,
+            &read_key(&context),
             context.machine.name(),
             &path,
             FileState {

@@ -131,7 +131,7 @@ pub(crate) async fn prepare(
 
 /// 按这一步的工具快照、模型与活动历史组装请求：工具清单与 ToolSearch 的形式、`machine` 参数、规范化的消息、随模型
 /// 变化的参数与输出预算。
-async fn assemble(
+pub(crate) async fn assemble(
     scope: &RunScope,
     history: &[Message],
     step: &StepTools,

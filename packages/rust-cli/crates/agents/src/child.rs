@@ -390,6 +390,10 @@ impl Interactions for ChildSink {
 /// 子代理的会话操作：前台跟着父工具调用的会话（工作目录、定时任务的 owner、主模型），其余是子代理自己的。
 #[async_trait]
 impl SessionOps for ChildSink {
+    fn isolated_files(&self) -> Option<rust_cli_kernel_api::session_ops::IsolatedFiles> {
+        None
+    }
+
     /// 子代理自己的模式与工作区（派生时定下，一次运行里不变）；主模型是父会话现在的（前台；子代理的旁路请求跟随它，
     /// model.md §6.1），后台没有；子代理没有目标与计划模式的会话标志。
     async fn view(&self) -> Option<RunView> {

@@ -17,12 +17,19 @@ doctest = false
 rust-cli-base.workspace = true
 rust-cli-fs.workspace = true
 rust-cli-kernel-api.workspace = true
+# Slice 4: path containment for the extraction gate, Node's prompt texts.
+rust-cli-policy.workspace = true
+rust-cli-prompts.workspace = true
+async-trait.workspace = true
 regress.workspace = true
-tokio = { workspace = true, features = ["macros"] }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "io-util"] }
+tokio-util.workspace = true
 tracing.workspace = true
+yaml-rust2.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
+serde = { workspace = true, features = ["derive"] }
 tempfile.workspace = true
 rust-cli-kernel-api = { workspace = true, features = ["testing"] }
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "time"] }

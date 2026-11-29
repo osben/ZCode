@@ -377,6 +377,7 @@ impl LocalKernel {
             session_start_extras: self.session_start_extras,
             typed_compact: self.typed_compact,
             hook_rows: self.hook_rows,
+            memory_agents: self.memory_agents.clone(),
         };
         let session = Arc::new(Session::spawn(deps, state, opened));
         tracing::info!(event = "session.open", session = %id, opened = ?opened, "session opened");

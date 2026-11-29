@@ -74,6 +74,9 @@ pub struct Extensions {
     /// Fork (slice 2): the project memory profile of the main sessions' context (root, Host flags, guidance override per
     /// session); only the desktop app-server gives it. None: the process wide auto-memory directory of the config applies.
     pub memory_roots: Option<Arc<dyn rust_cli_kernel_api::project_memory::MemoryRoots>>,
+    /// Fork (slice 4): the user's home, where the `memory-extraction` override file lives. With `memory_files` it makes the
+    /// session actors run Node's extraction after a successful turn; None reads no override.
+    pub memory_overrides_home: Option<std::path::PathBuf>,
     /// Fork: the platform's model catalog, which a desktop subagent's own selection is checked against before it
     /// starts (specs/fork-rust-subagent-runtime-config.md rule 9). Only the desktop app-server gives it.
     pub models: Option<Arc<dyn rust_cli_kernel_api::provider::ModelDirectory>>,
@@ -115,6 +118,7 @@ impl Extensions {
             project_memory: None,
             memory_files: None,
             memory_roots: None,
+            memory_overrides_home: None,
             models: None,
             hook_transcripts: None,
             agent_memory_root: None,

@@ -121,6 +121,9 @@ pub(crate) enum Request {
     RecordModelCall {
         call: Box<rust_cli_kernel_api::metering::ModelCall>,
         reply: oneshot::Sender<Result<(), String>>,
+        /// Fork (project memory, slice 4): the row of a request the session is waiting for (the extraction's), written even
+        /// when a close has begun; the actor lives until that run has ended.
+        kept: bool,
     },
 }
 
@@ -174,6 +177,11 @@ pub(crate) struct Running {
     pub(crate) timing: crate::duration::TurnTiming,
     /// Fork: the limits the input that opened this turn set (automation id, hidden tools); they end with the turn.
     pub(crate) limits: rust_cli_kernel_api::turn_limits::TurnLimits,
+    /// Fork (project memory, slice 4): the model the turn runs on (Node `loopState.model`), which a model chosen while it runs
+    /// does not change. The extraction after the turn uses it, and an external agent's turn is known by it.
+    pub(crate) selection: rust_cli_kernel_api::model::ModelSelection,
+    /// The model the loop moved to when the user took the off-peak turn over (Node updates `state.model` there).
+    pub(crate) taken_over: rust_cli_kernel_api::orchestration::TakenOverModel,
 }
 
 enum Next {
@@ -185,6 +193,10 @@ enum Next {
     ChildLive(Option<rust_cli_kernel_api::agents::ChildLive>),
     Cron,
     Job(Result<JobDone, rust_cli_base::TaskError>),
+    /// Fork (slice 4): the extraction run ended.
+    Extraction(
+        Result<rust_cli_kernel_api::memory_agent::ExtractionOutcome, rust_cli_base::TaskError>,
+    ),
     Title(crate::title::TitleDone),
     Name(Result<Option<String>, rust_cli_base::TaskError>),
     /// 跨会话的入站（消息或回执，cross-session.md §2.4）。
@@ -295,6 +307,9 @@ pub(crate) struct Actor {
     pub(crate) ledger_resume: bool,
     /// Fork (desktop App): the running goal completion verification (its job is `job`).
     pub(crate) goal_verify: Option<crate::goal_verify::Pending>,
+    /// Fork (project memory, slice 4): the extraction scheduler and its running task; not a job (extraction never makes the
+    /// session busy).
+    pub(crate) extraction: crate::extraction::Extraction,
     /// 回合或压缩在跑时到达的本地命令记录（修复线 L-A，local_record.rs）：收尾后按到达顺序提交。
     /// Fork (W9a, 9.53): the records held while a turn runs, local and workflow ones in arrival order.
     pub(crate) held_records: Vec<crate::local_record::HeldRecord>,
@@ -426,6 +441,7 @@ impl Actor {
             goal_touched: false,
             ledger_resume: start == rust_cli_kernel_api::session_api::StartSource::Resume,
             goal_verify: None,
+            extraction: crate::extraction::Extraction::default(),
             held_records: Vec::new(),
             seen: HashSet::new(),
             resume_pending,
@@ -610,7 +626,10 @@ impl Actor {
             // 句柄，这个分支永远到不了——关闭后 actor 还活着，收到后台通知就自己开回合。现在由 `Request::Close`
             // 显式关闭：前台工作收尾后在这里退出。句柄只在会话表释放作用域之后才会全部释放，那时 actor 已被中止，
             // 所以 `recv` 的 None 不需要分支（`Some` 模式不匹配时 select! 只是停用这一支）。
+            // The extraction run is detached from the turn, but a session is not released with it still going: it holds the
+            // store and the model port, and a request that ends after the release would find nothing to write to.
             if !self.busy()
+                && !self.extraction_pending()
                 && let Some(reply) = self.closing.take()
             {
                 self.peers_close().await;
@@ -627,6 +646,7 @@ impl Actor {
                 event = crate::child_live::next(&mut self.mirror) => Next::ChildLive(event),
                 () = self.cron_stream.next() => Next::Cron,
                 done = job_done(&mut self.job) => Next::Job(done),
+                done = crate::extraction::extraction_done(&mut self.extraction) => Next::Extraction(done),
                 done = title_done(&mut self.titles) => Next::Title(done),
                 done = crate::rename::name_done(&mut self.naming) => Next::Name(done),
                 signal = self.peer_stream.next() => Next::Peer(signal),
@@ -642,6 +662,7 @@ impl Actor {
                 Next::ChildLive(event) => self.on_child_live_next(event).await,
                 Next::Cron => self.on_cron_wakeup().await,
                 Next::Job(done) => self.on_job(done).await,
+                Next::Extraction(done) => self.on_extraction_done(done),
                 Next::Title(done) => self.on_title(done).await,
                 Next::Name(result) => self.on_name(result).await,
                 Next::Peer(signal) => self.on_peer_signal(signal).await,
@@ -730,12 +751,12 @@ impl Actor {
             Request::SamplingSelection { reply } => {
                 let _ = reply.send(self.selection.clone());
             }
-            Request::RecordModelCall { reply, .. }
-                if self.closing.is_some() || self.shutting_down =>
-            {
+            Request::RecordModelCall {
+                reply, kept: false, ..
+            } if self.closing.is_some() || self.shutting_down => {
                 drop(reply);
             }
-            Request::RecordModelCall { call, reply } => {
+            Request::RecordModelCall { call, reply, .. } => {
                 let _ = reply.send(self.record_model_call(*call).await);
             }
             Request::Close { reply, reason } => self.close(reply, reason).await,

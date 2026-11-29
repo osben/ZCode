@@ -152,15 +152,20 @@ impl SessionFiles {
 struct Sessions {
     files: HashMap<SessionId, SessionFiles>,
     order: VecDeque<SessionId>,
+    /// Copies that live outside the limit above: the memory agent's table, which must survive the run's wait on the model and
+    /// must not push an ordinary session out. Freed by `forget`.
+    pinned: std::collections::HashSet<SessionId>,
 }
 
 impl Sessions {
     fn session(&mut self, session: &SessionId) -> &mut SessionFiles {
-        self.order.retain(|item| item != session);
-        self.order.push_back(session.clone());
-        while self.order.len() > MAX_SESSIONS {
-            if let Some(oldest) = self.order.pop_front() {
-                self.files.remove(&oldest);
+        if !self.pinned.contains(session) {
+            self.order.retain(|item| item != session);
+            self.order.push_back(session.clone());
+            while self.order.len() > MAX_SESSIONS {
+                if let Some(oldest) = self.order.pop_front() {
+                    self.files.remove(&oldest);
+                }
             }
         }
         self.files.entry(session.clone()).or_default()
@@ -210,6 +215,14 @@ impl ReadFileState {
         let mut sessions = self.sessions();
         sessions.files.remove(session);
         sessions.order.retain(|item| item != session);
+        sessions.pinned.remove(session);
+    }
+
+    /// Fork (project memory, slice 4): [`Self::fork`] into a copy that is kept out of the session limit, so it is neither evicted
+    /// while its run waits nor counted against the sessions around it. [`Self::forget`] frees it.
+    pub fn fork_pinned(&self, from: &SessionId, to: &SessionId) {
+        self.sessions().pinned.insert(to.clone());
+        self.fork(from, to);
     }
 
     /// fork 出的会话继承父会话读过的文件。

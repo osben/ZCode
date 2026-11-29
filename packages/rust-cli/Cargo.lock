@@ -2276,14 +2276,20 @@ dependencies = [
 name = "rust-cli-memory"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "regress",
  "rust-cli-base",
  "rust-cli-fs",
  "rust-cli-kernel-api",
+ "rust-cli-policy",
+ "rust-cli-prompts",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
  "tracing",
+ "yaml-rust2",
 ]
 
 [[package]]
@@ -2526,6 +2532,7 @@ dependencies = [
  "rust-cli-fs",
  "rust-cli-hooks",
  "rust-cli-kernel-api",
+ "rust-cli-memory",
  "rust-cli-node-store",
  "rust-cli-paths",
  "rust-cli-platform",
@@ -2552,6 +2559,7 @@ dependencies = [
  "futures-util",
  "rust-cli-base",
  "rust-cli-kernel-api",
+ "rust-cli-memory",
  "rust-cli-prompts",
  "rust-cli-query",
  "serde",

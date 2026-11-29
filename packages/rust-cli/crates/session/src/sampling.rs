@@ -131,6 +131,7 @@ impl Session {
             .ask(|reply| Request::RecordModelCall {
                 call: Box::new(row),
                 reply,
+                kept: false,
             })
             .await
         {

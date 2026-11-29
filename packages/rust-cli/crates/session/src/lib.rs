@@ -23,6 +23,7 @@ mod compact;
 mod cron;
 mod detached;
 mod duration;
+mod extraction;
 mod fork;
 mod fork_input;
 mod goal;
@@ -185,6 +186,9 @@ pub struct SessionDeps {
     /// blocked prompt is shown (`KernelEvent::PromptBlocked`) and completes as a success, like the Node desktop agent
     /// (specs/fork-rust-agent-parity.md HK-UP-01). The app-server turns it on; the TUI and `-p` keep the failed turn.
     pub hook_rows: bool,
+    /// Fork (specs/fork-rust-project-memory.md, slice 4): the project memory agent whose extraction the actor starts after a
+    /// successful turn. The app-server gives one where project memory may exist; None (the TUI, `-p`) never extracts.
+    pub memory_agents: Option<Arc<dyn rust_cli_kernel_api::memory_agent::ProjectMemoryAgents>>,
 }
 
 /// 会话关闭的收尾（docs/specs/rust-cli/session-lifecycle.md §3.3、§3.3.1）：每个会话的关闭任务各调用一次。

@@ -18,7 +18,8 @@ fn every_source_is_listed_and_reads_back() {
             | SideSource::GitCommitMessage
             | SideSource::ConnectivityProbe
             | SideSource::McpSampling
-            | SideSource::InputPrediction => {}
+            | SideSource::InputPrediction
+            | SideSource::ProjectMemoryExtract => {}
         }
         assert_eq!(SideSource::from_wire(source.as_wire()), Some(source));
     }
@@ -76,6 +77,11 @@ fn names_are_the_previous_strings() {
             "input_prediction",
             "input_prediction",
         ),
+        (
+            SideSource::ProjectMemoryExtract,
+            "project_memory_extract",
+            "project_memory_extract",
+        ),
     ];
     for (source, wire, node) in table {
         assert_eq!(source.as_wire(), wire);
@@ -110,6 +116,7 @@ fn the_rules_match_the_previous_lists() {
         (SideSource::ConnectivityProbe, true, false),
         (SideSource::McpSampling, true, false),
         (SideSource::InputPrediction, true, false),
+        (SideSource::ProjectMemoryExtract, false, false),
     ];
     for (source, foreground, quiet) in table {
         assert_eq!(source.foreground(), foreground, "{source:?}");
@@ -135,7 +142,8 @@ fn only_the_workspace_model_calls_are_workspace_scoped() {
             | SideSource::WebFetch
             | SideSource::WebSearch
             | SideSource::GoalSummaryTitle
-            | SideSource::GoalVerification => false,
+            | SideSource::GoalVerification
+            | SideSource::ProjectMemoryExtract => false,
         };
         assert_eq!(source.workspace_scoped(), expected, "{source:?}");
     }

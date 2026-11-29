@@ -54,6 +54,8 @@ impl Actor {
     /// 经取消路径回收工具的进程树。
     pub(crate) async fn shutdown(&mut self) -> Ack {
         self.shutting_down = true;
+        // Fork (slice 4): the extraction run is cancelled with the process.
+        self.shutdown_extraction();
         if let Some(running) = &self.running {
             running.abort.abort(AbortReason::Shutdown);
         } else if let Some(capture) = &self.capture_cancel {

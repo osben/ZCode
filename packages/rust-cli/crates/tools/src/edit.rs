@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::common::{
-    FileTools, cwd, env_failure, format_bytes, missing_file, resolve_input, stable_path, stat,
-    unstable_input,
+    FileTools, cwd, env_failure, format_bytes, missing_file, read_key, resolve_input, stable_path,
+    stat, unstable_input,
 };
 use crate::edit_match::{adapt_new, applies, apply, find_actual, wants_escape_hint};
 use crate::encoding::{Decoded, encode};
@@ -97,7 +97,7 @@ impl EditTool {
         let prior = self
             .files
             .state
-            .get_at(&context.session, context.machine.name(), path);
+            .get_at(&read_key(context), context.machine.name(), path);
         let recoverable = || async {
             applies(content, &input.old_string, input.replace_all)
                 && self.files.auto_allowed(self, raw, context).await
@@ -255,7 +255,7 @@ impl Tool for EditTool {
         let lastly = self
             .files
             .state
-            .get_at(&context.session, context.machine.name(), &path);
+            .get_at(&read_key(&context), context.machine.name(), &path);
         let (content, encoding, endings, precondition, exists) = match &current {
             Some((decoded, version, _)) => (
                 decoded.content.clone(),
@@ -316,7 +316,7 @@ impl Tool for EditTool {
         };
         let checkpoint = checkpoint::record(&context, change).await;
         self.files.state.set_at(
-            &context.session,
+            &read_key(&context),
             context.machine.name(),
             &path,
             FileState {

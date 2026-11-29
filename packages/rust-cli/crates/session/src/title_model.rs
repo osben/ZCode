@@ -15,7 +15,7 @@ use rust_cli_kernel_api::model::{
     ApiMessage, ModelError, ModelNotice, ModelPort, ModelRequest, ModelSelection, ModelStreamItem,
     QuerySource, SystemBlock, small_fast_model,
 };
-use rust_cli_kernel_api::provider::ModelDirectory;
+use rust_cli_kernel_api::provider::{ModelDirectory, auxiliary_selection};
 use rust_cli_kernel_api::side_request::{Requester, SideReply, SideSource};
 use rust_cli_prompts::texts::render;
 use rust_cli_prompts::title;
@@ -25,8 +25,6 @@ use crate::title_parse::{clean_title, normalize_input};
 
 /// Node `TITLE_GENERATION_TIMEOUT_MS`：请求的期限，不参与状态同步。
 const TIMEOUT: Duration = Duration::from_secs(60);
-/// Node `AUXILIARY_MAX_OUTPUT_TOKENS`。
-const AUXILIARY_MAX_OUTPUT_TOKENS: u64 = 5_000;
 /// 请求来源（`querySource`；用量表与请求头写成 Node 的 `session_title`，工作线 F71）。
 pub(crate) const SOURCE: SideSource = SideSource::SessionTitle;
 
@@ -83,24 +81,7 @@ impl TitleModel {
     /// Node `auxiliaryModelOptions`：推理档位取目录里的第一个，输出上限 `min(5000, 模型上限)`（这个上限也交给 Provider
     /// 补丁，工作线 F97）。
     async fn auxiliary(&self, selection: ModelSelection) -> (ModelSelection, u32) {
-        let mut max_tokens = AUXILIARY_MAX_OUTPUT_TOKENS;
-        let mut selection = selection;
-        if let Some(directory) = &self.directory {
-            let catalog = directory.catalog().await;
-            let card = catalog
-                .models
-                .iter()
-                .find(|card| card.provider == selection.provider && card.model == selection.model);
-            if let Some(card) = card {
-                if let Some(level) = card.reasoning_levels.first() {
-                    selection.reasoning = Some(level.clone());
-                }
-                if card.max_output_tokens > 0 {
-                    max_tokens = max_tokens.min(card.max_output_tokens);
-                }
-            }
-        }
-        (selection, u32::try_from(max_tokens).unwrap_or(u32::MAX))
+        auxiliary_selection(self.directory.as_deref(), selection).await
     }
 
     /// 请求候选标题；失败、超时或解析为空时标题为 None（只记日志）。`main` 是会话当前的主模型；`run` 是提交这条输入的
