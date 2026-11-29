@@ -716,7 +716,15 @@ pub(crate) async fn kernel(
     let additional: Vec<EnvPath> = opened.resolved.add_dirs.iter().map(EnvPath::new).collect();
     context.additional_directories = additional.clone();
     let layout = env_assembly::layout(&opened.deployment, &opened.primary_paths);
-    context.memory_dir = options::memory_dir(primary, &layout, &opened.paths, workspace, env).await;
+    context.memory_dir = options::memory_dir(
+        primary,
+        &layout,
+        &opened.paths,
+        workspace,
+        env,
+        spec.node_desktop,
+    )
+    .await;
     // 压缩的上限两种模式都接（显式覆盖按内置规则，修复线 F61：以前显式覆盖时是“没有目录”，按 200,000）。
     let mut compact = options::compact(env, facts.controller.max_output_tokens, model_limits);
     // Fork: the desktop app-server has no pre-request blocking limit, like Node (specs/fork-rust-agent-parity.md).

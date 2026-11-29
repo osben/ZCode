@@ -372,3 +372,15 @@ fn the_backoff_variables_follow_the_node_rules() {
     assert_eq!(mixed.backoff_factor, 4.0);
     assert_eq!(mixed.max_backoff, Duration::from_millis(500));
 }
+
+/// Fork (specs/fork-rust-agent-parity.md, "No zcode-rs auto-memory on the desktop app-server"): Node's desktop agent
+/// has no auto-memory section, so the app-server offers no directory; TUI and `-p` keep it unless it is disabled.
+#[test]
+fn the_desktop_app_server_offers_no_auto_memory() {
+    let empty = rust_cli_base::secret::EnvSnapshot::default();
+    let disabled = env(&[(rust_cli_base::names::env::ZCODE_DISABLE_AUTO_MEMORY, "1")]);
+    assert!(!offers_auto_memory(&empty, true));
+    assert!(!offers_auto_memory(&disabled, true));
+    assert!(offers_auto_memory(&empty, false));
+    assert!(!offers_auto_memory(&disabled, false));
+}
