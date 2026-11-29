@@ -39,6 +39,12 @@ pub(crate) struct PromptFacts<'a> {
     /// 这一步有可宣布的 skill。
     pub has_skills: bool,
     pub memory_dir: Option<&'a str>,
+    /// Fork (specs/fork-rust-project-memory.md, slice 2): the desktop app-server's project memory of this session. Never set
+    /// together with `memory_dir`.
+    pub project: Option<ProjectFacts<'a>>,
+    /// Fork: the desktop app-server's main request with the default prompt gets Node's `# Finishing work` and
+    /// `# Memory, notes and feedback` sections whatever the memory gate says (core `context/builder.ts`).
+    pub node_tail: bool,
     pub output_style: Option<&'a OutputStyle>,
     /// `--system-prompt` 的文字（cli-args.md §4）：有它时缺省段落不出现。
     pub custom: Option<&'a str>,
@@ -52,6 +58,15 @@ pub(crate) struct PromptFacts<'a> {
     /// Fork: Node's execution worktree section (`# Environment` and the sentence), already rendered
     /// (specs/fork-rust-execution-worktree-context.md). Not gated by incognito.
     pub worktree: Option<&'a str>,
+}
+
+/// Fork: what the `# Memory` section of a project memory session is rendered from.
+#[derive(Clone, Copy)]
+pub(crate) struct ProjectFacts<'a> {
+    /// The memory root, without a trailing separator (Node writes `{{memoryRoot}}/`).
+    pub root: &'a str,
+    /// The `memory-guidance` override; it owns the whole body.
+    pub guidance: Option<&'a str>,
 }
 
 fn cache(scope: Option<&str>) -> Option<CacheControl> {
@@ -161,6 +176,18 @@ fn session_sections(facts: &PromptFacts<'_>) -> Vec<PromptSection> {
             render(texts::memory_lean(), &[("memory_dir", dir)]),
         ));
     }
+    if let Some(project) = facts.project {
+        // Node `buildMemorySection`: the override, else the default text, with `{{memoryRoot}}` substituted by the one
+        // `\w+` pass of `renderSystemPromptTemplate`.
+        let body = match project.guidance {
+            Some(text) => text,
+            None => texts::project_memory_guidance(),
+        };
+        sections.push(section(
+            "Memory",
+            texts::render_words(body, &[("memoryRoot", project.root)]),
+        ));
+    }
     // Fork: Node puts the worktree notice after Memory and before Context management; it is isolation context, so no
     // incognito toggle drops it. With `--system-prompt` the caller sends it on its own instead ([`custom_sections`]).
     if facts.custom.is_none() {
@@ -179,6 +206,18 @@ fn session_sections(facts: &PromptFacts<'_>) -> Vec<PromptSection> {
         "Working style",
         texts::act_dont_rederive().to_owned(),
     ));
+    // Fork: Node's `# Finishing work` and `# Memory, notes and feedback` follow Context management for every main session
+    // with the default prompt, with or without a memory directory (core `context/builder.ts`, `dynamic-sections.ts`).
+    if facts.node_tail {
+        sections.push(section(
+            "Finishing work",
+            texts::finishing_work().to_owned(),
+        ));
+        sections.push(section(
+            "Memory notes",
+            texts::project_memory_notes().to_owned(),
+        ));
+    }
     if facts.token_budget {
         sections.push(section("Token budget", total_tokens(TOTAL_TOKENS_BUDGET)));
     }

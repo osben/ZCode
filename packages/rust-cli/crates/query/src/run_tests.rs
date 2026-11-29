@@ -24,6 +24,7 @@ pub(crate) fn parts(model: Arc<dyn ModelPort>, tools: Vec<Arc<dyn Tool>>) -> Que
     QueryParts {
         compositions: Default::default(),
         tool_search_modes: None,
+        project_memory: None,
         model,
         context: Arc::new(FixedContext(vec![SystemBlock {
             text: "system".to_owned(),

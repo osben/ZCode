@@ -1,0 +1,63 @@
+//! The persisted prompt overrides of the memory sections (specs/fork-rust-project-memory.md section 7, decision 1).
+//!
+//! Node's loader (`bootstrap/src/system-prompt.ts`) reads `<home>/.zcode/system-prompt/<key>.md` for each of eight keys when a
+//! session's runtime is created: a present file with text left after `trim` replaces that section's built-in body. Only the three
+//! memory keys are read here; the other five stay ignored on Rust until their own port.
+
+use std::path::Path;
+
+use crate::js::trim_js;
+
+const DIRECTORY: &str = "system-prompt";
+
+/// The overrides of the memory prompts. A key without a usable file is None and keeps the built-in text.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MemoryOverrides {
+    /// `memory-guidance`: the `# Memory` section body (`{{memoryRoot}}` is substituted).
+    pub guidance: Option<String>,
+    /// `memory-extraction`: the extraction prompt body.
+    pub extraction: Option<String>,
+    /// `memory-dream`: the dream prompt body; its tail is never replaceable.
+    pub dream: Option<String>,
+}
+
+/// Reads the three memory override files below `home` (the user's home, `HOME` first as in Node). A missing file is the
+/// normal case; any other read failure is logged and keeps the built-in text.
+pub async fn load_memory_overrides(home: &Path) -> MemoryOverrides {
+    let directory = home.join(".zcode").join(DIRECTORY);
+    let (guidance, extraction, dream) = tokio::join!(
+        read(&directory, "memory-guidance"),
+        read(&directory, "memory-extraction"),
+        read(&directory, "memory-dream"),
+    );
+    MemoryOverrides {
+        guidance,
+        extraction,
+        dream,
+    }
+}
+
+async fn read(directory: &Path, key: &str) -> Option<String> {
+    let path = directory.join(format!("{key}.md"));
+    match rust_cli_fs::read_optional(&path).await {
+        Ok(Some(bytes)) => {
+            let text = String::from_utf8_lossy(&bytes);
+            let trimmed = trim_js(&text);
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        Ok(None) => None,
+        Err(error) => {
+            tracing::warn!(
+                event = "memory.prompt_override.unreadable",
+                file = %format!("{key}.md"),
+                error = %error,
+                "failed to read a system prompt override file"
+            );
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "overrides_tests.rs"]
+mod tests;

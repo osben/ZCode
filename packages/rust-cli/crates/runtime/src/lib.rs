@@ -23,6 +23,7 @@ mod hook_transcripts;
 mod kernel;
 mod late;
 mod listings;
+mod memory_seed;
 // Fork: the `LSP` tool's availability before a main-thread run (specs/fork-rust-lsp.md "Tool (D2)").
 mod lsp_tool;
 mod permissions;
@@ -284,6 +285,16 @@ impl LocalKernel {
         let machine = ports.environments.primary_machine();
         // Fork: the one in-memory owner of the sessions' incognito profiles, read by every gate.
         let incognito = rust_cli_kernel_api::incognito::IncognitoProfiles::default();
+        // Fork (project memory, slice 3): an incognito session that does not keep `memory` has no memory directory to write.
+        if let Some(table) = &extensions.memory_files {
+            let profiles = incognito.clone();
+            table.set_excluded(Arc::new(move |session| {
+                profiles.excludes(
+                    session,
+                    rust_cli_kernel_api::incognito::IncognitoKey::Memory,
+                )
+            }));
+        }
         // Fork (W7-7a, divergence 55): the incognito automationTools toggle closes the workflow gate of its session,
         // read here from the kernel's own profiles, so every entry point sees the same fact.
         if let Some(gating) = extensions.dynamic_workflow.as_mut() {
@@ -369,6 +380,7 @@ impl LocalKernel {
             (&agent_catalog, &base, &ext),
             &incognito,
             extensions.code_intelligence.clone(),
+            extensions.memory_roots.clone(),
         );
         let sessions = OpenSessions::default();
         // W7-6: the process's one residency ledger, owned with the session table; the close and the deletion read it.
@@ -387,6 +399,8 @@ impl LocalKernel {
         );
         // Fork (specs/fork-rust-tool-search-mode.md): the main loop and every subagent loop read the session's Host mode.
         parts.tool_search_modes = extensions.tool_search_modes.clone();
+        // Fork (specs/fork-rust-project-memory.md, slice 2): the main loop reads the session's Host memory values too.
+        parts.project_memory = extensions.project_memory.clone();
         let agents = Arc::new(assemble::agents(
             &ports,
             (&parts, tasks, &agent_catalog),

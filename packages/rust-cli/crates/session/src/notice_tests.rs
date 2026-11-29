@@ -95,6 +95,7 @@ async fn session_as(
     let runner = Arc::new(QueryLoop::new(QueryParts {
         compositions: Default::default(),
         tool_search_modes: None,
+        project_memory: None,
         model,
         context: Arc::new(FixedContext(Vec::new())),
         tools: Arc::new(ListTools(tools)),

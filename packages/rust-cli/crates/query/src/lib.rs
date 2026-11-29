@@ -107,6 +107,9 @@ pub struct QueryParts {
     /// consumer reads the session's value and the process `limits.tool_search` is not consulted; None (TUI, `-p`) keeps the
     /// process setting.
     pub tool_search_modes: Option<Arc<rust_cli_kernel_api::tool_search_mode::ToolSearchModes>>,
+    /// Fork (specs/fork-rust-project-memory.md, slice 2): the Host's per-session project memory values. The main loop asks
+    /// them again before its first request when the open's own read failed; None (TUI, `-p`) has no Host switch.
+    pub project_memory: Option<Arc<rust_cli_kernel_api::project_memory::ProjectMemoryGates>>,
 }
 
 /// 一次运行内不变的上下文。

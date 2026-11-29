@@ -8,6 +8,7 @@ use rust_cli_kernel_api::incognito::IncognitoKey;
 use rust_cli_kernel_api::message::{AttachmentMessage, Message};
 use rust_cli_kernel_api::orchestration::ContextRequest;
 
+use crate::project_memory::MemoryView;
 use crate::render::{attachments, since_boundary};
 use crate::{PromptAssembler, announce, instructions, session_context};
 
@@ -30,10 +31,23 @@ impl PromptAssembler {
         let git_status = inject && (self.config.subagent_git_status || request.agent.is_none());
         if let Ok(facts) = self.ports.info.facts(&request.workspace).await {
             if inject && missing(instructions::SOURCE) {
-                let files = self.load_rule_files(request, &facts).await;
+                let memory = self.memory(request).await;
+                let loaded = self.load_rule_files(request, &facts, memory.as_ref()).await;
+                let layout = instructions::Layout {
+                    unreadable: &loaded.unreadable,
+                    index_as_context: memory
+                        .as_ref()
+                        .and_then(MemoryView::project)
+                        .is_some_and(|project| project.index_as_context),
+                };
                 out.extend(
-                    instructions::announce(window, &files, instructions::Reason::SessionStart)
-                        .map(|found| self.attachment(instructions::SOURCE, found)),
+                    instructions::announce_with(
+                        window,
+                        &loaded.files,
+                        instructions::Reason::SessionStart,
+                        layout,
+                    )
+                    .map(|found| self.attachment(instructions::SOURCE, found)),
                 );
             }
             if git_status

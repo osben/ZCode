@@ -1,6 +1,6 @@
 # Rust app-server: Node project memory (extraction, dream, index)
 
-Status: plan, written 2026-11-28 against origin/fork 2a6be7026. Slice 1 is implemented (section 6.1); the rest is not. This is the row "Memory: recall,
+Status: plan, written 2026-11-28 against origin/fork 2a6be7026. Slices 1 and 2 are implemented (sections 6.1 and 6.2); the rest is not. This is the row "Memory: recall,
 extraction and dream" of [fork-node-agent-removal.md](fork-node-agent-removal.md). Parent spec:
 [fork-rust-agent-parity.md](fork-rust-agent-parity.md), section "No zcode-rs auto-memory on the desktop app-server".
 
@@ -79,7 +79,13 @@ The gate function is `resolveEnabledProjectMemoryRoot` (`core/src/runtime/helper
   stamp applies to a custom agent's own root.
 - Index (`core/src/memory/index-content.ts:16-130`): drop a leading YAML block, drop top-level HTML comment tokens found by
   `marked` `Lexer` (`gfm: false`), trim, then cap at 200 lines and 25,000 UTF-16 units. Over the cap the middle is replaced by a marker
-  line, 30 percent of the budget stays at the head, 70 percent at the tail, and a fixed warning line is appended.
+  line, 30 percent of the budget stays at the head, 70 percent at the tail, and a fixed warning line is appended. Exact rules (checked
+  against Node in slice 2): the YAML block is `^---\s*\n[\s\S]*?---\s*\n?` with no line anchors, so the closing `---` need not start a
+  line and may sit inside a value, and an opener that is not followed by a newline is no block at all. The lexer replaces every `\r\n`
+  and `\r` by `\n` for the whole text, so CRLF survives only when the text has no `<!--` (the stripper returns early). The head and tail are
+  counted in lines too: with the marker line and its two blank lines 197 lines are kept (59 at the head, 138 at the tail); over the
+  character cap the budget is 25,000 minus the marker length minus 4 (the two `\n\n` joins), split 30 to 70 by `Math.floor(budget * 0.3)`.
+  A repeated link reference definition is dropped by the lexer, so it disappears from the text whenever a comment makes the lexer run.
 - Sensitive path segments and the journal directory are never writable by the memory tools
   (`core/src/memory/memory-file-path.ts:7-33`).
 
@@ -354,8 +360,13 @@ Across sessions of one project: no shared state except files. Each session has i
 2. Root: Node's derivation, from the session's listing workspace key (`workspace_id ?? directory`, the key of `StoreQueries::session_workspace_key`), not the cwd, so an
    execution worktree and `/cd` do not move it. Directory creation is best effort and silent; the prompt names the root regardless.
 3. Prompt: Node's guidance text and override, Node's section order. `# Memory, notes and feedback` is added after Context management and only
-   when the gate is open (Node sends it always; the Rust prompt is its own text and no E2E asserts the difference). The `# Memory` section must
-   sit directly before `# Context management`: no section may be placed between them (the desktop spec slices on those two headings).
+   whatever the gate says, with Node's `# Finishing work` before it, for the desktop app-server's main requests with the default prompt (Node
+   `core/src/context/builder.ts:205-208` sends both for every main session that is not a workflow actor, "even without a Memory directory";
+   the desktop E2E `conversation-session-total-tokens-reminder` needs the prompt to end with the notes text; the first draft said the
+   Rust prompt could differ and no E2E asserts it, which was wrong). TUI and `-p` keep their own prompt. The `# Memory` section sits
+   where Node puts it, directly before `# Context management`. Node itself puts the execution worktree notice between the two, and the
+   desktop spec slices from `# Memory\n\n` to `\n\n# Context management` only for sessions without a worktree, so the notice is the one section
+   allowed in between (this corrects the first draft, which forbade any section there).
 4. Index: Node's formatter, read at init and at the compaction boundary, announced as `AutoMem` (and in the `indexAsContext` form when the Host
    asked), seeded into the read state with the partial flag exactly as Node; a read error other than not-found keeps the last announced text.
 5. Write boundary: the allow rule and the stamp of section 1.2 and 1.4, for the main root and the custom agent roots, including the `updatedInput`
@@ -436,22 +447,96 @@ Order: 1, then 2, then 3, then 4, then 5, then 6. Slices 2 and 3 can run in para
   child. The TUI and `-p` have no table and keep their behavior.
 - Not in this slice: `query::run` does not `ensure` the table. Slice 2 adds that call beside the tool-search one, so a session whose open read failed asks again before its first request.
 
+### 6.2 Slice 2 as built
+
+- Port and owners. `MemoryRoots` (`kernel-api/src/project_memory.rs`) answers per request with a `ProjectMemory` (root, the Host's
+  `memoryIndexAsContext`, the `memory-guidance` override). `ProjectRoots` (`cli/src/assemble/project_memory.rs`) implements it for the
+  app-server; `PromptAssembler` asks it and keeps an open answer for the session until `session_closed` (Node freezes all of it at runtime
+  creation); a closed answer is never kept, because the Host's value may not have been in yet. The TUI and `-p` have no port and keep
+  `ContextConfig::memory_dir` unchanged (the auto profile); under the app-server `memory_dir` stays None as since #665.
+- Gate. `MemoryGate::is_open` with `host` from `ProjectMemoryGates`, `feature` and `use` from `config.memory_enabled && config.memory_use`, a
+  storage root, `main_equivalent` from `ProjectMemoryGates::is_root` (a fork and a side chat are their own root, a subagent or workflow
+  child is not; a workflow actor is spawned by the same `agents/src/spawn.rs` path as a subagent, with `QuerySource::Subagent`, so the source check alone also excludes it) and a request whose source is `MainThread` or `Compact` without an agent id (a title, hook or other side request, and a
+  subagent's compaction, get none). `local_primary` is true: the app-server refuses a remote primary at start (`Primary::LocalOnly`). Incognito
+  without `memory` is decided by the assembler before it asks. A session that is not registered in the gates (`ProjectMemoryGates::registered`,
+  set by `Server::open_session` and by `inherit`) gets no project memory; those are the internal helper sessions, which do not exist in Node's
+  desktop agent either. No other session creation path needed an `open` call.
+- Root. `StoreQueries::session_workspace` (directory and identity of the row or draft), then `ProjectMemoryRoot::resolve`. Not the request's
+  workspace (an execution worktree runs elsewhere) and not `session_workspace_key` (its merged key cannot tell a path from an identity, and
+  the slug differs). The cli storage root is the storage root itself when its last segment is `cli`, else its `cli` directory (Node
+  `getCliStorageRoot`). The directory is created best effort once per session when the answer is first built; a failure is logged and the
+  root is named anyway. A session whose row cannot be read gets no project memory.
+- `ensure`. `query::run` calls `ProjectMemoryGates::ensure` beside the tool-search one, only for a registered session. Like the tool-search
+  read it fails the run when the Host's preferences cannot be read (Node fails the runtime the same way; the two reads share one answer
+  per session generation). A session whose open read failed asks again here, so the value is in before the first request and the rule file
+  cache never holds a snapshot made without it.
+- Prompt. `prompts/system/project_memory_guidance.txt` and `project_memory_notes.txt` are written by the generator from Node's constants
+  (`composeMemoryGuidanceDefault("default-index")` and `buildMemoryNotesSection`), so they are never typed by hand; `crates/context` compares
+  them and the rendered sections with Node's output. Substitution is `renderSystemPromptTemplate` (`/\{\{(\w+)\}\}/g`) as `texts::render_words`:
+  `{{x{{memoryRoot}}` substitutes the inner name, `{{ memoryRoot }}` stays. Order in the session text: Memory, then the execution worktree
+  notice if any, Context management, Working style, `# Finishing work`, `# Memory, notes and feedback`, Token budget. Finishing work and
+  the notes are sent with every desktop main request (and its compaction request) that uses the default prompt, memory on or off, from
+  texts written by the generator out of Node's constants. Rust's "Context management" and "Working style" sections joined by a blank line are byte for byte
+  Node's Context management section (checked), so they stay. `/context` lists "Memory" (gate open), "Finishing work" and "Memory notes".
+- Index. `rust_cli_memory::format_project_memory_index` is Node's formatter. The comment stripper is a port of marked 16.4's block lexer
+  (`memory/src/blocks.rs`, regexes kept verbatim and run by `regress`, which has JS semantics), including the places where raw text is merged or
+  dropped. Agreement with marked is tested on 79 hand-written cases and a seeded corpus of 700 mixes of block shapes next to comments
+  (`scripts/rust-cli/project-memory-prompt-goldens.ts`; 6,000 cases under another seed were also compared once with no difference). Known
+  differences: a cut that lands inside a surrogate pair (an index line with an emoji at exactly the cap) leaves U+FFFD where Node leaves a lone
+  surrogate; inside a list item, positions are counted in characters and not UTF-16 units, which matters only for astral characters that
+  feed nested link definitions; marked throws `Infinite loop on byte` on input no regex can consume, the port stops instead (no such input
+  exists, `text` takes any line). Limits for a hostile or huge file, tested under a time limit: regress costs O(text length) for a successful
+  match of the html pattern, which made a large index with a comment every few entries quadratic. A block that opens with a comment (up to
+  three spaces, then `<!--`) is therefore matched without the regex: no alternative before the comment one can match there, so the
+  pattern is the comment alternative alone, and a test compares the two on every comment start of the corpus. Matching a prefix of the
+  text instead (an earlier attempt) is unsound for the definition, paragraph and setext patterns, whose optional tails and lookaheads
+  read the cut as the end of input; the inputs that showed it (a repeated definition with a 5,000 character title, an underline followed
+  by spaces to the cut, at 4 KiB and 64 KiB) are goldens from Node now. marked recurses without a limit and Node's index read reports a `RangeError`
+  as unreadable, while here a nesting deeper than 48 levels makes the lexer give up and leave the text as it is, comments included (a
+  known difference: Node would not announce the index at all).
+- Announcement. The index is an `AutoMem` rule file at `<root>/MEMORY.md`, the last one, read when the rule cache misses (session start and
+  each compaction boundary, as Node reads at context initialization and at each compaction). With `memoryIndexAsContext` the full
+  announcement is `# agentsMd`, the instructions text, a blank line, then `# Project Memory (background context)` with the index and the
+  footer; without instruction files only the memory block. The delta text after a change is the same in both layouts (Node's
+  `renderInstructionDelta` takes no flag). A read or stat error other than not-found (Rust: any `EnvError` but `NotFound`) of the index or, on the desktop profile, of an
+  instruction file keeps what was announced (Node `unreadableInstructionPaths`; the desktop profile loads through a recording file port,
+  the TUI and `-p` still read such a file as absent):
+  the path is remembered as unreadable and left out of the removed list. After a compaction the earlier announcement is gone from the
+  window, so a held index that cannot be read abandons the whole reread, as Node's `rereadInstructionSources` does, and the previous snapshot
+  is announced again; a changed index is announced with its new text. Node rereads when the compaction completes and Rust at the first
+  request after the boundary (the rule cache keys on the boundary); the text of that request is the same, and nothing reads the files in
+  between. Known difference: a directory at that path is an `Io` error here
+  (kept) and `is_directory` in Node (removed).
+- Read state. The announced index counts as read. `ReadSeed` (kernel-api) is implemented in `runtime/src/memory_seed.rs` over the tools'
+  `ReadFileState`: the full text, the file's version as baseline, `partial` when the announced text differs from the file (so an index with
+  a trailing newline is partial, as in Node), at every rule cache miss and never from `/context`. Known difference: Node's `seededFromContext`
+  also keeps the record through a rewind; Rust has no such retain.
+- Post-compaction exclusion and `/context`: `restore_exclusions` names `<root>/MEMORY.md`; the report lists the file as `AutoMem` and the two
+  sections.
+- Overrides. `rust_cli_memory::load_memory_overrides` reads `memory-guidance.md`, `memory-extraction.md` and `memory-dream.md` below
+  `<home>/.zcode/system-prompt/` (home: `HOME`, then `USERPROFILE`, trimmed, then the system home), trimmed, empty ignored; any other key is
+  not read (the row of the removal plan stays). The guidance override is read when a session's answer is first built, so it applies to new
+  sessions as in Node. An incognito session without `systemPromptOverrides` ignores it. Extraction and dream bodies are loaded by the same
+  call but have no consumer until slices 4 and 5.
+- Not in this slice: the write rule and the `originSessionId` stamp (3), extraction (4), `/dream` (5), the telemetry value is slice 1's.
+
 ### 6.3 Slice 3 as built
 
 - Where the code is. Slice 2 owns the `memory` crate, so the containment, the sensitive segments and the stamp are not there:
   `policy/src/memory_file.rs` (containment, segments, the rule as a step on the inner result), `tools/src/memory_stamp.rs`,
   `memory_stamp_yaml.rs` and `memory_stamp_fold.rs` (the stamp). `kernel-api/src/memory_files.rs` is the one new kernel-api file.
-- Where the root comes from. `MemoryFileRoots` (session to memory directory, read by the policy gate and the file tools) and its
-  one writable owner `MemoryFileRootTable`. A session with no entry has no rule and no stamp; a subagent child never reads its
-  parent's entry. The agents crate registers a child's own persistent root for the length of its run (a guard forgets it on every
-  exit path). The runtime takes the table from `Extensions::memory_files`, hands it to the gate, the file tools and the agents, and
-  forgets a session's entry at close. **Nothing in production gives that table yet, so the rule and the stamp are off everywhere
-  until slice 2 does.** The table must only be offered where project memory may exist, which excludes a primary environment that is
-  not local (section 7): the only place that knows is the assembly (`Deployment::primary_is_local`), which slice 2 owns, and a
-  remote primary must not widen the allow rule to paths on the remote machine. Slice 2's `MemoryRoots` (the gate, then
-  `ProjectMemoryRoot::resolve`) must create the table when the gate may be open, put it in `Extensions::memory_files`, and call
-  `MemoryFileRootTable::set(session, root)` at session open for a root session, a fork and a side chat. A custom agent's own root
-  needs only the table.
+- Where the root comes from. `MemoryFileRoots` (session to memory directory, read by the policy gate and the file tools) and
+  `MemoryFileRootTable`, which answers it. The assembly (`cli/src/assemble/mod.rs`) makes the table only where slice 2 installs the
+  project memory port: the desktop app-server (`node_desktop` with the Host's gates), which runs on a local primary environment only
+  (section 7; a TUI or `-p` run has no port and so no table). Its fallback is `ProjectFileRoots`, an adapter over slice 2's
+  `ProjectRoots` (`open_root`, the same function the prompt uses), which answers per call from the live gate: the session is
+  registered in `ProjectMemoryGates`, it is its own root (a root session, a fork, a side chat), the Host switch, `features.memory`
+  and `memory.use` are on, and the listed workspace gives Node's root. So the write boundary is live exactly where the prompt names
+  the root, with no second registry of sessions and nothing to forget at close. A subagent or workflow child has no project root; the
+  agents crate registers a custom agent's own persistent root in the same table for the length of its run (a guard forgets it on
+  every exit path), and an entry wins over the fallback. The runtime hands the table to the gate, the file tools and the agents, and
+  forgets a session's entry at close. An incognito session that does not keep `memory` has no root, whoever holds one for it: the
+  runtime gives the table its incognito check (`set_excluded`).
 - Decision order. The rule is applied to the inner result of the decision chain, after the auto-base denial and before the outer
   chain (plan, dont-ask, no-prompt, classifier). A plain ask (the mode's, or the safety check that asks for any path with a `.zcode`
   ancestor, which every real root has) of a safe target becomes an allow. A deny, an ask rule, an always-ask and any call in auto mode
@@ -503,13 +588,16 @@ Order: 1, then 2, then 3, then 4, then 5, then 6. Slices 2 and 3 can run in para
 - Children. A child registers its root in `drive`, the only caller of the run loop, so a resumed child registers again for each run;
   between runs (parked) it has no entry. A guard forgets the root on a panic and on a cancelled run, and two children running at the
   same time have separate entries (tested).
-- Known differences. (1) No table is given in production yet, so no session, main or child, gets the rule or the stamp (see
-  above). (2) The rule judges the path the tool writes: Rust trims a path argument (`" /root/x.md"` is `/root/x.md`), Node's rule
-  does not, so Node's rule would not have matched that string. (3) Node's `relative` check on Windows is not covered (the generator
-  runs on POSIX). (4) The exotic shapes above. (5) A `\r` that is not part of a line break declines the file.
-- What slice 4 needs. The table and the registration of main-equivalent sessions above; the extraction and dream tool gates are
-  separate `ScopedGate`s and do not use this rule (Node's memory agents have their own allow lists).
-- Not run. No desktop E2E (turn E): it needs the box and the main-session registration.
+- Known differences. (1) The rule judges the path the tool writes: Rust trims a path argument (`" /root/x.md"` is `/root/x.md`), Node's rule
+  does not, so Node's rule would not have matched that string. (2) Node's `relative` check on Windows is not covered (the generator
+  runs on POSIX). (3) The exotic shapes above. (4) A `\r` that is not part of a line break declines the file.
+- Live path test. `cli/tests/project_memory_write.rs` runs a real `zcode-rs app-server --stdio` process with a recorded model: with the
+  Host switch on, the model's Write of `<root>/database-test-policy.md` runs in default mode with no question and the file carries
+  `node_type` and `originSessionId` (the session id); with the switch off, or for a name the rule does not allow (`notes.txt`,
+  `skills/policy.md`), nothing is written and the turn waits at the question.
+- What slice 4 needs. Nothing from this slice beyond what is built; the extraction and dream tool gates are separate `ScopedGate`s and
+  do not use this rule (Node's memory agents have their own allow lists).
+- Not run. No desktop E2E (turn E): it needs the box.
 
 ## 7. Decisions (2026-11-28)
 
