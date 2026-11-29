@@ -1,0 +1,353 @@
+{
+  "scenarios": [
+    {
+      "name": "no marker",
+      "marker": null,
+      "granted": true,
+      "priorKept": false,
+      "markerAfter": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"running\"}",
+      "mtimeAfterMs": 1795953600000,
+      "mode": "600",
+      "successMarker": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"succeeded\"}",
+      "successMtimeMs": 1795953600000,
+      "consolidatedAt": "",
+      "restoredMarker": null
+    },
+    {
+      "name": "fresh running marker of a live pid",
+      "marker": {
+        "raw": "{\"pid\":$PARENT,\"token\":\"t\",\"status\":\"running\"}",
+        "ageMs": 60000
+      },
+      "granted": false,
+      "priorKept": false
+    },
+    {
+      "name": "fresh running marker of this pid",
+      "marker": {
+        "raw": "{\"pid\":$SELF,\"token\":\"t\",\"status\":\"running\"}",
+        "ageMs": 60000
+      },
+      "granted": false,
+      "priorKept": false
+    },
+    {
+      "name": "running marker of a live pid older than seven days",
+      "marker": {
+        "raw": "{\"pid\":$PARENT,\"token\":\"t\",\"status\":\"running\"}",
+        "ageMs": 691200000
+      },
+      "granted": true,
+      "priorKept": true,
+      "markerAfter": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"running\"}",
+      "mtimeAfterMs": 1795953600000,
+      "mode": "600",
+      "successMarker": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"succeeded\"}",
+      "successMtimeMs": 1795953600000,
+      "consolidatedAt": "",
+      "restoredMarker": "0",
+      "restoredMtimeMs": 1795262400000
+    },
+    {
+      "name": "running marker just under seven days",
+      "marker": {
+        "raw": "{\"pid\":$PARENT,\"token\":\"t\",\"status\":\"running\"}",
+        "ageMs": 604740000
+      },
+      "granted": false,
+      "priorKept": false
+    },
+    {
+      "name": "running marker of a dead pid",
+      "marker": {
+        "raw": "{\"pid\":$DEAD,\"token\":\"t\",\"status\":\"running\"}",
+        "ageMs": 60000
+      },
+      "granted": true,
+      "priorKept": true,
+      "markerAfter": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"running\"}",
+      "mtimeAfterMs": 1795953600000,
+      "mode": "600",
+      "successMarker": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"succeeded\"}",
+      "successMtimeMs": 1795953600000,
+      "consolidatedAt": "",
+      "restoredMarker": "0",
+      "restoredMtimeMs": 1795953540000
+    },
+    {
+      "name": "running marker with pid 1",
+      "marker": {
+        "raw": "{\"pid\":1,\"token\":\"t\",\"status\":\"running\"}",
+        "ageMs": 60000
+      },
+      "granted": true,
+      "priorKept": true,
+      "markerAfter": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"running\"}",
+      "mtimeAfterMs": 1795953600000,
+      "mode": "600",
+      "successMarker": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"succeeded\"}",
+      "successMtimeMs": 1795953600000,
+      "consolidatedAt": "",
+      "restoredMarker": "0",
+      "restoredMtimeMs": 1795953540000
+    },
+    {
+      "name": "marker without a status and a live pid",
+      "marker": {
+        "raw": "{\"pid\":$PARENT,\"token\":\"t\"}",
+        "ageMs": 60000
+      },
+      "granted": false,
+      "priorKept": false
+    },
+    {
+      "name": "succeeded marker younger than an hour",
+      "marker": {
+        "raw": "{\"pid\":$SELF,\"token\":\"t\",\"status\":\"succeeded\"}",
+        "ageMs": 1800000
+      },
+      "granted": false,
+      "priorKept": false
+    },
+    {
+      "name": "succeeded marker just under an hour",
+      "marker": {
+        "raw": "{\"pid\":$SELF,\"token\":\"t\",\"status\":\"succeeded\"}",
+        "ageMs": 3599999
+      },
+      "granted": false,
+      "priorKept": false
+    },
+    {
+      "name": "succeeded marker exactly an hour old",
+      "marker": {
+        "raw": "{\"pid\":$SELF,\"token\":\"t\",\"status\":\"succeeded\"}",
+        "ageMs": 3600000
+      },
+      "granted": true,
+      "priorKept": true,
+      "markerAfter": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"running\"}",
+      "mtimeAfterMs": 1795953600000,
+      "mode": "600",
+      "successMarker": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"succeeded\"}",
+      "successMtimeMs": 1795953600000,
+      "consolidatedAt": "",
+      "restoredMarker": "0",
+      "restoredMtimeMs": 1795950000000
+    },
+    {
+      "name": "succeeded marker older than an hour",
+      "marker": {
+        "raw": "{\"pid\":$SELF,\"token\":\"t\",\"status\":\"succeeded\"}",
+        "ageMs": 7200000
+      },
+      "granted": true,
+      "priorKept": true,
+      "markerAfter": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"running\"}",
+      "mtimeAfterMs": 1795953600000,
+      "mode": "600",
+      "successMarker": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"succeeded\"}",
+      "successMtimeMs": 1795953600000,
+      "consolidatedAt": "",
+      "restoredMarker": "0",
+      "restoredMtimeMs": 1795946400000
+    },
+    {
+      "name": "legacy number of a live pid",
+      "marker": {
+        "raw": "$PARENT",
+        "ageMs": 60000
+      },
+      "granted": false,
+      "priorKept": false
+    },
+    {
+      "name": "legacy number of a live pid older than seven days",
+      "marker": {
+        "raw": "$PARENT",
+        "ageMs": 691200000
+      },
+      "granted": true,
+      "priorKept": true,
+      "markerAfter": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"running\"}",
+      "mtimeAfterMs": 1795953600000,
+      "mode": "600",
+      "successMarker": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"succeeded\"}",
+      "successMtimeMs": 1795953600000,
+      "consolidatedAt": "",
+      "restoredMarker": "0",
+      "restoredMtimeMs": 1795262400000
+    },
+    {
+      "name": "legacy number of a dead pid",
+      "marker": {
+        "raw": "$DEAD",
+        "ageMs": 60000
+      },
+      "granted": true,
+      "priorKept": true,
+      "markerAfter": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"running\"}",
+      "mtimeAfterMs": 1795953600000,
+      "mode": "600",
+      "successMarker": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"succeeded\"}",
+      "successMtimeMs": 1795953600000,
+      "consolidatedAt": "",
+      "restoredMarker": "0",
+      "restoredMtimeMs": 1795953540000
+    },
+    {
+      "name": "legacy number with a newline",
+      "marker": {
+        "raw": "$PARENT\n",
+        "ageMs": 60000
+      },
+      "granted": false,
+      "priorKept": false
+    },
+    {
+      "name": "the restored form 0, fresh",
+      "marker": {
+        "raw": "0",
+        "ageMs": 60000
+      },
+      "granted": true,
+      "priorKept": true,
+      "markerAfter": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"running\"}",
+      "mtimeAfterMs": 1795953600000,
+      "mode": "600",
+      "successMarker": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"succeeded\"}",
+      "successMtimeMs": 1795953600000,
+      "consolidatedAt": "",
+      "restoredMarker": "0",
+      "restoredMtimeMs": 1795953540000
+    },
+    {
+      "name": "empty file, fresh",
+      "marker": {
+        "raw": "",
+        "ageMs": 60000
+      },
+      "granted": false,
+      "priorKept": false
+    },
+    {
+      "name": "empty file, older than an hour",
+      "marker": {
+        "raw": "",
+        "ageMs": 7200000
+      },
+      "granted": true,
+      "priorKept": true,
+      "markerAfter": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"running\"}",
+      "mtimeAfterMs": 1795953600000,
+      "mode": "600",
+      "successMarker": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"succeeded\"}",
+      "successMtimeMs": 1795953600000,
+      "consolidatedAt": "",
+      "restoredMarker": "0",
+      "restoredMtimeMs": 1795946400000
+    },
+    {
+      "name": "garbage, fresh",
+      "marker": {
+        "raw": "abc",
+        "ageMs": 60000
+      },
+      "granted": false,
+      "priorKept": false
+    },
+    {
+      "name": "garbage, older than an hour",
+      "marker": {
+        "raw": "abc",
+        "ageMs": 7200000
+      },
+      "granted": true,
+      "priorKept": true,
+      "markerAfter": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"running\"}",
+      "mtimeAfterMs": 1795953600000,
+      "mode": "600",
+      "successMarker": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"succeeded\"}",
+      "successMtimeMs": 1795953600000,
+      "consolidatedAt": "",
+      "restoredMarker": "0",
+      "restoredMtimeMs": 1795946400000
+    },
+    {
+      "name": "an empty object, fresh",
+      "marker": {
+        "raw": "{}",
+        "ageMs": 60000
+      },
+      "granted": false,
+      "priorKept": false
+    },
+    {
+      "name": "a JSON string, fresh",
+      "marker": {
+        "raw": "\"x\"",
+        "ageMs": 60000
+      },
+      "granted": false,
+      "priorKept": false
+    },
+    {
+      "name": "JSON null, fresh",
+      "marker": {
+        "raw": "null",
+        "ageMs": 60000
+      },
+      "granted": false,
+      "priorKept": false
+    },
+    {
+      "name": "a pid that is not an integer",
+      "marker": {
+        "raw": "{\"pid\":1.5,\"status\":\"running\"}",
+        "ageMs": 60000
+      },
+      "granted": true,
+      "priorKept": true,
+      "markerAfter": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"running\"}",
+      "mtimeAfterMs": 1795953600000,
+      "mode": "600",
+      "successMarker": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"succeeded\"}",
+      "successMtimeMs": 1795953600000,
+      "consolidatedAt": "",
+      "restoredMarker": "0",
+      "restoredMtimeMs": 1795953540000
+    },
+    {
+      "name": "a running marker without a pid, fresh",
+      "marker": {
+        "raw": "{\"status\":\"running\"}",
+        "ageMs": 60000
+      },
+      "granted": false,
+      "priorKept": false
+    },
+    {
+      "name": "a running marker without a pid, older than an hour",
+      "marker": {
+        "raw": "{\"status\":\"running\"}",
+        "ageMs": 7200000
+      },
+      "granted": true,
+      "priorKept": true,
+      "markerAfter": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"running\"}",
+      "mtimeAfterMs": 1795953600000,
+      "mode": "600",
+      "successMarker": "{\"pid\":$SELF,\"token\":\"$TOKEN\",\"status\":\"succeeded\"}",
+      "successMtimeMs": 1795953600000,
+      "consolidatedAt": "",
+      "restoredMarker": "0",
+      "restoredMtimeMs": 1795946400000
+    },
+    {
+      "name": "a stale owner",
+      "restoreLeftReplacement": true,
+      "completion": "Dream lock owner changed before completion",
+      "consolidatedAtExists": false
+    }
+  ]
+}

@@ -1,0 +1,308 @@
+{
+  "scenarios": [
+    {
+      "name": "learned run",
+      "files": [
+        {
+          "name": "$RUN.json",
+          "run": {
+            "id": "$RUN",
+            "startedAt": "2026-11-29T12:00:00.000Z",
+            "trigger": "manual",
+            "outcome": "failed",
+            "items": [
+              {
+                "id": "$ITEM",
+                "file": "a.md",
+                "before": {
+                  "content": "old a"
+                },
+                "after": {
+                  "content": "changed a"
+                },
+                "action": "updated"
+              },
+              {
+                "id": "$ITEM",
+                "file": "b.md",
+                "before": null,
+                "after": {
+                  "content": "new b"
+                },
+                "action": "created"
+              },
+              {
+                "id": "$ITEM",
+                "file": "gone.md",
+                "before": {
+                  "content": "gone body"
+                },
+                "after": null,
+                "action": "deleted"
+              },
+              {
+                "id": "$ITEM",
+                "file": "nested/n.md",
+                "before": {
+                  "content": "old n"
+                },
+                "after": {
+                  "content": "new n"
+                },
+                "action": "updated"
+              }
+            ],
+            "finishedAt": "2026-11-29T12:00:02.000Z",
+            "reasonCode": "commit_failed"
+          }
+        }
+      ],
+      "refused": [
+        "Dream journal snapshot target is inside the journal directory",
+        "Dream journal snapshot target is inside the journal directory",
+        "Dream journal snapshot target is outside the memory root",
+        "Dream journal snapshot target is outside the memory root"
+      ],
+      "firstOutcome": "failed",
+      "secondOutcome": "failed"
+    },
+    {
+      "name": "nothing and failed",
+      "files": [
+        {
+          "name": "$RUN.json",
+          "run": {
+            "id": "$RUN",
+            "startedAt": "2026-11-29T12:00:00.010Z",
+            "trigger": "scheduled",
+            "outcome": "failed",
+            "items": [
+              {
+                "id": "$ITEM",
+                "file": "a.md",
+                "before": {
+                  "content": "a"
+                },
+                "after": {
+                  "content": "b"
+                },
+                "action": "updated"
+              }
+            ],
+            "finishedAt": "2026-11-29T12:00:00.011Z",
+            "reasonCode": "aborted"
+          }
+        },
+        {
+          "name": "$RUN.json",
+          "run": {
+            "id": "$RUN",
+            "startedAt": "2026-11-29T12:00:00.000Z",
+            "trigger": "manual",
+            "outcome": "nothing",
+            "items": [],
+            "finishedAt": "2026-11-29T12:00:00.001Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "skip rows",
+      "count": 10,
+      "files": 10,
+      "newestReason": "no_new_turns",
+      "oldestStartedAt": "2026-11-29T12:00:02.000Z"
+    },
+    {
+      "name": "total cap",
+      "count": 30,
+      "skipped": 0,
+      "oldest": "2026-11-29T12:00:02.000Z",
+      "newest": "2026-11-29T12:00:31.000Z"
+    },
+    {
+      "name": "interrupted run",
+      "stored": {
+        "id": "stale-run",
+        "startedAt": "2026-11-29T11:59:55.000Z",
+        "trigger": "manual",
+        "outcome": "running",
+        "items": [
+          {
+            "id": "i1",
+            "file": "a.md",
+            "before": {
+              "content": "before crash"
+            },
+            "after": null
+          }
+        ]
+      },
+      "files": [
+        {
+          "name": "$RUN.json",
+          "run": {
+            "id": "$RUN",
+            "startedAt": "2026-11-29T12:00:00.000Z",
+            "trigger": "manual",
+            "outcome": "running",
+            "items": []
+          }
+        },
+        {
+          "name": "stale-run.json",
+          "run": {
+            "id": "$RUN",
+            "startedAt": "2026-11-29T11:59:55.000Z",
+            "trigger": "manual",
+            "outcome": "failed",
+            "items": [
+              {
+                "id": "$ITEM",
+                "file": "a.md",
+                "before": {
+                  "content": "before crash"
+                },
+                "after": {
+                  "content": "after crash"
+                },
+                "action": "updated"
+              }
+            ],
+            "finishedAt": "2026-11-29T12:00:00.000Z",
+            "reasonCode": "interrupted"
+          }
+        }
+      ]
+    },
+    {
+      "name": "parse corpus",
+      "corpus": [
+        {
+          "name": "valid",
+          "id": "ok",
+          "text": "{\"id\":\"ok\",\"startedAt\":\"2026-11-29T12:00:00.000Z\",\"trigger\":\"manual\",\"outcome\":\"nothing\",\"items\":[]}",
+          "accepted": true
+        },
+        {
+          "name": "valid with a finish time and a reason",
+          "id": "ok2",
+          "text": "{\"id\":\"ok2\",\"startedAt\":\"2026-11-29T12:00:00.000Z\",\"trigger\":\"manual\",\"outcome\":\"nothing\",\"items\":[],\"finishedAt\":\"2026-11-29T12:00:00.001Z\",\"reasonCode\":\"x\"}",
+          "accepted": true
+        },
+        {
+          "name": "an id that differs from the file name",
+          "id": "wrong",
+          "text": "{\"id\":\"other\",\"startedAt\":\"2026-11-29T12:00:00.000Z\",\"trigger\":\"manual\",\"outcome\":\"nothing\",\"items\":[]}",
+          "accepted": false
+        },
+        {
+          "name": "a start time that is not a date",
+          "id": "baddate",
+          "text": "{\"id\":\"baddate\",\"startedAt\":\"nope\",\"trigger\":\"manual\",\"outcome\":\"nothing\",\"items\":[]}",
+          "accepted": false
+        },
+        {
+          "name": "an unknown trigger",
+          "id": "badtrigger",
+          "text": "{\"id\":\"badtrigger\",\"startedAt\":\"2026-11-29T12:00:00.000Z\",\"trigger\":\"auto\",\"outcome\":\"nothing\",\"items\":[]}",
+          "accepted": false
+        },
+        {
+          "name": "an unknown outcome",
+          "id": "badoutcome",
+          "text": "{\"id\":\"badoutcome\",\"startedAt\":\"2026-11-29T12:00:00.000Z\",\"trigger\":\"manual\",\"outcome\":\"done\",\"items\":[]}",
+          "accepted": false
+        },
+        {
+          "name": "items that are not a list",
+          "id": "baditems",
+          "text": "{\"id\":\"baditems\",\"startedAt\":\"2026-11-29T12:00:00.000Z\",\"trigger\":\"manual\",\"outcome\":\"nothing\",\"items\":{}}",
+          "accepted": false
+        },
+        {
+          "name": "a reason that is not text",
+          "id": "badreason",
+          "text": "{\"id\":\"badreason\",\"startedAt\":\"2026-11-29T12:00:00.000Z\",\"trigger\":\"manual\",\"outcome\":\"nothing\",\"items\":[],\"reasonCode\":5}",
+          "accepted": false
+        },
+        {
+          "name": "a finish time that is not a date",
+          "id": "badfinish",
+          "text": "{\"id\":\"badfinish\",\"startedAt\":\"2026-11-29T12:00:00.000Z\",\"trigger\":\"manual\",\"outcome\":\"nothing\",\"items\":[],\"finishedAt\":5}",
+          "accepted": false
+        },
+        {
+          "name": "an item with an action",
+          "id": "item",
+          "text": "{\"id\":\"item\",\"startedAt\":\"2026-11-29T12:00:00.000Z\",\"trigger\":\"manual\",\"outcome\":\"nothing\",\"items\":[{\"id\":\"i\",\"action\":\"created\",\"file\":\"a.md\",\"before\":null,\"after\":{\"content\":\"x\"}}]}",
+          "accepted": true
+        },
+        {
+          "name": "an item with an unknown action",
+          "id": "itemaction",
+          "text": "{\"id\":\"itemaction\",\"startedAt\":\"2026-11-29T12:00:00.000Z\",\"trigger\":\"manual\",\"outcome\":\"nothing\",\"items\":[{\"id\":\"i\",\"action\":\"moved\",\"file\":\"a.md\",\"before\":null,\"after\":null}]}",
+          "accepted": false
+        },
+        {
+          "name": "an item with an empty file name",
+          "id": "itemfile",
+          "text": "{\"id\":\"itemfile\",\"startedAt\":\"2026-11-29T12:00:00.000Z\",\"trigger\":\"manual\",\"outcome\":\"nothing\",\"items\":[{\"id\":\"i\",\"file\":\"\",\"before\":null,\"after\":null}]}",
+          "accepted": false
+        },
+        {
+          "name": "an item whose snapshot has no content",
+          "id": "itemsnap",
+          "text": "{\"id\":\"itemsnap\",\"startedAt\":\"2026-11-29T12:00:00.000Z\",\"trigger\":\"manual\",\"outcome\":\"nothing\",\"items\":[{\"id\":\"i\",\"file\":\"a.md\",\"before\":{},\"after\":null}]}",
+          "accepted": false
+        },
+        {
+          "name": "an item without a before",
+          "id": "itembefore",
+          "text": "{\"id\":\"itembefore\",\"startedAt\":\"2026-11-29T12:00:00.000Z\",\"trigger\":\"manual\",\"outcome\":\"nothing\",\"items\":[{\"id\":\"i\",\"file\":\"a.md\",\"after\":null}]}",
+          "accepted": false
+        },
+        {
+          "name": "an item id that is not text",
+          "id": "itemid",
+          "text": "{\"id\":\"itemid\",\"startedAt\":\"2026-11-29T12:00:00.000Z\",\"trigger\":\"manual\",\"outcome\":\"nothing\",\"items\":[{\"id\":1,\"file\":\"a.md\",\"before\":null,\"after\":null}]}",
+          "accepted": false
+        },
+        {
+          "name": "not JSON",
+          "id": "garbage",
+          "text": "{nope",
+          "accepted": false
+        },
+        {
+          "name": "a JSON array",
+          "id": "array",
+          "text": "[]",
+          "accepted": false
+        },
+        {
+          "name": "an unknown extra key",
+          "id": "extra",
+          "text": "{\"id\":\"extra\",\"startedAt\":\"2026-11-29T12:00:00.000Z\",\"trigger\":\"manual\",\"outcome\":\"nothing\",\"items\":[],\"surprise\":1}",
+          "accepted": true
+        }
+      ],
+      "renamed": [
+        "array.json.corrupt-$SUFFIX",
+        "baddate.json.corrupt-$SUFFIX",
+        "badfinish.json.corrupt-$SUFFIX",
+        "baditems.json.corrupt-$SUFFIX",
+        "badoutcome.json.corrupt-$SUFFIX",
+        "badreason.json.corrupt-$SUFFIX",
+        "badtrigger.json.corrupt-$SUFFIX",
+        "garbage.json.corrupt-$SUFFIX",
+        "itemaction.json.corrupt-$SUFFIX",
+        "itembefore.json.corrupt-$SUFFIX",
+        "itemfile.json.corrupt-$SUFFIX",
+        "itemid.json.corrupt-$SUFFIX",
+        "itemsnap.json.corrupt-$SUFFIX",
+        "wrong.json.corrupt-$SUFFIX"
+      ]
+    }
+  ]
+}
