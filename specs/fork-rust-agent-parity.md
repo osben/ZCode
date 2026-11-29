@@ -1845,6 +1845,48 @@ Direction: CLI → Host. See `specs/fork-rust-subagent-runtime-config.md`.
 - A failed read fails the turn.
 - Request shaping and RespondToCoordinator are done (`query` `normalize.rs` marks the latest non-system message; `agents` `respond.rs` has the tool). Plugin agents of PluginHost plugins load when the Host configured a Node helper. Without a helper, and for plugins whose server needs official auth, `select.rs` still skips the plugin whole, agents included; loading only their agents is an open product decision.
 
+## Project instruction file lookup on the desktop app-server
+
+Status: user decision 2026-11-29. Found by the box run of `conversation-session/context/conversation-session-instruction-file-delta` (case IFD02), which failed on Rust only ([fork-rust-project-memory.md](fork-rust-project-memory.md) section 6.6).
+
+### Node's rule
+
+`resolveUserInstructions` (`apps/zcode-cli/packages/adapters/src/context/index.ts:120-163`) builds at most two sources and merges them:
+
+- The user file `~/.zcode/AGENTS.md` (`findDefaultUserInstructionFile`, `:266-275`). The home directory is `HOME`, then `USERPROFILE`, then the OS home (`resolveUserHomeDir`, `:277-280`). It is looked up only when the priority files include `AGENTS.md`.
+- One workspace file (`findInstructionFile`, `:232-259`). The walk starts at the working directory. Each directory is tried in the order of the priority files (`DEFAULT_PRIORITY_FILES = ["AGENTS.md"]`, `:26`), and the first path that is a file ends the search, whatever its content (an empty file counts). A stat error other than "missing" also counts as a hit (`isInstructionFileCandidate`, `:371-377`). The walk stops after the directory that is the project root, or at the filesystem root. The project root is the nearest directory with a `.git` entry, file or directory (`findProjectRoot`, `:354-356`, `findGitRoot` in `git-snapshot.ts:41-47`); it is null outside a repository, so the walk then goes to the filesystem root.
+- `dedupeInstructionFileCandidates` (`:187-201`) drops a later candidate with the same resolved path as an earlier one (the user file wins). `DEFAULT_MAX_BYTES` is 100 KiB (`:27`); the Rust loader keeps its own 4 MiB cap and is not changed here.
+
+### The two profiles
+
+| Profile       | Where                                                                   | Project instruction files                                          |
+| ------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Node lookup   | The desktop app-server (`spec.node_desktop`, `cli/src/assemble/mod.rs`) | Node's rule: the nearest file only, nothing above the project root |
+| All ancestors | The TUI and `-p`                                                        | Every ancestor's file up to the filesystem root (unchanged)        |
+
+The owner of the profile is `ContextConfig::instruction_lookup`, set once in `assemble`. It travels in `Scope` and is read by one function in `rules_load.rs`, so every consumer sees the same set: the first announcement and the cold-resume delta, `/context`, the reread at a compaction boundary, the auxiliary requests, the `/cd` directory rules and the ancestor conditional rules of nested memory.
+
+### Node lookup in Rust
+
+- The candidates of one directory, in order: `AGENTS.md`, `.zcode/AGENTS.md` (the two Project files the loader knows). The first one that is a file is the only Project instruction file. Its `@include` files load as before.
+- The range is the directories from the working directory up to the nearest git root, inclusive. Without a git root it is every ancestor. A directory outside the range loads no Project file, no `AGENTS.local.md` and no `.zcode/rules` (Node's desktop agent has none of these, so the stray parent's files must not leak in through them either). Inside the range, `AGENTS.local.md` and `.zcode/rules` load as before.
+- The Managed and User layers are unchanged. The user file is deduplicated against the project file by path, as Node does (the user file wins; a project file equal to it also ends the search).
+- Kept difference: Node reads at most 100 KiB of a file; Rust still reads up to 4 MiB.
+
+### Acceptance cases
+
+All are unit tests in `crates/context/src/rules_lookup_tests.rs`. The Node column of cases 1 to 6 is replayed from the golden `crates/context/tests/golden/instruction-lookup.json`, written by Node's own code (`scripts/rust-cli/instruction-lookup-goldens.ts`).
+
+1. A stray `AGENTS.md` above the git root is ignored.
+2. The first match wins over deeper parents (an `AGENTS.md` in the git root beats the one above it; a nearer one beats the git root's).
+3. The priority order inside one directory: `AGENTS.md` before `.zcode/AGENTS.md`.
+4. No git root: the walk goes to the filesystem root and takes the nearest file.
+5. The user file is included next to the project file.
+6. Dedupe: a project file that is the user file loads once; an empty first match still ends the search.
+7. The TUI profile still loads every ancestor.
+8. `/cd` directory rules and nested conditional rules follow the profile.
+9. Box: `conversation-session/context/conversation-session-instruction-file-delta` passes on Rust, and `conversation-session/context/conversation-session-memory` still passes.
+
 ## Known differences kept on purpose
 
 - **Tool search `auto` on coding-plan providers (user decision 2026-11-28).** Node resolves the Host `toolSearchMode` `auto` to native tool search on the z.ai and bigmodel coding plans. Rust has no native tool search, so `auto` resolves to local there (`HostToolSearchMode::setting`). Everything else follows Node ([fork-rust-tool-search-mode.md](fork-rust-tool-search-mode.md)).

@@ -3,6 +3,7 @@ use rust_cli_kernel_api::env_files::PathStyle;
 use rust_cli_kernel_api::ids::EnvironmentId;
 use rust_cli_kernel_api::testing::MemoryEnvironment;
 
+use crate::config::InstructionLookup;
 use crate::rules::{Kind, RuleFile, Scope};
 
 fn facts(cwd: &str) -> EnvFacts {
@@ -31,6 +32,7 @@ fn scope<'a>(env: &'a MemoryEnvironment, workspace: &'a WorkspaceRef) -> Scope<'
         style: PathStyle::Posix,
         cwd: workspace.root.as_str().to_owned(),
         home: Some("/Users/dev".to_owned()),
+        lookup: InstructionLookup::AllAncestors,
     }
 }
 

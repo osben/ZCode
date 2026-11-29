@@ -8,6 +8,7 @@ use rust_cli_kernel_api::env_files::GIT_DIR;
 use rust_cli_kernel_api::env_git::{gitdir_pointer, marks_git_root};
 use rust_cli_memory::entrypoint::ENTRYPOINT;
 
+use crate::config::InstructionLookup;
 use crate::rules::{Kind, RULES_DIR, RuleFile, Scope, Walk, unconditional};
 
 /// 工作区根是主仓库里面的 git worktree 时：`(worktree 根, 主仓库根)`。
@@ -16,7 +17,84 @@ pub(crate) struct Worktree {
     main: String,
 }
 
+/// Fork: the directories whose Project layers load (top down) and which Project instruction file counts. The one owner of
+/// the profile choice: startup, `/cd`, the nested conditional rules and the reread at a compaction boundary all read it
+/// (specs/fork-rust-agent-parity.md, "Project instruction file lookup on the desktop app-server").
+pub(crate) struct Layers {
+    pub dirs: Vec<String>,
+    /// Node's lookup: only `nearest` is a Project instruction file. Off: every candidate in `dirs` loads.
+    nearest_only: bool,
+    nearest: Option<String>,
+}
+
+impl Layers {
+    /// Whether this `AGENTS.md` candidate loads.
+    pub(crate) fn takes(
+        &self,
+        style: rust_cli_kernel_api::env_files::PathStyle,
+        path: &str,
+    ) -> bool {
+        !self.nearest_only
+            || self
+                .nearest
+                .as_deref()
+                .is_some_and(|nearest| style.key(nearest) == style.key(path))
+    }
+}
+
 impl Scope<'_> {
+    /// Node `findGitRoot`: the nearest directory at or above the workspace root with a `.git` entry, file or directory.
+    async fn git_root(&self) -> Option<(String, FileKind)> {
+        let style = self.style;
+        let mut dir = Some(self.cwd.clone());
+        loop {
+            let current = dir?;
+            let dot_git = style.join(&current, &[GIT_DIR]);
+            match self.stat_kind(&dot_git).await {
+                Some((kind, _)) if marks_git_root(kind) => return Some((current, kind)),
+                _ => dir = style.parent(&current),
+            }
+        }
+    }
+
+    /// The layers of the process's lookup profile. Node's rule (`findInstructionFile`): from the workspace root up, each
+    /// directory tries `AGENTS.md` then `.zcode/AGENTS.md`, the first path that is a file wins (whatever its content), and
+    /// the walk ends at the nearest git root, or at the filesystem root without one.
+    pub(crate) async fn layers(&self) -> Layers {
+        let style = self.style;
+        let all = style.ancestors(&self.cwd);
+        if self.lookup == InstructionLookup::AllAncestors {
+            return Layers {
+                dirs: all,
+                nearest_only: false,
+                nearest: None,
+            };
+        }
+        let root = self.git_root().await.map(|(root, _)| root);
+        let dirs: Vec<String> = all
+            .into_iter()
+            .filter(|dir| root.as_ref().is_none_or(|root| style.is_within(dir, root)))
+            .collect();
+        let mut nearest = None;
+        'walk: for dir in dirs.iter().rev() {
+            for file in [
+                style.join(dir, &[RULES_FILE]),
+                style.join(dir, &[DOT_DIR, RULES_FILE]),
+            ] {
+                if matches!(self.stat_kind(&file).await, Some((FileKind::File, _))) {
+                    nearest = Some(file);
+                    break 'walk;
+                }
+            }
+        }
+        tracing::debug!(?root, ?nearest, "node instruction file lookup");
+        Layers {
+            dirs,
+            nearest_only: true,
+            nearest,
+        }
+    }
+
     fn managed(&self, platform: &str) -> String {
         self.style.normalize(managed_dir(platform))
     }
@@ -32,15 +110,7 @@ impl Scope<'_> {
     /// `worktrees/<name>`、且回指本目录时，主仓库根是 commondir 的上一层。
     pub(crate) async fn worktree(&self) -> Option<Worktree> {
         let style = self.style;
-        let mut dir = Some(self.cwd.clone());
-        let (root, kind) = loop {
-            let current = dir?;
-            let dot_git = style.join(&current, &[GIT_DIR]);
-            match self.stat_kind(&dot_git).await {
-                Some((kind, _)) if marks_git_root(kind) => break (current, kind),
-                _ => dir = style.parent(&current),
-            }
-        };
+        let (root, kind) = self.git_root().await?;
         if kind != FileKind::File {
             return None;
         }
@@ -93,18 +163,21 @@ impl Scope<'_> {
             let rules = style.join(&user, &[RULES_DIR]);
             out.extend(unconditional(walk.rules(rules, Kind::User, true).await));
         }
-        for dir in style.ancestors(&self.cwd) {
-            if !self.outside_worktree(&dir, worktree.as_ref()) {
+        let layers = self.layers().await;
+        for dir in &layers.dirs {
+            if !self.outside_worktree(dir, worktree.as_ref()) {
                 for file in [
-                    style.join(&dir, &[RULES_FILE]),
-                    style.join(&dir, &[DOT_DIR, RULES_FILE]),
+                    style.join(dir, &[RULES_FILE]),
+                    style.join(dir, &[DOT_DIR, RULES_FILE]),
                 ] {
-                    out.extend(walk.file(file, Kind::Project, false).await);
+                    if layers.takes(style, &file) {
+                        out.extend(walk.file(file, Kind::Project, false).await);
+                    }
                 }
-                let rules = style.join(&dir, &[DOT_DIR, RULES_DIR]);
+                let rules = style.join(dir, &[DOT_DIR, RULES_DIR]);
                 out.extend(unconditional(walk.rules(rules, Kind::Project, false).await));
             }
-            let local = style.join(&dir, &[LOCAL_RULES_FILE]);
+            let local = style.join(dir, &[LOCAL_RULES_FILE]);
             out.extend(walk.file(local, Kind::Local, false).await);
         }
         out
@@ -200,7 +273,7 @@ impl Scope<'_> {
             out.extend(self.matching(conditional, &dir, target));
         }
         // 从根的下一层到工作区根：各层 `.zcode/rules` 里命中的条件规则。
-        for dir in style.ancestors(&self.cwd) {
+        for dir in self.layers().await.dirs {
             if self.outside_worktree(&dir, worktree) {
                 continue;
             }

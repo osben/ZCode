@@ -11,6 +11,7 @@ use rust_cli_kernel_api::env_files::{FileKind, ListDir, PathStyle, StatFile};
 use rust_cli_kernel_api::env_path::{extension, is_unc};
 use rust_cli_kernel_api::machine::Files;
 
+use crate::config::InstructionLookup;
 use crate::rules_frontmatter;
 use crate::rules_markdown;
 
@@ -173,6 +174,8 @@ pub(crate) struct Scope<'a> {
     pub style: PathStyle,
     pub cwd: String,
     pub home: Option<String>,
+    /// Fork: which Project instruction files load (the profile of the process).
+    pub lookup: InstructionLookup,
 }
 
 /// 读取出错时跳过这个文件，不让一次加载失败。
