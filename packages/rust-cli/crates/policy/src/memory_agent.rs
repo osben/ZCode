@@ -185,6 +185,17 @@ fn is_recursive_short(argument: &str) -> bool {
     false
 }
 
+/// Node `collectDreamTouchedPaths` for one call: the `.md` files inside the memory root a `Write`, an `Edit` or an `rm` names, in
+/// first-seen order, resolved against the working directory. The caller keeps the set and its order across calls.
+pub fn dream_touched_paths(name: &str, input: &Value, scope: &AgentScope<'_>) -> Vec<String> {
+    let _ = (name, input, scope);
+    Vec::new()
+}
+
 #[cfg(test)]
 #[path = "memory_agent_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "dream_touched_tests.rs"]
+mod touched_tests;

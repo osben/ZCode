@@ -133,6 +133,7 @@ pub mod reminder_fold;
 // governor and the workflow driver.
 pub mod workflow_failure;
 // Fork: remote workspace identities (Node packages/shared remote-workspace-identity.ts).
+pub mod dream;
 pub mod memory_agent;
 pub mod memory_files;
 pub mod project_memory;

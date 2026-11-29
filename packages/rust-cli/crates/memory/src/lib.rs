@@ -11,8 +11,14 @@
 
 mod agent_loop;
 mod blocks;
+mod dream_journal;
+mod dream_lock;
+mod dream_sessions;
+mod dream_text;
 pub mod entrypoint;
 mod extraction_gate;
+#[cfg(test)]
+mod dream_golden;
 #[cfg(test)]
 mod extraction_golden;
 mod extraction_prompt;
@@ -26,6 +32,23 @@ mod project_root;
 
 pub use agent_loop::{
     AgentCall, AgentHost, Ending, Executed, MISSING_RESULT, Reply, run_agent_loop,
+};
+pub use dream_journal::{
+    Action as JournalAction, DIRECTORY_NAME as JOURNAL_DIRECTORY, Item as JournalItem,
+    Outcome as JournalOutcome, Run as JournalRun, RunHandle as JournalHandle,
+    Status as JournalStatus, Trigger as JournalTrigger, begin as begin_journal,
+    list_runs as list_journal_runs, record_skip as record_journal_skip,
+};
+pub use dream_lock::{
+    acquire as acquire_dream_lock, last_consolidated_at, restore_after_failure,
+    write_consolidated_at,
+};
+pub use dream_sessions::select_dream_sessions;
+pub use dream_text::{
+    DreamCommand, TASK_DESCRIPTION as DREAM_TASK_DESCRIPTION, activity_label, build_dream_prompt,
+    completed_description, final_assistant_text, format_memory_update, notification_text,
+    notification_title, parse_dream_command, request_label, skip_reply, started_reply,
+    update_summary, usage_reply,
 };
 pub use extraction_gate::{Decision, PathScope, SkipReason, evaluate};
 pub use extraction_prompt::{ManifestEntry, build_extraction_prompt, format_manifest};

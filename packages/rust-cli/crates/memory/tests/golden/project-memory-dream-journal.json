@@ -73,6 +73,17 @@
           "name": "$RUN.json",
           "run": {
             "id": "$RUN",
+            "startedAt": "2026-11-29T12:00:00.000Z",
+            "trigger": "manual",
+            "outcome": "nothing",
+            "items": [],
+            "finishedAt": "2026-11-29T12:00:00.001Z"
+          }
+        },
+        {
+          "name": "$RUN.json",
+          "run": {
+            "id": "$RUN",
             "startedAt": "2026-11-29T12:00:00.010Z",
             "trigger": "scheduled",
             "outcome": "failed",
@@ -91,17 +102,6 @@
             ],
             "finishedAt": "2026-11-29T12:00:00.011Z",
             "reasonCode": "aborted"
-          }
-        },
-        {
-          "name": "$RUN.json",
-          "run": {
-            "id": "$RUN",
-            "startedAt": "2026-11-29T12:00:00.000Z",
-            "trigger": "manual",
-            "outcome": "nothing",
-            "items": [],
-            "finishedAt": "2026-11-29T12:00:00.001Z"
           }
         }
       ]

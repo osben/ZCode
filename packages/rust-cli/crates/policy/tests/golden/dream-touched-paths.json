@@ -1,0 +1,453 @@
+{
+  "root": "/storage/memory",
+  "cases": [
+    {
+      "name": "Write inside",
+      "calls": [
+        {
+          "name": "Write",
+          "input": {
+            "file_path": "/storage/memory/a.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": [
+        "/storage/memory/a.md"
+      ]
+    },
+    {
+      "name": "Edit inside",
+      "calls": [
+        {
+          "name": "Edit",
+          "input": {
+            "file_path": "/storage/memory/sub/a.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": [
+        "/storage/memory/sub/a.md"
+      ]
+    },
+    {
+      "name": "a non-markdown file",
+      "calls": [
+        {
+          "name": "Write",
+          "input": {
+            "file_path": "/storage/memory/a.txt"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": []
+    },
+    {
+      "name": "an uppercase extension",
+      "calls": [
+        {
+          "name": "Write",
+          "input": {
+            "file_path": "/storage/memory/a.MD"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": []
+    },
+    {
+      "name": "outside the root",
+      "calls": [
+        {
+          "name": "Write",
+          "input": {
+            "file_path": "/workspace/a.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": []
+    },
+    {
+      "name": "a sibling with the root as prefix",
+      "calls": [
+        {
+          "name": "Write",
+          "input": {
+            "file_path": "/storage/memory-x/a.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": []
+    },
+    {
+      "name": "dot dot out of the root",
+      "calls": [
+        {
+          "name": "Write",
+          "input": {
+            "file_path": "/storage/memory/../a.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": []
+    },
+    {
+      "name": "dot dot staying inside",
+      "calls": [
+        {
+          "name": "Write",
+          "input": {
+            "file_path": "/storage/memory/x/../a.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": [
+        "/storage/memory/a.md"
+      ]
+    },
+    {
+      "name": "the journal directory is not filtered",
+      "calls": [
+        {
+          "name": "Write",
+          "input": {
+            "file_path": "/storage/memory/.fork_dream-journal/a.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": [
+        "/storage/memory/.fork_dream-journal/a.md"
+      ]
+    },
+    {
+      "name": "a sensitive segment is not filtered",
+      "calls": [
+        {
+          "name": "Write",
+          "input": {
+            "file_path": "/storage/memory/.git/a.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": [
+        "/storage/memory/.git/a.md"
+      ]
+    },
+    {
+      "name": "a relative path",
+      "calls": [
+        {
+          "name": "Write",
+          "input": {
+            "file_path": "a.md"
+          }
+        }
+      ],
+      "workingDirectory": "/storage/memory",
+      "touched": [
+        "/storage/memory/a.md"
+      ]
+    },
+    {
+      "name": "a relative path elsewhere",
+      "calls": [
+        {
+          "name": "Write",
+          "input": {
+            "file_path": "a.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": []
+    },
+    {
+      "name": "an empty path",
+      "calls": [
+        {
+          "name": "Write",
+          "input": {
+            "file_path": ""
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": []
+    },
+    {
+      "name": "a path that is not text",
+      "calls": [
+        {
+          "name": "Write",
+          "input": {
+            "file_path": 5
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": []
+    },
+    {
+      "name": "no input",
+      "calls": [
+        {
+          "name": "Write",
+          "input": null
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": []
+    },
+    {
+      "name": "Read is not a touch",
+      "calls": [
+        {
+          "name": "Read",
+          "input": {
+            "file_path": "/storage/memory/a.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": []
+    },
+    {
+      "name": "rm of two files",
+      "calls": [
+        {
+          "name": "Bash",
+          "input": {
+            "command": "rm /storage/memory/a.md /storage/memory/b.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": [
+        "/storage/memory/a.md",
+        "/storage/memory/b.md"
+      ]
+    },
+    {
+      "name": "rm with options",
+      "calls": [
+        {
+          "name": "Bash",
+          "input": {
+            "command": "rm -f -- /storage/memory/a.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": [
+        "/storage/memory/a.md"
+      ]
+    },
+    {
+      "name": "rm with a recursive option",
+      "calls": [
+        {
+          "name": "Bash",
+          "input": {
+            "command": "rm -rf /storage/memory/a.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": [
+        "/storage/memory/a.md"
+      ]
+    },
+    {
+      "name": "rm of a non-markdown file",
+      "calls": [
+        {
+          "name": "Bash",
+          "input": {
+            "command": "rm /storage/memory/a.txt /storage/memory/b.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": [
+        "/storage/memory/b.md"
+      ]
+    },
+    {
+      "name": "rm of a relative path",
+      "calls": [
+        {
+          "name": "Bash",
+          "input": {
+            "command": "rm a.md"
+          }
+        }
+      ],
+      "workingDirectory": "/storage/memory",
+      "touched": [
+        "/storage/memory/a.md"
+      ]
+    },
+    {
+      "name": "rm inside a pipeline",
+      "calls": [
+        {
+          "name": "Bash",
+          "input": {
+            "command": "ls && rm /storage/memory/a.md; rm /storage/memory/b.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": [
+        "/storage/memory/a.md",
+        "/storage/memory/b.md"
+      ]
+    },
+    {
+      "name": "rm after cd",
+      "calls": [
+        {
+          "name": "Bash",
+          "input": {
+            "command": "cd /storage/memory && rm a.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": []
+    },
+    {
+      "name": "rm with a glob",
+      "calls": [
+        {
+          "name": "Bash",
+          "input": {
+            "command": "rm /storage/memory/*.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": [
+        "/storage/memory/*.md"
+      ]
+    },
+    {
+      "name": "rm with a quoted path",
+      "calls": [
+        {
+          "name": "Bash",
+          "input": {
+            "command": "rm \"/storage/memory/a b.md\""
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": [
+        "/storage/memory/a b.md"
+      ]
+    },
+    {
+      "name": "rm through a variable",
+      "calls": [
+        {
+          "name": "Bash",
+          "input": {
+            "command": "X=1 rm /storage/memory/a.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": [
+        "/storage/memory/a.md"
+      ]
+    },
+    {
+      "name": "sudo rm",
+      "calls": [
+        {
+          "name": "Bash",
+          "input": {
+            "command": "sudo rm /storage/memory/a.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": []
+    },
+    {
+      "name": "cat is not a touch",
+      "calls": [
+        {
+          "name": "Bash",
+          "input": {
+            "command": "cat /storage/memory/a.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": []
+    },
+    {
+      "name": "an empty command",
+      "calls": [
+        {
+          "name": "Bash",
+          "input": {
+            "command": ""
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": []
+    },
+    {
+      "name": "a command that is not text",
+      "calls": [
+        {
+          "name": "Bash",
+          "input": {
+            "command": 3
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": []
+    },
+    {
+      "name": "first-seen order across calls",
+      "calls": [
+        {
+          "name": "Write",
+          "input": {
+            "file_path": "/storage/memory/b.md"
+          }
+        },
+        {
+          "name": "Bash",
+          "input": {
+            "command": "rm /storage/memory/a.md /storage/memory/b.md"
+          }
+        },
+        {
+          "name": "Edit",
+          "input": {
+            "file_path": "/storage/memory/a.md"
+          }
+        }
+      ],
+      "workingDirectory": "/workspace",
+      "touched": [
+        "/storage/memory/b.md",
+        "/storage/memory/a.md"
+      ]
+    }
+  ]
+}

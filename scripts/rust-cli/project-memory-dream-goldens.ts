@@ -21,7 +21,13 @@ import { join } from "node:path";
 import { DEFAULT_MEMORY_DREAM_PROMPT } from "../../packages/shared/src/system-prompt.ts";
 import { buildMemoryDreamPrompt } from "../../apps/zcode-cli/packages/core/src/memory/dream.ts";
 import { parseDreamCommand } from "../../apps/zcode-cli/packages/core/src/runtime/helpers/commands.ts";
-import { loadWithExports, memoryGolden, prompts, write } from "./project-memory-dream-common.ts";
+import {
+  loadWithExports,
+  memoryGolden,
+  prompts,
+  root,
+  write,
+} from "./project-memory-dream-common.ts";
 import { journalScenarios } from "./project-memory-dream-journal.ts";
 import { lockScenarios } from "./project-memory-dream-lock.ts";
 import { textsGolden } from "./project-memory-dream-texts.ts";
@@ -167,12 +173,18 @@ for (const [name, text] of replyFiles)
 
 // ---------------------------------------------------------------- write
 
+// The touched paths are the policy crate's rule, so its golden lives there; the session filter stays with the memory crate.
+const { touched, ...sessionFilter } = await touchedGolden();
+write(join(root, "packages/rust-cli/crates/policy/tests/golden/dream-touched-paths.json"), {
+  root: touched.root,
+  cases: touched.cases,
+});
 write(join(memoryGolden, "project-memory-dream.json"), {
   prompts: promptGolden,
   commands,
   replies: dreamReplies,
   ...(await textsGolden()),
-  ...(await touchedGolden()),
+  ...sessionFilter,
 });
 write(join(memoryGolden, "project-memory-dream-lock.json"), { scenarios: await lockScenarios() });
 write(join(memoryGolden, "project-memory-dream-journal.json"), {

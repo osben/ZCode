@@ -23,6 +23,7 @@ rust-cli-prompts.workspace = true
 async-trait.workspace = true
 regress.workspace = true
 serde_json.workspace = true
+uuid.workspace = true
 tokio = { workspace = true, features = ["macros", "io-util"] }
 tokio-util.workspace = true
 tracing.workspace = true

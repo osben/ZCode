@@ -1,7 +1,9 @@
 // The touched-path and session-filter sections of the dream goldens, from Node's real collector and filter.
 import { collectDreamTouchedPaths } from "../../apps/zcode-cli/packages/core/src/memory/dream.ts";
 
-export async function touchedGolden(): Promise<Record<string, unknown>> {
+export async function touchedGolden(): Promise<
+  { touched: { root: string; cases: unknown[] } } & Record<string, unknown>
+> {
   // ---------------------------------------------------------------- touched paths
 
   const ROOT = "/storage/memory";
@@ -166,5 +168,9 @@ export async function touchedGolden(): Promise<Record<string, unknown>> {
       .map((session) => session.id),
   }));
 
-  return { touched: touchedResults, sessionRows, sessionFilters: filterCases };
+  return {
+    touched: { root: ROOT, cases: touchedResults },
+    sessionRows,
+    sessionFilters: filterCases,
+  };
 }
