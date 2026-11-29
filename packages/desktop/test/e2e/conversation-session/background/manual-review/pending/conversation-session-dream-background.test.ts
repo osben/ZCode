@@ -32,6 +32,8 @@ const TID_V4_COMPOSER_BACKGROUND_WORK_TRIGGER = "v4-composer-background-work-tri
 // Fork: the 4.0.0 sync (specs/upstream-sync-4.0.0.md) took upstream's composer status capsules, which
 // replace the status panel. The fork's background work trigger flow for Dream is hidden until a follow-up re-homes it in the capsules,
 // so this suite is skipped (not deleted).
+// Box run 2026-11-29: both cases fail on Node and on zcode-rs at the missing trigger (zcode-rs did start the dream run). Keep it skipped
+// until the capsules show a Dream row (specs/fork-rust-project-memory.md section 6.6).
 describe.skip("manual Dream background progress", () => {
   before(async function () {
     this.timeout(120_000);
