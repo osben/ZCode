@@ -623,6 +623,46 @@ async fn a_dropped_run_still_gives_the_marker_back() {
     assert!(!setup.root.join(".consolidate-lock").exists());
 }
 
+/// Review round 2: the cleanup owner is the slot, not the first poll of the run. A run task dropped before it was ever polled (the
+/// scope refused or aborted it), and a slot dropped on the way, give the marker back as well.
+#[tokio::test]
+async fn an_admitted_slot_that_never_ran_gives_the_marker_back() {
+    for unpolled_run in [true, false] {
+        let model = Arc::new(ScriptedModel::new(Vec::new()));
+        let setup = setup(
+            dirs(),
+            model,
+            Vec::new(),
+            vec![source("sess_1"), source("sess_2")],
+        );
+        transcript(&setup, "sess_2");
+        let slot = admitted(&setup).await;
+        assert!(setup.root.join(".consolidate-lock").exists());
+        if unpolled_run {
+            let run = setup.agents.dream_run(
+                dream_job(&setup),
+                slot,
+                Arc::new(Labels::default()),
+                Arc::new(Rows::default()),
+                CancellationToken::new(),
+            );
+            drop(run);
+        } else {
+            drop(slot);
+        }
+        for _ in 0..200 {
+            if !setup.root.join(".consolidate-lock").exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(
+            !setup.root.join(".consolidate-lock").exists(),
+            "unpolled_run: {unpolled_run}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_lock_that_changed_owner_fails_the_commit_and_keeps_the_reminder() {
     // The Write tool also replaces the lock marker, as another runtime would after a seven day lease.

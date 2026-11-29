@@ -754,8 +754,8 @@ takes once; Node keeps it on the runtime, and the table is the same fact for a s
   total cap, an interrupted run, the parse corpus). Process ids are symbols in the files (`$SELF`, `$PARENT`, `$DEAD`) that each test replaces with its own.
 - Close and teardown. A close cancels the run and waits up to 60 s. When the wait ends the actor only stops waiting: the run's task is not aborted, as Node's promise runs
   on (`project-memory-dream.ts:343-365`). A Rust task, unlike a promise, belongs to its session's task scope, and the scope aborts it when it closes or drops. The run
-  therefore holds a drop guard (`RestoreOnDrop`, `memory_dream.rs`) that gives the lock marker back when the run is dropped before it ended, so the next dream is not
-  refused for 7 days. What a dropped run cannot do is what Node's promise could still do after the process-level wait: finish and commit.
+  therefore carries a drop guard on the slot (`SlotGuard` over `RestoreOnDrop`, armed at admission, disarmed by the run's own end or by `dream_abandon`) that
+  gives the lock marker back when the slot is dropped unused: a run aborted mid-way, a run task never polled, a spawn the scope refused. The next dream is not refused for 7 days. What a dropped run cannot do is what Node's promise could still do after the process-level wait: finish and commit.
 - Known differences (each one still true after the review fixes). (1) The request catalog of the dream is Main's catalog as of the run's start, where Node reads the tools
   later (as slice 4). (2) The labels and titles cut at 120 UTF-16 units on a character boundary; Node's `slice` can cut a surrogate pair in half, which a Rust string cannot
   hold. (3) A Windows build denies the agent's Bash (as slice 4), so its dream can only write with Write and Edit. (4) The remote-workspace skip sentence is in the table of
@@ -771,6 +771,11 @@ takes once; Node keeps it on the runtime, and the table is the same fact for a s
   not, above); a `memory_update` taken for a request whose attachments could not be stored was lost (`attachments_unsaved` gives it back, a newer update wins); the
   dream entry vanished on a projection rebuild (it is carried over); an ACP model got the disabled sentence (it gets Node's refusal); the lock tests ran without a Unix gate;
   the held SessionStart context was written by the dream turn; a directory named like a transcript counted as one (the gate wants a regular file).
+- Review round 2 (PR 671). An interrupt that lands during the admission ends the turn as interrupted before anything starts, and the turn's end gives the slot back (Node
+  checks the abort after the launch, `dream.ts:82`). The reply shows in the TUI and in `-p`: Node's CLI submits the raw `/dream` and prints the turn's response
+  (`command-center/create.ts:239-247`), so the TUI has a `/dream` command that submits the line (the session answers arguments with the usage sentence) and shows
+  `DisplayReply`, and the print mode writes it like assistant text; neither stores it. A structured `/dream` (content blocks) holds the SessionStart context like the
+  typed one. The slot guard replaces the first-poll guard of round 1.
 - Tests. Seen failing before the code: the 24 memory tests and the policy test of the pure parts (text, command parse, lock, journal, session filter, touched paths) were
   committed as failing stubs first. Of the review round: the multi-byte offset (a panic), the dropped run's marker, the sixty-second wait, the four dream-turn tests that
   asserted the old committed reply, the unsaved attachment batch, the rebuild, the ACP refusal, the held SessionStart context and the directory transcript were each seen

@@ -140,6 +140,11 @@ impl Actor {
                     .await;
                     match found {
                         Ok((inputs, reply)) => {
+                            // Node `throwIfTurnAborted` after the launch (`dream.ts:82`): an interrupt that landed while the
+                            // admission ran ends the turn here, and the turn's end gives the slot back.
+                            if signal.token().is_cancelled() {
+                                return Ok(QueryStop::Aborted);
+                            }
                             display = Some(reply);
                             inputs
                         }

@@ -128,3 +128,26 @@ fn a_cold_load_has_no_notice_but_knows_the_result_arrived() {
     assert!(returned(&cold).is_empty());
     assert!(cold.reported("agent_1"));
 }
+
+/// Review round 2: the `/dream` reply is a display-only event; the view shows it as the assistant text it is.
+#[test]
+fn a_display_reply_is_shown_as_assistant_text() {
+    let mut feed = Feed::new();
+    feed.push(KernelEvent::DisplayReply {
+        turn: rust_cli_kernel_api::ids::TurnId::new("turn_1"),
+        message: Message::Assistant(rust_cli_kernel_api::message::AssistantMessage {
+            id: MessageId::new("msg_a1"),
+            content: vec![rust_cli_kernel_api::message::ContentBlock::Text {
+                text: "Dream skipped: project memory is not enabled for this workspace.".to_owned(),
+            }],
+            model: "dream".to_owned(),
+            stop_reason: Some(rust_cli_kernel_api::message::StopReason::EndTurn),
+            usage: None,
+        }),
+    });
+    let shown = format!("{:?}", bodies(&feed.view));
+    assert!(
+        shown.contains("Dream skipped: project memory is not enabled"),
+        "{shown}"
+    );
+}

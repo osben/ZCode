@@ -151,7 +151,9 @@ impl Transcript {
                 self.notice = None;
                 self.delta(response, index, delta, now_ms);
             }
-            KernelEvent::MessageDone { message } => {
+            // Fork (slice 5): the `/dream` reply is the assistant text of its turn, shown and never stored (Node's TUI prints the
+            // turn's response).
+            KernelEvent::MessageDone { message } | KernelEvent::DisplayReply { message, .. } => {
                 self.message(message, now_ms);
                 for title in std::mem::take(&mut self.returned) {
                     self.push(Body::Returned { title }, now_ms);
@@ -317,7 +319,6 @@ impl Transcript {
             // Fork: a like or pin is a desktop row field (specs/fork-rust-feedback-and-pins.md).
             | KernelEvent::MessageMarked { .. }
             | KernelEvent::PromptBlocked { .. }
-            | KernelEvent::DisplayReply { .. }
             | KernelEvent::ToolInputStarted { .. }
             | KernelEvent::ModelRequestCompleted { .. }
             // Fork (slice 5): the desktop's `/dream` entry; the TUI has no dream.

@@ -561,6 +561,34 @@ async fn a_dream_turn_leaves_the_held_session_start_context_for_the_next_input()
     );
 }
 
+/// Review round 2: a structured `/dream` (content blocks) is the same command, so it leaves the held context too.
+#[tokio::test]
+async fn a_structured_dream_turn_leaves_the_held_session_start_context_too() {
+    let model = Arc::new(ScriptedModel::new(vec![text_response(&["one"])]));
+    let mut setup = Setup::new(model.clone());
+    setup.hooks = Arc::new(ScriptedHooks::with(
+        HookEventName::SessionStart,
+        start_outcome(vec![start_context("msg_s1", "start context")], None),
+    ));
+    let built = setup.build().await;
+    let mut events = built.session.subscribe(Some(0));
+    built
+        .session
+        .send(crate::test_support::envelope(
+            "c1",
+            rust_cli_kernel_api::session_api::Command::SubmitContent {
+                content: vec![rust_cli_kernel_api::message::ContentBlock::Text {
+                    text: "/dream".to_owned(),
+                }],
+                delivery: rust_cli_kernel_api::session_api::Delivery::Queue,
+            },
+        ))
+        .await;
+    until(&mut events, finished).await;
+    let held = built.session.view().await.unwrap().messages;
+    assert!(held.is_empty(), "the dream turn wrote {held:?}");
+}
+
 /// Node skips a SessionStart context equal to the latest one already in the history
 /// (`commitPendingSessionStartContext`): a reopen whose hook output did not change adds nothing.
 #[tokio::test]

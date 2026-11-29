@@ -111,6 +111,22 @@ pub const COMMANDS: &[Command] = &[
             ))
         }),
     },
+    // Fork (project memory, slice 5): Node's `/dream` is submitted as typed and the turn's response is shown; the session answers the
+    // arguments with the usage sentence.
+    Command {
+        name: "dream",
+        en: "Consolidate project memory now.",
+        zh: "立即整理项目记忆。",
+        hint: None,
+        aliases: &[],
+        words: false,
+        run: Some(|_, call| {
+            Some(Action::Submit {
+                text: call.text.trim().to_owned(),
+                delivery: Delivery::Queue,
+            })
+        }),
+    },
     Command {
         name: "plan",
         en: "Switch to Plan mode and optionally send a task.",
@@ -568,10 +584,13 @@ mod tests {
             ["dream-notes"],
             "the reserved user `dream` is not offered"
         );
+        // `dream` is a command of the table now (slice 5), so the matcher leaves the same-named skill to it.
         assert_eq!(
-            matching_skills(&skills, "dr").len(),
-            2,
-            "the unfiltered matcher keeps it"
+            matching_skills(&skills, "dr")
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            ["dream-notes"]
         );
     }
 

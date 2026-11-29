@@ -51,6 +51,38 @@ pub enum DreamAdmission {
     Failed(String),
 }
 
+/// What the admitter keeps to give the lock marker back when a slot is dropped without being run or abandoned (a run task the scope
+/// refused or dropped before its first poll, a hand-off that never arrived).
+pub trait SlotCleanup: Send + Sync {
+    /// The slot ended its own way (the run settled the marker, or the slot was abandoned): do nothing on drop.
+    fn disarm(&mut self);
+}
+
+/// The cleanup owner of a slot. Dropping it armed runs the cleanup.
+#[derive(Default)]
+pub struct SlotGuard(Option<Box<dyn SlotCleanup>>);
+
+impl SlotGuard {
+    pub fn new(cleanup: impl SlotCleanup + 'static) -> Self {
+        Self(Some(Box::new(cleanup)))
+    }
+
+    pub fn disarm(&mut self) {
+        if let Some(mut cleanup) = self.0.take() {
+            cleanup.disarm();
+        }
+    }
+}
+
+impl std::fmt::Debug for SlotGuard {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SlotGuard")
+            .field("armed", &self.0.is_some())
+            .finish()
+    }
+}
+
 /// An admitted launch: the lock is held, the journal has not started. The session either runs it or gives it back
 /// ([`crate::memory_agent::ProjectMemoryAgents::dream_abandon`]).
 #[derive(Debug)]
@@ -60,6 +92,8 @@ pub struct DreamSlot {
     pub lease: DreamLease,
     /// The sessions whose transcripts are newer than the last consolidation (Node `transcriptSessionIds`).
     pub sessions: Vec<String>,
+    /// Gives the marker back when the slot is dropped unused.
+    pub guard: SlotGuard,
 }
 
 /// How a consolidation ended. The session decides cancelled from its own token.

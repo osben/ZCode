@@ -69,6 +69,28 @@ async fn print_mode_writes_the_final_reply() {
     assert_eq!(String::from_utf8(output).unwrap(), "hello\n");
 }
 
+/// Review round 2: Node's `-p` prints the `/dream` turn's response (the CLI submits the raw text and prints the result). The reply is
+/// a display-only row in Rust, and the print mode writes it as it writes any assistant text.
+#[tokio::test]
+async fn print_mode_writes_the_dream_reply() {
+    for (prompt, expected) in [
+        (
+            "/dream",
+            "Dream skipped: project memory is not enabled for this workspace.\n",
+        ),
+        ("/dream now", "Usage: /dream"),
+    ] {
+        let mut output = Vec::new();
+        let mut options = options();
+        options.prompt = prompt.to_owned();
+        run(kernel(ScriptedModel::new(Vec::new())), options, &mut output)
+            .await
+            .unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.starts_with(expected), "{prompt}: {text:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_model_failure_is_an_error() {
     let mut output = Vec::new();

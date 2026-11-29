@@ -36,6 +36,8 @@ struct Agents {
     asked: Mutex<Vec<bool>>,
     runs: mpsc::UnboundedSender<Started>,
     abandoned: Mutex<usize>,
+    /// When set, an admission announces itself on `.0` and waits for a permit on `.1` before it answers.
+    hold: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
 }
 
 impl Agents {
@@ -45,6 +47,7 @@ impl Agents {
             asked: Mutex::default(),
             runs,
             abandoned: Mutex::default(),
+            hold: None,
         }
     }
 
@@ -61,6 +64,7 @@ fn slot() -> DreamSlot {
             prior: None,
         },
         sessions: vec!["sess_2".to_owned()],
+        guard: rust_cli_kernel_api::dream::SlotGuard::default(),
     }
 }
 
@@ -86,6 +90,10 @@ impl ProjectMemoryAgents for Agents {
 
     async fn dream_admit(&self, _session: &SessionId, running_here: bool) -> DreamAdmission {
         self.asked.lock().unwrap().push(running_here);
+        if let Some((entered, release)) = &self.hold {
+            entered.notify_one();
+            release.notified().await;
+        }
         self.admissions
             .lock()
             .unwrap()
@@ -295,6 +303,44 @@ async fn an_acp_session_refuses_dream_with_the_external_agent_words() {
     assert!(agents.asked.lock().unwrap().is_empty());
     assert!(started.try_recv().is_err());
     assert!(built.session.view().await.unwrap().messages.is_empty());
+}
+
+/// Review round 2: Node checks the turn's abort after the launch (`dream.ts:82`). An interrupt that lands while the admission is
+/// still running ends the turn as interrupted, starts no run and gives the slot back.
+#[tokio::test]
+async fn an_interrupt_during_admission_starts_no_run_and_gives_the_slot_back() {
+    let model = Arc::new(ScriptedModel::new(Vec::new()));
+    let (runs, mut started) = mpsc::unbounded_channel();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let mut agents = Agents::new(runs);
+    agents.hold = Some((entered.clone(), release.clone()));
+    let agents = Arc::new(agents);
+    let mut setup = Setup::new(model);
+    setup.memory_agents = Some(agents.clone());
+    let built = setup.build().await;
+    let mut events = built.session.subscribe(None);
+    built.session.send(submit("c1", "/dream")).await;
+    entered.notified().await;
+    built.session.send(envelope("c2", Command::Interrupt)).await;
+    // The interrupt is in before the admission answers.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    release.notify_one();
+    let seen = until(&mut events, finished).await;
+    assert!(
+        seen.iter().any(|event| matches!(
+            event,
+            KernelEvent::TurnFinished {
+                outcome: rust_cli_kernel_api::session_api::TurnOutcome::Interrupted,
+                ..
+            }
+        )),
+        "{seen:?}"
+    );
+    assert!(replies_of(&seen).is_empty());
+    assert!(work_of(&seen).is_empty());
+    assert_eq!(*agents.abandoned.lock().unwrap(), 1);
+    assert!(started.try_recv().is_err());
 }
 
 #[tokio::test]

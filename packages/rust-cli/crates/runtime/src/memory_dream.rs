@@ -62,21 +62,23 @@ impl IdSource for IdsSource {
     }
 }
 
-/// The cleanup owner of the lock lease while a run is in flight. Node's promise keeps running after the close stops waiting for it,
-/// so its `finally` restores the marker; a Rust task can be aborted, which drops the future at an await point without running
-/// any failure path. Dropped armed, this restores the marker on the runtime. Every normal end has settled the marker already
+/// The cleanup owner of the lock lease from admission on, held by the slot. Node's promise keeps running after the close stops
+/// waiting for it, so its `finally` restores the marker; a Rust task can be aborted or never polled, which drops the slot with no
+/// failure path run. Dropped armed, this restores the marker on the runtime. Every normal end has settled the marker already
 /// (stamped it, or restored it) and disarms.
 struct RestoreOnDrop {
     armed: Option<(PathBuf, rust_cli_kernel_api::dream::DreamLease)>,
 }
 
 impl RestoreOnDrop {
-    fn arm(slot: &DreamSlot) -> Self {
+    fn arm(root: &Path, lease: &rust_cli_kernel_api::dream::DreamLease) -> Self {
         Self {
-            armed: Some((PathBuf::from(&slot.root), slot.lease.clone())),
+            armed: Some((root.to_path_buf(), lease.clone())),
         }
     }
+}
 
+impl rust_cli_kernel_api::dream::SlotCleanup for RestoreOnDrop {
     fn disarm(&mut self) {
         self.armed = None;
     }
@@ -95,7 +97,7 @@ impl Drop for RestoreOnDrop {
                 tracing::warn!(
                     event = "memory.dream.failed",
                     error = %error,
-                    "the dream lock could not be restored after the run was dropped"
+                    "the dream lock could not be restored after the slot was dropped"
                 );
             }
         });
@@ -239,13 +241,15 @@ impl MemoryAgents {
         };
         Ok(Ok(DreamSlot {
             root: root.to_string_lossy().into_owned(),
+            guard: rust_cli_kernel_api::dream::SlotGuard::new(RestoreOnDrop::arm(root, &lease)),
             lease,
             sessions: fresh,
         }))
     }
 
     /// Node `restoreDreamSlot`: a slot that will not run gives the marker back.
-    pub(crate) async fn abandon_dream(&self, slot: DreamSlot) {
+    pub(crate) async fn abandon_dream(&self, mut slot: DreamSlot) {
+        slot.guard.disarm();
         if let Err(error) = restore_after_failure(Path::new(&slot.root), &slot.lease).await {
             tracing::warn!(
                 event = "memory.dream.failed",
@@ -265,7 +269,8 @@ impl MemoryAgents {
         usage: Arc<dyn UsageSink>,
         cancel: CancellationToken,
     ) -> DreamOutcome {
-        let mut guard = RestoreOnDrop::arm(&slot);
+        let mut slot = slot;
+        let mut guard = std::mem::take(&mut slot.guard);
         let outcome = self
             .run_dream_held(job, slot, progress, usage, cancel)
             .await;

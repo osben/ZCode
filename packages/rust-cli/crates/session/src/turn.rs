@@ -158,8 +158,22 @@ impl Actor {
         // (`turn.ts` returns before that phase for `/compact`), so they do not write it.
         // Fork (slice 5): `/dream` returns before that phase as well (`turn.ts` runs its branch first), so a held result waits for
         // the next real input.
-        let dream = matches!(&input, TurnInput::Human { text, more, .. }
-            if more.is_empty() && crate::dream::command(text).is_some());
+        // Both input shapes carry the command, as `start_human_turn` reads it (the text blocks, joined).
+        let dream = match &input {
+            TurnInput::Human { text, .. } => crate::dream::command(text).is_some(),
+            TurnInput::Content { content, .. } => {
+                let text = content
+                    .iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                crate::dream::command(&text).is_some()
+            }
+            _ => false,
+        };
         if !dream && !matches!(input, TurnInput::Bash { .. } | TurnInput::Compact { .. }) {
             self.commit_pending_session_start().await?;
         }
