@@ -28,6 +28,8 @@ pub(crate) struct Opening {
     pub(crate) abort: Abort,
     pub(crate) sink: Arc<ActorSink>,
     requests: mpsc::Receiver<SinkRequest>,
+    /// Fork (project memory, slice 4): the model the loop reports when the user takes an off-peak turn over.
+    taken_over: rust_cli_kernel_api::orchestration::TakenOverModel,
 }
 
 impl Actor {
@@ -41,6 +43,7 @@ impl Actor {
             abort,
             sink: Arc::new(self.sink(sender)),
             requests,
+            taken_over: Default::default(),
         }
     }
 
@@ -52,8 +55,10 @@ impl Actor {
         limits: &rust_cli_kernel_api::turn_limits::TurnLimits,
     ) -> (Opening, QueryRequest) {
         let run = self.deps.ids.run();
-        let request = self.main_request(run.clone(), limits);
-        (self.open_turn(turn, Some(run), SINK_REQUESTS), request)
+        let mut request = self.main_request(run.clone(), limits);
+        let opening = self.open_turn(turn, Some(run), SINK_REQUESTS);
+        request.taken_over_model = Some(opening.taken_over.clone());
+        (opening, request)
     }
 
     /// 主线程这一回合的请求：历史、模型与模式取 actor 此刻的值，入口再追加这一回合的输入。
@@ -97,6 +102,7 @@ impl Actor {
             abort,
             sink: _,
             requests,
+            taken_over,
         } = opening;
         // The same choice `main_request` made for this turn.
         let selection = limits
@@ -105,6 +111,7 @@ impl Actor {
             .unwrap_or_else(|| self.selection.clone());
         self.running = Some(Running {
             selection,
+            taken_over,
             turn,
             run,
             abort,

@@ -180,6 +180,8 @@ pub(crate) struct Running {
     /// Fork (project memory, slice 4): the model the turn runs on (Node `loopState.model`), which a model chosen while it runs
     /// does not change. The extraction after the turn uses it, and an external agent's turn is known by it.
     pub(crate) selection: rust_cli_kernel_api::model::ModelSelection,
+    /// The model the loop moved to when the user took the off-peak turn over (Node updates `state.model` there).
+    pub(crate) taken_over: rust_cli_kernel_api::orchestration::TakenOverModel,
 }
 
 enum Next {

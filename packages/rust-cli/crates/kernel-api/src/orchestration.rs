@@ -30,6 +30,34 @@ pub use crate::hooks::{Absorbed, AbsorbedNotice};
 pub use crate::hooks::{HookContext, HookEvent, HookEventName, HookOutcome, HookRunner, Steered};
 pub use crate::hooks::{StopCondition, StopVerdict};
 
+/// Fork (project memory, slice 4): the model a run ended up on when the user took an off-peak run over, written by the loop and read
+/// by the session after the turn (Node `state.model` after `refreshOffPeakTurnAfterTakeover`). Empty when nothing changed. Equality
+/// ignores it: it is an outcome, not an input.
+#[derive(Debug, Clone, Default)]
+pub struct TakenOverModel(std::sync::Arc<std::sync::Mutex<Option<ModelSelection>>>);
+
+impl TakenOverModel {
+    pub fn set(&self, selection: ModelSelection) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(selection);
+    }
+
+    pub fn get(&self) -> Option<ModelSelection> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl PartialEq for TakenOverModel {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
 /// 一次主循环（或子代理、摘要）所需的输入。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QueryRequest {
@@ -68,6 +96,9 @@ pub struct QueryRequest {
     /// ticket). A main turn leaves it None and its ticket is found by `off_peak_execution`. Not serialised.
     #[serde(skip)]
     pub off_peak_ticket: Option<crate::off_peak_ticket::TicketSource>,
+    /// Fork (project memory, slice 4): where the loop reports the model it moved to after a takeover. Not serialised.
+    #[serde(skip)]
+    pub taken_over_model: Option<TakenOverModel>,
     /// Workflow: the workflow run a workflow actor's runs belong to. The run's model requests are admitted under that
     /// run (see `RequestOptions::admission_run`). None for every other run, and a subagent the actor starts does not
     /// inherit it.
@@ -102,6 +133,7 @@ impl QueryRequest {
             inject_agents_md: true,
             off_peak_execution: None,
             off_peak_ticket: None,
+            taken_over_model: None,
             admission_run: None,
         }
     }

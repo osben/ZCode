@@ -389,18 +389,14 @@ async fn the_job_carries_the_directory_captured_at_scheduling() {
     first.end.send(ExtractionOutcome::Success).unwrap();
 }
 
-#[test]
-fn a_waiting_snapshot_counts_as_pending_work_even_when_no_task_runs() {
+fn snapshot(id: &str, text: &str) -> rust_cli_memory::Snapshot<super::Payload> {
     use rust_cli_kernel_api::ids::MessageId;
-    use rust_cli_memory::Snapshot;
-    let mut extraction = super::Extraction::default();
-    assert!(!extraction.pending());
-    let snapshot = Snapshot {
-        boundary: MessageId::new("m1"),
+    rust_cli_memory::Snapshot {
+        boundary: MessageId::new(id),
         messages: vec![Message::User(rust_cli_kernel_api::message::UserMessage {
-            id: MessageId::new("m1"),
+            id: MessageId::new(id),
             content: vec![rust_cli_kernel_api::message::ContentBlock::Text {
-                text: "remember to use tabs always".to_owned(),
+                text: text.to_owned(),
             }],
             origin: rust_cli_kernel_api::message::UserOrigin::Human,
             intent: None,
@@ -423,10 +419,33 @@ fn a_waiting_snapshot_counts_as_pending_work_even_when_no_task_runs() {
             working_directory: "/work".to_owned(),
             read_state: Arc::new(ReadStateCopy::shared(&SessionId::new("sess_1"))),
         },
-    };
-    // The scheduler took a run (a slot is taken) but the actor has not spawned its task: the session is not releasable.
-    let run = extraction.scheduler.schedule(snapshot);
+    }
+}
+
+/// The scheduler's slots, not only the task, keep a session from being released: the actor takes a run from the scheduler a moment
+/// before it spawns the task, and a snapshot that waits has no task at all.
+#[test]
+fn a_running_slot_and_a_waiting_snapshot_each_count_as_pending_work_without_a_task() {
+    use rust_cli_memory::Status;
+    let mut extraction = super::Extraction::default();
+    assert!(!extraction.pending());
+    // A run taken from the scheduler, its task not spawned yet.
+    let run = extraction
+        .scheduler
+        .schedule(snapshot("m1", "remember to use tabs always"));
     assert!(run.is_some());
     assert!(extraction.task.is_none());
-    assert!(extraction.pending());
+    assert!(extraction.pending(), "a running slot");
+    // A second snapshot waits behind it.
+    assert!(
+        extraction
+            .scheduler
+            .schedule(snapshot("m2", "also never use semicolons here"))
+            .is_none()
+    );
+    assert!(extraction.pending(), "a waiting snapshot");
+    // The close drops the waiting one; the slot of the run that ended frees the session.
+    extraction.scheduler.shutdown();
+    assert!(extraction.scheduler.finished(Status::Aborted).is_none());
+    assert!(!extraction.pending());
 }

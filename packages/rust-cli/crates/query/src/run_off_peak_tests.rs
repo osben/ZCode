@@ -70,8 +70,13 @@ async fn a_taken_over_run_s_next_request_uses_the_users_model_and_no_ticket() {
         polls: AtomicUsize::new(0),
         user: user.clone(),
     })));
+    // The loop reports the model it moved to, which the session extracts memory with after the turn.
+    let report = rust_cli_kernel_api::orchestration::TakenOverModel::default();
+    scope.taken_over_model = Some(report.clone());
+    assert_eq!(report.get(), None);
     let stop = crate::run::run(Arc::new(scope), request).await.unwrap();
     assert_eq!(stop, QueryStop::Completed);
+    assert_eq!(report.get(), Some(user.clone()));
     let seen = model.requests();
     assert_eq!(seen.len(), 2);
     assert_eq!(seen[0].selection, off_peak_model);

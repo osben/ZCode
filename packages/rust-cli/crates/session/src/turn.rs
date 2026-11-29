@@ -650,7 +650,13 @@ impl Actor {
                 .skip(1)
                 .any(|message| matches!(message, Message::Assistant(_)))
         });
-        let selection = running.selection.clone();
+        // Node gates on the turn's driver (an external agent's turn is known by the model it started with) and extracts with the
+        // loop's final model, which a takeover changes.
+        let external = running.selection.external_agent().is_some();
+        let selection = running
+            .taken_over
+            .get()
+            .unwrap_or_else(|| running.selection.clone());
         // A compaction turn has no run (`start_compaction`); only main-loop turns pause the queue.
         let main_loop = running.run.is_some();
         let running_run = running.run.clone();
@@ -681,7 +687,7 @@ impl Actor {
             usage,
         });
         self.turn_duration(turn, running.timing, interrupted).await;
-        if succeeded && main_loop {
+        if succeeded && main_loop && !external {
             self.schedule_extraction(running_run, selection).await;
         }
         self.goal_touched = true;

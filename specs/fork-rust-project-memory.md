@@ -612,8 +612,8 @@ Order: 1, then 2, then 3, then 4, then 5, then 6. Slices 2 and 3 can run in para
   Main's own request assembly. `session/src/extraction.rs`: the actor's side. `runtime/src/memory_agent.rs`: the host. `model`: `skip_transcript` keeps a request
   out of the model trace.
 - Owner and event order. The session actor owns one `Scheduler` per session (the running slot, the one waiting snapshot, the cursor in memory). A turn that ended
-  in `QueryStop::Completed` or `QueryStop::StopHookPrevented` of a main run that got a model reply, on a model that is not an ACP agent's (the model the turn was
-  launched with, not the one selected after it), asks the port for the root (the gate of slices 1 to 3: a registered session that is
+  in `QueryStop::Completed` or `QueryStop::StopHookPrevented` of a main run that got a model reply, on a model that is not an ACP agent's (the model the loop ended on: the one the turn was launched with, or the user's after an off-peak takeover, which the loop reports through
+  `QueryRequest::taken_over_model`, as Node updates `state.model`; the ACP check uses the launch selection, as Node checks the turn's driver; a model selected after the turn changes nothing), asks the port for the root (the gate of slices 1 to 3: a registered session that is
   its own root, switch, features, incognito, local primary), takes the snapshot (the history up to the last message, the view of the session, the turn's model, Main's shell directory of that moment and a copy of Main's
   read state) and offers it.
   The scheduler judges it when it starts to run, against the cursor of that moment: a Write or Edit of a file inside the root, or no human text block of three words,
@@ -640,7 +640,8 @@ Order: 1, then 2, then 3, then 4, then 5, then 6. Slices 2 and 3 can run in para
 - Read state and working directory. Node gives the agent `new Map(runtime.readFileState)` and `runtime.workingDirectory`, both taken at scheduling
   (`project-memory-agent.ts:90,97,163,173`). Here the port copies Main's table when the extraction is scheduled (`ProjectMemoryAgents::copy_read_state`: the
   session's table is forked under the key `<session>/memory-agent-N`, and dropping the last handle of the copy frees it, so a replaced or dropped snapshot leaves
-  nothing). The run's `SessionOps` answers `isolated_files()` with that key and the directory (the session's shell directory at scheduling). The file tools take the
+  nothing). The copy is pinned (`ReadFileState::fork_pinned`): it is outside the 16-session limit, so it is not evicted while the run waits on the model
+  and does not push a session of Main's out. The run's `SessionOps` answers `isolated_files()` with that key and the directory (the session's shell directory at scheduling). The file tools take the
   read-state key from it, the relative-path base of Read, Write, Edit, Grep, Glob and Bash is the directory, and Bash runs pinned there, so an agent `cd` leaves
   Main's shell alone. The policy (`AgentScope`) and the gate use the same directory, so a path is judged where it is written. Nothing the agent does reaches Main's
   table, and what Main reads during the run does not reach the agent's.

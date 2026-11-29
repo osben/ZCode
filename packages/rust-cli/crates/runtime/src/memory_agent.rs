@@ -69,7 +69,7 @@ impl ProjectMemoryAgents for MemoryAgents {
             "{session}/memory-agent-{}",
             self.copies.fetch_add(1, Ordering::Relaxed)
         ));
-        self.read_files.fork(session, &key);
+        self.read_files.fork_pinned(session, &key);
         let read_files = self.read_files.clone();
         ReadStateCopy::new(key, move |key| read_files.forget(key))
     }

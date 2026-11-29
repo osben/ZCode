@@ -382,6 +382,9 @@ pub(crate) async fn run(
         if matches!(inputs.source, QuerySource::MainThread)
             && let Some(selection) = scope.user_took_over()
         {
+            if let Some(report) = &scope.taken_over_model {
+                report.set(selection.clone());
+            }
             inputs.selection = selection;
             step = StepTools::refresh(&scope, &inputs.selection).await;
         }

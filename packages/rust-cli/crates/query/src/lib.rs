@@ -135,6 +135,8 @@ pub(crate) struct RunScope {
     /// Fork (slice 3 layer B): the user took the off-peak run over and this run moved to their model, so its requests
     /// no longer carry the ticket (see [`RunScope::user_took_over`]).
     pub(crate) off_peak_left: std::sync::atomic::AtomicBool,
+    /// Fork (project memory, slice 4): where the loop reports the model it moved to when the user took the run over.
+    pub(crate) taken_over_model: Option<rust_cli_kernel_api::orchestration::TakenOverModel>,
     /// Workflow: the workflow run this run's model requests are admitted under (a workflow actor's); None otherwise.
     pub(crate) admission_run: Option<rust_cli_kernel_api::ids::WorkflowRunId>,
 }
@@ -161,6 +163,7 @@ impl RunScope {
             exhausted: Default::default(),
             off_peak_ticket: None,
             off_peak_left: std::sync::atomic::AtomicBool::new(false),
+            taken_over_model: request.taken_over_model.clone(),
             admission_run: request.admission_run.clone(),
         }
     }
