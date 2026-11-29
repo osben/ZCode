@@ -62,6 +62,46 @@ impl IdSource for IdsSource {
     }
 }
 
+/// The cleanup owner of the lock lease while a run is in flight. Node's promise keeps running after the close stops waiting for it,
+/// so its `finally` restores the marker; a Rust task can be aborted, which drops the future at an await point without running
+/// any failure path. Dropped armed, this restores the marker on the runtime. Every normal end has settled the marker already
+/// (stamped it, or restored it) and disarms.
+struct RestoreOnDrop {
+    armed: Option<(PathBuf, rust_cli_kernel_api::dream::DreamLease)>,
+}
+
+impl RestoreOnDrop {
+    fn arm(slot: &DreamSlot) -> Self {
+        Self {
+            armed: Some((PathBuf::from(&slot.root), slot.lease.clone())),
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = None;
+    }
+}
+
+impl Drop for RestoreOnDrop {
+    fn drop(&mut self) {
+        let Some((root, lease)) = self.armed.take() else {
+            return;
+        };
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        runtime.spawn(async move {
+            if let Err(error) = restore_after_failure(&root, &lease).await {
+                tracing::warn!(
+                    event = "memory.dream.failed",
+                    error = %error,
+                    "the dream lock could not be restored after the run was dropped"
+                );
+            }
+        });
+    }
+}
+
 /// Why a consolidation did not finish, and in which phase (Node `DreamFailurePhase`).
 struct Failure {
     commit: bool,
@@ -178,7 +218,7 @@ impl MemoryAgents {
         let mut fresh = Vec::new();
         for id in selected {
             let file = dream.model_io_dir.join(format!("model-io-{id}.jsonl"));
-            if let Ok(Some(modified)) = rust_cli_fs::file_modified(&file).await
+            if let Ok(Some(modified)) = rust_cli_fs::regular_file_modified(&file).await
                 && millis(modified) > last
             {
                 fresh.push(id.as_str().to_owned());
@@ -215,8 +255,25 @@ impl MemoryAgents {
         }
     }
 
-    /// Node `runDreamConsolidation`: the run, then the commit or the failure path.
+    /// Node `runDreamConsolidation`: the run, then the commit or the failure path. A run that is dropped before it ends (its task
+    /// aborted by a scope close) leaves the marker to [`RestoreOnDrop`].
     pub(crate) async fn run_dream(
+        &self,
+        job: DreamJob,
+        slot: DreamSlot,
+        progress: Arc<dyn DreamProgress>,
+        usage: Arc<dyn UsageSink>,
+        cancel: CancellationToken,
+    ) -> DreamOutcome {
+        let mut guard = RestoreOnDrop::arm(&slot);
+        let outcome = self
+            .run_dream_held(job, slot, progress, usage, cancel)
+            .await;
+        guard.disarm();
+        outcome
+    }
+
+    async fn run_dream_held(
         &self,
         job: DreamJob,
         slot: DreamSlot,

@@ -1,6 +1,7 @@
 #![allow(
     clippy::disallowed_methods,
     clippy::unwrap_used,
+    clippy::expect_used,
     reason = "test: a temporary memory directory prepared with the standard library"
 )]
 //! The lock marker against Node's real code: every marker form of the golden decides the same, and the bytes of the marker after

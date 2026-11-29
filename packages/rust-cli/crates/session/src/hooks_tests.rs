@@ -535,6 +535,32 @@ async fn the_first_turn_writes_the_held_context_before_its_input() {
     );
 }
 
+/// Review round 1 (item 9): Node's `/dream` turn returns before the `session_persistence` phase that writes the held SessionStart
+/// context (`turn.ts` runs the dream branch first), so the context stays held and the next real input writes it before itself.
+#[tokio::test]
+async fn a_dream_turn_leaves_the_held_session_start_context_for_the_next_input() {
+    let model = Arc::new(ScriptedModel::new(vec![text_response(&["one"])]));
+    let mut setup = Setup::new(model.clone());
+    setup.hooks = Arc::new(ScriptedHooks::with(
+        HookEventName::SessionStart,
+        start_outcome(vec![start_context("msg_s1", "start context")], None),
+    ));
+    let built = setup.build().await;
+    let mut events = built.session.subscribe(Some(0));
+    built.session.send(submit("c1", "/dream")).await;
+    until(&mut events, finished).await;
+    let held = built.session.view().await.unwrap().messages;
+    assert!(held.is_empty(), "the dream turn wrote {held:?}");
+    built.session.send(submit("c2", "typed")).await;
+    until(&mut events, finished).await;
+    let request = serde_json::to_string(&model.requests()[0].messages).unwrap();
+    let (context, input) = (request.find("start context"), request.find("typed"));
+    assert!(
+        matches!((context, input), (Some(c), Some(i)) if c < i),
+        "{request}"
+    );
+}
+
 /// Node skips a SessionStart context equal to the latest one already in the history
 /// (`commitPendingSessionStartContext`): a reopen whose hook output did not change adds nothing.
 #[tokio::test]

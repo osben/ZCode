@@ -757,6 +757,22 @@ impl ContextBuilder for PromptAssembler {
     ///
     /// 修 bug（F16）：以前子代理在每一步的 `build` 里给出全部 attachment，工具轮之后没有 agent
     /// 清单与剩余 token，计划模式提醒提前到第一个请求。
+    /// Fork (slice 5): a batch that held a finished dream's `memory_update` could not be stored, so the update is put back for
+    /// the next request (Node's catch around `persistAnnouncements`).
+    fn attachments_unsaved(
+        &self,
+        session: &rust_cli_kernel_api::ids::SessionId,
+        attachments: &[AttachmentMessage],
+    ) {
+        if attachments
+            .iter()
+            .any(|attachment| attachment.source == MEMORY_UPDATE)
+            && let Some(updates) = &self.memory_updates
+        {
+            updates.give_back(session);
+        }
+    }
+
     async fn start_attachments(
         &self,
         request: ContextRequest,

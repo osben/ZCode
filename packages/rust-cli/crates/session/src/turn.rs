@@ -156,7 +156,11 @@ impl Actor {
         // The held SessionStart result is written first: Node's `session_persistence` phase runs before the
         // turn's `TurnStarted`, the UserPromptSubmit hook and the input. Bash and compaction are not turns in Node
         // (`turn.ts` returns before that phase for `/compact`), so they do not write it.
-        if !matches!(input, TurnInput::Bash { .. } | TurnInput::Compact { .. }) {
+        // Fork (slice 5): `/dream` returns before that phase as well (`turn.ts` runs its branch first), so a held result waits for
+        // the next real input.
+        let dream = matches!(&input, TurnInput::Human { text, more, .. }
+            if more.is_empty() && crate::dream::command(text).is_some());
+        if !dream && !matches!(input, TurnInput::Bash { .. } | TurnInput::Compact { .. }) {
             self.commit_pending_session_start().await?;
         }
         let meta = |source: &str| UserOrigin::Meta {
@@ -693,7 +697,7 @@ impl Actor {
         // completed (Node registers it before the reply).
         let dream = self.dreams.handoff.take();
         if let Some(handoff) = &dream {
-            self.finish_dream_turn(handoff.clone(), succeeded).await;
+            self.finish_dream_turn(handoff.clone(), completed).await;
         }
         if succeeded && main_loop && !external && dream.is_none() {
             self.schedule_extraction(running_run, selection).await;

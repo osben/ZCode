@@ -317,6 +317,7 @@ impl Transcript {
             // Fork: a like or pin is a desktop row field (specs/fork-rust-feedback-and-pins.md).
             | KernelEvent::MessageMarked { .. }
             | KernelEvent::PromptBlocked { .. }
+            | KernelEvent::DisplayReply { .. }
             | KernelEvent::ToolInputStarted { .. }
             | KernelEvent::ModelRequestCompleted { .. }
             // Fork (slice 5): the desktop's `/dream` entry; the TUI has no dream.

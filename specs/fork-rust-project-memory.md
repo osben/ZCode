@@ -687,8 +687,9 @@ Written before the code, from the Node sources of section 1.6 read again line by
   (6) A completed dream is `resultPending` in `backgroundWorks` (`product-projection.ts:5718-5724`, and the E2E waits for it), not terminal-and-gone. Its title is the
   first line of the summary (at most 120 UTF-16 units), `Dream completed` when the summary is empty, `Dream cancelled` or `Dream failed` otherwise. While it runs the title is
   the last activity (`Model request N…`, or the tool name and its first target, at most 120 units). A cancel request flips `cancellable` to false at once.
-  (7) An ACP external agent's turn refuses `/dream` (`turn.ts:434`, `externalAgentTurnRefusal`). Rust answers it with the disabled sentence for such a model
-  and starts nothing (known difference 8).
+  (7) An ACP external agent's turn refuses `/dream` (`turn.ts:424-436`, `externalAgentTurnRefusal`), with or without arguments and whether or not memory is on, before the
+  launch is looked at. Rust fails the turn with the same words (`ACP agent <id> runs only interactive chat turns; /dream need a ZCode model. Switch the model to
+continue.`) before the port is asked anything.
   (8) The model-io directory is `debug` for a development runtime, `rollout` otherwise (`getModelIoDir`). A Rust and a Node build on different settings look in
   different directories and see no transcripts of each other; this is Node's own behaviour for two runtimes and is kept.
 - Where the code is. `memory`: `dream_text.rs` (prompt, command parse, reply and notification texts, the update text, activity labels), `dream_lock.rs` (marker, lease,
@@ -696,7 +697,7 @@ Written before the code, from the Node sources of section 1.6 read again line by
   uuid), `agent_loop.rs` (`run_agent_loop_in_place`, `request_started`). `policy/src/memory_agent.rs`: `dream_touched_paths`. `kernel-api/src/dream.rs`: the port types
   (`DreamAdmission`, `DreamSlot`, `DreamOutcome`, `DreamWork`, `MemoryUpdates`, `DreamSource`), the dream half of `ProjectMemoryAgents` (`dream_admit`, `dream_run`,
   `dream_abandon`), `KernelEvent::DreamWork`, `StoreQueries::dream_sources`, `SideSource::ProjectMemoryDream` with `request_name`. `node-store/src/dream_sources.rs`.
-  `fs`: `set_file_modified`, `rename`. `query/src/agent_run.rs`: `skip_transcript` is a spec field. `runtime/src/memory_dream.rs`: the host. `session/src/dream.rs`: the
+  `fs`: `set_file_modified`, `rename`, `regular_file_modified`. `kernel-api`: `KernelEvent::DisplayReply` (with its `QueryEvent`), `ContextBuilder::attachments_unsaved`. `query/src/agent_run.rs`: `skip_transcript` is a spec field. `runtime/src/memory_dream.rs`: the host. `session/src/dream.rs`: the
   actor's side. `protocol-zcode`: the catalog entry, the `dream` work in `backgroundWorks`. `context`: the `memory_update` reminder. `cli`: the model-io directory and the
   reminder table (`assemble/mod.rs`, `assemble/model_io.rs`). `prompts/system/project_memory_dream*.txt`, `project_memory_update_*.txt`: written by
   `scripts/rust-cli/project-memory-dream-goldens.ts` from Node's code, so the dashes in them are Node's own.
@@ -711,7 +712,7 @@ Host            session actor                              runtime (port)       
  |              |       sessions (store) x model-io mtime > lock mtime  none: Skipped(no_new_turns) journal row
  |              |       lock (dir lock + marker running)  held: Skipped(lock_held) journal row
  |              |  <- Admitted(slot) or Skipped(reason)
- |              |  turn commits: the input, then the reply as an assistant message ("started" or the skip sentence)
+ |              |  turn commits nothing; the reply ("started" or the skip sentence) is KernelEvent::DisplayReply, a row of the turn
  |              | turn ends (success): slot handed to the actor
  |              |  actor: register run (task id dream-<uuid>), KernelEvent::DreamWork running (cancellable, "Consolidating project memory…")
  |              |  spawn --------------------------------------------------------------------> journal begin
@@ -730,9 +731,12 @@ One owner per fact. The run table (`task id -> token, task`) is the actor's; the
 run's alone (the `memory` crate over `fs::lock`), exactly as Node. The pending update is a table in kernel-api (`MemoryUpdates`) that the run sets and the context step
 takes once; Node keeps it on the runtime, and the table is the same fact for a session whose context is built outside the actor.
 
-- Node's `/dream` reply is a streamed assistant text with a non-main source, which the V4 projection renders and the model history never holds. Rust has no such event
-  and no display-only assistant row, so the reply is committed as an assistant message of the command turn, and a later request of the session carries it in its history.
-  Known difference 1.
+- The command and its reply. Node marks the input `model-only` and streams the reply as `ModelStreaming` and `ModelComplete` with `querySource: "dream"`; it never
+  touches `messageHistory` (`dream.ts:59-71,175-209`). The cold rebuild reads stored messages only: `TurnStarted`, `ModelStreaming`, `ModelComplete` and `TurnComplete` are
+  `TRANSCRIPT_DERIVED_EVENT_TYPES` (`transcript-hydration.ts:728-751`), so a reload shows nothing for the dream turn. Rust matches all three: the turn commits no message, so no
+  user row, no history and no later model request carries the command or the reply; the reply is `KernelEvent::DisplayReply`, projected as an assistant row of the turn like
+  a blocked prompt's input row is (`PromptBlocked`), not stored, and gone after a rebuild from the stored view. The held SessionStart context is not committed by this
+  turn either (`turn.ts` returns from the dream branch before `commitPendingSessionStartContext`), so the next real input writes it.
 - Session filter. The store gets one query (`StoreQueries::dream_sources`): the rows of the shared index that are not deleted and not purging, with their task type,
   workspace id, directory and incognito profile. The filter is Node's `selectProjectDreamSessions` over those rows (`dream_sessions.rs`). A NULL task type counts as main.
   Directories compare after path normalisation as `resolve` does for absolute paths; Node resolves a relative directory against its own process directory, and a row
@@ -748,19 +752,30 @@ takes once; Node keeps it on the runtime, and the table is the same fact for a s
   prompt on 9 inputs, the command parse on 14, the reply texts, the notification and update texts, the activity labels, the touched paths on 31 call scripts, the session
   filter, the 27 marker forms of the lock (acquire, success, restore) plus the stale owner, and the journal scripts (learned, nothing, failed, skip rows and their cap, the
   total cap, an interrupted run, the parse corpus). Process ids are symbols in the files (`$SELF`, `$PARENT`, `$DEAD`) that each test replaces with its own.
-- Known differences. (1) The reply is an assistant message of the history (above). (2) The `dream` work in `backgroundWorks` is rebuilt from the live run only: Node's tracker
-  also replays it from the stored events, so a work that ended before a restart is gone here. (3) The dream's request catalog is Main's catalog as of the run's start (as slice
-  4). (4) The labels and titles cut at 120 UTF-16 units on a character boundary; Node's `slice` can cut a surrogate pair in half, which a Rust string cannot hold. (5) A Windows build
-  denies the agent's Bash (as slice 4), so its dream can only write with Write and Edit. (6) The remote-workspace skip sentence is in the table of replies but no path reaches it: the
-  desktop app-server of Rust holds local primary environments only (`Primary::LocalOnly`), and a session with a remote one has no memory root, so it answers `disabled`. (7) Agent
-  execution telemetry is a log line, as in slice 4. (8) A session on an ACP external agent's model answers `/dream` with the disabled sentence; Node refuses the turn
-  (`turn.ts:434`). (9) A `memory_update` reminder whose request failed before it was stored is not put back (Node's `??=` restore, `turn-loop.ts:444`). (10) The journal reads a
-  date with the ISO forms it writes, where Node's `isIsoTimestamp` accepts whatever `Date.parse` does. (11) The recall bookkeeping Node clears with the read state
-  (`memoryRecallState`) does not exist: recall is dormant (section 0). (12) A launch whose store or lock read fails ends the command turn as blocked with the error text;
-  Node's turn ends with "Dream failed". (13) The dream turn runs the session-start commit like any typed input (`turn.ts:466-500` returns before it in Node; the same
-  open divergence as a typed `/compact`, `fork-rust-agent-parity.md` "Write").
+- Close and teardown. A close cancels the run and waits up to 60 s. When the wait ends the actor only stops waiting: the run's task is not aborted, as Node's promise runs
+  on (`project-memory-dream.ts:343-365`). A Rust task, unlike a promise, belongs to its session's task scope, and the scope aborts it when it closes or drops. The run
+  therefore holds a drop guard (`RestoreOnDrop`, `memory_dream.rs`) that gives the lock marker back when the run is dropped before it ended, so the next dream is not
+  refused for 7 days. What a dropped run cannot do is what Node's promise could still do after the process-level wait: finish and commit.
+- Known differences (each one still true after the review fixes). (1) The request catalog of the dream is Main's catalog as of the run's start, where Node reads the tools
+  later (as slice 4). (2) The labels and titles cut at 120 UTF-16 units on a character boundary; Node's `slice` can cut a surrogate pair in half, which a Rust string cannot
+  hold. (3) A Windows build denies the agent's Bash (as slice 4), so its dream can only write with Write and Edit. (4) The remote-workspace skip sentence is in the table of
+  replies but no path reaches it: the desktop app-server of Rust holds local primary environments only (`Primary::LocalOnly`), and a session with a remote one has no memory
+  root, so it answers `disabled`. (5) Agent execution telemetry is a log line, as in slice 4. (6) The journal reads a date with the ISO forms it writes, where Node's
+  `isIsoTimestamp` accepts whatever `Date.parse` does; a text outside them is a corrupt file, renamed aside, which Node does for a text `Date.parse` refuses. (7) The recall
+  bookkeeping Node clears with the read state (`memoryRecallState`) does not exist: recall is dormant (section 0). (8) A session whose first input is `/dream` keeps its
+  placeholder title; Node seeds the title from the typed text (`events.ts:672-675`) and Rust commits no message to seed it from. (9) A launch whose store or lock read fails ends
+  the command turn with the error's own text. Node wraps the error as "Dream failed" with the error as its cause (`turn-errors.ts:126-164`); the banner takes the cause's text
+  (`error-payload.ts:291-296`), so the user reads the same text, and the wrapper's words are not shown here.
+- Review round 1 (PR 671). Fixed after review: a journal timestamp with a multi-byte character in its offset panicked after the lease was taken (parsed on bytes now);
+  the 60 s wait aborted the run and left the marker (the wait only stops, and a drop guard restores the marker); the command and the reply were committed messages (they are
+  not, above); a `memory_update` taken for a request whose attachments could not be stored was lost (`attachments_unsaved` gives it back, a newer update wins); the
+  dream entry vanished on a projection rebuild (it is carried over); an ACP model got the disabled sentence (it gets Node's refusal); the lock tests ran without a Unix gate;
+  the held SessionStart context was written by the dream turn; a directory named like a transcript counted as one (the gate wants a regular file).
 - Tests. Seen failing before the code: the 24 memory tests and the policy test of the pure parts (text, command parse, lock, journal, session filter, touched paths) were
-  committed as failing stubs first. The runtime, session, projection, store and catalog tests were written with the code and were not seen failing first.
+  committed as failing stubs first. Of the review round: the multi-byte offset (a panic), the dropped run's marker, the sixty-second wait, the four dream-turn tests that
+  asserted the old committed reply, the unsaved attachment batch, the rebuild, the ACP refusal, the held SessionStart context and the directory transcript were each seen
+  failing before their fix. The assertion that the next main request carries neither the command nor the reply, the context-side give-back and the projection of the
+  display-only reply passed on first run (they were written after the plumbing they check).
 - Not run. The box E2E `conversation-session-dream-background` (pending, in `manual-review/pending`, skipped in the suite since the 4.0.0 sync).
 
 ## 7. Decisions (2026-11-28)

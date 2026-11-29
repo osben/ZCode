@@ -340,3 +340,30 @@ async fn the_parse_corpus_is_accepted_and_refused_as_node_does() {
             .collect::<Vec<_>>()
     );
 }
+
+/// Review round 1: an offset that holds a multi-byte character is a corrupt timestamp. Node refuses it and renames the file aside;
+/// a slice through the character would panic after the lock lease was taken.
+#[tokio::test]
+async fn a_timestamp_with_a_multibyte_offset_is_refused_not_a_panic() {
+    assert_eq!(parse_date_ms("2026-11-29T12:00\u{e9}xxxx"), None);
+    assert_eq!(parse_date_ms("2026-11-29T12:00:00+\u{e9}:00"), None);
+    let case = scenario("interrupted run");
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "a.md", "after crash");
+    let mut stored = case["stored"].clone();
+    stored["startedAt"] = json!("2026-11-29T12:00\u{e9}xxxx");
+    write(
+        root,
+        &format!("{DIRECTORY_NAME}/stale-run.json"),
+        &stored.to_string(),
+    );
+    begin(root, Trigger::Manual, at(0), ids()).await.unwrap();
+    let renamed: Vec<String> = std::fs::read_dir(root.join(DIRECTORY_NAME))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("stale-run.json.corrupt-"))
+        .collect();
+    assert_eq!(renamed.len(), 1);
+}

@@ -206,6 +206,9 @@ pub enum QueryEvent {
     /// Fork: the input a UserPromptSubmit hook blocked, shown as the turn's `userInput` row and never committed
     /// (Node projects it from `TurnStarted`); only under the Node desktop session.
     PromptBlocked { message: crate::message::Message },
+    /// Fork (slice 5): a local command's reply shown as an assistant row of the turn and kept out of the conversation
+    /// ([`KernelEvent::DisplayReply`]); only under the Node desktop session.
+    DisplayReply { message: crate::message::Message },
     /// Fork: the ACP agent could not load the session's earlier ACP session, so a new one replaced it
     /// (specs/fork-rust-agent-parity.md "ACP external agents", rule 14; Node `context_reset`). Display only.
     ExternalAgentContextReset { agent: String },
@@ -296,6 +299,7 @@ impl QueryEvent {
             Self::ModelNotice { notice } => KernelEvent::ModelNotice { notice },
             Self::HookInvocation { invocation } => KernelEvent::HookInvocation { turn, invocation },
             Self::PromptBlocked { message } => KernelEvent::PromptBlocked { turn, message },
+            Self::DisplayReply { message } => KernelEvent::DisplayReply { turn, message },
             Self::ExternalAgentContextReset { agent } => {
                 KernelEvent::ExternalAgentContextReset { agent }
             }
@@ -618,6 +622,11 @@ pub trait ContextBuilder: Send + Sync {
     ) -> Result<Vec<AttachmentMessage>, OrchestrationError> {
         self.turn_attachments(request, history).await
     }
+
+    /// Fork (slice 5): the loop could not store the batch of attachments it was given (Node's `persistAnnouncements` threw).
+    /// What the context took for the batch and keeps once (a finished dream's `memory_update`) is given back for the next
+    /// request. Default: nothing is held.
+    fn attachments_unsaved(&self, _session: &SessionId, _attachments: &[AttachmentMessage]) {}
 }
 
 /// 新工作目录里还没宣布过的规则文件（`/cd` 给模型的说明的后半，docs/specs/rust-cli/tui-manage.md §7.1）。

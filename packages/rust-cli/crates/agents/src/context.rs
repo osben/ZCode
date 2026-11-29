@@ -69,6 +69,10 @@ impl ContextBuilder for SubagentContext {
             .await
     }
 
+    fn attachments_unsaved(&self, session: &SessionId, attachments: &[AttachmentMessage]) {
+        self.inner.attachments_unsaved(session, attachments);
+    }
+
     /// 运行开始的一组同样交给主线程的实现（子代理开头的那几项，agents.md §4.3，修复线 F16）。
     /// 不转发时会落到缺省实现（`turn_attachments`），子代理第一个请求变成工具轮那一组的顺序。
     async fn start_attachments(

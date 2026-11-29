@@ -744,6 +744,17 @@ pub async fn file_modified(path: &Path) -> io::Result<Option<SystemTime>> {
     }
 }
 
+/// Fork (slice 5): [`file_modified`] for a regular file only; a directory or anything else reads as absent (Node's gate keeps a
+/// `stat` result of kind `file`).
+pub async fn regular_file_modified(path: &Path) -> io::Result<Option<SystemTime>> {
+    match tokio::fs::metadata(path).await {
+        Ok(metadata) if metadata.is_file() => metadata.modified().map(Some),
+        Ok(_) => Ok(None),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Fork (slice 5 of specs/fork-rust-project-memory.md): sets a file's modification time (Node `utimes`; the dream lock marker's
 /// mtime is the time of the last consolidation).
 pub async fn set_file_modified(path: &Path, when: SystemTime) -> io::Result<()> {

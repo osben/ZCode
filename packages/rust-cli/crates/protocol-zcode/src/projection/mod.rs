@@ -373,6 +373,9 @@ impl Projection {
         projection.external_agent_config_from_event = self.external_agent_config_from_event;
         projection.banners.clone_from(&self.banners);
         projection.shared_context.clone_from(&self.shared_context);
+        // Fork (slice 5): the dream entry is not in a registry the rebuild can re-read (the commands and workflow runs are),
+        // so it is carried over like the other protocol state.
+        projection.shells.dreams.clone_from(&self.shells.dreams);
         // Fork: the workspace hook review is session-level protocol state, not history (`fork/hook_review.rs`).
         projection.pending.extend(
             self.pending
@@ -1297,6 +1300,8 @@ impl Projection {
             // Fork: a blocked prompt's input row and its turn's hook rows and banner (specs/fork-rust-agent-parity.md
             // HK-UP-01).
             KernelEvent::PromptBlocked { message, .. } => self.message(message, now, seq, &mut out),
+            // Fork (slice 5): a local command's reply, an assistant row of the turn that is not in the conversation.
+            KernelEvent::DisplayReply { message, .. } => self.message(message, now, seq, &mut out),
             KernelEvent::HookInvocation { invocation, .. } => {
                 if self.hook_invocation(invocation, now, seq, &mut out) {
                     self.phase_patch(&mut patch);

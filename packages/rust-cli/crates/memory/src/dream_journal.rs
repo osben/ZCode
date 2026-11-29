@@ -532,18 +532,16 @@ fn parse_date_ms(text: &str) -> Option<i64> {
                 at = end;
             }
         }
-        match &text[at..] {
+        match text.get(at..)? {
             "" | "Z" => {}
             offset
                 if offset.len() == 6
-                    && matches!(&offset[..1], "+" | "-")
+                    && matches!(offset.as_bytes()[0], b'+' | b'-')
                     && offset.as_bytes()[3] == b':' =>
             {
-                let (hours, minutes) = (
-                    offset[1..3].parse::<i64>().ok()?,
-                    offset[4..6].parse::<i64>().ok()?,
-                );
-                let sign = if &offset[..1] == "-" { -1 } else { 1 };
+                // Bytes, not str slices: the text is untrusted disk input and a multi-byte character may sit inside the offset.
+                let (hours, minutes) = (digits(at + 1, 2)?, digits(at + 4, 2)?);
+                let sign = if offset.as_bytes()[0] == b'-' { -1 } else { 1 };
                 ms -= sign * (hours * 3_600_000 + minutes * 60_000);
             }
             _ => return None,

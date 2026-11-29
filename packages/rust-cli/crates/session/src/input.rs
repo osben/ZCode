@@ -109,16 +109,26 @@ impl Actor {
         let hook_rows = self.deps.hook_rows;
         let task = self.deps.spawner.spawn("query-run", async move {
             // 斜杠命令先展开（UPS 在展开之后，ext.md §2.7）；不是命令时就是这条输入本身。
+            // Fork (slice 5): the reply of `/dream`, shown as the turn's assistant row and kept out of the conversation.
+            let mut display: Option<Message> = None;
             let mut inputs = match (goal, dream) {
                 (Some(inputs), _) => inputs,
                 (None, Some((command, handoff, agents, running_here))) => {
-                    let agents = agents.filter(|_| request.selection.external_agent().is_none());
+                    // Node `externalAgentTurnRefusal`: an ACP agent runs only interactive chat turns, so `/dream` (with or without
+                    // arguments, memory on or off) fails the turn before anything else (`turn.ts`).
+                    if let Some(agent) = request.selection.external_agent() {
+                        return Ok(QueryStop::ApiError {
+                            message: format!(
+                                "ACP agent {agent} runs only interactive chat turns; /dream need a ZCode model. Switch the model to continue."
+                            ),
+                            provider: None,
+                        });
+                    }
                     let found = crate::dream::inputs(
                         agents,
                         command,
                         &request.session,
                         running_here,
-                        input_id.clone(),
                         ids.as_ref(),
                         (
                             request.messages.clone(),
@@ -129,7 +139,10 @@ impl Actor {
                     )
                     .await;
                     match found {
-                        Ok(inputs) => inputs,
+                        Ok((inputs, reply)) => {
+                            display = Some(reply);
+                            inputs
+                        }
                         Err(message) => return Ok(QueryStop::Blocked { message }),
                     }
                 }
@@ -210,6 +223,9 @@ impl Actor {
             }
             // 不调模型的本地结果（`user-invocable: false`）：只提交，不跑 UPS。
             if !inputs.query {
+                if let Some(message) = display {
+                    sink.emit(QueryEvent::DisplayReply { message }).await;
+                }
                 for message in inputs.messages {
                     sink.commit_message(message).await?;
                 }

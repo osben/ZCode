@@ -29,14 +29,11 @@ use rust_cli_kernel_api::clock::Ids;
 use rust_cli_kernel_api::dream::{
     DreamAdmission, DreamOutcome, DreamSkip, DreamSlot, DreamStatus, DreamWork,
 };
-use rust_cli_kernel_api::ids::{MessageId, RunId, SessionId};
+use rust_cli_kernel_api::ids::{RunId, SessionId};
 use rust_cli_kernel_api::memory_agent::{DreamJob, DreamProgress, ProjectMemoryAgents, UsageSink};
-use rust_cli_kernel_api::message::{
-    AssistantMessage, ContentBlock, Message, StopReason, UserMessage, UserOrigin,
-};
+use rust_cli_kernel_api::message::{AssistantMessage, ContentBlock, Message, StopReason};
 use rust_cli_kernel_api::model::ModelSelection;
 use rust_cli_kernel_api::session_api::{Ack, CommandResult, KernelEvent};
-use rust_cli_kernel_api::user_command;
 use rust_cli_memory::{
     DREAM_TASK_DESCRIPTION, DreamCommand, completed_description, notification_text,
     notification_title, skip_reply, started_reply, usage_reply,
@@ -89,11 +86,10 @@ pub(crate) async fn inputs(
     command: DreamCommand,
     session: &SessionId,
     running_here: bool,
-    prompt: MessageId,
     ids: &dyn Ids,
     (history, selection, run): (Vec<Message>, ModelSelection, RunId),
     handoff: &Handoff,
-) -> Result<Inputs, String> {
+) -> Result<(Inputs, Message), String> {
     let text = match command {
         DreamCommand::Usage => usage_reply(),
         DreamCommand::Run => match agents {
@@ -113,19 +109,8 @@ pub(crate) async fn inputs(
             },
         },
     };
-    let input = Message::User(UserMessage {
-        stall_execution: None,
-        workflow_meta: None,
-        epilogue_start: None,
-        intent: None,
-        id: prompt,
-        content: vec![ContentBlock::Text {
-            text: user_command::command_input(NAME, ""),
-        }],
-        origin: UserOrigin::Human,
-    });
-    // Node streams the text with a non-main source and keeps it out of the model's history. Rust has no display-only assistant
-    // row, so the text is an assistant message of the turn (specs/fork-rust-project-memory.md 6.5, known difference 1).
+    // Node's `dream.ts` marks the input `model-only` and streams the text with a non-main source, and never touches
+    // `messageHistory`: neither is in the conversation. The turn commits nothing and shows the reply as a display-only row.
     let reply = Message::Assistant(AssistantMessage {
         id: ids.message(),
         content: vec![ContentBlock::Text {
@@ -135,11 +120,14 @@ pub(crate) async fn inputs(
         stop_reason: Some(StopReason::EndTurn),
         usage: None,
     });
-    Ok(Inputs {
-        messages: vec![input, reply],
-        query: false,
-        plain: false,
-    })
+    Ok((
+        Inputs {
+            messages: Vec::new(),
+            query: false,
+            plain: false,
+        },
+        reply,
+    ))
 }
 
 /// A label from the run, in the actor's loop.
@@ -357,9 +345,9 @@ impl Actor {
             event = "memory.dream.drain_timeout",
             "the dream did not settle before the close gave up waiting"
         );
-        if let Some(run) = self.dreams.run.take() {
-            run.task.abort();
-        }
+        // Node only stops waiting and lets the promise run on, so the run's own `finally` still gives the lock marker back.
+        // Dropping the handle leaves the task in its scope; the run holds a cleanup owner for the marker either way.
+        self.dreams.run = None;
         self.dreams.drain_until = None;
     }
 

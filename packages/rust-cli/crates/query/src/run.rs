@@ -318,9 +318,15 @@ async fn commit_turn_attachments(
         TurnPoint::ToolRound => context.turn_attachments(request, history).await,
     }
     .map_err(orchestration)?;
+    // Node `persistAnnouncements` writes the batch and throws on the first failure; what the context took once for the batch is
+    // given back then, so the next request carries it (`turn-loop.ts` restores the pending memory update).
+    let sources = attachments.clone();
     for attachment in attachments {
         let message = Message::Attachment(attachment);
-        scope.sink.commit_message(message.clone()).await?;
+        if let Err(error) = scope.sink.commit_message(message.clone()).await {
+            context.attachments_unsaved(&scope.session, &sources);
+            return Err(error.into());
+        }
         history.push(message);
     }
     Ok(())

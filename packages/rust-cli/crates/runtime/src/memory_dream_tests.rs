@@ -339,6 +339,28 @@ async fn a_launch_is_admitted_or_skipped_in_nodes_order() {
     assert!(!setup.root.join(".consolidate-lock").exists());
 }
 
+/// Review round 1 (item 10): the gate reads the transcript's own mtime only for a regular file (Node `stat` kind `file`), so a
+/// directory that carries the transcript's name does not count.
+#[tokio::test]
+async fn a_directory_named_like_a_transcript_does_not_count() {
+    let model = Arc::new(ScriptedModel::new(Vec::new()));
+    let setup = setup(
+        dirs(),
+        model,
+        Vec::new(),
+        vec![source("sess_1"), source("sess_2")],
+    );
+    std::fs::create_dir(setup.io.join("model-io-sess_2.jsonl")).unwrap();
+    assert!(matches!(
+        setup
+            .agents
+            .dream_admit(&SessionId::new("sess_1"), false)
+            .await,
+        DreamAdmission::Skipped(DreamSkip::NoFreshTranscripts)
+    ));
+    assert!(!setup.root.join(".consolidate-lock").exists());
+}
+
 #[tokio::test]
 async fn a_dream_without_support_or_without_a_root_is_disabled() {
     let mut without = setup(
@@ -558,6 +580,47 @@ async fn a_cancelled_dream_restores_the_marker_and_fails_the_journal() {
     let runs = journal(&setup.root).await;
     assert_eq!(runs[0].outcome, JournalOutcome::Failed);
     assert_eq!(runs[0].reason_code.as_deref(), Some("aborted"));
+}
+
+/// Review round 1: a run task that is aborted (the close gave up waiting, or the scope was dropped) is dropped at an await point,
+/// where no failure path runs. The marker must still be given back, or the next dream is refused for seven days.
+#[tokio::test]
+async fn a_dropped_run_still_gives_the_marker_back() {
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let model = Arc::new(Blocked {
+        entered: entered.clone(),
+    });
+    let setup = setup(
+        dirs(),
+        model,
+        Vec::new(),
+        vec![source("sess_1"), source("sess_2")],
+    );
+    transcript(&setup, "sess_2");
+    let slot = admitted(&setup).await;
+    assert!(setup.root.join(".consolidate-lock").exists());
+    let run = setup.agents.dream_run(
+        dream_job(&setup),
+        slot,
+        Arc::new(Labels::default()),
+        Arc::new(Rows::default()),
+        CancellationToken::new(),
+    );
+    let driver = async {
+        entered.notified().await;
+    };
+    // The run is dropped as soon as the model request is in flight.
+    tokio::select! {
+        _ = run => panic!("the run cannot finish"),
+        () = driver => {}
+    }
+    for _ in 0..200 {
+        if !setup.root.join(".consolidate-lock").exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(!setup.root.join(".consolidate-lock").exists());
 }
 
 #[tokio::test]

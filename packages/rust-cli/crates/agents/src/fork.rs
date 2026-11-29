@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rust_cli_kernel_api::ids::ToolUseId;
+use rust_cli_kernel_api::ids::{SessionId, ToolUseId};
 use rust_cli_kernel_api::message::{
     AssistantMessage, AttachmentMessage, ContentBlock, Message, StopReason, ToolResultContent,
     UserMessage, UserOrigin,
@@ -124,6 +124,10 @@ impl ContextBuilder for ForkContext {
         _history: &[Message],
     ) -> Result<Vec<AttachmentMessage>, OrchestrationError> {
         Ok(Vec::new())
+    }
+
+    fn attachments_unsaved(&self, session: &SessionId, attachments: &[AttachmentMessage]) {
+        self.inner.attachments_unsaved(session, attachments);
     }
 }
 

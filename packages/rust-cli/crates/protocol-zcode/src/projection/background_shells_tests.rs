@@ -688,3 +688,68 @@ fn a_dream_is_a_work_that_runs_is_asked_to_stop_and_ends() {
     ));
     assert_eq!(works_of(&cancelled).unwrap()[0]["status"], "cancelled");
 }
+
+/// Review round 1 (item 3): the `/dream` reply is an assistant row of its turn with no user row before it, as Node's model-only
+/// input and non-main stream render. The row is not a stored message, so a rebuild from the view does not bring it back (Node's
+/// cold rebuild reads stored messages only).
+#[test]
+fn a_display_reply_is_an_assistant_row_without_a_user_row() {
+    use rust_cli_kernel_api::ids::{CommandId, MessageId};
+    use rust_cli_kernel_api::message::{AssistantMessage, ContentBlock, Message, StopReason};
+    use rust_cli_kernel_api::session_api::TurnOutcome;
+    let mut feed = Feed::new();
+    let turn = TurnId::new("turn_1");
+    let mut deltas = feed.apply(KernelEvent::TurnStarted {
+        turn: turn.clone(),
+        command: Some(CommandId::new("c1")),
+    });
+    deltas.extend(feed.apply(KernelEvent::DisplayReply {
+        turn: turn.clone(),
+        message: Message::Assistant(AssistantMessage {
+            id: MessageId::new("msg_a1"),
+            content: vec![ContentBlock::Text {
+                text: "Dream started in background.".to_owned(),
+            }],
+            model: "dream".to_owned(),
+            stop_reason: Some(StopReason::EndTurn),
+            usage: None,
+        }),
+    }));
+    deltas.extend(feed.apply(KernelEvent::TurnFinished {
+        turn,
+        outcome: TurnOutcome::Success,
+        usage: None,
+    }));
+    let appended: Vec<&serde_json::Value> = deltas
+        .iter()
+        .filter(|delta| delta["op"] == "row.appended")
+        .map(|delta| &delta["row"])
+        .collect();
+    assert!(
+        appended.iter().all(|row| row["kind"] != "userInput"),
+        "{appended:?}"
+    );
+    let reply = appended
+        .iter()
+        .find(|row| row["kind"] == "assistantText")
+        .unwrap_or_else(|| panic!("no assistant row in {appended:?}"));
+    assert_eq!(reply["text"], "Dream started in background.");
+}
+
+/// Review round 1 (item 5): the `dream` entry lives only in this projection's shells. A rebuild after a rewind, edit or retry starts
+/// them empty and the registries refill the commands and the workflow runs, so the dream entry has to be carried over.
+#[test]
+fn a_rebuild_keeps_the_dream_entry() {
+    use rust_cli_kernel_api::dream::DreamStatus;
+    let mut feed = Feed::new();
+    feed.apply(dream(
+        DreamStatus::Running,
+        "Consolidating project memory\u{2026}",
+        true,
+        None,
+    ));
+    let before = feed.projection.snapshot(feed.seq, "e")["backgroundWorks"].clone();
+    assert_eq!(before[0]["kind"], "dream");
+    let rebuilt = feed.projection.rebuilt(&super::view(Vec::new()));
+    assert_eq!(rebuilt.snapshot(feed.seq, "e")["backgroundWorks"], before);
+}

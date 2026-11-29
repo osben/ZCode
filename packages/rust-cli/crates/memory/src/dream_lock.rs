@@ -311,6 +311,7 @@ pub(crate) fn remember_failed(token: &str, path: &Path) {
     failed().insert(token.to_owned(), path.to_path_buf());
 }
 
-#[cfg(test)]
+// The tests name a parent process id and run `sh`, so they are Unix only.
+#[cfg(all(test, unix))]
 #[path = "dream_lock_tests.rs"]
 mod tests;

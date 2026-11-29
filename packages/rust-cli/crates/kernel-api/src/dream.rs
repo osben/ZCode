@@ -86,6 +86,8 @@ pub struct MemoryUpdate {
 #[derive(Default)]
 pub struct MemoryUpdates {
     pending: Mutex<HashMap<SessionId, MemoryUpdate>>,
+    /// The update each session's last take gave, until it is given back or taken over by the next take.
+    in_flight: Mutex<HashMap<SessionId, MemoryUpdate>>,
 }
 
 impl MemoryUpdates {
@@ -96,11 +98,40 @@ impl MemoryUpdates {
             .insert(session.clone(), update);
     }
 
+    /// Takes the session's pending update. A copy stays as the one in flight until [`Self::give_back`] or the next take, so a
+    /// request that cannot store it can return it (Node keeps `pendingMemoryUpdate` in a local for the catch).
     pub fn take(&self, session: &SessionId) -> Option<MemoryUpdate> {
-        self.pending
+        let update = self
+            .pending
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(session)
+            .remove(session);
+        let mut flying = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match &update {
+            Some(update) => {
+                flying.insert(session.clone(), update.clone());
+            }
+            None => {
+                flying.remove(session);
+            }
+        }
+        update
+    }
+
+    /// The update the last [`Self::take`] gave for the session could not be stored: put it back unless a newer one arrived
+    /// meanwhile (Node `??=`).
+    pub fn give_back(&self, session: &SessionId) {
+        let update = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(session);
+        if let Some(update) = update {
+            self.restore(session, update);
+        }
     }
 
     /// Puts an update back after its write failed, unless a newer one arrived meanwhile (Node `??=`).
@@ -114,6 +145,10 @@ impl MemoryUpdates {
 
     /// The session closed.
     pub fn forget(&self, session: &SessionId) {
+        self.in_flight
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(session);
         self.pending
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

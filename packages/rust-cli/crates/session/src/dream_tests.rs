@@ -161,6 +161,17 @@ fn work_of(events: &[KernelEvent]) -> Vec<rust_cli_kernel_api::dream::DreamWork>
         .collect()
 }
 
+/// The display-only replies among the events.
+fn replies_of(events: &[KernelEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            KernelEvent::DisplayReply { message, .. } => Some(text_of(message)),
+            _ => None,
+        })
+        .collect()
+}
+
 fn text_of(message: &Message) -> String {
     let content = match message {
         Message::User(user) => &user.content,
@@ -195,17 +206,95 @@ async fn a_dream_turn_replies_then_registers_and_starts_the_run() {
     // Main's history before the command: the command is not part of what the dream reads.
     assert!(run.job.history.is_empty());
     assert!(!run.cancel.is_cancelled());
-    // The reply is committed as an assistant message after the command record.
+    // Node keeps the command and its reply out of the conversation: nothing is committed, and the reply is a display-only row
+    // of the turn (review round 1, item 3).
     let view = built.session.view().await.unwrap();
-    let texts: Vec<String> = view.messages.iter().map(text_of).collect();
-    assert_eq!(texts.last().unwrap(), rust_cli_memory::started_reply());
-    assert!(texts[0].contains("<command-name>/dream</command-name>"));
+    assert!(
+        view.messages.is_empty(),
+        "the dream command left messages in the conversation: {:?}",
+        view.messages
+    );
+    assert_eq!(
+        replies_of(&seen),
+        vec![rust_cli_memory::started_reply().to_owned()]
+    );
     assert_eq!(*agents.asked.lock().unwrap(), vec![false]);
     run.end
         .send(DreamOutcome::Failed {
             message: "x".to_owned(),
         })
         .unwrap();
+}
+
+/// Node never puts the command or its reply into `messageHistory`, so the next main request carries neither (review round 1, item 3).
+#[tokio::test]
+async fn the_next_main_request_carries_neither_the_command_nor_its_reply() {
+    let model = Arc::new(ScriptedModel::new(vec![text_response(&["hello"])]));
+    let (runs, mut started) = mpsc::unbounded_channel();
+    let agents = Arc::new(Agents::new(runs));
+    let mut setup = Setup::new(model.clone());
+    setup.memory_agents = Some(agents);
+    let built = setup.build().await;
+    let mut events = built.session.subscribe(None);
+    built.session.send(submit("c1", "/dream")).await;
+    until(&mut events, is_work).await;
+    let run = next(&mut started).await;
+    built.session.send(submit("c2", "what is up")).await;
+    until(&mut events, finished).await;
+    let requests = format!("{:?}", model.requests());
+    assert!(requests.contains("what is up"), "{requests}");
+    assert!(!requests.contains("<command-name>/dream"), "{requests}");
+    assert!(
+        !requests.contains(rust_cli_memory::started_reply()),
+        "{requests}"
+    );
+    run.end
+        .send(DreamOutcome::Failed {
+            message: "x".to_owned(),
+        })
+        .unwrap();
+}
+
+/// Review round 1 (item 6): a session on an ACP agent's model refuses `/dream` with Node's external-agent words, before the port is
+/// asked anything and whether or not memory is on (`turn.ts`: the refusal comes before the `/dream` branch).
+#[tokio::test]
+async fn an_acp_session_refuses_dream_with_the_external_agent_words() {
+    let (built, agents, mut started) = built(0).await;
+    let mut events = built.session.subscribe(None);
+    built
+        .session
+        .send(envelope(
+            "c_model",
+            Command::SetModel {
+                selection: rust_cli_kernel_api::model::ModelSelection::new(
+                    "acp:codex".to_owned(),
+                    "default".to_owned(),
+                ),
+            },
+        ))
+        .await;
+    for (id, text) in [("c1", "/dream"), ("c2", "/dream now")] {
+        built.session.send(submit(id, text)).await;
+        let seen = until(&mut events, finished).await;
+        let failure = seen.iter().find_map(|event| match event {
+            KernelEvent::TurnFinished {
+                outcome: rust_cli_kernel_api::session_api::TurnOutcome::Failed { message, .. },
+                ..
+            } => Some(message.clone()),
+            _ => None,
+        });
+        assert_eq!(
+            failure.as_deref(),
+            Some(
+                "ACP agent codex runs only interactive chat turns; /dream need a ZCode model. Switch the model to continue."
+            ),
+            "{text}: {seen:?}"
+        );
+        assert!(replies_of(&seen).is_empty());
+    }
+    assert!(agents.asked.lock().unwrap().is_empty());
+    assert!(started.try_recv().is_err());
+    assert!(built.session.view().await.unwrap().messages.is_empty());
 }
 
 #[tokio::test]
@@ -332,12 +421,12 @@ async fn a_skipped_launch_replies_with_the_skip_sentence_and_starts_nothing() {
     agents.will(DreamAdmission::Skipped(DreamSkip::NoFreshTranscripts));
     let mut events = built.session.subscribe(None);
     built.session.send(submit("c1", "/dream")).await;
-    until(&mut events, finished).await;
-    let view = built.session.view().await.unwrap();
+    let seen = until(&mut events, finished).await;
     assert_eq!(
-        text_of(view.messages.last().unwrap()),
-        rust_cli_memory::skip_reply(DreamSkip::NoFreshTranscripts)
+        replies_of(&seen),
+        vec![rust_cli_memory::skip_reply(DreamSkip::NoFreshTranscripts).to_owned()]
     );
+    assert!(built.session.view().await.unwrap().messages.is_empty());
     assert!(started.try_recv().is_err());
     assert_eq!(*agents.abandoned.lock().unwrap(), 0);
 }
@@ -347,11 +436,10 @@ async fn arguments_are_a_usage_reply_and_dreamer_is_not_the_command() {
     let (built, agents, mut started) = built(1).await;
     let mut events = built.session.subscribe(None);
     built.session.send(submit("c1", "/dream now")).await;
-    until(&mut events, finished).await;
-    let view = built.session.view().await.unwrap();
+    let seen = until(&mut events, finished).await;
     assert_eq!(
-        text_of(view.messages.last().unwrap()),
-        rust_cli_memory::usage_reply()
+        replies_of(&seen),
+        vec![rust_cli_memory::usage_reply().to_owned()]
     );
     // The port is not asked for a usage error.
     assert!(agents.asked.lock().unwrap().is_empty());
@@ -373,13 +461,12 @@ async fn a_second_dream_while_one_runs_is_told_the_session_has_a_run() {
     let run = next(&mut started).await;
     agents.will(DreamAdmission::Skipped(DreamSkip::LockHeld));
     built.session.send(submit("c2", "/dream")).await;
-    until(&mut events, finished).await;
+    let seen = until(&mut events, finished).await;
     // The first admission asked with no run, the second with one of this session.
     assert_eq!(*agents.asked.lock().unwrap(), vec![false, true]);
-    let view = built.session.view().await.unwrap();
     assert_eq!(
-        text_of(view.messages.last().unwrap()),
-        rust_cli_memory::skip_reply(DreamSkip::LockHeld)
+        replies_of(&seen),
+        vec![rust_cli_memory::skip_reply(DreamSkip::LockHeld).to_owned()]
     );
     run.end
         .send(DreamOutcome::Failed {
@@ -441,5 +528,14 @@ async fn a_close_stops_waiting_for_a_run_that_does_not_settle_after_sixty_second
     built.session.close(EndReason::PromptInputExit).await;
     assert!(run.cancel.is_cancelled());
     assert!(begun.elapsed() >= std::time::Duration::from_secs(60));
-    drop(run.end);
+    // Node only stops waiting and lets the promise run on: the run's task is not aborted, so its end can still be delivered and its
+    // own cleanup (the lock marker) still runs.
+    assert!(
+        run.end
+            .send(DreamOutcome::Failed {
+                message: "late".to_owned(),
+            })
+            .is_ok(),
+        "the close aborted the run instead of leaving it to settle"
+    );
 }
