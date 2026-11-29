@@ -197,6 +197,8 @@ enum Next {
     Extraction(
         Result<rust_cli_kernel_api::memory_agent::ExtractionOutcome, rust_cli_base::TaskError>,
     ),
+    /// Fork (slice 5): the dream's run ended, reported progress, or the close stopped waiting for it.
+    Dream(crate::dream::Event),
     Title(crate::title::TitleDone),
     Name(Result<Option<String>, rust_cli_base::TaskError>),
     /// 跨会话的入站（消息或回执，cross-session.md §2.4）。
@@ -310,6 +312,8 @@ pub(crate) struct Actor {
     /// Fork (project memory, slice 4): the extraction scheduler and its running task; not a job (extraction never makes the
     /// session busy).
     pub(crate) extraction: crate::extraction::Extraction,
+    /// Fork (project memory, slice 5): the manual `/dream`'s run table and the turn that launches it.
+    pub(crate) dreams: crate::dream::Dreams,
     /// 回合或压缩在跑时到达的本地命令记录（修复线 L-A，local_record.rs）：收尾后按到达顺序提交。
     /// Fork (W9a, 9.53): the records held while a turn runs, local and workflow ones in arrival order.
     pub(crate) held_records: Vec<crate::local_record::HeldRecord>,
@@ -442,6 +446,7 @@ impl Actor {
             ledger_resume: start == rust_cli_kernel_api::session_api::StartSource::Resume,
             goal_verify: None,
             extraction: crate::extraction::Extraction::default(),
+            dreams: crate::dream::Dreams::default(),
             held_records: Vec::new(),
             seen: HashSet::new(),
             resume_pending,
@@ -630,6 +635,7 @@ impl Actor {
             // store and the model port, and a request that ends after the release would find nothing to write to.
             if !self.busy()
                 && !self.extraction_pending()
+                && !self.dreams.pending()
                 && let Some(reply) = self.closing.take()
             {
                 self.peers_close().await;
@@ -647,6 +653,7 @@ impl Actor {
                 () = self.cron_stream.next() => Next::Cron,
                 done = job_done(&mut self.job) => Next::Job(done),
                 done = crate::extraction::extraction_done(&mut self.extraction) => Next::Extraction(done),
+                event = crate::dream::next(&mut self.dreams, now_ms) => Next::Dream(event),
                 done = title_done(&mut self.titles) => Next::Title(done),
                 done = crate::rename::name_done(&mut self.naming) => Next::Name(done),
                 signal = self.peer_stream.next() => Next::Peer(signal),
@@ -663,6 +670,9 @@ impl Actor {
                 Next::Cron => self.on_cron_wakeup().await,
                 Next::Job(done) => self.on_job(done).await,
                 Next::Extraction(done) => self.on_extraction_done(done),
+                Next::Dream(crate::dream::Event::Done(done)) => self.on_dream_done(done).await,
+                Next::Dream(crate::dream::Event::Progress(label)) => self.on_dream_progress(label),
+                Next::Dream(crate::dream::Event::Expired) => self.on_dream_expired(),
                 Next::Title(done) => self.on_title(done).await,
                 Next::Name(result) => self.on_name(result).await,
                 Next::Peer(signal) => self.on_peer_signal(signal).await,
@@ -937,7 +947,10 @@ impl Actor {
             }
             Command::Rename { title } => self.rename(id, title, None).await,
             Command::RenameRecorded { title, record } => self.rename(id, title, Some(record)).await,
-            Command::StopTask { task } => self.stop_task(task).await,
+            Command::StopTask { task } => match self.stop_dream(&task) {
+                Some(ack) => ack,
+                None => self.stop_task(task).await,
+            },
             Command::StopSubagent { agent, execution } => {
                 self.stop_subagent(agent, execution).await
             }

@@ -22,6 +22,7 @@ mod commit;
 mod compact;
 mod cron;
 mod detached;
+mod dream;
 mod duration;
 mod extraction;
 mod fork;

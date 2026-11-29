@@ -1,3 +1,8 @@
+#![allow(
+    clippy::disallowed_methods,
+    clippy::unwrap_used,
+    reason = "test: a temporary memory directory prepared with the standard library"
+)]
 //! The journal against Node's real code: the same scripts leave the same run files (as parsed values, the way Node reads them),
 //! Node's files parse here and ours serialize to the same value, and the parse corpus is accepted and refused alike.
 
@@ -12,7 +17,7 @@ use crate::dream_golden::{Counter, journal_golden};
 const START_MS: i64 = 1_795_953_600_000;
 
 fn ids() -> std::sync::Arc<dyn crate::ids::IdSource> {
-    std::sync::Arc::new(Counter::default())
+    std::sync::Arc::new(Counter)
 }
 
 fn at(offset: i64) -> i64 {
@@ -185,7 +190,7 @@ async fn skip_rows_are_capped_on_their_own() {
             Trigger::Manual,
             reason,
             at(index * 1000),
-            &Counter::default(),
+            &Counter,
         )
         .await
         .unwrap();
@@ -224,7 +229,7 @@ async fn the_total_cap_evicts_skip_rows_first() {
                 Trigger::Manual,
                 "lock_held",
                 at(index * 1000 + 500),
-                &Counter::default(),
+                &Counter,
             )
             .await
             .unwrap();

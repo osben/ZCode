@@ -1373,6 +1373,11 @@ impl Projection {
                 &mut out,
             ),
             KernelEvent::BackgroundWork { work, status } => self.remember_ended(work, *status),
+            KernelEvent::DreamWork { work } => {
+                if self.dream_work(work) {
+                    patch.insert("backgroundWorks".into(), self.background_works_value());
+                }
+            }
             KernelEvent::TurnFilesReverted { turn_input } => {
                 self.turn_files_reverted(turn_input.as_str(), &mut out);
             }

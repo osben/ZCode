@@ -422,9 +422,9 @@ async fn prune(root: &Path) -> io::Result<()> {
         .collect();
     if remaining.len() > RUN_LIMIT {
         let excess = remaining.len() - RUN_LIMIT;
-        let oldest_first: Vec<&Run> = remaining.into_iter().rev().collect();
-        let (skipped, others): (Vec<&Run>, Vec<&Run>) = oldest_first
+        let (skipped, others): (Vec<&Run>, Vec<&Run>) = remaining
             .into_iter()
+            .rev()
             .partition(|run| run.outcome == Outcome::Skipped);
         victims.extend(
             skipped
@@ -455,7 +455,7 @@ async fn load_runs(root: &Path) -> io::Result<Vec<Run>> {
         }
     }
     // Newest first; `sort_by` is stable like JS `sort`.
-    runs.sort_by(|left, right| right.0.cmp(&left.0));
+    runs.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     Ok(runs.into_iter().map(|(_, run)| run).collect())
 }
 

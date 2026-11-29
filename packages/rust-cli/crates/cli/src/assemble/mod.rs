@@ -786,6 +786,17 @@ pub(crate) async fn kernel(
         // Slice 4: the extraction after a successful turn (the runtime builds it from the table and the gates above) reads the
         // `memory-extraction` override from the same home as the guidance override.
         extensions.memory_overrides_home = project_memory::overrides_home(env);
+        // Slice 5: the manual `/dream` looks for the other sessions' transcripts in the directory the model-io files go to, and
+        // leaves its one-shot reminder in a table the context step reads.
+        extensions.dream = Some(rust_cli_runtime::DreamExtension {
+            model_io_dir: model_io::directory(
+                env,
+                &opened.paths,
+                opened.config.storage.dir.as_deref(),
+                &facts.process.cwd,
+            ),
+            updates: Arc::new(rust_cli_kernel_api::dream::MemoryUpdates::default()),
+        });
     }
     // Fork (rule 18): Node's `memory.storageRoot` is the configured storage dir (not its `cli` subdirectory).
     extensions.agent_memory_root = rust_cli_runtime::configured_agent_memory_root(

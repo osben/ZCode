@@ -31,4 +31,4 @@ tracing.workspace = true
 rust-cli-kernel-api = { workspace = true, features = ["testing"] }
 # 会话 actor 的测试跑真实的主循环（工作线 F131 起产品代码不依赖 query：通知的文字在 prompts）。
 rust-cli-query.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "time", "test-util"] }

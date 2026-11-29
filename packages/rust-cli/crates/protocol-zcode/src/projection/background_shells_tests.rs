@@ -581,3 +581,110 @@ fn the_boundary_counts_an_end_the_table_has_not_caught_up_with() {
         "resultPending"
     );
 }
+
+fn dream(
+    status: rust_cli_kernel_api::dream::DreamStatus,
+    title: &str,
+    cancellable: bool,
+    ended: Option<u64>,
+) -> KernelEvent {
+    KernelEvent::DreamWork {
+        work: rust_cli_kernel_api::dream::DreamWork {
+            id: "dream-1".to_owned(),
+            title: title.to_owned(),
+            status,
+            cancellable,
+            started_at_ms: 7000,
+            ended_at_ms: ended,
+        },
+    }
+}
+
+fn works_of(deltas: &[serde_json::Value]) -> Option<serde_json::Value> {
+    deltas
+        .iter()
+        .find_map(|delta| delta["patch"].get("backgroundWorks").cloned())
+}
+
+/// Slice 5: the manual dream is a `dream` work. It runs cancellable with the last activity as its title, a cancel request keeps it
+/// running but not cancellable, and a completed one waits as `resultPending` with the end time and no result summary.
+#[test]
+fn a_dream_is_a_work_that_runs_is_asked_to_stop_and_ends() {
+    use rust_cli_kernel_api::dream::DreamStatus;
+    let mut feed = Feed::new();
+    let started = feed.apply(dream(
+        DreamStatus::Running,
+        "Consolidating project memory\u{2026}",
+        true,
+        None,
+    ));
+    let expected = json!([{
+        "workId": "dream-1",
+        "kind": "dream",
+        "title": "Consolidating project memory\u{2026}",
+        "status": "running",
+        "startedAt": 7000,
+        "cancellable": true,
+        "anchorRowId": null,
+    }]);
+    assert_eq!(works_of(&started), Some(expected));
+    // A label is the same work with a new title; the same event again is no patch.
+    feed.apply(dream(
+        DreamStatus::Running,
+        "Model request 1\u{2026}",
+        true,
+        None,
+    ));
+    let again = feed.apply(dream(
+        DreamStatus::Running,
+        "Model request 1\u{2026}",
+        true,
+        None,
+    ));
+    assert_eq!(works_of(&again), None);
+    feed.apply(dream(
+        DreamStatus::Running,
+        "Model request 1\u{2026}",
+        false,
+        None,
+    ));
+    let completed = feed.apply(dream(
+        DreamStatus::Completed,
+        "Dream summary",
+        false,
+        Some(9000),
+    ));
+    let works = works_of(&completed).unwrap();
+    assert_eq!(
+        works,
+        json!([{
+            "workId": "dream-1",
+            "kind": "dream",
+            "title": "Dream summary",
+            "status": "resultPending",
+            "startedAt": 7000,
+            "cancellable": false,
+            "anchorRowId": null,
+            "endedAt": 9000,
+        }])
+    );
+    assert_eq!(
+        feed.projection.snapshot(feed.seq, "e")["backgroundWorks"],
+        works
+    );
+    // A failed and a cancelled end have their own statuses.
+    let failed = feed.apply(dream(
+        DreamStatus::Failed,
+        "Dream failed",
+        false,
+        Some(9500),
+    ));
+    assert_eq!(works_of(&failed).unwrap()[0]["status"], "failed");
+    let cancelled = feed.apply(dream(
+        DreamStatus::Cancelled,
+        "Dream cancelled",
+        false,
+        Some(9600),
+    ));
+    assert_eq!(works_of(&cancelled).unwrap()[0]["status"], "cancelled");
+}

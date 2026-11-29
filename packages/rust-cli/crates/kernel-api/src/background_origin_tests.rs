@@ -129,3 +129,20 @@ fn a_batch_takes_its_representative_from_the_terminal_notice_not_the_stall() {
     );
     assert!(batch.get("subagentStall").is_none());
 }
+
+/// Slice 5: a dream's notification is not a `<task-notification>` block, so its meta travels as the fragment and is taken whole.
+#[test]
+fn a_dream_notification_takes_its_origin_meta_from_the_fragment() {
+    let fragment =
+        json!({"backgroundSource": "dream", "title": "Dream: Summary", "workId": "dream-1"});
+    let text = "Background memory consolidation (dream) finished.\nSummary";
+    assert_eq!(
+        super::origin_meta_for(text, None, Some(&fragment)),
+        Some(fragment.clone())
+    );
+    // Without the fragment the text alone says nothing about its origin.
+    assert_eq!(super::origin_meta_for(text, None, None), None);
+    // A fragment that is not a complete dream meta is ignored.
+    let partial = json!({"backgroundSource": "dream", "title": "x"});
+    assert_eq!(super::origin_meta_for(text, None, Some(&partial)), None);
+}

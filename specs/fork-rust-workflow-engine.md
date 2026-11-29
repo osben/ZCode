@@ -5029,8 +5029,9 @@ a reserved user skill, as `skills_of` does.
 892. **Open, in scope, not built.** Rust does not load the bundled `dynamic-workflows` skill (root cause above). It is the cause
      of 21 of the 25 Rust failures. Node's bundled skill roots are not ported; the fix belongs in the skill catalog (`crates/ext`).
 893. The `/` catalog lists `goal`, `workflow` (while the gate is open) and `compact` as built-in commands, and `init` as the runtime's
-     built-in skill (`SkillSource::Builtin`, which `/init` still runs as). Node also lists `dream`. Rust has no `dream` command, so
-     `dream` is not listed. The catalog differs from Node only for `dream`. Open.
+     built-in skill (`SkillSource::Builtin`, which `/init` still runs as), then `dream` (slice 5 of
+     [fork-rust-project-memory.md](fork-rust-project-memory.md), which runs it; Node's order ends goal, workflow, compact, init, dream).
+     The catalog no longer differs from Node. Closed by that slice, not re-run in the box.
 894. The catalog refresh after a mode change (DWG-23 in `gray-disabled` and `gray-always-on-user-choice`): after the mode is set, the
      new draft's `/` panel still shows or hides `workflow` as before. Node fails the same assertion in the same container, so this is
      a shared open item, not a Rust-only divergence. The policy update (`dynamic-workflow-policy.ts`) does not republish the catalog
@@ -5044,7 +5045,7 @@ a reserved user skill, as `skills_of` does.
      from the same worktree after the order fix, and the binary was not re-checked.
 899. Parent docs (section 11): the F2 row and the hub note of `specs/fork-rust-node-helper.md`, and the F5 status sentences of
      `specs/fork-rust-agent-parity.md`, no longer say the gate is off or pending. The W9 row and rule W4 say the gate is on.
-900. Open for the next PR: the bundled skill root (892); DWG-23 (894); `init` and `dream` in the catalog (893); Q8 child RSS on the
+900. Open for the next PR: the bundled skill root (892); DWG-23 (894); `init` in the catalog (893, `dream` is listed since slice 5); Q8 child RSS on the
      packaged build (896); a full Rust re-run of section 7.1 after 892. The order fix (893) is in this PR; the full re-run was not done.
 
 ### 9.58 W9b-3: the bundled dynamic-workflows skill under zcode-rs, and the re-run (as built, gate on)

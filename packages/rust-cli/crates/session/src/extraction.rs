@@ -73,8 +73,16 @@ pub(crate) async fn extraction_done(
 /// The usage rows of the run, written by the actor like the sampling call's: attributed to the session, in a batch of their own. The
 /// actor lives until the run has ended, so the row of a request that ends after the close began is still written (Node records it
 /// before the abort check).
-struct ActorUsage {
+pub(crate) struct ActorUsage {
     requests: mpsc::WeakSender<Request>,
+}
+
+impl ActorUsage {
+    pub(crate) fn new(requests: &mpsc::WeakSender<Request>) -> Self {
+        Self {
+            requests: requests.clone(),
+        }
+    }
 }
 
 #[async_trait]

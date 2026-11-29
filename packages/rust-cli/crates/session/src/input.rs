@@ -2,6 +2,8 @@
 //! UserPromptSubmit → 提交输入 → 主循环，都在回合任务里，actor 照常处理中断与 `view`（工作线 F130 从 hooks.rs 移来：
 //! hooks.rs 只留 hook 事件的组装与会话侧的 hook）。
 
+use std::sync::Arc;
+
 use rust_cli_kernel_api::abort::AbortReason;
 use rust_cli_kernel_api::hooks::{HookEventName, HookOutcome};
 use rust_cli_kernel_api::ids::{CommandId, MessageId};
@@ -49,6 +51,22 @@ impl Actor {
         let turn = self.deps.ids.turn();
         // `/goal` 是内置的本地命令：消息按 actor 现在的目标算好，不经 skill 展开（goal.md §2.1）。
         let goal = crate::goal::command(&text).map(|args| self.goal_inputs(args, prompt.clone()));
+        // Fork (slice 5): `/dream` is a command turn of its own. Its task asks the port to admit the launch and hands the slot over;
+        // the actor starts the run when the turn completes (`finish_dream_turn`). An external agent's model offers none.
+        let dream = goal
+            .is_none()
+            .then(|| crate::dream::command(&text))
+            .flatten()
+            .map(|command| {
+                let handoff = Arc::new(crate::dream::Handoff::default());
+                self.dreams.handoff = Some(handoff.clone());
+                (
+                    command,
+                    handoff,
+                    self.deps.memory_agents.clone(),
+                    self.dreams.pending(),
+                )
+            });
         self.log.append(KernelEvent::TurnStarted {
             turn: turn.clone(),
             command: Some(command.clone()),
@@ -91,9 +109,33 @@ impl Actor {
         let hook_rows = self.deps.hook_rows;
         let task = self.deps.spawner.spawn("query-run", async move {
             // 斜杠命令先展开（UPS 在展开之后，ext.md §2.7）；不是命令时就是这条输入本身。
-            let mut inputs = match goal {
-                Some(inputs) => inputs,
-                None => crate::slash::expand(commands.as_ref(), ids.as_ref(), user, context).await,
+            let mut inputs = match (goal, dream) {
+                (Some(inputs), _) => inputs,
+                (None, Some((command, handoff, agents, running_here))) => {
+                    let agents = agents.filter(|_| request.selection.external_agent().is_none());
+                    let found = crate::dream::inputs(
+                        agents,
+                        command,
+                        &request.session,
+                        running_here,
+                        input_id.clone(),
+                        ids.as_ref(),
+                        (
+                            request.messages.clone(),
+                            request.selection.clone(),
+                            request.run.clone(),
+                        ),
+                        &handoff,
+                    )
+                    .await;
+                    match found {
+                        Ok(inputs) => inputs,
+                        Err(message) => return Ok(QueryStop::Blocked { message }),
+                    }
+                }
+                (None, None) => {
+                    crate::slash::expand(commands.as_ref(), ids.as_ref(), user, context).await
+                }
             };
             // Fork: the quotes join the input after slash expansion (Node composes `expandedInput`, `turn.ts`), so the
             // command, its arguments, the mentions and the UserPromptSubmit hook read the typed text only.

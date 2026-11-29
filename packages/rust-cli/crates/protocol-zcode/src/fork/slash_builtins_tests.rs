@@ -27,7 +27,7 @@ fn built_in_skill(name: &str) -> (Value, bool) {
 fn the_built_ins_the_runtime_runs_are_listed_with_node_help_text() {
     let commands = catalog_commands(true, Vec::new());
     // Node's order (APP_PROTOCOL_VISIBLE_BUILTIN_SLASH_COMMAND_NAMES): workflow directly follows goal.
-    assert_eq!(names(&commands), ["goal", "workflow", "compact"]);
+    assert_eq!(names(&commands), ["goal", "workflow", "compact", "dream"]);
     let goal = &commands[0];
     assert_eq!(goal["description"], "Show or set the current session goal.");
     assert_eq!(
@@ -41,7 +41,7 @@ fn the_built_ins_the_runtime_runs_are_listed_with_node_help_text() {
 fn workflow_is_listed_only_while_the_gate_is_open() {
     assert_eq!(
         names(&catalog_commands(false, Vec::new())),
-        ["goal", "compact"]
+        ["goal", "compact", "dream"]
     );
     assert!(names(&catalog_commands(true, Vec::new())).contains(&"workflow"));
 }
@@ -49,7 +49,10 @@ fn workflow_is_listed_only_while_the_gate_is_open() {
 #[test]
 fn built_ins_come_before_the_custom_commands() {
     let commands = catalog_commands(true, [custom("review")]);
-    assert_eq!(names(&commands), ["goal", "workflow", "compact", "review"]);
+    assert_eq!(
+        names(&commands),
+        ["goal", "workflow", "compact", "dream", "review"]
+    );
 }
 
 #[test]
@@ -64,13 +67,16 @@ fn a_custom_command_with_a_reserved_name_is_dropped_whatever_its_case_or_slash()
             custom("review"),
         ],
     );
-    assert_eq!(names(&commands), ["goal", "workflow", "compact", "review"]);
+    assert_eq!(
+        names(&commands),
+        ["goal", "workflow", "compact", "dream", "review"]
+    );
 }
 
 #[test]
 fn a_reserved_custom_workflow_stays_out_while_the_gate_is_closed() {
     let commands = catalog_commands(false, [custom("workflow")]);
-    assert_eq!(names(&commands), ["goal", "compact"]);
+    assert_eq!(names(&commands), ["goal", "compact", "dream"]);
 }
 
 /// W9b-2 (9.57, ocr round 2 on #615): the runtime's built-in `init` skill is listed, though `init` is reserved, because it is
@@ -78,7 +84,25 @@ fn a_reserved_custom_workflow_stays_out_while_the_gate_is_closed() {
 #[test]
 fn the_built_in_init_skill_is_listed_and_a_user_init_is_not() {
     let listed = catalog_commands(true, [built_in_skill("init")]);
-    assert_eq!(names(&listed), ["goal", "workflow", "compact", "init"]);
+    // Node's order: init, then dream.
+    assert_eq!(
+        names(&listed),
+        ["goal", "workflow", "compact", "init", "dream"]
+    );
     let dropped = catalog_commands(true, [custom("init")]);
-    assert_eq!(names(&dropped), ["goal", "workflow", "compact"]);
+    assert_eq!(names(&dropped), ["goal", "workflow", "compact", "dream"]);
+}
+
+/// Slice 5: `dream` is the manual dream with Node's help text, listed whether or not memory is on.
+#[test]
+fn dream_is_listed_with_node_help_text_after_init() {
+    let commands = catalog_commands(true, [built_in_skill("init"), custom("review")]);
+    assert_eq!(
+        names(&commands),
+        ["goal", "workflow", "compact", "init", "dream", "review"]
+    );
+    let dream = &commands[4];
+    assert_eq!(dream["description"], "Consolidate project memory now.");
+    assert_eq!(dream["inputHint"], "/dream");
+    assert_eq!(dream["source"], "builtin");
 }

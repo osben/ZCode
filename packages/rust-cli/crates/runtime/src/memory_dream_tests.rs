@@ -470,7 +470,7 @@ async fn a_dream_consolidates_commits_and_leaves_the_reminder() {
     assert!(prompt.contains("Sessions since last consolidation (1):\n- sess_2"));
 
     // One usage row per request, under the dream's name.
-    let rows = rows.0.lock().unwrap();
+    let rows = rows.0.lock().unwrap().clone();
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|row| row.status == CallStatus::Completed
         && row.source == QuerySource::Side(SideSource::ProjectMemoryDream)));
@@ -552,7 +552,7 @@ async fn a_cancelled_dream_restores_the_marker_and_fails_the_journal() {
     // A first marker is removed, nothing is stamped, and the paid request keeps its (cancelled) row.
     assert!(!setup.root.join(".consolidate-lock").exists());
     assert!(!setup.root.join(".consolidated-at").exists());
-    let rows = rows.0.lock().unwrap();
+    let rows = rows.0.lock().unwrap().clone();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].status, CallStatus::Cancelled);
     let runs = journal(&setup.root).await;

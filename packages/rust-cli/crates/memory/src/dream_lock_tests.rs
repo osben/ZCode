@@ -1,3 +1,8 @@
+#![allow(
+    clippy::disallowed_methods,
+    clippy::unwrap_used,
+    reason = "test: a temporary memory directory prepared with the standard library"
+)]
 //! The lock marker against Node's real code: every marker form of the golden decides the same, and the bytes of the marker after
 //! acquire, success and restore equal Node's. Process ids are the symbols of the golden.
 
@@ -93,9 +98,7 @@ async fn every_marker_decides_as_nodes_lock_does() {
         };
         let name = case["name"].as_str().unwrap();
         let dir = root_with(&case["marker"], now, &table);
-        let lease = acquire(dir.path(), now, pid, &Counter::default())
-            .await
-            .unwrap();
+        let lease = acquire(dir.path(), now, pid, &Counter).await.unwrap();
         assert_eq!(lease.is_some(), granted, "{name}");
         let Some(lease) = lease else {
             continue;
@@ -144,7 +147,7 @@ async fn every_marker_decides_as_nodes_lock_does() {
 
         // Failure: a first lock goes away, a prior one is rewritten as `0` with its old mtime.
         let again = root_with(&case["marker"], now, &table);
-        let second = acquire(again.path(), now, pid, &Counter::default())
+        let second = acquire(again.path(), now, pid, &Counter)
             .await
             .unwrap()
             .unwrap();
@@ -172,7 +175,7 @@ async fn a_stale_owner_cannot_restore_or_complete_over_a_replacement() {
         .unwrap();
     let now = now_of(&golden);
     let dir = tempfile::tempdir().unwrap();
-    let first = acquire(dir.path(), now, std::process::id(), &Counter::default())
+    let first = acquire(dir.path(), now, std::process::id(), &Counter)
         .await
         .unwrap()
         .unwrap();
@@ -220,15 +223,13 @@ async fn a_failed_restore_lets_the_same_process_take_the_marker_again() {
     std::fs::write(&path, marker).unwrap();
     set_mtime(&path, now - 1000.0);
     assert!(
-        acquire(dir.path(), now, 1, &Counter::default())
+        acquire(dir.path(), now, 1, &Counter)
             .await
             .unwrap()
             .is_none()
     );
     remember_failed("t-failed", &path);
-    let lease = acquire(dir.path(), now, 1, &Counter::default())
-        .await
-        .unwrap();
+    let lease = acquire(dir.path(), now, 1, &Counter).await.unwrap();
     assert!(lease.is_some());
     assert_eq!(
         lease.unwrap().prior.unwrap().token.as_deref(),
@@ -251,7 +252,7 @@ async fn a_remembered_token_of_another_marker_is_forgotten() {
     std::fs::write(&path, marker).unwrap();
     set_mtime(&path, now - 1000.0);
     assert!(
-        acquire(dir.path(), now, 1, &Counter::default())
+        acquire(dir.path(), now, 1, &Counter)
             .await
             .unwrap()
             .is_none()
@@ -264,7 +265,7 @@ async fn a_remembered_token_of_another_marker_is_forgotten() {
     std::fs::write(&path, again).unwrap();
     set_mtime(&path, now - 1000.0);
     assert!(
-        acquire(dir.path(), now, 1, &Counter::default())
+        acquire(dir.path(), now, 1, &Counter)
             .await
             .unwrap()
             .is_none()

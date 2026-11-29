@@ -242,6 +242,8 @@ impl Actor {
             .iter()
             .map(|notice| match notice {
                 Waiting::WorkflowNotice { workflow, .. } => workflow.clone(),
+                // Fork (slice 5): a dream's origin meta travels whole in the same slot (`origin_meta_for` takes it).
+                Waiting::DreamNotice { origin, .. } => Some(origin.clone()),
                 _ => None,
             })
             .collect();
@@ -687,7 +689,13 @@ impl Actor {
             usage,
         });
         self.turn_duration(turn, running.timing, interrupted).await;
-        if succeeded && main_loop && !external {
+        // Fork (slice 5): the `/dream` command is not a conversation turn Node extracts from; its run starts here when the turn
+        // completed (Node registers it before the reply).
+        let dream = self.dreams.handoff.take();
+        if let Some(handoff) = &dream {
+            self.finish_dream_turn(handoff.clone(), succeeded).await;
+        }
+        if succeeded && main_loop && !external && dream.is_none() {
             self.schedule_extraction(running_run, selection).await;
         }
         self.goal_touched = true;
