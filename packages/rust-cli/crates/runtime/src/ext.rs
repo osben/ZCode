@@ -64,6 +64,9 @@ pub struct Extensions {
     /// app-server gives it. A subagent's persistent memory root is offered only while the switch is on. None: no Host
     /// switch (the TUI and `-p`).
     pub project_memory: Option<Arc<rust_cli_kernel_api::project_memory::ProjectMemoryGates>>,
+    /// Fork (slice 2): the project memory profile of the main sessions' context (root, Host flags, guidance override per
+    /// session); only the desktop app-server gives it. None: the process wide auto-memory directory of the config applies.
+    pub memory_roots: Option<Arc<dyn rust_cli_kernel_api::project_memory::MemoryRoots>>,
     /// Fork: the platform's model catalog, which a desktop subagent's own selection is checked against before it
     /// starts (specs/fork-rust-subagent-runtime-config.md rule 9). Only the desktop app-server gives it.
     pub models: Option<Arc<dyn rust_cli_kernel_api::provider::ModelDirectory>>,
@@ -103,6 +106,7 @@ impl Extensions {
             subagent_config: None,
             tool_search_modes: None,
             project_memory: None,
+            memory_roots: None,
             models: None,
             hook_transcripts: None,
             agent_memory_root: None,

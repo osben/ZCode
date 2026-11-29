@@ -6,9 +6,15 @@
 //! 未覆盖：MEMORY.md 作为 AutoMem 规则文件宣布（交给 context）、回合结束后的抽取、相关记忆召回、
 //! 整理、子代理记忆（memory.md §1）。
 
+mod blocks;
 pub mod entrypoint;
+mod index;
+mod js;
+mod overrides;
 mod project;
 mod project_root;
 
+pub use index::format_project_memory_index;
+pub use overrides::{MemoryOverrides, load_memory_overrides};
 pub use project::project_root;
 pub use project_root::ProjectMemoryRoot;

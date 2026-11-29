@@ -360,6 +360,20 @@ pub(crate) async fn run(
             message: format!("the Host's toolSearchMode could not be read: {error}"),
         }));
     }
+    // Fork (specs/fork-rust-project-memory.md, slice 2): the Host's memory values of the session are in before its first
+    // request, so a session whose open read failed asks again. The tool-search read above already fails a run that cannot
+    // reach the Host, so a failure here is logged and the session stays without project memory for this request. A session
+    // that never registered a generation (an internal helper session) is not read for.
+    if let Some(gates) = &scope.parts.project_memory
+        && gates.registered(&scope.session)
+        && let Err(error) = gates.ensure(&scope.session).await
+    {
+        tracing::warn!(
+            event = "query.project_memory.unavailable",
+            error = %error,
+            "the Host's memory switch could not be read; the session has no project memory for this request"
+        );
+    }
     // 这一步的工具快照（query.md §1.3）：运行开始与每个工具批之后各取一次，附件与请求共用。
     let mut step = StepTools::refresh(&scope, &inputs.selection).await;
     start(&scope, &mut history, &inputs, &step, prompt_hook_messages).await?;
@@ -647,6 +661,10 @@ mod capability_tests;
 #[cfg(test)]
 #[path = "run_tool_search_mode_tests.rs"]
 mod tool_search_mode_tests;
+
+#[cfg(test)]
+#[path = "run_project_memory_tests.rs"]
+mod project_memory_tests;
 
 #[cfg(test)]
 #[path = "run_order_tests.rs"]

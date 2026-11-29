@@ -111,6 +111,13 @@ texts! {
     instructions_reread => "context/instructions_reread",
     instructions_reread_only => "context/instructions_reread_only",
     instructions_removed => "context/instructions_removed",
+    // Fork (specs/fork-rust-project-memory.md, slice 2): Node's project memory texts. `project_memory_guidance` and
+    // `project_memory_notes` are written by `scripts/rust-cli/project-memory-prompt-goldens.ts` from the Node constants;
+    // `crates/context` checks the rendered output against Node's.
+    project_memory_guidance => "system/project_memory_guidance",
+    project_memory_notes => "system/project_memory_notes",
+    project_memory_context => "context/project_memory_context",
+    instructions_agents_md => "context/instructions_agents_md",
     refresh_session_start => "context/refresh_session_start",
     refresh_compaction => "context/refresh_compaction",
     session_context => "context/session_context",
@@ -185,6 +192,39 @@ pub fn render(template: &str, vars: &[(&str, &str)]) -> String {
             None => {
                 out.push_str(&rest[start..]);
                 rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Fork: Node's `renderSystemPromptTemplate` (`/\{\{(\w+)\}\}/g`), for text a user can edit (the memory prompt overrides): a
+/// placeholder is `{{`, ASCII word characters, `}}`; anything else, a name with spaces included, stays as typed. Unlike
+/// [`render`], `{{x{{name}}` still substitutes the inner `{{name}}`.
+pub fn render_words(template: &str, vars: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(start) = rest.find(OPEN) {
+        let after = &rest[start + OPEN.len()..];
+        let word = after
+            .bytes()
+            .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+            .count();
+        let closes = word > 0 && after[word..].starts_with(CLOSE);
+        let value = closes
+            .then(|| vars.iter().find(|(name, _)| *name == &after[..word]))
+            .flatten();
+        match value {
+            Some((_, value)) => {
+                out.push_str(&rest[..start]);
+                out.push_str(value);
+                rest = &after[word + CLOSE.len()..];
+            }
+            None => {
+                // One character past the `{` that did not start a placeholder: `{{{name}}` still finds `{{name}}`.
+                out.push_str(&rest[..=start]);
+                rest = &rest[start + 1..];
             }
         }
     }

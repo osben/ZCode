@@ -278,3 +278,34 @@ fn the_host_switch_never_turns_a_disabled_feature_on() {
     assert!(!gate.enabled());
     assert!(open_gate().enabled());
 }
+
+#[test]
+fn a_session_is_registered_from_its_open_to_its_close() {
+    let gates = ProjectMemoryGates::new(Fixed::new(true));
+    assert!(!gates.registered(&id("s1")));
+    gates.open(&id("s1"));
+    assert!(gates.registered(&id("s1")));
+    gates.forget(&id("s1"));
+    assert!(!gates.registered(&id("s1")));
+}
+
+#[test]
+fn a_fork_is_registered_through_its_parent_and_a_child_through_its_root() {
+    let gates = ProjectMemoryGates::new(Fixed::new(true));
+    with_child_of_root(&gates);
+    gates.open(&id("root"));
+    gates.inherit(&id("root"), &id("fork"));
+    assert!(gates.registered(&id("fork")));
+    assert!(gates.registered(&id("child")));
+    assert!(!gates.registered(&id("stranger")));
+}
+
+#[test]
+fn only_a_root_session_is_main_equivalent() {
+    let gates = ProjectMemoryGates::new(Fixed::new(true));
+    assert!(gates.is_root(&id("s1")));
+    with_child_of_root(&gates);
+    assert!(gates.is_root(&id("root")));
+    assert!(gates.is_root(&id("fork")));
+    assert!(!gates.is_root(&id("child")));
+}

@@ -6,6 +6,7 @@ use rust_cli_kernel_api::listing::ListingEntry;
 use rust_cli_kernel_api::message::Message;
 use rust_cli_kernel_api::orchestration::{ContextRequest, OrchestrationError};
 
+use crate::project_memory::{MemoryView, ProjectView};
 use crate::render::since_boundary;
 use crate::system::{PromptFacts, sections};
 use crate::{PromptAssembler, session_context};
@@ -53,12 +54,17 @@ impl PromptAssembler {
         let window = since_boundary(history);
         let listings = self.ports.listings.listings_for(request, window).await?;
         let worktree = crate::worktree_section(request);
+        let memory = self.memory(request).await;
         let facts = PromptFacts {
             surface: self.config.surface,
             system_turns: crate::system::facts_system_turns(request),
             tool_names: &request.tool_names,
             has_skills: !listings.skills.is_empty(),
-            memory_dir: self.memory_dir(request),
+            memory_dir: memory.as_ref().and_then(MemoryView::auto),
+            project: memory
+                .as_ref()
+                .and_then(MemoryView::project)
+                .map(ProjectView::facts),
             output_style: self.output_style(request),
             custom: self.prompt_overrides(request).0,
             append: self.prompt_overrides(request).1,
@@ -89,8 +95,9 @@ impl PromptAssembler {
         }
         // Fork: the same gated read as `build`, so `/context` never lists files an incognito profile excludes.
         analysis.memory_files = self
-            .load_rule_files(request, &env_facts)
+            .load_rule_files(request, &env_facts, memory.as_ref())
             .await
+            .files
             .into_iter()
             .filter(|file| file.globs.is_none())
             .map(|file| MemoryFile {

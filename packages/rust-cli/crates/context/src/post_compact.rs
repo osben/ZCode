@@ -14,6 +14,7 @@ use rust_cli_kernel_api::orchestration::{ContextRequest, OrchestrationError};
 use rust_cli_kernel_api::env_files::PathStyle;
 use rust_cli_memory::entrypoint::ENTRYPOINT;
 
+use crate::project_memory::MemoryView;
 use crate::system::AGENT_TOOL;
 use crate::{PromptAssembler, announce, environment, invoked, listings, mcp};
 
@@ -114,11 +115,16 @@ impl PostCompactContext for PromptAssembler {
         if let Some(files) = self.rules.current(&request.session) {
             out.extend(files.iter().map(|file| file.path.clone()));
         }
-        if let Some(dir) = &self.config.memory_dir
+        if let Some(memory) = self.memory(request).await
             && let Some(facts) = self.facts(request).await
         {
             let style = PathStyle::of_platform(&facts.platform);
-            out.push(style.join(dir.trim_end_matches(['/', '\\']), &[ENTRYPOINT]));
+            match &memory {
+                MemoryView::Auto(dir) => {
+                    out.push(style.join(dir.trim_end_matches(['/', '\\']), &[ENTRYPOINT]));
+                }
+                MemoryView::Project(project) => out.push(project.index_path(style)),
+            }
         }
         out.sort();
         out.dedup();

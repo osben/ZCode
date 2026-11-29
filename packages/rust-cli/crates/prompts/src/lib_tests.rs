@@ -189,3 +189,26 @@ fn remote_actions_have_a_default_and_read_like_tools() {
         assert!(!text.contains('.') && !text.contains('_'), "{text}");
     }
 }
+
+/// Node's `renderSystemPromptTemplate` (`/\{\{(\w+)\}\}/g`): only a word name closes a placeholder.
+#[test]
+fn render_words_substitutes_word_names_only() {
+    let vars = [("memoryRoot", "/m")];
+    assert_eq!(
+        texts::render_words("{{memoryRoot}}/x {{memoryRoot}}", &vars),
+        "/m/x /m"
+    );
+    assert_eq!(
+        texts::render_words("{{ memoryRoot }} {{other}} {{memory-root}}", &vars),
+        "{{ memoryRoot }} {{other}} {{memory-root}}"
+    );
+    assert_eq!(texts::render_words("{{x{{memoryRoot}}", &vars), "{{x/m");
+    assert_eq!(texts::render_words("{{{memoryRoot}}}", &vars), "{/m}");
+    assert_eq!(texts::render_words("{{memoryRoot}", &vars), "{{memoryRoot}");
+    assert_eq!(texts::render_words("{{}} {{", &vars), "{{}} {{");
+    // The value is never expanded again.
+    assert_eq!(
+        texts::render_words("{{memoryRoot}}", &[("memoryRoot", "{{memoryRoot}}")]),
+        "{{memoryRoot}}"
+    );
+}

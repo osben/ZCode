@@ -30,6 +30,7 @@ mod mcp;
 mod nested;
 mod plan_mode;
 mod post_compact;
+mod project_memory;
 mod render;
 mod rules;
 mod rules_frontmatter;
@@ -73,6 +74,7 @@ pub use analysis::{Analysis, MemoryFile, PromptSection};
 pub use config::{Attribution, ContextConfig, DesktopContext, OutputStyle, Surface};
 
 use crate::instructions::{Lookup, Memo};
+use crate::project_memory::{Loaded, MemoryView, Projects};
 use crate::render::since_boundary;
 use crate::rules::{RuleFile, Scope};
 use crate::system::{AGENT_TOOL, BASH_TOOL, PromptFacts, SKILL_TOOL, system_blocks};
@@ -137,6 +139,13 @@ pub struct PromptAssembler {
     incognito: IncognitoProfiles,
     /// Fork: Gen UI output directories already created (Node creates its one once, at context initialization).
     gen_ui_dirs: desktop::Directories,
+    /// Fork (specs/fork-rust-project-memory.md, slice 2): the project memory profile of the desktop app-server. Without it
+    /// the process wide `memory_dir` of the config is the auto profile.
+    memory_roots: Option<Arc<dyn rust_cli_kernel_api::project_memory::MemoryRoots>>,
+    /// Fork: where the announced index is recorded as read.
+    read_seed: Option<Arc<dyn rust_cli_kernel_api::project_memory::ReadSeed>>,
+    /// Fork: the open answers of `memory_roots`, by session.
+    projects: Projects,
 }
 
 /// 当步 attachment 属于哪个循环（docs/specs/rust-cli/agents.md §4.3）。
@@ -171,6 +180,7 @@ impl PromptAssembler {
     /// 会话关闭（session-lifecycle.md §3.3）：释放这个会话的规则文件缓存。
     pub fn session_closed(&self, session: &rust_cli_kernel_api::ids::SessionId) {
         self.rules.forget(session);
+        self.projects.forget(session);
         self.nested.forget(session);
         if let Some(code) = &self.code {
             code.session_closed(session);
@@ -189,6 +199,9 @@ impl PromptAssembler {
             machines: None,
             incognito: IncognitoProfiles::default(),
             gen_ui_dirs: desktop::Directories::default(),
+            memory_roots: None,
+            read_seed: None,
+            projects: Projects::default(),
         }
     }
 
@@ -266,14 +279,6 @@ impl PromptAssembler {
         self.incognito.excludes(&request.session, key)
     }
 
-    /// Fork: the memory directory, unless the session is incognito without `memory`.
-    fn memory_dir(&self, request: &ContextRequest) -> Option<&str> {
-        self.config
-            .memory_dir
-            .as_deref()
-            .filter(|_| !self.excludes(request, IncognitoKey::Memory))
-    }
-
     /// Fork: the configured output style, unless the session is incognito without `outputStyle`.
     pub(crate) fn output_style(&self, request: &ContextRequest) -> Option<&config::OutputStyle> {
         self.config
@@ -307,24 +312,41 @@ impl PromptAssembler {
         }
     }
 
-    /// 读一次规则文件（启动时的层级加自动记忆），不经缓存。
-    async fn load_rule_files(&self, request: &ContextRequest, facts: &EnvFacts) -> Vec<RuleFile> {
+    /// 读一次规则文件（启动时的层级加自动记忆），不经缓存。Fork: `memory` is the request's memory profile; the project
+    /// profile's index read also reports a file that could not be read and what to seed into the read state.
+    async fn load_rule_files(
+        &self,
+        request: &ContextRequest,
+        facts: &EnvFacts,
+        memory: Option<&MemoryView>,
+    ) -> Loaded {
         let scope = self.scope(request, facts);
         // Fork: incognito without `projectInstructions` reads no rule files; the auto-memory index follows `memory`.
-        let mut loaded = if self.excludes(request, IncognitoKey::ProjectInstructions) {
-            Vec::new()
-        } else {
-            scope.startup(&facts.platform).await
+        let mut loaded = Loaded {
+            files: if self.excludes(request, IncognitoKey::ProjectInstructions) {
+                Vec::new()
+            } else {
+                scope.startup(&facts.platform).await
+            },
+            ..Loaded::default()
         };
-        if let Some(dir) = self.memory_dir(request)
-            && let Some(memory) = scope.auto_memory(dir).await
-        {
-            loaded.push(memory);
+        match memory {
+            Some(MemoryView::Auto(dir)) => {
+                if let Some(memory) = scope.auto_memory(dir).await {
+                    loaded.files.push(memory);
+                }
+            }
+            Some(MemoryView::Project(project)) => {
+                loaded.add_index(scope.project_index(project).await);
+            }
+            None => {}
         }
         loaded
     }
 
-    /// 本会话当前边界窗口的规则文件：缓存命中直接用，否则读一次（context.md §11.5）。
+    /// 本会话当前边界窗口的规则文件：缓存命中直接用，否则读一次（context.md §11.5）。Fork: a read of the project index
+    /// seeds the session's read state, at the session's start and at each compaction boundary (Node reads the index at
+    /// context initialization and again at each compaction).
     async fn rule_files(
         &self,
         request: &ContextRequest,
@@ -335,7 +357,12 @@ impl PromptAssembler {
             Lookup::Hit(files, reason) => return (files, reason),
             Lookup::Miss(reason) => reason,
         };
-        let files = Arc::new(self.load_rule_files(request, facts).await);
+        let memory = self.memory(request).await;
+        let loaded = self.load_rule_files(request, facts, memory.as_ref()).await;
+        self.seed_index(&request.session, loaded.seed);
+        self.rules
+            .keep_unreadable(&request.session, loaded.unreadable);
+        let files = Arc::new(loaded.files);
         let session = request.session.clone();
         self.rules.store(session, boundary, files.clone(), reason);
         (files, reason)
@@ -565,8 +592,16 @@ impl PromptAssembler {
         // Fork: a subagent with `injectAgentsMd: false` gets neither (rule 15 of the runtime-config spec).
         if let Some(facts) = facts.as_ref().filter(|_| request.inject_agents_md) {
             let (files, reason) = self.rule_files(request, facts, boundary).await;
+            let layout = instructions::Layout {
+                unreadable: &self.rules.unreadable(&request.session),
+                index_as_context: self
+                    .memory(request)
+                    .await
+                    .and_then(|memory| memory.project().map(|project| project.index_as_context))
+                    .unwrap_or(false),
+            };
             out.extend(
-                instructions::announce(history, &files, reason)
+                instructions::announce_with(history, &files, reason, layout)
                     .map(|found| self.attachment(instructions::SOURCE, found)),
             );
             // `--system-prompt` 时 systemContext 为空：不发 git 状态（cli-args.md §4.2）。Fork: nor without `environment`.
@@ -610,12 +645,17 @@ impl ContextBuilder for PromptAssembler {
             .listings_for(&request, since_boundary(history))
             .await?;
         let worktree = crate::worktree_section(&request);
+        let memory = self.memory(&request).await;
         let facts = PromptFacts {
             surface: self.config.surface,
             system_turns: crate::system::facts_system_turns(&request),
             tool_names: &request.tool_names,
             has_skills: !listings.skills.is_empty(),
-            memory_dir: self.memory_dir(&request),
+            memory_dir: memory.as_ref().and_then(MemoryView::auto),
+            project: memory
+                .as_ref()
+                .and_then(MemoryView::project)
+                .map(project_memory::ProjectView::facts),
             output_style: self.output_style(&request),
             custom: self.prompt_overrides(&request).0,
             append: self.prompt_overrides(&request).1,
@@ -722,6 +762,10 @@ mod rules_flow_tests;
 #[cfg(test)]
 #[path = "automem_tests.rs"]
 mod automem_tests;
+
+#[cfg(test)]
+#[path = "project_memory_tests.rs"]
+mod project_memory_tests;
 
 #[cfg(test)]
 #[path = "auxiliary_tests.rs"]

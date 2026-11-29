@@ -1,0 +1,27 @@
+{
+  "note": "The delta text does not depend on indexAsContext (Node renderInstructionDelta takes no flag).",
+  "cases": [
+    {
+      "name": "memory index changed after compaction",
+      "changed": [
+        {
+          "path": "/data/cli/memories/projects/repo-0123456789abcdef/memory/MEMORY.md",
+          "type": "user's auto-memory, persists across conversations",
+          "body": "- [Database test policy](database-test-policy.md) — integration tests use the real database"
+        }
+      ],
+      "removed": [],
+      "reason": "compaction",
+      "content": "Instruction files were re-read after the conversation was compacted; these differ from their earlier copies — each replaces its earlier copy, and the instructions preamble above still applies:\n\nContents of /data/cli/memories/projects/repo-0123456789abcdef/memory/MEMORY.md (user's auto-memory, persists across conversations):\n\n- [Database test policy](database-test-policy.md) — integration tests use the real database"
+    },
+    {
+      "name": "memory index removed",
+      "changed": [],
+      "removed": [
+        "/data/cli/memories/projects/repo-0123456789abcdef/memory/MEMORY.md"
+      ],
+      "reason": "compaction",
+      "content": "Instruction files were re-read after the conversation was compacted.\n\nInstructions no longer present: /data/cli/memories/projects/repo-0123456789abcdef/memory/MEMORY.md"
+    }
+  ]
+}

@@ -4,6 +4,8 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use crate::js::trim_js;
+
 /// The slug cut of Node's `sanitizeProjectSlug`.
 const SLUG_LIMIT: usize = 48;
 /// Hex characters of the sha256 kept in the key.
@@ -59,11 +61,6 @@ impl ProjectMemoryRoot {
     pub fn dir(&self) -> &Path {
         &self.dir
     }
-}
-
-/// JS `String.prototype.trim`: White_Space plus U+FEFF, without U+0085 (which Rust's `trim` strips).
-fn trim_js(text: &str) -> &str {
-    text.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{FEFF}')
 }
 
 /// Node `path.resolve` for one argument: absolute, with `.`, `..` and repeated or trailing separators folded.

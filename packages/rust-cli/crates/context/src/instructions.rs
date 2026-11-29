@@ -149,18 +149,61 @@ fn changed_text(files: &[Announced], removed: &[String], reason: Reason) -> Stri
     parts.join("\n\n")
 }
 
+/// Fork (specs/fork-rust-project-memory.md, slice 2): what the project memory profile changes about the announcement.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Layout<'a> {
+    /// Paths whose read failed: a file that was announced and could not be read now is not announced as removed.
+    pub unreadable: &'a [String],
+    /// The Host's `memoryIndexAsContext`: the full announcement puts the index in its own block (Node
+    /// `renderMemoryAsContextAnnouncement`). Deltas read the same either way.
+    pub index_as_context: bool,
+}
+
+/// The full announcement text of a set of files.
+fn full_text(files: &[Announced], index_as_context: bool) -> String {
+    if !index_as_context {
+        return render(texts::instructions(), &[("files", &entries(files))]);
+    }
+    let (memory, rest): (Vec<Announced>, Vec<Announced>) = files
+        .iter()
+        .cloned()
+        .partition(|file| file.kind == "AutoMem");
+    let mut blocks = Vec::new();
+    if !rest.is_empty() {
+        let body = render(texts::instructions(), &[("files", &entries(&rest))]);
+        blocks.push(format!("{}\n{body}", texts::instructions_agents_md()));
+    }
+    if !memory.is_empty() {
+        blocks.push(render(
+            texts::project_memory_context(),
+            &[("file", &entries(&memory))],
+        ));
+    }
+    blocks.join("\n\n")
+}
+
 /// 这一步的 `instructions`：`(text, data)`，text 未包 `<system-reminder>`。
+#[cfg(test)]
 pub(crate) fn announce(
     history: &[Message],
     files: &[RuleFile],
     reason: Reason,
+) -> Option<(String, Value)> {
+    announce_with(history, files, reason, Layout::default())
+}
+
+pub(crate) fn announce_with(
+    history: &[Message],
+    files: &[RuleFile],
+    reason: Reason,
+    layout: Layout<'_>,
 ) -> Option<(String, Value)> {
     let current = current(files);
     let Some(known) = announced(history) else {
         if current.is_empty() {
             return None;
         }
-        let text = render(texts::instructions(), &[("files", &entries(&current))]);
+        let text = full_text(&current, layout.index_as_context);
         return Some((text, json!({ "files": current })));
     };
     let files: Vec<Announced> = current
@@ -175,6 +218,7 @@ pub(crate) fn announce(
     let removed: Vec<String> = known
         .iter()
         .filter(|old| !current.iter().any(|file| file.path == old.path))
+        .filter(|old| !layout.unreadable.contains(&old.path))
         .map(|old| old.path.clone())
         .collect();
     if files.is_empty() && removed.is_empty() {
@@ -199,7 +243,11 @@ struct Entry {
 
 /// 规则文件的读取缓存：每个会话一条，键是会话 ID 加最近一次压缩边界的 ID。
 #[derive(Default)]
-pub(crate) struct Memo(Mutex<HashMap<SessionId, Entry>>);
+pub(crate) struct Memo {
+    entries: Mutex<HashMap<SessionId, Entry>>,
+    /// Fork: the paths the last load of a session could not read (the project memory index).
+    unreadable: Mutex<HashMap<SessionId, Vec<String>>>,
+}
 
 pub(crate) enum Lookup {
     Hit(Arc<Vec<RuleFile>>, Reason),
@@ -209,7 +257,7 @@ pub(crate) enum Lookup {
 
 impl Memo {
     pub(crate) fn lookup(&self, session: &SessionId, boundary: Option<&MessageId>) -> Lookup {
-        let entries = self.0.lock_unpoisoned();
+        let entries = self.entries.lock_unpoisoned();
         match entries.get(session) {
             Some(entry) if entry.boundary.as_ref() == boundary => {
                 Lookup::Hit(entry.files.clone(), entry.reason)
@@ -231,12 +279,12 @@ impl Memo {
             files,
             reason,
         };
-        self.0.lock_unpoisoned().insert(session, entry);
+        self.entries.lock_unpoisoned().insert(session, entry);
     }
 
     /// 本会话缓存里的规则文件（不看边界）：压缩时就是被压缩的窗口加载的那一份。
     pub(crate) fn current(&self, session: &SessionId) -> Option<Arc<Vec<RuleFile>>> {
-        self.0
+        self.entries
             .lock_unpoisoned()
             .get(session)
             .map(|entry| entry.files.clone())
@@ -244,7 +292,23 @@ impl Memo {
 
     /// 会话关闭：丢掉它的缓存（再打开时按 `session_start` 重读，同 `/clear` 与 resume）。
     pub(crate) fn forget(&self, session: &SessionId) {
-        self.0.lock_unpoisoned().remove(session);
+        self.entries.lock_unpoisoned().remove(session);
+        self.unreadable.lock_unpoisoned().remove(session);
+    }
+
+    /// Fork: the paths the load of this session could not read.
+    pub(crate) fn keep_unreadable(&self, session: &SessionId, paths: Vec<String>) {
+        self.unreadable
+            .lock_unpoisoned()
+            .insert(session.clone(), paths);
+    }
+
+    pub(crate) fn unreadable(&self, session: &SessionId) -> Vec<String> {
+        self.unreadable
+            .lock_unpoisoned()
+            .get(session)
+            .cloned()
+            .unwrap_or_default()
     }
 }
 
