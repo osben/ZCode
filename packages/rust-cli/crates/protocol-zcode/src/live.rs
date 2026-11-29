@@ -1297,8 +1297,8 @@ impl Live {
         }
         // Fork (specs/fork-rust-project-memory.md, slice 1): the session's frozen Host memory switch rides on every fact.
         let (mut facts, mut metrics) = (outgoing.facts, outgoing.metrics);
-        crate::host_memory::stamp_facts(&self.context, &self.session, &mut facts).await;
-        crate::host_memory::stamp_facts(&self.context, &self.session, &mut metrics).await;
+        crate::host_memory::stamp_facts(&self.context, &self.session, &mut facts);
+        crate::host_memory::stamp_facts(&self.context, &self.session, &mut metrics);
         for fact in facts {
             self.context
                 .peer

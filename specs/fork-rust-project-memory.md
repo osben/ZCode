@@ -406,8 +406,12 @@ Order: 1, then 2, then 3, then 4, then 5, then 6. Slices 2 and 3 can run in para
   JS `trim` is reproduced (it strips U+FEFF and keeps U+0085, the opposite of Rust's `trim`).
 - Wire: the ACK of an accepted command carries the session's value, `host_memory::stamp_ack` (a create names the new session in its result,
   every other command the envelope's session, as `v4-gateway.ts:2909`). Every live telemetry fact and model-request metrics fact carries it,
-  `host_memory::stamp_facts`, called from `Live::write`. Both ask the Host on first use (`ProjectMemoryGates::ensure`), because Rust does
-  not read the preferences at session open as Node does. Known difference: Node omits the ACK field for a session it has no record of;
+  `host_memory::stamp_facts`, called from `Live::write`. Neither waits for the Host: the ACK reads the table, and
+  when the value is not known it starts the read in a detached task (once per session, retried by the next ACK after a failure) and
+  says `false` that time; facts only read the table and omit the field until it is known. Rust does not read the preferences at session
+  open as Node does, so the first ACK of a session can say `false` while Node's says the real value. A blocking read was tried first and
+  rejected: a Host that does not answer would delay every ACK (the ACP turn tests of `crates/cli/tests` have such a Host). The first model
+  request of slice 2 calls `ensure` as well, so a run never starts without the value. Known difference: Node omits the ACK field for a session it has no record of;
   the Rust ACK always has the boolean (false then).
 - Child memory root: `agents::persistent_memory::child_root` adds the Host switch to the existing gates (incognito, `features.memory`,
   `memory.use`, storage root). It reads the switch only for a child whose profile has a `memory` scope. A failed read counts as off for the
