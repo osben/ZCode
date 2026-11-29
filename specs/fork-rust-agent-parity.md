@@ -903,6 +903,16 @@ Node adds a "ZCode Desktop Context" section to the system prompt of desktop sess
   - E2E in the container (2026-11-11): `first-send`, `context-window-cold-resume`, `v4-compact` and `subagent-parallel-projection` pass 4/4 on Node and 4/4 on Rust, with every model request dumped. The section sits in the same requests on both runtimes: main turns and the compaction summary carry it; subagent, title and sidecar requests do not. It is byte-equal to Node's apart from the run's home path and the session hash, and closes the second system block (`ephemeral`) on both. No replay fixture matches on text from the section (checked: no `bodyIncludes` or `bodyExcludes` entry occurs in it).
   - `visualize` in the request: a fresh E2E home has no official plugin cache on Rust (see "Open gaps", bundled plugins), so a second Rust run (`first-send`, `subagent-parallel-projection`, 2/2) copied the `visualize` plugin into the home's `cache/zcode-plugins-official/visualize/<version>` before the app starts (container script only). With it, Rust lists `visualize:visualize` in main and subagent requests exactly as Node does.
 
+## No zcode-rs auto-memory on the desktop app-server (user decision 2026-11-28)
+
+zcode-rs has its own auto-memory: a directory under `.zcode/projects/<project>/memory/`, a system prompt section that names it, its `MEMORY.md` in the user context, the post-compaction listing and the `/context` row. Node's desktop agent has none of it. Its memory comes only from project memory (`features.memory` and the Settings Memory switch, `cli/memories/projects/<key>/memory`), which is not ported yet (removal plan: Memory).
+
+- Rule: under `app-server` (`node_desktop`) zcode-rs offers no auto-memory directory. `ContextConfig::memory_dir` stays `None`, so the prompt section, the `MEMORY.md` context, the post-compaction listing and the `/context` row are all absent, and no directory is created.
+- TUI and `-p` keep it. `ZCODE_DISABLE_AUTO_MEMORY` still turns it off there.
+- Why: the directory is computed once per process from the git root at start. The E2E `instruction-file-delta` runs `git init` after the app starts, so the live prompt named the parent repo's directory and a cold resume named a new one. Node passes because it has no such section.
+- When project memory is ported, the desktop gets memory through Node's own gate, not through this section.
+- Acceptance: `cli` `options` unit tests (desktop offers no directory even without the disable flag; TUI offers one; the disable flag still wins on TUI). E2E `instruction-file-delta` on Rust in the box.
+
 ## Gen UI widget state (`sendText.genUiContext`, Node `gen-ui-model-context.md`, `attachGenUiContext`)
 
 Status: specified 2026-11-16; implementation in the same PR. Node reports `runtime/capabilities` `genUiContext: true`; the Host's `ensureGenUiContextSupport` forwards a non-empty context only to a runtime that reports it.

@@ -47,7 +47,7 @@ Sizes: S is under a day, M is a few days, L is a week or more. Sources are the p
 | Done (#660): compact summary replayed once without streaming after a failed stream                                                                                               | S    |
 | `session/debug` diagnostics for Developer Tools                                                                                                                                  | M    |
 | Reply language: the `# Language` reminder and `session/readReplyLanguage`                                                                                                        | L    |
-| Auto-memory directory on desktop: needs a decision (turn Rust's own section off, as Node, or resolve the directory per session)                                                  | S    |
+| Done: no zcode-rs auto-memory on the desktop app-server, as in Node (user decision 2026-11-28)                                                                                   | S    |
 | LSP runtime in TUI and `-p`                                                                                                                                                      | M    |
 | Official-auth plugins (image-search, zcode-site): skipped even with the helper                                                                                                   | M    |
 | Done (#655): Desktop Context in the environment announcement (3.18 move)                                                                                                         | S    |

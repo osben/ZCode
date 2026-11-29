@@ -53,6 +53,12 @@ pub(crate) fn task_tools(snapshot: &EnvSnapshot) -> Option<bool> {
     }
 }
 
+/// Whether this process offers zcode-rs auto-memory. Fork: the desktop app-server never does, because Node's desktop
+/// agent has no such section (specs/fork-rust-agent-parity.md, "No zcode-rs auto-memory on the desktop app-server").
+pub(crate) fn offers_auto_memory(snapshot: &EnvSnapshot, node_desktop: bool) -> bool {
+    !node_desktop && !snapshot.flag(rust_cli_base::names::env::ZCODE_DISABLE_AUTO_MEMORY)
+}
+
 /// 自动记忆目录：建好后返回给提示词的展示文本（末尾带分隔符）；关闭或建不了时为 None。项目根经主 env 的文件端口
 /// 找，目录的位置与建法由 `layout` 决定（deployment.md §19.1）。
 pub(crate) async fn memory_dir(
@@ -61,8 +67,9 @@ pub(crate) async fn memory_dir(
     paths: &StoragePaths,
     workspace: &WorkspaceRef,
     snapshot: &EnvSnapshot,
+    node_desktop: bool,
 ) -> Option<String> {
-    if snapshot.flag(rust_cli_base::names::env::ZCODE_DISABLE_AUTO_MEMORY) {
+    if !offers_auto_memory(snapshot, node_desktop) {
         return None;
     }
     let project = rust_cli_memory::project_root(machine.files().as_ref(), workspace).await;
