@@ -391,7 +391,3 @@ impl RunSink for AgentSink {
         Ok(Vec::new())
     }
 }
-
-#[cfg(test)]
-#[path = "agent_run_tests.rs"]
-mod tests;

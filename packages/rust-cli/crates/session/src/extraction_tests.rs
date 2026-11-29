@@ -63,7 +63,9 @@ async fn built(
     root: Option<&str>,
 ) -> (Built, Arc<Agents>, mpsc::UnboundedReceiver<Started>) {
     let model = Arc::new(ScriptedModel::new(
-        (0..replies).map(|n| text_response(&[&format!("reply {n}")])).collect(),
+        (0..replies)
+            .map(|n| text_response(&[&format!("reply {n}")]))
+            .collect(),
     ));
     let (jobs, started) = mpsc::unbounded_channel();
     let agents = Arc::new(Agents {
@@ -102,7 +104,10 @@ async fn a_successful_turn_starts_one_extraction_over_the_history_it_ended_with(
     assert_eq!(first.job.root, ROOT);
     assert_eq!(first.job.session, SessionId::new("sess_1"));
     assert_eq!(first.job.message_count, 2);
-    assert!(matches!(first.job.history.last(), Some(Message::Assistant(_))));
+    assert!(matches!(
+        first.job.history.last(),
+        Some(Message::Assistant(_))
+    ));
     assert_eq!(first.job.view.workspace.root.as_str(), "/work");
     assert!(!first.cancel.is_cancelled());
     first.end.send(ExtractionOutcome::Success).unwrap();
@@ -131,7 +136,8 @@ async fn no_root_no_agents_or_no_prose_start_nothing() {
 }
 
 #[tokio::test]
-async fn turns_during_a_run_leave_only_the_latest_snapshot_and_a_failed_run_does_not_move_the_cursor() {
+async fn turns_during_a_run_leave_only_the_latest_snapshot_and_a_failed_run_does_not_move_the_cursor()
+ {
     let (built, _agents, mut started) = built(3, Some(ROOT)).await;
     turn(&built, "c1", "remember to use tabs always").await;
     let first = next(&mut started).await;
@@ -146,7 +152,10 @@ async fn turns_during_a_run_leave_only_the_latest_snapshot_and_a_failed_run_does
     assert_eq!(texts(&latest.job.history), 6);
     latest.end.send(ExtractionOutcome::Success).unwrap();
     built.session.view().await.unwrap();
-    assert!(started.try_recv().is_err(), "the middle snapshot was replaced");
+    assert!(
+        started.try_recv().is_err(),
+        "the middle snapshot was replaced"
+    );
 }
 
 #[tokio::test]
@@ -166,13 +175,16 @@ async fn a_close_cancels_the_run_drops_the_waiting_snapshot_and_waits_for_the_ta
     assert!(early.is_err(), "the close ended with the run still going");
     first.end.send(ExtractionOutcome::Aborted).unwrap();
     close.await;
-    assert!(started.try_recv().is_err(), "the waiting snapshot was dropped");
+    assert!(
+        started.try_recv().is_err(),
+        "the waiting snapshot was dropped"
+    );
 }
 
 #[tokio::test]
 async fn the_usage_rows_of_a_run_go_through_the_actor() {
     use rust_cli_kernel_api::metering::{CallStatus, ModelCall};
-    use rust_cli_kernel_api::model::{QuerySource, ModelSelection};
+    use rust_cli_kernel_api::model::{ModelSelection, QuerySource};
     use rust_cli_kernel_api::side_request::SideSource;
     let (built, _agents, mut started) = built(1, Some(ROOT)).await;
     turn(&built, "c1", "remember to use tabs always").await;

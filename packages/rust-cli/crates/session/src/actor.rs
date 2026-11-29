@@ -186,7 +186,9 @@ enum Next {
     Cron,
     Job(Result<JobDone, rust_cli_base::TaskError>),
     /// Fork (slice 4): the extraction run ended.
-    Extraction(Result<rust_cli_kernel_api::memory_agent::ExtractionOutcome, rust_cli_base::TaskError>),
+    Extraction(
+        Result<rust_cli_kernel_api::memory_agent::ExtractionOutcome, rust_cli_base::TaskError>,
+    ),
     Title(crate::title::TitleDone),
     Name(Result<Option<String>, rust_cli_base::TaskError>),
     /// 跨会话的入站（消息或回执，cross-session.md §2.4）。

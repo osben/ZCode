@@ -96,8 +96,7 @@ impl ProjectMemoryAgents for MemoryAgents {
             Some(home) => load_memory_overrides(home).await.extraction,
             None => None,
         };
-        let prompt =
-            build_extraction_prompt(&manifest, job.message_count, overrides.as_deref());
+        let prompt = build_extraction_prompt(&manifest, job.message_count, overrides.as_deref());
         let mut entries = job.history;
         entries.push(Message::User(UserMessage {
             id: run.message_id(),
@@ -177,9 +176,9 @@ impl ReadStateGuard {
             } else {
                 style.normalize(&style.join(&self.working_directory, &[path]))
             };
-            touched.entry(resolved.clone()).or_insert_with(|| {
-                self.read_files.get_at(&self.session, &machine, &resolved)
-            });
+            touched
+                .entry(resolved.clone())
+                .or_insert_with(|| self.read_files.get_at(&self.session, &machine, &resolved));
         }
     }
 
@@ -189,7 +188,9 @@ impl ReadStateGuard {
             std::mem::take(&mut *self.touched.lock().unwrap_or_else(PoisonError::into_inner));
         for (path, before) in touched {
             match before {
-                Some(state) => self.read_files.set_at(&self.session, &machine, &path, state),
+                Some(state) => self
+                    .read_files
+                    .set_at(&self.session, &machine, &path, state),
                 None => self
                     .read_files
                     .remove_at(&self.session, &FileKey::new(machine.clone(), &path)),
@@ -246,8 +247,8 @@ impl AgentHost for RunHost {
                     .count(),
             )
             .unwrap_or(u32::MAX);
-            call.usage =
-                Some(message.usage).filter(|usage| *usage != rust_cli_kernel_api::message::Usage::default());
+            call.usage = Some(message.usage)
+                .filter(|usage| *usage != rust_cli_kernel_api::message::Usage::default());
         }
         // The row is written before anything else looks at the reply: a later close must not erase a paid request.
         self.usage.record(call).await;

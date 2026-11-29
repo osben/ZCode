@@ -17,7 +17,9 @@ use rust_cli_kernel_api::memory_agent::{
     ExtractionJob, ExtractionOutcome, ProjectMemoryAgents, UsageSink,
 };
 use rust_cli_kernel_api::memory_files::MemoryFileRoots;
-use rust_cli_kernel_api::message::{ContentBlock, Message, ToolResultContent, UserMessage, UserOrigin};
+use rust_cli_kernel_api::message::{
+    ContentBlock, Message, ToolResultContent, UserMessage, UserOrigin,
+};
 use rust_cli_kernel_api::metering::{CallStatus, ModelCall};
 use rust_cli_kernel_api::model::{
     ApiContent, ModelError, ModelEvent, ModelPort, ModelRequest, QuerySource, SystemBlock,
@@ -30,7 +32,9 @@ use rust_cli_kernel_api::testing::{
     FixedContext, ListTools, MemoryStore, NeverCompact, NoHooks, ScriptedModel, SequentialIds,
     UnusedEnvironment, selection, text_response, tool_use_response,
 };
-use rust_cli_kernel_api::tool::{PromptContext, Tool, ToolError, ToolOutput, ToolProgress, ToolUseContext};
+use rust_cli_kernel_api::tool::{
+    PromptContext, Tool, ToolError, ToolOutput, ToolProgress, ToolUseContext,
+};
 use rust_cli_query::{QueryLoop, QueryParts};
 use rust_cli_tools::ReadFileState;
 use serde_json::{Value, json};
@@ -72,7 +76,10 @@ impl Tool for Counting {
         _progress: mpsc::Sender<ToolProgress>,
     ) -> Result<ToolOutput, ToolError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        Ok(rust_cli_kernel_api::tool::text(format!("ran {}", self.name)))
+        Ok(rust_cli_kernel_api::tool::text(format!(
+            "ran {}",
+            self.name
+        )))
     }
 }
 
@@ -304,9 +311,12 @@ fn node_script() -> Vec<Vec<Result<ModelEvent, ModelError>>> {
 #[tokio::test]
 async fn the_request_shape_and_the_tool_results_are_nodes() {
     let shapes = golden();
-    for (index, (levels, max)) in [(vec!["low", "high"], 32_000), (vec!["minimal", "low", "high"], 4_000)]
-        .into_iter()
-        .enumerate()
+    for (index, (levels, max)) in [
+        (vec!["low", "high"], 32_000),
+        (vec!["minimal", "low", "high"], 4_000),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let model = Arc::new(ScriptedModel::new(node_script()));
         let calls = Arc::new(AtomicUsize::new(0));
@@ -323,16 +333,26 @@ async fn the_request_shape_and_the_tool_results_are_nodes() {
         assert_eq!(outcome, ExtractionOutcome::Success);
         let requests = model.requests();
         let shape = &shapes[index];
-        assert_eq!(requests.len(), shape["generateTextCalls"].as_u64().unwrap() as usize);
+        assert_eq!(
+            requests.len(),
+            shape["generateTextCalls"].as_u64().unwrap() as usize
+        );
         // Options of the first request: Node's `{reasoningLevel, maxOutputTokens}`.
         let expected = &shape["requests"][0]["options"];
         assert_eq!(
             requests[0].selection.reasoning.as_deref(),
             expected["reasoningLevel"].as_str()
         );
-        assert_eq!(u64::from(requests[0].max_tokens), expected["maxOutputTokens"].as_u64().unwrap());
+        assert_eq!(
+            u64::from(requests[0].max_tokens),
+            expected["maxOutputTokens"].as_u64().unwrap()
+        );
         // The catalog is Main's without ToolSearch.
-        let mut sent: Vec<_> = requests[0].tools.iter().map(|tool| tool.name.clone()).collect();
+        let mut sent: Vec<_> = requests[0]
+            .tools
+            .iter()
+            .map(|tool| tool.name.clone())
+            .collect();
         sent.sort();
         let mut named: Vec<String> = shape["tools"]
             .as_array()
@@ -370,20 +390,36 @@ async fn the_request_shape_and_the_tool_results_are_nodes() {
 
 #[tokio::test]
 async fn every_request_is_non_streaming_unrecorded_and_carries_mains_system_and_the_prompt() {
-    let model = Arc::new(ScriptedModel::new(vec![text_response(&["Nothing to save."])]));
-    let (agents, _files) = agents(model.clone(), tools(&Arc::default(), &["Read", "ToolSearch"]), None, None);
+    let model = Arc::new(ScriptedModel::new(vec![text_response(&[
+        "Nothing to save.",
+    ])]));
+    let (agents, _files) = agents(
+        model.clone(),
+        tools(&Arc::default(), &["Read", "ToolSearch"]),
+        None,
+        None,
+    );
     agents
-        .extract(job(ROOT), Arc::new(Rows::default()), CancellationToken::new())
+        .extract(
+            job(ROOT),
+            Arc::new(Rows::default()),
+            CancellationToken::new(),
+        )
         .await;
     let request = &model.requests()[0];
     assert!(request.options.non_streaming);
     assert!(request.options.skip_transcript);
     assert_eq!(request.system[0].text, "system");
-    assert_eq!(request.source, QuerySource::Side(SideSource::ProjectMemoryExtract));
+    assert_eq!(
+        request.source,
+        QuerySource::Side(SideSource::ProjectMemoryExtract)
+    );
     assert_eq!(request.options.session_id, Some(SessionId::new("sess_1")));
     assert_eq!(request.max_tokens, 5_000);
     let prompt = last_text(request);
-    assert!(prompt.starts_with("You are now acting as the memory extraction subagent. Analyze the most recent ~2 messages"));
+    assert!(prompt.starts_with(
+        "You are now acting as the memory extraction subagent. Analyze the most recent ~2 messages"
+    ));
     assert!(!prompt.contains("## Existing memory files"));
     // The history before the prompt is Main's.
     assert!(format!("{:?}", request.messages).contains("remember that deploys need approval"));
@@ -407,8 +443,15 @@ async fn the_manifest_and_the_override_reach_the_prompt() {
         "  Review the last {{messageCount}}.{{existingMemories}}\nKeep it short.\n",
     )
     .unwrap();
-    let model = Arc::new(ScriptedModel::new(vec![text_response(&["Nothing to save."])]));
-    let (agents, _files) = agents(model.clone(), tools(&Arc::default(), &["Read"]), None, Some(home));
+    let model = Arc::new(ScriptedModel::new(vec![text_response(&[
+        "Nothing to save.",
+    ])]));
+    let (agents, _files) = agents(
+        model.clone(),
+        tools(&Arc::default(), &["Read"]),
+        None,
+        Some(home),
+    );
     agents
         .extract(
             job(root.to_str().unwrap()),
@@ -417,7 +460,9 @@ async fn the_manifest_and_the_override_reach_the_prompt() {
         )
         .await;
     let prompt = last_text(&model.requests()[0]);
-    assert!(prompt.starts_with("Review the last 2.\n\n## Existing memory files\n\n- [feedback] database-test-policy.md ("));
+    assert!(prompt.starts_with(
+        "Review the last 2.\n\n## Existing memory files\n\n- [feedback] database-test-policy.md ("
+    ));
     assert!(prompt.contains("): Use the real database.\n\n"));
     assert!(prompt.ends_with("Keep it short."));
 }
@@ -529,7 +574,11 @@ async fn a_reply_that_arrives_after_the_close_runs_no_tool() {
     };
     let (outcome, ()) = tokio::join!(run, driver);
     assert_eq!(outcome, ExtractionOutcome::Aborted);
-    assert_eq!(calls.load(Ordering::SeqCst), 0, "the late Write must not run");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "the late Write must not run"
+    );
     // The request was paid for: its row is written before the abort is looked at.
     assert_eq!(rows.0.lock().unwrap().len(), 1);
 }
@@ -544,14 +593,20 @@ async fn a_write_outside_the_root_is_refused_by_the_policy_and_the_gate() {
     let calls = Arc::new(AtomicUsize::new(0));
     let (agents, _files) = agents(model.clone(), tools(&calls, &["Write"]), None, None);
     agents
-        .extract(job(ROOT), Arc::new(Rows::default()), CancellationToken::new())
+        .extract(
+            job(ROOT),
+            Arc::new(Rows::default()),
+            CancellationToken::new(),
+        )
         .await;
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     assert_eq!(
         tool_results(&model.requests()[1]),
         vec![(
             "t1".to_owned(),
-            format!("only Read, Grep, Glob, read-only Bash, and Edit/Write within {ROOT} are allowed"),
+            format!(
+                "only Read, Grep, Glob, read-only Bash, and Edit/Write within {ROOT} are allowed"
+            ),
             true
         )]
     );
@@ -594,12 +649,30 @@ fn the_run_leaves_mains_read_state_as_it_found_it() {
         call("Grep", "/m/skipped.md"),
     ]);
     // The agent's calls change what the table holds.
-    files.set_at(&session, &machine, "/m/index.md", state("the agent wrote this"));
-    files.set_at(&session, &machine, "/m/new.md", state("the agent wrote a new file"));
-    files.set_at(&session, &machine, "/m/skipped.md", state("not touched by a file call"));
+    files.set_at(
+        &session,
+        &machine,
+        "/m/index.md",
+        state("the agent wrote this"),
+    );
+    files.set_at(
+        &session,
+        &machine,
+        "/m/new.md",
+        state("the agent wrote a new file"),
+    );
+    files.set_at(
+        &session,
+        &machine,
+        "/m/skipped.md",
+        state("not touched by a file call"),
+    );
     guard.restore();
     assert_eq!(
-        files.get_at(&session, &machine, "/m/index.md").unwrap().content,
+        files
+            .get_at(&session, &machine, "/m/index.md")
+            .unwrap()
+            .content,
         "main saw this"
     );
     assert!(files.get_at(&session, &machine, "/m/new.md").is_none());
@@ -619,7 +692,10 @@ fn a_relative_path_resolves_against_the_working_directory_and_a_second_note_keep
     guard.note(&[call("Edit", "./rel.md")]);
     guard.restore();
     assert_eq!(
-        files.get_at(&session, &machine, "/work/rel.md").unwrap().content,
+        files
+            .get_at(&session, &machine, "/work/rel.md")
+            .unwrap()
+            .content,
         "first"
     );
 }

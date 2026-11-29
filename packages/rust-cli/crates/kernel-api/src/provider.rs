@@ -399,3 +399,7 @@ pub trait ModelLimits: Send + Sync {
 #[cfg(test)]
 #[path = "provider_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "provider_auxiliary_tests.rs"]
+mod auxiliary_tests;

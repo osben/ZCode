@@ -1,6 +1,6 @@
 # Rust app-server: Node project memory (extraction, dream, index)
 
-Status: plan, written 2026-11-28 against origin/fork 2a6be7026. Slices 1 and 2 are implemented (sections 6.1 and 6.2); the rest is not. This is the row "Memory: recall,
+Status: plan, written 2026-11-28 against origin/fork 2a6be7026. Slices 1 to 4 are implemented (sections 6.1 to 6.4); the rest is not. This is the row "Memory: recall,
 extraction and dream" of [fork-node-agent-removal.md](fork-node-agent-removal.md). Parent spec:
 [fork-rust-agent-parity.md](fork-rust-agent-parity.md), section "No zcode-rs auto-memory on the desktop app-server".
 
@@ -285,8 +285,8 @@ app-server cannot reach `entrypoint::truncate`.
 | Root of a session                                          | pure function in `memory` (`ProjectMemoryRoot::resolve(identity, workspace_path)`); the port `MemoryRoots` composes the gate, task type, incognito, storage root | none (derived)                                                                                                                                    |
 | Index text and its read state                              | context crate (announcement) and tools `ReadFileState`                                                                                                           | the context load, at init and at the compaction boundary                                                                                          |
 | Extraction state (running, pending, cursor)                | the session actor, one per session                                                                                                                               | the actor on a successful turn end; close                                                                                                         |
-| Memory agent loop                                          | `memory` crate, generic over `ModelPort`, `ToolExecutor`, `ContextBuilder` and `QueryRunner::transcript`                                                         | called by the actor's detached task                                                                                                               |
-| Memory tool gate                                           | runtime, an implementation of `ScopedGate` that holds the two allow lists                                                                                        | none                                                                                                                                              |
+| Memory agent loop                                          | `memory` crate, generic over an `AgentHost` (the runtime's, built on query's `AgentRun`, which renders with Main's own `assemble`; section 6.4)                  | called by the actor's detached task                                                                                                               |
+| Memory tool gate                                           | the policy is a pure function in `policy` (`memory_agent`), checked by the loop before a call runs and again by the runtime's `MemoryAgentGate` (section 6.4)    | none                                                                                                                                              |
 | Dream run (`backgroundDreamRuns`)                          | the session actor                                                                                                                                                | `/dream` turn; cancel; close                                                                                                                      |
 | Dream lock, marker, journal                                | `memory` crate over `fs::lock`                                                                                                                                   | the run only                                                                                                                                      |
 | Pending `memory_update`                                    | the session actor                                                                                                                                                | the dream run sets it; the next context step takes it once                                                                                        |
@@ -598,6 +598,58 @@ Order: 1, then 2, then 3, then 4, then 5, then 6. Slices 2 and 3 can run in para
 - What slice 4 needs. Nothing from this slice beyond what is built; the extraction and dream tool gates are separate `ScopedGate`s and
   do not use this rule (Node's memory agents have their own allow lists).
 - Not run. No desktop E2E (turn E): it needs the box.
+
+### 6.4 Slice 4 as built
+
+- Where the code is. `memory`: the manifest scan (`manifest.rs`), the prompt (`extraction_prompt.rs`), the gate and message count (`extraction_gate.rs`), the
+  scheduler (`extraction_scheduler.rs`) and the loop (`agent_loop.rs`, shared with `/dream`). `policy/src/memory_agent.rs`: Node's tool policy. `kernel-api`:
+  `memory_agent.rs` (the port between a session and the agent), `SideSource::ProjectMemoryExtract`, `RequestOptions::skip_transcript`,
+  `provider::auxiliary_selection` (Node `auxiliaryModelOptions`, moved out of `TitleModel`, which calls it now). `query/src/agent_run.rs`: one run of the agent on
+  Main's own request assembly. `session/src/extraction.rs`: the actor's side. `runtime/src/memory_agent.rs`: the host. `model`: `skip_transcript` keeps a request
+  out of the model trace.
+- Owner and event order. The session actor owns one `Scheduler` per session (the running slot, the one waiting snapshot, the cursor in memory). A turn that ended
+  in `QueryStop::Completed` of a main run, on a model that is not an ACP agent's, asks the port for the root (the gate of slices 1 to 3: a registered session that is
+  its own root, switch, features, incognito, local primary), takes the snapshot (the history up to the last message, the view of the session, the model) and offers it.
+  The scheduler judges it when it starts to run, against the cursor of that moment: a Write or Edit of a file inside the root, or no human text block of three words,
+  skips and moves the cursor on. A run is a detached task of the session's scope, not the actor's `job`: it makes no session busy, holds no queue and shows no row. Its
+  end is one more arm of the actor loop, so the actor alone moves the cursor (success only) and starts the waiting snapshot. The diagram is in the header of
+  `extraction.rs`.
+- Eligibility and count. As section 1.5. A cursor that is not in the history scans no writes but counts and reads prose over everything (tested against Node on 19
+  cases). The count mapping: assistant messages, human messages, background task notifications (Node's model-only turn triggers, which are not hidden reminders) and
+  interrupt markers count; tool results, attachments, hook notes and other kernel notes do not. A turn that ended in a hook stop (`HookStopped`,
+  `StopHookPrevented`) does not schedule. Node's `memoryExtraction: "skip"` of an off-peak child turn needs no code: a subagent child is not its own root.
+- The request. `AgentRun` builds each request with `assemble`, the function the main loop uses, so the tool search projection, the machine parameter, the tool flags
+  and the history filters are Main's. The system comes from the context builder asked as for a main request (a side source would drop `# Memory`); the announcements
+  it would add are dropped, so the first request is Main's last one plus the prompt. The catalog is Main's without `ToolSearch`, but the system is built for the full
+  names. The model is the turn's, with the first reasoning level of its card and `min(5000, card limit)` as `max_tokens` (also as the provider patch input), `non_streaming`,
+  `skip_transcript`, the source `project_memory_extract` (usage row and header), the session and the run of the turn that ended. Results of a round are one tool result
+  message per call in the calls' order, then the tool's attachments. The prompt text and the existing-memories block are `prompts/system/project_memory_extraction*.txt`,
+  written by the generator from Node's constant. The `memory-extraction` override is read from the home for each run (Node freezes it at runtime creation).
+- Policy. Node's rules per call before anything runs (`policy::memory_agent`, 136 cases from Node), with the catalog miss answered first. The runtime pipeline of the agent
+  has its own gate (`MemoryAgentGate`, the same function again), no hooks, and a sink that answers no question. This replaces the "ScopedGate with two allow lists" of
+  section 4.2: Node's agent checks before it runs, so a check at the loop is the closest port, and the gate is only the second wall. A Windows build denies every Bash call of
+  the agent (Node's cmd.exe read-only rules are not ported); git is read-only only when its working directory is trusted in Node, here never.
+- Read state. Node's agent works on a copy of Main's. The tools here share the session's table, so `ReadStateGuard` remembers Main's entry of each file the run names
+  (Read, Write, Edit) before the first call that names it and puts it back at the end of the run, on every ending. A write by the agent therefore leaves Main with its old
+  record (Node: a stale one), and Main must Read before it edits the file. A change Main makes to such a file during the run is put back to the older record too, which only
+  makes Main read again.
+- Close. A close cancels the run's token, drops the waiting snapshot and refuses later offers; the actor does not leave before the task has ended (no 60 s bound as in Node;
+  a request blocked at the endpoint ends with the token). A reply that arrives after the cancel runs no tool (the token is read after the reply and before the tools), and the
+  loop does not send a request after it. A usage row of a request that ends after the close began is not written (the actor takes no writes then).
+- Usage. One `model_usage` row per request, attributed to the scheduling session through the actor (`Request::RecordModelCall`, as MCP sampling), whatever its end. No agent
+  execution telemetry (section 0).
+- Goldens, all from Node's real code (`scripts/rust-cli/project-memory-extraction-goldens.ts` and its modules; the packages `contracts` and `dynamic-workflow` must be built
+  once, see its header): the prompt on 9 inputs, the manifest scan over real directories (14 front matter shapes, the journal skip, symlinks, 205 files), eligibility on 19
+  cases, 12 scheduler scripts with deferred executions, the policy matrix (136 calls) and the request shape of `runMemoryAgentLoop` with a fake model on two catalogs. The
+  frozen `extraction-prompt.md` is compared too.
+- Spec corrections in this slice: section 4.2 (the loop and the gate, above); section 6 row 4 (`QuerySource` gets `ProjectMemoryExtract` only, the `dream` usage name and the
+  `project_memory_dream` request name come with slice 5; the model-io flag is a request option); section 1.5 (the snapshot reads the tool catalog when the run starts and
+  not when it is scheduled).
+- Known differences. (1) The read state above. (2) The tool catalog is read when the run starts. (3) ACP is judged on the selection at the turn's end. (4) Manifest entries
+  of one modification time keep the order of a case-insensitive name sort, not ICU `localeCompare`; a duplicate key in a front matter is not an error here. (5) The
+  override is read per run. (6) Telemetry is a log line. (7) Windows and git, above.
+- Not run. The desktop `conversation-session-memory` E2E (turn C) needs the box; its requests match by `bodyIncludes` strings that the integration test of
+  `cli/tests/project_memory_extraction.rs` also checks.
 
 ## 7. Decisions (2026-11-28)
 
