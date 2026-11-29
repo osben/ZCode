@@ -152,6 +152,8 @@ pub(crate) struct SessionScoped {
         Option<Arc<rust_cli_kernel_api::tool_search_mode::ToolSearchModes>>,
     /// Fork: a session close drops its Host memory switch (specs/fork-rust-project-memory.md, slice 1).
     pub(crate) project_memory: Option<Arc<rust_cli_kernel_api::project_memory::ProjectMemoryGates>>,
+    /// Fork: a session close drops its memory directory for Write and Edit (specs/fork-rust-project-memory.md, slice 3).
+    pub(crate) memory_files: Option<Arc<rust_cli_kernel_api::memory_files::MemoryFileRootTable>>,
 }
 
 impl SessionScoped {
@@ -199,6 +201,9 @@ impl SessionScoped {
         }
         if let Some(gates) = &self.project_memory {
             gates.forget(session);
+        }
+        if let Some(table) = &self.memory_files {
+            table.forget(session);
         }
     }
 }

@@ -285,6 +285,16 @@ impl LocalKernel {
         let machine = ports.environments.primary_machine();
         // Fork: the one in-memory owner of the sessions' incognito profiles, read by every gate.
         let incognito = rust_cli_kernel_api::incognito::IncognitoProfiles::default();
+        // Fork (project memory, slice 3): an incognito session that does not keep `memory` has no memory directory to write.
+        if let Some(table) = &extensions.memory_files {
+            let profiles = incognito.clone();
+            table.set_excluded(Arc::new(move |session| {
+                profiles.excludes(
+                    session,
+                    rust_cli_kernel_api::incognito::IncognitoKey::Memory,
+                )
+            }));
+        }
         // Fork (W7-7a, divergence 55): the incognito automationTools toggle closes the workflow gate of its session,
         // read here from the kernel's own profiles, so every entry point sees the same fact.
         if let Some(gating) = extensions.dynamic_workflow.as_mut() {
@@ -307,7 +317,11 @@ impl LocalKernel {
             extensions.streaming_input,
         );
         let late = Arc::new(late::LateCompactor::default());
-        let gate = assemble::gate(&ports, extensions.node_desktop);
+        let gate = assemble::gate(
+            &ports,
+            extensions.node_desktop,
+            extensions.memory_files.clone(),
+        );
         let base = assemble::base_tools(&ports, &defaults, &extensions, (traits, &gate));
         let ext = assemble::ext(
             &ports,
@@ -400,7 +414,10 @@ impl LocalKernel {
                     as Arc<dyn rust_cli_kernel_api::subagent_config::SubagentSkillGrants>,
                 extensions.agent_memory_root.clone(),
             ),
-            extensions.project_memory.clone(),
+            (
+                extensions.project_memory.clone(),
+                extensions.memory_files.clone(),
+            ),
         ));
         // Fork: a subagent reads its root session's tool-search mode and memory switch.
         if let Some(modes) = &extensions.tool_search_modes {
@@ -443,6 +460,7 @@ impl LocalKernel {
                 off_peak: off_peak_decisions,
                 tool_search_modes: extensions.tool_search_modes.clone(),
                 project_memory: extensions.project_memory.clone(),
+                memory_files: extensions.memory_files.clone(),
             },
         });
         // 两处晚绑定（late.rs）：ToolSearch 的目录看 agents 的注册表；任务提醒读 agents 的清单（agents 要用上下文）。

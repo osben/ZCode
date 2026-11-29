@@ -766,7 +766,7 @@ pub(crate) async fn kernel(
     if spec.node_desktop
         && let Some(gates) = &spec.project_memory
     {
-        extensions.memory_roots = Some(Arc::new(project_memory::ProjectRoots {
+        let roots = Arc::new(project_memory::ProjectRoots {
             gates: gates.clone(),
             workspaces: opened.store.clone(),
             enabled: config.memory_enabled && config.memory_use,
@@ -774,7 +774,15 @@ pub(crate) async fn kernel(
                 opened.paths.root().as_path(),
             )),
             home: project_memory::overrides_home(env),
-        }));
+        });
+        // Slice 3: the write boundary (the allow rule and the `originSessionId` stamp) reads the same root, from the same gate,
+        // so it is live exactly where the prompt names the root. The app-server runs on a local primary only; a TUI or `-p`
+        // run has no port and so no table. A subagent child registers its own root in this table.
+        extensions.memory_files = Some(Arc::new(
+            rust_cli_kernel_api::memory_files::MemoryFileRootTable::new()
+                .with_fallback(Arc::new(project_memory::ProjectFileRoots(roots.clone()))),
+        ));
+        extensions.memory_roots = Some(roots);
     }
     // Fork (rule 18): Node's `memory.storageRoot` is the configured storage dir (not its `cli` subdirectory).
     extensions.agent_memory_root = rust_cli_runtime::configured_agent_memory_root(

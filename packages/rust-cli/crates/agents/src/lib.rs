@@ -135,6 +135,10 @@ pub struct AgentsPorts {
     /// persistent memory root is offered only while its root session's switch is on (Node `memory.enabled`). None
     /// (the TUI and `-p`): no Host switch.
     pub project_memory: Option<Arc<rust_cli_kernel_api::project_memory::ProjectMemoryGates>>,
+    /// Fork (specs/fork-rust-project-memory.md, slice 3): the memory directory each session's Write and Edit may use. A
+    /// child with a persistent memory root registers it here for the length of its run, so the memory permission rule and
+    /// the `originSessionId` stamp apply to it. None: no such rule (the TUI and `-p`).
+    pub memory_files: Option<Arc<rust_cli_kernel_api::memory_files::MemoryFileRootTable>>,
 }
 
 /// Task v2 四个工具开不开（[`task_tools_enabled`]）。

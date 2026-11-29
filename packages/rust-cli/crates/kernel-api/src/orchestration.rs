@@ -770,6 +770,31 @@ pub trait PermissionGate: Send + Sync {
         input: &Value,
         context: &ToolUseContext,
     ) -> Option<PermissionDecision>;
+
+    /// Fork (project memory, specs/fork-rust-project-memory.md slice 3): Node's recheck of the input a PermissionRequest hook
+    /// rewrote (`recheckPermissionHookModifiedInput`). Some deny refuses the call; some ask puts the new input to the user
+    /// again, without running the hooks a second time. Node asks again only for a project ask rule or for a target inside
+    /// the session's memory root, and lets every other result through. None allows it.
+    async fn recheck_updated_input(
+        &self,
+        _tool: &dyn Tool,
+        _input: &Value,
+        _context: &ToolUseContext,
+    ) -> Option<PermissionDecision> {
+        None
+    }
+
+    /// Fork (project memory, slice 3): whether a PreToolUse hook's ask still reaches the user. Node merges the hook into the
+    /// static decision first and applies the memory rule after, so for a memory file the rule allows, a hook's ask only
+    /// survives where the static decision is an allow. True for every other call.
+    async fn hook_ask_applies(
+        &self,
+        _tool: &dyn Tool,
+        _input: &Value,
+        _context: &ToolUseContext,
+    ) -> bool {
+        true
+    }
 }
 
 /// 带一组只对这一次判决生效的 allow 规则的判决（skill 的 `allowed-tools`，docs/specs/rust-cli/ext.md §2.5）：deny、ask

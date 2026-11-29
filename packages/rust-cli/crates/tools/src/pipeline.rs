@@ -266,11 +266,89 @@ impl Pipeline {
                 tool.name(),
             );
             match request.decision {
-                Some(PermissionDecision::Allow { .. }) => return Ok(request.updated_input),
+                Some(PermissionDecision::Allow { .. }) => {
+                    return match request.updated_input {
+                        Some(updated) => {
+                            self.recheck(tool, updated, call, messages).await.map(Some)
+                        }
+                        None => Ok(None),
+                    };
+                }
                 Some(PermissionDecision::Deny { message }) => return Err(error(message)),
                 Some(PermissionDecision::Ask { .. } | PermissionDecision::Passthrough) | None => {}
             }
         }
+        let asking = Asking {
+            message,
+            suggestions,
+            once,
+            independent,
+        };
+        self.prompt(tool, input, asking, call, messages).await
+    }
+
+    /// Fork (project memory, specs/fork-rust-project-memory.md slice 3): Node's recheck of the input a PermissionRequest hook
+    /// rewrote (`permission-input-recheck.ts`; not in guarded mode). A deny refuses the call, an ask puts the new input to the
+    /// user without running the hooks again, and anything else lets the hook's answer stand.
+    async fn recheck(
+        &self,
+        tool: &dyn Tool,
+        updated: Value,
+        call: &Routed,
+        messages: &mut HookMessages,
+    ) -> Result<Value, ToolOutput> {
+        let context = &call.context;
+        if context.mode == rust_cli_kernel_api::permission::PermissionMode::Guarded {
+            return Ok(updated);
+        }
+        let updated = Self::revalidate(tool, &tool.input_schema(), updated)?;
+        match self
+            .gate
+            .recheck_updated_input(tool, &updated, context)
+            .await
+        {
+            Some(PermissionDecision::Deny { message }) => Err(error(message)),
+            Some(PermissionDecision::Ask {
+                message,
+                suggestions,
+                once,
+                independent,
+                always_ask: _,
+            }) => {
+                let asking = Asking {
+                    message,
+                    suggestions,
+                    once,
+                    independent,
+                };
+                let answered = self.prompt(tool, &updated, asking, call, messages).await?;
+                Ok(answered.unwrap_or(updated))
+            }
+            Some(PermissionDecision::Allow { .. } | PermissionDecision::Passthrough) | None => {
+                Ok(updated)
+            }
+        }
+    }
+
+    /// The question to the user and what the answer does (the second half of [`Self::ask`]): the input it returns is the one
+    /// the user's approval changed.
+    async fn prompt(
+        &self,
+        tool: &dyn Tool,
+        input: &Value,
+        asking: Asking,
+        call: &Routed,
+        messages: &mut HookMessages,
+    ) -> Result<Option<Value>, ToolOutput> {
+        let context = &call.context;
+        let Asking {
+            message,
+            suggestions,
+            once,
+            independent,
+        } = asking;
+        let resolved = tool.ask_input(&context.tool_use);
+        let shown = resolved.as_ref().unwrap_or(input);
         // “不再询问”一行的种子与建议规则出自同一套命令分析（shell-permissions.md §4.10）；前端不再自己算（F133）。
         let rule_seed = rust_cli_policy::ask_rule_seed(tool.name(), input, &suggestions);
         let request = InteractionRequest::Permission {
@@ -533,6 +611,12 @@ impl Pipeline {
                 independent,
                 always_ask: _,
             }) => match self.gate.check_rules(tool, &input, context).await {
+                // Fork (project memory): a hook's ask over a memory file that the rule allows changes nothing (Node merges the
+                // hook into the static decision before its memory rule).
+                _ if !self.gate.hook_ask_applies(tool, &input, context).await => self
+                    .decide(tool, &schema, input, &call, messages)
+                    .await
+                    .map_err(other),
                 Some(PermissionDecision::Deny { message }) => Err(other(error(message))),
                 Some(PermissionDecision::Ask { .. }) => self
                     .decide(tool, &schema, input, &call, messages)

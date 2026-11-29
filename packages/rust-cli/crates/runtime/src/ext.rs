@@ -64,6 +64,13 @@ pub struct Extensions {
     /// app-server gives it. A subagent's persistent memory root is offered only while the switch is on. None: no Host
     /// switch (the TUI and `-p`).
     pub project_memory: Option<Arc<rust_cli_kernel_api::project_memory::ProjectMemoryGates>>,
+    /// Fork (specs/fork-rust-project-memory.md, slice 3): the memory directory each session's Write and Edit may use (the
+    /// `memory.file.markdown` allow rule and the `originSessionId` stamp read it). The embedder gives a table only where
+    /// project memory may exist, which excludes a primary environment that is not local (section 7 of the spec): a remote
+    /// path is not the agent's storage. The app-server's table answers the project root from its live gate (the table's
+    /// fallback); a subagent child registers its own root itself, and a close forgets a session's entry. None: no such rule
+    /// (the TUI and `-p`).
+    pub memory_files: Option<Arc<rust_cli_kernel_api::memory_files::MemoryFileRootTable>>,
     /// Fork (slice 2): the project memory profile of the main sessions' context (root, Host flags, guidance override per
     /// session); only the desktop app-server gives it. None: the process wide auto-memory directory of the config applies.
     pub memory_roots: Option<Arc<dyn rust_cli_kernel_api::project_memory::MemoryRoots>>,
@@ -106,6 +113,7 @@ impl Extensions {
             subagent_config: None,
             tool_search_modes: None,
             project_memory: None,
+            memory_files: None,
             memory_roots: None,
             models: None,
             hook_transcripts: None,

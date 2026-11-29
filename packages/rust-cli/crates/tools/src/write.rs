@@ -208,7 +208,12 @@ impl Tool for WriteTool {
         let encoding = existing
             .as_ref()
             .map_or(Encoding::Utf8, |(decoded, _, _)| decoded.encoding);
-        let bytes = encode(&input.content, encoding, LineEndings::Lf);
+        // Fork (project memory): Node stamps the content before it is written, remembered and published.
+        let content = self
+            .files
+            .stamped(&context, &path, input.content.clone())
+            .await;
+        let bytes = encode(&content, encoding, LineEndings::Lf);
         let request = PutFile {
             path: EnvPath::new(path.clone()),
             bytes: bytes.clone(),
@@ -238,7 +243,7 @@ impl Tool for WriteTool {
             context.machine.name(),
             &path,
             FileState {
-                content: normalize(&input.content),
+                content: normalize(&content),
                 baseline: Baseline::Version(written.version),
                 offset: None,
                 limit: None,
@@ -258,8 +263,8 @@ impl Tool for WriteTool {
                 } else {
                     FileMutationKind::Changed
                 },
-                content: Some(input.content.clone()),
-                changed_range: Some(lsp_range::for_write(original, &input.content)),
+                content: Some(content.clone()),
+                changed_range: Some(lsp_range::for_write(original, &content)),
             };
             code.file_mutated(&context.session, &context.workspace, mutation)
                 .await;

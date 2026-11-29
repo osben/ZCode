@@ -271,6 +271,33 @@ pub(crate) async fn load(
     prompt(&index, &root, scope)
 }
 
+/// Fork (project memory, specs/fork-rust-project-memory.md slice 3): the child's own root is the one its Write and Edit may use
+/// (the permission rule and the `originSessionId` stamp read it), for the length of its run. The guard forgets it on every
+/// exit path; without a table (the TUI and `-p`) nothing is registered.
+pub(crate) fn register_root(
+    table: Option<&Arc<rust_cli_kernel_api::memory_files::MemoryFileRootTable>>,
+    child: &SessionId,
+    root: PathBuf,
+) -> Option<RootGuard> {
+    let table = table?;
+    table.set(child, root);
+    Some(RootGuard {
+        table: table.clone(),
+        child: child.clone(),
+    })
+}
+
+pub(crate) struct RootGuard {
+    table: Arc<rust_cli_kernel_api::memory_files::MemoryFileRootTable>,
+    child: SessionId,
+}
+
+impl Drop for RootGuard {
+    fn drop(&mut self) {
+        self.table.forget(&self.child);
+    }
+}
+
 #[cfg(test)]
 #[path = "persistent_memory_tests.rs"]
 mod tests;

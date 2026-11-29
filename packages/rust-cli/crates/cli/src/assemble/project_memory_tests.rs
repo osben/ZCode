@@ -308,6 +308,44 @@ fn the_override_home_falls_back_to_the_system_home() {
     assert!(super::overrides_home(&empty).is_some());
 }
 
+/// Fork (slice 3): the write boundary asks for the root the prompt names, from the same gate, and for no other session.
+#[tokio::test]
+async fn the_write_boundary_gets_the_prompts_root_only_where_the_gate_is_open() {
+    use rust_cli_kernel_api::memory_files::MemoryFileRoots;
+    let run = fixture(ON, row("/Users/dev/My Project", None)).await;
+    let memory = run
+        .roots
+        .project(&request(&session(), QuerySource::MainThread))
+        .await
+        .unwrap();
+    let roots = super::ProjectFileRoots(Arc::new(run.roots));
+    assert_eq!(
+        roots.root(&session()).await.as_deref(),
+        memory.root.to_str()
+    );
+    // A fork and a side chat are their own root once the Host's table holds them; a session no open registered, and a
+    // subagent child (its root is its parent's), get none.
+    assert_eq!(roots.root(&SessionId::new("unregistered")).await, None);
+    run.gates.inherit(&session(), &SessionId::new("fork"));
+    assert!(roots.root(&SessionId::new("fork")).await.is_some());
+    assert_eq!(roots.root(&SessionId::new("sess_subagent_x")).await, None);
+}
+
+#[tokio::test]
+async fn a_closed_gate_gives_the_write_boundary_no_root() {
+    use rust_cli_kernel_api::memory_files::MemoryFileRoots;
+    for (host, enabled) in [(HostMemory::default(), true), (ON, false)] {
+        let mut run = fixture(host, row("/Users/dev/My Project", None)).await;
+        run.roots.enabled = enabled;
+        let roots = super::ProjectFileRoots(Arc::new(run.roots));
+        assert_eq!(roots.root(&session()).await, None);
+    }
+    // A session whose row cannot be read has none either.
+    let run = fixture(ON, None).await;
+    let roots = super::ProjectFileRoots(Arc::new(run.roots));
+    assert_eq!(roots.root(&session()).await, None);
+}
+
 #[test]
 fn the_override_home_follows_nodes_order() {
     use rust_cli_base::secret::EnvSnapshot;

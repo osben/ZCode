@@ -226,3 +226,80 @@ async fn a_child_reads_the_root_sessions_switch_and_a_failed_read_is_off() {
         None
     );
 }
+
+/// The guard forgets the root on every way a run can end: a panic, a cancelled run (its future dropped at an await), and each
+/// of two children that run at the same time has its own entry.
+#[tokio::test]
+async fn the_guard_forgets_the_root_on_a_panic_a_cancel_and_per_child() {
+    use rust_cli_kernel_api::memory_files::{MemoryFileRootTable, MemoryFileRoots};
+    let table = Arc::new(MemoryFileRootTable::new());
+    let (a, b) = (
+        SessionId::new("sess_subagent_agent_a"),
+        SessionId::new("sess_subagent_agent_b"),
+    );
+    let guard_a = super::register_root(Some(&table), &a, PathBuf::from("/m/a"));
+    let guard_b = super::register_root(Some(&table), &b, PathBuf::from("/m/b"));
+    assert_eq!(table.root(&a).await.as_deref(), Some("/m/a"));
+    assert_eq!(table.root(&b).await.as_deref(), Some("/m/b"));
+    drop(guard_a);
+    assert_eq!(table.root(&a).await, None);
+    assert_eq!(
+        table.root(&b).await.as_deref(),
+        Some("/m/b"),
+        "the other child keeps its own"
+    );
+    drop(guard_b);
+
+    let panicking = {
+        let table = table.clone();
+        let child = a.clone();
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _guard = super::register_root(Some(&table), &child, PathBuf::from("/m/a"));
+            panic!("the run panicked");
+        }))
+    };
+    assert!(panicking.is_err());
+    assert_eq!(table.root(&a).await, None, "a panic forgets it");
+
+    let cancelled = {
+        let table = table.clone();
+        let child = b.clone();
+        async move {
+            let _guard = super::register_root(Some(&table), &child, PathBuf::from("/m/b"));
+            std::future::pending::<()>().await;
+        }
+    };
+    let timed_out = tokio::time::timeout(std::time::Duration::from_millis(10), cancelled).await;
+    assert!(timed_out.is_err());
+    assert_eq!(table.root(&b).await, None, "a cancelled run forgets it");
+}
+
+/// Fork (project memory, slice 3): the child's own root is what its Write and Edit may use while it runs, never the parent's.
+#[tokio::test]
+async fn a_childs_root_is_registered_for_its_run_only() {
+    use rust_cli_kernel_api::memory_files::{MemoryFileRootTable, MemoryFileRoots};
+    let table = Arc::new(MemoryFileRootTable::new());
+    let parent = SessionId::new("sess_main");
+    let child = SessionId::new("sess_subagent_agent_1");
+    table.set(&parent, PathBuf::from("/store/memories/projects/p/memory"));
+    let own = root(
+        AgentMemoryScope::Project,
+        Path::new("/store"),
+        Path::new("/work"),
+        "code reviewer",
+    );
+    let guard = super::register_root(Some(&table), &child, own.clone());
+    assert_eq!(
+        table.root(&child).await.as_deref(),
+        own.to_str(),
+        "the child's own root"
+    );
+    assert_eq!(
+        table.root(&parent).await.as_deref(),
+        Some("/store/memories/projects/p/memory"),
+        "the parent keeps its own"
+    );
+    drop(guard);
+    assert_eq!(table.root(&child).await, None);
+    assert!(super::register_root(None, &child, own).is_none());
+}

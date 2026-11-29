@@ -27,6 +27,9 @@ pub struct FileTools {
     /// Fork (node_desktop): Node's Read partial view of a whole-file read over the token cap, with the ids naming its
     /// `read_truncation_notice` attachment; only the app-server turns it on.
     pub(crate) node_read: Option<Arc<dyn rust_cli_kernel_api::clock::Ids>>,
+    /// Fork (project memory): the memory directory a session's Write and Edit stamp their `originSessionId` for
+    /// (specs/fork-rust-project-memory.md, section 6.3); only the app-server gives one.
+    pub(crate) memory: Option<Arc<dyn rust_cli_kernel_api::memory_files::MemoryFileRoots>>,
 }
 
 impl FileTools {
@@ -37,7 +40,18 @@ impl FileTools {
             model: None,
             code: None,
             node_read: None,
+            memory: None,
         }
+    }
+
+    /// Fork (project memory, slice 3): Write and Edit stamp `originSessionId` into the memory files of `roots`.
+    #[must_use]
+    pub fn with_memory_roots(
+        mut self,
+        roots: Arc<dyn rust_cli_kernel_api::memory_files::MemoryFileRoots>,
+    ) -> Self {
+        self.memory = Some(roots);
+        self
     }
 
     /// Fork: Read prewarms and Edit / Write publish their mutations to the language-server runtime.
@@ -74,6 +88,53 @@ impl FileTools {
         &self.state
     }
 
+    /// Fork (project memory): the memory directory of this call, for a call on the session's own machine.
+    async fn memory_root(&self, context: &ToolUseContext) -> Option<String> {
+        if !context.machine.is_primary() {
+            return None;
+        }
+        self.memory.as_ref()?.root(&context.session).await
+    }
+
+    /// Fork (project memory): `content` with Node's `originSessionId` stamp when `path` (the resolved path being written) is a
+    /// Markdown file under the session's memory root. The stamped text is what is written, remembered and published.
+    pub(crate) async fn stamped(
+        &self,
+        context: &ToolUseContext,
+        path: &str,
+        content: String,
+    ) -> String {
+        let Some(root) = self.memory_root(context).await else {
+            return content;
+        };
+        crate::memory_stamp::stamp(
+            &content,
+            path,
+            Some(&root),
+            context.session.as_str(),
+            style(context),
+        )
+    }
+
+    /// Fork (project memory): the call writes under the session's memory root. Node requires a Read before such a file is
+    /// overwritten, whatever the permission answer, so the memory allow rule must not skip the read check.
+    async fn in_memory_root(&self, input: &Value, context: &ToolUseContext) -> bool {
+        let Some(root) = self.memory_root(context).await else {
+            return false;
+        };
+        let Some(requested) = input.get("file_path").and_then(Value::as_str) else {
+            return false;
+        };
+        let cwd = cwd(context).await;
+        match resolve_input(context, &cwd, requested).await {
+            Ok(path) => {
+                rust_cli_policy::memory_file::contained_relative(style(context), &root, &path)
+                    .is_some()
+            }
+            Err(_) => false,
+        }
+    }
+
     /// 这次写入是否会被权限规则直接放行（路径层判定为 allow）。
     /// 放行时，较新的模型改未读过、或读后被改过的文件不再报错（见 tools-files.md §1.2）。
     pub(crate) async fn auto_allowed(
@@ -82,6 +143,9 @@ impl FileTools {
         input: &Value,
         context: &ToolUseContext,
     ) -> bool {
+        if self.in_memory_root(input, context).await {
+            return false;
+        }
         matches!(
             self.gate.decide(tool, input, context).await,
             PermissionDecision::Allow { .. }

@@ -22,6 +22,7 @@ mod files;
 mod generic;
 mod guarded;
 mod local_rules;
+pub mod memory_file;
 mod paths;
 mod removal;
 mod rules;
@@ -100,6 +101,9 @@ pub struct PolicyGate {
     options: PolicyOptions,
     /// 本机项目规则集的来源（“总是允许”落库后读回，[`local_rules`]）；没有接上时不读回。
     local: Option<Arc<dyn LocalRulesSource>>,
+    /// Fork (project memory): the memory directory a session's Write and Edit may use ([`memory_file`]); only the desktop
+    /// app-server gives one.
+    memory: Option<Arc<dyn rust_cli_kernel_api::memory_files::MemoryFileRoots>>,
 }
 
 impl Default for PolicyGate {
@@ -116,7 +120,19 @@ impl PolicyGate {
             classifier: Arc::new(Unavailable),
             options: PolicyOptions::default(),
             local: None,
+            memory: None,
         }
+    }
+
+    /// Fork (project memory, slice 3): Node's `memory.file.markdown` allow rule for the roots in `roots`
+    /// (specs/fork-rust-project-memory.md, section 6.3).
+    #[must_use]
+    pub fn with_memory_roots(
+        mut self,
+        roots: Arc<dyn rust_cli_kernel_api::memory_files::MemoryFileRoots>,
+    ) -> Self {
+        self.memory = Some(roots);
+        self
     }
 
     /// 换上分类器（自动模式，shell-permissions.md §4.7）。产品里还没有实现，缺省是 [`Unavailable`]；现在只有测试用。
@@ -251,6 +267,32 @@ impl PolicyGate {
         }
     }
 
+    /// Fork (project memory): the call's relation to the session's memory root. None without a registered root, for a call
+    /// on an extra machine (the root is a local directory), for any tool but Write and Edit, and while the session is in
+    /// auto mode, where Node denies every call before its memory rule could look at it.
+    async fn memory_target(
+        &self,
+        tool: &str,
+        input: &Value,
+        context: &ToolUseContext,
+        paths: &PathContext,
+    ) -> Option<memory_file::MemoryTarget> {
+        let roots = self.memory.as_ref()?;
+        let auto =
+            context.mode == PermissionMode::Auto || context.base_mode == PermissionMode::Auto;
+        if auto
+            || !context.machine.is_primary()
+            || !matches!(
+                tool,
+                rust_cli_kernel_api::tool_names::WRITE | rust_cli_kernel_api::tool_names::EDIT
+            )
+        {
+            return None;
+        }
+        let root = roots.root(&context.session).await?;
+        memory_file::classify(tool, input, &root, paths)
+    }
+
     /// The tool's own check. Fork: under the Node desktop semantics WebSearch needs no approval (Node capability
     /// `readOnly`, `needsApproval: false`: `mode.build.readOnly`, `mode.plan.readOnly`), so its own ask (or passthrough:
     /// it has no permission subject) becomes an allow and the inner chain's whole-tool deny and ask rules still come
@@ -296,9 +338,24 @@ impl ScopedGate for PolicyGate {
         context: &ToolUseContext,
         allowed: &[PermissionRule],
     ) -> PermissionDecision {
+        self.decision(tool, input, context, allowed, true).await.0
+    }
+}
+
+impl PolicyGate {
+    /// The whole static decision of a call. The flag says whether a project ask rule asked (Node's `rule.project.ask`);
+    /// `with_memory` is false to see the decision before the memory rule.
+    async fn decision(
+        &self,
+        tool: &dyn Tool,
+        input: &Value,
+        context: &ToolUseContext,
+        allowed: &[PermissionRule],
+        with_memory: bool,
+    ) -> (PermissionDecision, bool) {
         let base = match self.snapshot_for(&context.session).await {
             Ok(base) => base,
-            Err(denied) => return denied,
+            Err(denied) => return (denied, false),
         };
         let rules = Rules {
             base: &base,
@@ -307,6 +364,11 @@ impl ScopedGate for PolicyGate {
         let paths = self.path_context(&base, context).await;
         let root = context.workspace.root.as_str();
         let name = tool.name();
+        let memory = if with_memory {
+            self.memory_target(name, input, context, &paths).await
+        } else {
+            None
+        };
         let own = self.own_check(tool, input, context).await;
         let subject = tool.permission_subject(input);
         let guarded = guarded_command(subject.as_ref());
@@ -370,6 +432,16 @@ impl ScopedGate for PolicyGate {
                 message: texts::AUTO_UNIMPLEMENTED.to_owned(),
             };
         }
+        // Fork (project memory): Node's `memory.file.markdown` rule comes after everything above and before the plan, dont-ask
+        // and no-prompt rewrites of the outer chain, which would turn the ask it answers into a denial.
+        result = memory_file::adjust(result, memory);
+        let rule_ask = matches!(
+            result,
+            chain::Inner::Ask {
+                kind: check::AskKind::Rule,
+                ..
+            }
+        );
         let call = Call {
             tool: name,
             input,
@@ -382,14 +454,15 @@ impl ScopedGate for PolicyGate {
             node_plan: self.options.node_plan,
             plan_ask: plan_mcp.is_some() || base_bypass || base_decides,
         };
-        chain::outer(
+        let decision = chain::outer(
             &call,
             result,
             || evaluate(PermissionMode::AcceptEdits),
             self.classifier.as_ref(),
             options,
         )
-        .await
+        .await;
+        (decision, rule_ask)
     }
 }
 
@@ -473,6 +546,71 @@ impl PermissionGate for PolicyGate {
                 independent,
                 always_ask: kind.is_always(),
             }),
+        }
+    }
+
+    async fn recheck_updated_input(
+        &self,
+        tool: &dyn Tool,
+        input: &Value,
+        context: &ToolUseContext,
+    ) -> Option<PermissionDecision> {
+        self.recheck_inner(tool, input, context).await
+    }
+
+    async fn hook_ask_applies(
+        &self,
+        tool: &dyn Tool,
+        input: &Value,
+        context: &ToolUseContext,
+    ) -> bool {
+        let Ok(base) = self.snapshot_for(&context.session).await else {
+            return true;
+        };
+        let paths = self.path_context(&base, context).await;
+        let safe = self
+            .memory_target(tool.name(), input, context, &paths)
+            .await
+            .is_some_and(|target| target.safe);
+        if !safe {
+            return true;
+        }
+        // Node merges the hook into the static decision first, and the memory rule comes after. A hook's ask only turns an
+        // allow into an ask (which the memory rule keeps); over any other static decision it changes nothing, and the rule then
+        // allows the write.
+        let (decision, _) = self.decision(tool, input, context, &[], false).await;
+        matches!(decision, PermissionDecision::Allow { .. })
+    }
+}
+
+impl PolicyGate {
+    /// Fork (project memory): [`PermissionGate::recheck_updated_input`], Node's `permission-input-recheck.ts`: the whole static
+    /// decision of the new input (mode, plan gate, dont-ask, rules, then the memory rule), and then Node's filter. A deny
+    /// stays a deny; an ask is put again only when a project ask rule asked or the target is anywhere under the memory root;
+    /// any other result lets the hook's answer stand. Node's yolo allows before any rule is read.
+    async fn recheck_inner(
+        &self,
+        tool: &dyn Tool,
+        input: &Value,
+        context: &ToolUseContext,
+    ) -> Option<PermissionDecision> {
+        if context.mode == PermissionMode::BypassPermissions {
+            return None;
+        }
+        let inside = match self.snapshot_for(&context.session).await {
+            Ok(base) => {
+                let paths = self.path_context(&base, context).await;
+                self.memory_target(tool.name(), input, context, &paths)
+                    .await
+                    .is_some_and(|target| target.inside)
+            }
+            Err(denied) => return Some(denied),
+        };
+        let (decision, rule_ask) = self.decision(tool, input, context, &[], true).await;
+        match decision {
+            PermissionDecision::Deny { .. } => Some(decision),
+            PermissionDecision::Ask { .. } if rule_ask || inside => Some(decision),
+            _ => None,
         }
     }
 }

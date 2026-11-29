@@ -80,12 +80,19 @@ pub(crate) fn hooks(
 
 /// 一个判决链实例：工具注册（Edit / Write 的先读规则）与执行管线共用，会话内“总是允许”的规则因此对两边都生效。规则
 /// 快照由入口层接入配置后替换；“总是允许”落库后从会话存储读回 LocalSettings 层（shell-permissions.md §5）。
-pub(crate) fn gate(ports: &Ports, node_desktop: bool) -> Arc<PolicyGate> {
-    Arc::new(
-        PolicyGate::default()
-            .with_node_plan_mode(node_desktop)
-            .with_local_rules(Arc::new(permissions::StoredRules(ports.store.clone()))),
-    )
+pub(crate) fn gate(
+    ports: &Ports,
+    node_desktop: bool,
+    memory_files: Option<Arc<rust_cli_kernel_api::memory_files::MemoryFileRootTable>>,
+) -> Arc<PolicyGate> {
+    let gate = PolicyGate::default()
+        .with_node_plan_mode(node_desktop)
+        .with_local_rules(Arc::new(permissions::StoredRules(ports.store.clone())));
+    // Fork (project memory, slice 3): Node's `memory.file.markdown` allow rule.
+    Arc::new(match memory_files {
+        Some(table) => gate.with_memory_roots(table),
+        None => gate,
+    })
 }
 
 /// 基础工具与它们共用的状态。
@@ -165,11 +172,15 @@ pub(crate) fn base_tools(
     let builtin = if extensions.node_desktop {
         // Fork (node_desktop): Read falls back to Node's partial view, with the `read_truncation_notice` batch
         // attachment.
-        rust_cli_tools::builtin_with_node_read(
+        rust_cli_tools::builtin_desktop(
             gate.clone(),
             Some(side_model()),
             extensions.code_intelligence.clone(),
             ports.ids.clone(),
+            extensions
+                .memory_files
+                .clone()
+                .map(|table| table as Arc<dyn rust_cli_kernel_api::memory_files::MemoryFileRoots>),
         )
     } else {
         rust_cli_tools::builtin_with_code(
@@ -448,7 +459,10 @@ pub(crate) fn agents(
         Arc<dyn rust_cli_kernel_api::subagent_config::SubagentSkillGrants>,
         Option<std::path::PathBuf>,
     ),
-    project_memory: Option<Arc<rust_cli_kernel_api::project_memory::ProjectMemoryGates>>,
+    (project_memory, memory_files): (
+        Option<Arc<rust_cli_kernel_api::project_memory::ProjectMemoryGates>>,
+        Option<Arc<rust_cli_kernel_api::memory_files::MemoryFileRootTable>>,
+    ),
 ) -> Agents {
     Agents::new(
         AgentsPorts {
@@ -472,6 +486,7 @@ pub(crate) fn agents(
             incognito: incognito.clone(),
             off_peak,
             project_memory,
+            memory_files,
         },
         parts.tools.clone(),
         AgentsConfig {

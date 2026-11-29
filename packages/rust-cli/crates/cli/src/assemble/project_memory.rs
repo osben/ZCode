@@ -65,17 +65,17 @@ pub(crate) fn overrides_home(env: &EnvSnapshot) -> Option<PathBuf> {
         })
 }
 
-#[async_trait]
-impl MemoryRoots for ProjectRoots {
-    async fn project(&self, request: &ContextRequest) -> Option<ProjectMemory> {
-        // A child of an agent, a workflow child or a side request has no project memory (Node's task type).
-        let main_request = request.agent.is_none()
-            && matches!(
-                request.source,
-                QuerySource::MainThread | QuerySource::Compact
-            );
-        let session = &request.session;
-        if !main_request || !self.gates.registered(session) {
+impl ProjectRoots {
+    /// The session's project memory root when its gate is open (Node `resolveEnabledProjectMemoryRoot`), and the Host's
+    /// frozen values with it. The directory is not touched.
+    async fn open_root(
+        &self,
+        session: &SessionId,
+    ) -> Option<(
+        ProjectMemoryRoot,
+        rust_cli_kernel_api::project_memory::HostMemory,
+    )> {
+        if !self.gates.registered(session) {
             return None;
         }
         let host = self.gates.host(session);
@@ -113,6 +113,35 @@ impl MemoryRoots for ProjectRoots {
             &workspace.directory,
             cfg!(windows),
         );
+        Some((root, host))
+    }
+}
+
+/// Fork (slice 3): the write boundary asks for the same root, per session and live, so no second registry of sessions exists.
+/// A fork and a side chat are their own root (`ProjectMemoryGates::is_root`); a subagent or workflow child has none here.
+pub(crate) struct ProjectFileRoots(pub(crate) Arc<ProjectRoots>);
+
+#[async_trait]
+impl rust_cli_kernel_api::memory_files::MemoryFileRoots for ProjectFileRoots {
+    async fn root(&self, session: &SessionId) -> Option<String> {
+        let (root, _) = self.0.open_root(session).await?;
+        Some(root.dir().to_string_lossy().into_owned())
+    }
+}
+
+#[async_trait]
+impl MemoryRoots for ProjectRoots {
+    async fn project(&self, request: &ContextRequest) -> Option<ProjectMemory> {
+        // A child of an agent, a workflow child or a side request has no project memory (Node's task type).
+        let main_request = request.agent.is_none()
+            && matches!(
+                request.source,
+                QuerySource::MainThread | QuerySource::Compact
+            );
+        if !main_request {
+            return None;
+        }
+        let (root, host) = self.open_root(&request.session).await?;
         // Node creates the directory at context initialization and only logs a failure; the prompt names the root anyway.
         if let Err(error) = rust_cli_fs::create_dir_all(root.dir()).await {
             tracing::warn!(

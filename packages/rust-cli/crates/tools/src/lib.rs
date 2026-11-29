@@ -48,6 +48,11 @@ mod grep_output;
 mod html_markdown;
 mod line_diff;
 mod lsp_range;
+mod memory_stamp;
+mod memory_stamp_fold;
+mod memory_stamp_yaml;
+#[cfg(test)]
+mod memory_write_tests;
 mod model_list;
 pub mod model_reference;
 #[cfg(test)]
@@ -241,8 +246,23 @@ pub fn builtin_with_node_read(
     code: Option<Arc<dyn rust_cli_kernel_api::lsp::CodeIntelligence>>,
     ids: Arc<dyn rust_cli_kernel_api::clock::Ids>,
 ) -> BuiltinTools {
+    builtin_desktop(gate, model, code, ids, None)
+}
+
+/// Fork (node_desktop): [`builtin_with_node_read`] plus the memory directories Write and Edit stamp their `originSessionId`
+/// into (`FileTools::with_memory_roots`, specs/fork-rust-project-memory.md slice 3).
+pub fn builtin_desktop(
+    gate: Arc<dyn PermissionGate>,
+    model: Option<SideModel>,
+    code: Option<Arc<dyn rust_cli_kernel_api::lsp::CodeIntelligence>>,
+    ids: Arc<dyn rust_cli_kernel_api::clock::Ids>,
+    memory: Option<Arc<dyn rust_cli_kernel_api::memory_files::MemoryFileRoots>>,
+) -> BuiltinTools {
     let (files, state) = builtin_files(gate, model, code);
-    let files = files.with_node_read(ids);
+    let mut files = files.with_node_read(ids);
+    if let Some(memory) = memory {
+        files = files.with_memory_roots(memory);
+    }
     BuiltinTools::new(file_tools(&files)).with_file_state(state)
 }
 

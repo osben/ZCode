@@ -94,6 +94,27 @@ async fn a_tool_that_is_not_read_only_asks_even_with_an_allow_rule() {
     }
 }
 
+/// Fork (project memory): the recheck of a hook's rewritten input in plan mode. A call the plan gate lets reach a prompt is not
+/// asked about again unless a rule asked (Node: no ask rule and no memory target), so the hook's answer stands.
+#[tokio::test]
+async fn the_recheck_in_plan_mode_leaves_a_plan_gate_ask_to_the_hook() {
+    let tool = mcp(false, false);
+    let in_plan = context(PermissionMode::Plan);
+    assert_eq!(
+        node_plan(None)
+            .recheck_updated_input(&tool, &json!({}), &in_plan)
+            .await,
+        None
+    );
+    let ask_rule = node_plan(Some(RuleBehavior::Ask));
+    assert!(matches!(
+        ask_rule
+            .recheck_updated_input(&tool, &json!({}), &in_plan)
+            .await,
+        Some(PermissionDecision::Ask { .. })
+    ));
+}
+
 /// B3: the plan gate's ask is an independent confirmation (Node `optionsPolicy: "no-always-allow"`), so the App offers
 /// no permission mode switch for it; an ask from a whole-tool ask rule is not one.
 #[tokio::test]

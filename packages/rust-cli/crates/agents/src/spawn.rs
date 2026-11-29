@@ -427,14 +427,19 @@ async fn run_loop(
     } else {
         None
     };
+    // Fork (project memory, slice 3): the child's own root is registered for the length of its run, so Write and Edit into it
+    // get the allow rule and the stamp. It is never the parent's project root.
+    let mut _memory_files = None;
     if let (Some(scope), Some(storage_root)) = (definition.memory, memory_root) {
-        let memory_prompt = crate::persistent_memory::load(
-            scope,
-            storage_root,
-            std::path::Path::new(agent.workspace.root.as_str()),
-            &definition.agent_type,
-        )
-        .await;
+        let workspace = std::path::Path::new(agent.workspace.root.as_str());
+        _memory_files = crate::persistent_memory::register_root(
+            core.ports.memory_files.as_ref(),
+            &agent.child,
+            crate::persistent_memory::root(scope, storage_root, workspace, &definition.agent_type),
+        );
+        let memory_prompt =
+            crate::persistent_memory::load(scope, storage_root, workspace, &definition.agent_type)
+                .await;
         crate::persistent_memory::project_memory_tools(&mut definition);
         definition.prompt = if definition.prompt.trim().is_empty() {
             memory_prompt

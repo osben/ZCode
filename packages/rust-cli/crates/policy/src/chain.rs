@@ -402,7 +402,9 @@ pub async fn outer(
     // Node `checkAlwaysAsk` comes before the plan gate, so under Node's plan mode an always-ask still asks.
     let always_ask = kind.is_always();
     if mode == PermissionMode::Plan && options.node_plan && !always_ask {
-        if !options.plan_ask {
+        // Node checks a project ask rule before its plan gate, so a rule's ask is put to the user in plan mode.
+        let rule_ask = kind == AskKind::Rule;
+        if !options.plan_ask && !rule_ask {
             return PermissionDecision::Deny {
                 message: texts::PLAN_MODE_READ_ONLY.to_owned(),
             };

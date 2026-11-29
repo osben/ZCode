@@ -123,6 +123,7 @@ async fn plugin_agents_reach_the_agent_listing() {
             subagent_config: None,
             tool_search_modes: None,
             project_memory: None,
+            memory_files: None,
             memory_roots: None,
             models: None,
             hook_transcripts: None,
@@ -245,6 +246,7 @@ async fn the_session_catalog_follows_the_incognito_profile() {
             subagent_config: None,
             tool_search_modes: None,
             project_memory: None,
+            memory_files: None,
             memory_roots: None,
             models: None,
             hook_transcripts: None,
@@ -336,7 +338,7 @@ fn the_host_automation_port_replaces_the_local_cron_tools() {
         limits: Default::default(),
     };
     let traits = crate::assemble::SurfaceTraits::new(false, false);
-    let gate = crate::assemble::gate(&ports, true);
+    let gate = crate::assemble::gate(&ports, true, None);
     let names = |extensions: &Extensions| {
         let base = crate::assemble::base_tools(&ports, &defaults, extensions, (traits, &gate));
         base.registry
@@ -1501,4 +1503,76 @@ async fn mcp_enable_and_disable_reload_the_named_workspaces_layer() {
         ),
         "the enable's config write reloads the named workspace's layer"
     );
+}
+
+/// Fork (project memory, slice 3): the table the embedder gives reaches the gate the runtime builds, which then allows a
+/// registered session's memory write and nothing else.
+#[tokio::test]
+async fn the_memory_files_table_reaches_the_gate_the_runtime_builds() {
+    use rust_cli_kernel_api::orchestration::PermissionGate;
+    const ROOT: &str = "/home/u/.zcode/cli/memories/projects/p-0123456789abcdef/memory";
+    let env = MemoryEnvironment::new(EnvFacts {
+        cwd: EnvPath::new("/work"),
+        platform: "darwin".to_owned(),
+        os_version: "Darwin 24".to_owned(),
+        shell: "zsh".to_owned(),
+        is_git_repo: false,
+        home: Some(EnvPath::new("/Users/dev")),
+        uid: None,
+    });
+    let store = Arc::new(MemoryStore::default());
+    let ports = Ports {
+        model: Arc::new(ScriptedModel::new(Vec::new())),
+        environments: environments(Arc::new(env)),
+        store: store.clone(),
+        artifacts: store,
+        clock: Arc::new(FixedClock(1_000)),
+        ids: Arc::new(SequentialIds::default()),
+    };
+    let defaults = Defaults {
+        selection: selection().into(),
+        mode: PermissionMode::Default,
+        max_turns: None,
+        search_tools: false,
+        task_tools: None,
+        limits: Default::default(),
+    };
+    let table = Arc::new(rust_cli_kernel_api::memory_files::MemoryFileRootTable::new());
+    table.set(&SessionId::new("sess_main"), std::path::PathBuf::from(ROOT));
+    let gate = crate::assemble::gate(&ports, true, Some(table.clone()));
+    let mut extensions = Extensions::none();
+    extensions.node_desktop = true;
+    extensions.memory_files = Some(table);
+    let traits = crate::assemble::SurfaceTraits::new(false, false);
+    let base = crate::assemble::base_tools(&ports, &defaults, &extensions, (traits, &gate));
+    let write = base.registry.find("Write").expect("Write");
+    let context = |session: &str| rust_cli_kernel_api::tool::ToolUseContext {
+        session: SessionId::new(session),
+        workspace: WorkspaceRef {
+            environment: EnvironmentId::new("local"),
+            root: EnvPath::new("/work"),
+        },
+        ..rust_cli_kernel_api::testing::tool_use_context()
+    };
+    let memory = json!({"file_path": format!("{ROOT}/fact.md"), "content": "x"});
+    assert_eq!(
+        gate.decide(write.as_ref(), &memory, &context("sess_main"))
+            .await,
+        rust_cli_kernel_api::permission::PermissionDecision::Allow {
+            updated_input: None
+        }
+    );
+    // Another session has no entry, and an ordinary file is not a memory file.
+    for (input, session) in [
+        (&memory, "sess_other"),
+        (
+            &json!({"file_path": "/work/n.md", "content": "x"}),
+            "sess_main",
+        ),
+    ] {
+        assert!(matches!(
+            gate.decide(write.as_ref(), input, &context(session)).await,
+            rust_cli_kernel_api::permission::PermissionDecision::Ask { .. }
+        ));
+    }
 }
