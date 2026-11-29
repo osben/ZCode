@@ -123,14 +123,8 @@ async fn the_desktop_ignores_every_layer_above_the_git_root() {
     let files = scope(&env, &ws, "/Users/dev", InstructionLookup::Node)
         .startup("linux")
         .await;
-    assert_eq!(
-        summary(&files),
-        [
-            ("/w/proj/AGENTS.md", Kind::Project),
-            ("/w/proj/.zcode/rules/p.md", Kind::Project),
-            ("/w/proj/AGENTS.local.md", Kind::Local),
-        ]
-    );
+    // The local file and the rules of the project are not Node sources (section "Sources").
+    assert_eq!(summary(&files), [("/w/proj/AGENTS.md", Kind::Project)]);
 }
 
 #[tokio::test]
@@ -214,7 +208,7 @@ async fn directory_rules_follow_the_profile() {
 }
 
 #[tokio::test]
-async fn nested_conditional_rules_above_the_git_root_do_not_match_on_the_desktop() {
+async fn nested_conditional_rules_match_in_the_tui_only() {
     let env = MemoryEnvironment::new(facts("/w/proj", "/Users/dev"))
         .with_file(
             "/w/.zcode/rules/all.md",
@@ -230,10 +224,8 @@ async fn nested_conditional_rules_above_the_git_root_do_not_match_on_the_desktop
     let desktop = scope(&env, &ws, "/Users/dev", InstructionLookup::Node)
         .nested("linux", target, None)
         .await;
-    assert_eq!(
-        summary(&desktop),
-        [("/w/proj/.zcode/rules/rs.md", Kind::Project)]
-    );
+    // Node's nested discovery reads no rules, so a conditional rule of the project does not match either.
+    assert!(desktop.is_empty(), "{:?}", summary(&desktop));
     let tui = scope(&env, &ws, "/Users/dev", InstructionLookup::AllAncestors)
         .nested("linux", target, None)
         .await;

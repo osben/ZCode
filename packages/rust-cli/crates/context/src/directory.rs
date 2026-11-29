@@ -9,6 +9,7 @@ use rust_cli_kernel_api::ids::SessionId;
 use rust_cli_kernel_api::message::Message;
 
 use crate::PromptAssembler;
+use crate::config::InstructionLookup;
 use crate::instructions;
 use crate::rules::{Kind, RULES_DIR, RuleFile, Scope, Walk, unconditional};
 
@@ -16,6 +17,10 @@ impl Scope<'_> {
     pub(crate) async fn directory(&self) -> Vec<RuleFile> {
         let style = self.style;
         let mut walk = Walk::new(self);
+        // Fork: the Node profile loads the one Project file only (the same read as the start of a session).
+        if self.lookup == InstructionLookup::Node {
+            return self.node_project(&mut walk).await.into_iter().collect();
+        }
         let mut out = Vec::new();
         let layers = self.layers().await;
         for dir in &layers.dirs {

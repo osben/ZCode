@@ -199,6 +199,20 @@ impl Scope<'_> {
         }
     }
 
+    /// Fork: the raw bytes of a file (the Node profile cuts them itself).
+    pub(crate) async fn read_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        let request = ReadFile {
+            path: EnvPath::new(path),
+        };
+        match self.files.read_file(self.workspace, request).await {
+            Ok(content) => Some(content.bytes),
+            Err(error) => {
+                skipped(path, &error);
+                None
+            }
+        }
+    }
+
     /// 原文（UTF-8 有损解码）。不用 `read_text`：它去掉 BOM 与行尾的 `\r`，规则文件要读原文。
     pub(crate) async fn read(&self, path: &str) -> Option<String> {
         let request = ReadFile {
@@ -260,6 +274,11 @@ impl<'s, 'a> Walk<'s, 'a> {
             scope,
             processed: HashSet::new(),
         }
+    }
+
+    /// Fork: whether this path is new to the load (Node dedupes the user file and the Project file by path).
+    pub(crate) fn mark(&mut self, path: &str) -> bool {
+        self.processed.insert(self.scope.style.key(path))
     }
 
     /// 单个文件本身（不含 include）；跳过时为 None。

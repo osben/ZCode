@@ -143,3 +143,43 @@ fn the_memo_is_keyed_by_session_and_compaction_boundary() {
         Lookup::Miss(Reason::SessionStart)
     ));
 }
+
+/// Node's `renderInstructionDelta`, from `tests/golden/instruction-sources.json` (written by Node's own code).
+#[test]
+fn the_delta_text_matches_node() {
+    let golden: Value =
+        serde_json::from_str(include_str!("../tests/golden/instruction-sources.json")).unwrap();
+    for case in golden["deltas"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let changed: Vec<Announced> = case["changed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| Announced {
+                path: file["path"].as_str().unwrap().to_owned(),
+                kind: if file["type"].as_str().unwrap().starts_with("user") {
+                    "User"
+                } else {
+                    "Project"
+                }
+                .to_owned(),
+                content: file["body"].as_str().unwrap().to_owned(),
+            })
+            .collect();
+        let removed: Vec<String> = case["removed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|path| path.as_str().unwrap().to_owned())
+            .collect();
+        let reason = match case["reason"].as_str().unwrap() {
+            "compaction" => Reason::Compaction,
+            _ => Reason::SessionStart,
+        };
+        assert_eq!(
+            changed_text(&changed, &removed, reason),
+            case["text"].as_str().unwrap(),
+            "{name}"
+        );
+    }
+}

@@ -11,6 +11,7 @@ use rust_cli_memory::entrypoint::ENTRYPOINT;
 
 use crate::config::InstructionLookup;
 use crate::rules::{Kind, RULES_DIR, RuleFile, Scope, Walk, unconditional};
+use crate::rules_node::Cap;
 
 /// 工作区根是主仓库里面的 git worktree 时：`(worktree 根, 主仓库根)`。
 pub(crate) struct Worktree {
@@ -186,6 +187,9 @@ impl Scope<'_> {
 
     /// 会话开始时的全部无条件规则，按加载顺序（越靠后越优先）。
     pub(crate) async fn startup(&self, platform: &str) -> Vec<RuleFile> {
+        if self.lookup == InstructionLookup::Node {
+            return self.node_startup().await;
+        }
         let style = self.style;
         let managed = self.managed(platform);
         let worktree = self.worktree().await;
@@ -220,6 +224,33 @@ impl Scope<'_> {
             out.extend(walk.file(local, Kind::Local, false).await);
         }
         out
+    }
+
+    /// Fork: what Node loads at the start of a session (`resolveUserInstructions`): the user file, then the one Project
+    /// file of [`Scope::layers`], both raw and cut at 100 KiB. No Managed file, no rules, no `AGENTS.local.md`, no include.
+    async fn node_startup(&self) -> Vec<RuleFile> {
+        let style = self.style;
+        let mut walk = Walk::new(self);
+        let mut out = Vec::new();
+        if let Some(home) = &self.home {
+            let file = style.join(&style.join(home, &[DOT_DIR]), &[RULES_FILE]);
+            out.extend(walk.node_file(file, Kind::User, Cap::Startup).await);
+        }
+        out.extend(self.node_project(&mut walk).await);
+        out
+    }
+
+    /// Fork: the one Project instruction file of the Node lookup, read as a startup file.
+    pub(crate) async fn node_project(&self, walk: &mut Walk<'_, '_>) -> Option<RuleFile> {
+        let style = self.style;
+        let layers = self.layers().await;
+        for dir in &layers.dirs {
+            let file = style.join(dir, &[RULES_FILE]);
+            if layers.takes(style, &file) {
+                return walk.node_file(file, Kind::Project, Cap::Startup).await;
+            }
+        }
+        None
     }
 
     /// 自动记忆的 MEMORY.md（`AutoMem`，排在全部规则之后；memory.md §4）：内容按
@@ -269,15 +300,18 @@ impl Scope<'_> {
         let style = self.style;
         let mut walk = Walk::new(self);
         let mut out = Vec::new();
-        // Managed、User 规则目录里的条件规则，路径相对工作区根。
-        let managed = style.join(&self.managed(platform), &[DOT_DIR, RULES_DIR]);
-        let files = walk.rules(managed, Kind::Managed, false).await;
-        out.extend(self.matching(files, &self.cwd, target));
-        if let Some(home) = &self.home {
-            let files = walk
-                .rules(style.join(home, &[DOT_DIR, RULES_DIR]), Kind::User, true)
-                .await;
+        let node = self.lookup == InstructionLookup::Node;
+        // Managed、User 规则目录里的条件规则，路径相对工作区根。Fork: Node has no such source.
+        if !node {
+            let managed = style.join(&self.managed(platform), &[DOT_DIR, RULES_DIR]);
+            let files = walk.rules(managed, Kind::Managed, false).await;
             out.extend(self.matching(files, &self.cwd, target));
+            if let Some(home) = &self.home {
+                let files = walk
+                    .rules(style.join(home, &[DOT_DIR, RULES_DIR]), Kind::User, true)
+                    .await;
+                out.extend(self.matching(files, &self.cwd, target));
+            }
         }
         // 触及文件所在目录到工作区根之间（不含工作区根）的每一层，从上往下。
         let mut nested = Vec::new();
@@ -291,19 +325,22 @@ impl Scope<'_> {
             }
             dir = style.parent(&current);
         }
+        if node {
+            // Fork: Node's nested discovery reads the first `AGENTS.md` of each folder only (core
+            // `nested-instructions/discover.ts`): no `.zcode/AGENTS.md`, no local file, no rules, no include.
+            for dir in nested.into_iter().rev() {
+                let file = style.join(&dir, &[RULES_FILE]);
+                out.extend(walk.node_file(file, Kind::Project, Cap::Nested).await);
+            }
+            return out;
+        }
         for dir in nested.into_iter().rev() {
-            // Node's nested discovery reads `AGENTS.md` only (core `nested-instructions/discover.ts`), so the Node profile
-            // skips `.zcode/AGENTS.md`.
-            let dot_zcode = (self.lookup == InstructionLookup::AllAncestors)
-                .then(|| style.join(&dir, &[DOT_DIR, RULES_FILE]));
             for (file, kind) in [
-                (Some(style.join(&dir, &[RULES_FILE])), Kind::Project),
-                (dot_zcode, Kind::Project),
-                (Some(style.join(&dir, &[LOCAL_RULES_FILE])), Kind::Local),
+                (style.join(&dir, &[RULES_FILE]), Kind::Project),
+                (style.join(&dir, &[DOT_DIR, RULES_FILE]), Kind::Project),
+                (style.join(&dir, &[LOCAL_RULES_FILE]), Kind::Local),
             ] {
-                if let Some(file) = file {
-                    out.extend(walk.file(file, kind, false).await);
-                }
+                out.extend(walk.file(file, kind, false).await);
             }
             let files = walk
                 .rules(

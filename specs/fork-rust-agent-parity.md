@@ -1869,26 +1869,52 @@ The owner of the profile is `ContextConfig::instruction_lookup`, set once in `as
 
 ### Node lookup in Rust
 
-- The only candidate of a directory is `AGENTS.md`. The all-ancestors profile keeps `AGENTS.md` and `.zcode/AGENTS.md`. The first hit is the only Project instruction file. Its `@include` files load as before.
+- The only candidate of a directory is `AGENTS.md`. The all-ancestors profile keeps `AGENTS.md` and `.zcode/AGENTS.md`. The first hit is the only Project instruction file, read raw (section "Sources").
 - The range is the directories from the working directory up to the nearest git root, inclusive; the git root is the nearest directory whose `.git` stats, of any kind (the worktree detection keeps its file-or-directory rule). Without a git root, or when the git root is the filesystem root, the range also includes the root itself (`/` or a drive root), which `PathStyle::ancestors` leaves out.
 - A stat error other than "missing" counts as a hit and ends the search, as in Node; the read then fails and nothing loads. A directory named `AGENTS.md` and a missing path are not hits. Kept difference: the Files port reports ENOTDIR as an I/O error, so it counts as a hit. It cannot arise for `<ancestor>/AGENTS.md` of an existing workspace root.
-- A directory outside the range loads no Project file, no `AGENTS.local.md` and no `.zcode/rules`. Inside the range those two sources still load.
+- A directory outside the range loads no Project file. The other sources are off under the Node profile (section "Sources").
 - In the nested descendant walk the Project instruction file of a directory is `AGENTS.md` only; `.zcode/AGENTS.md` is skipped.
 - The user file is deduplicated against the project file by path, as Node does (the user file wins; a project file equal to it also ends the search).
 
-### Known differences pending a user decision
+### Sources (user decision 2026-11-29)
 
-The Rust desktop loads sources that Node's instruction lookup has no counterpart for. This change does not touch them:
+The first version of this change left the sources that Node has no counterpart for on the desktop. The user decided to turn them off, as in Node. Under the Node profile the desktop loads exactly what Node loads:
 
-- the Managed `AGENTS.md` and `rules` directory;
-- the user `~/.zcode/rules` directory;
-- `AGENTS.local.md` and `.zcode/rules` inside the range;
-- `@include` expansion of the files above;
-- the size cap: Node reads the first 100 KiB of a file (`DEFAULT_MAX_BYTES`, `:27`), Rust skips a file over 4 MiB.
+| Source              | Node rule                                                                                                                                                                                              | Evidence                                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| User file           | `~/.zcode/AGENTS.md`, nothing else under `~/.zcode`                                                                                                                                                    | `adapters/src/context/index.ts:266-275`                                                                      |
+| Project file        | The one file of the lookup above                                                                                                                                                                       | `index.ts:232-259`                                                                                           |
+| Nested files        | After a successful Read, Edit, Write, ApplyPatch, Glob, Grep or Bash call: every folder from the touched one up to, not including, the workspace root; per folder the first priority file, `AGENTS.md` | `core/src/context/nested-instructions/discover.ts:191-216`, `:219-250`; `touched-paths.ts:44-90`             |
+| Managed file, rules | Not read: no managed source, no `~/.zcode/rules`, no `AGENTS.local.md`, no project or nested `.zcode/rules`, plain or conditional                                                                      | `resolveUserInstructions` builds two candidates only (`index.ts:120-163`)                                    |
+| `@include`          | Not expanded. The line stays text. Frontmatter and `<!-- -->` comments stay, and CRLF stays: the body is the raw bytes                                                                                 | `readInstructionSource`, `index.ts:188-207`; `buildInstructionSourceFile`, `request-user-context.ts:143-157` |
+
+Size and text rules:
+
+- Startup files (user and project): Node reads `min(size, 100 KiB)` bytes (`DEFAULT_MAX_BYTES = 100 * 1024`, `index.ts:27`, `:129`, `:160-163`, `:195-204`) and decodes them as UTF-8 (a cut inside a character gives U+FFFD). `truncated` is `size > 102400`: a file of exactly 102400 bytes is whole, one of 102401 is cut. A cut file gets the line `[File truncated: AGENTS.md]` after a blank line (`request-user-context.ts:144-146`; the file name is always `AGENTS.md`). The body is then trimmed with JavaScript `trim()` (which also strips a BOM), and an empty body is not announced (`:147-150`). There is no 4 MiB rule: a file of 10 MiB loads its first 100 KiB.
+- Nested files: `readTextFile` with `maxBytes = 16 KiB` (`discover.ts:18`, `:126-128`). The adapter cuts at a UTF-8 character boundary (`trimTruncatedUtf8Tail`, `adapters/src/fs/index.ts:179-185`, `text-metadata.ts:174-187`), turns CRLF into LF (`index.ts:191`) and reports `bytesRead` of the cut buffer. The reminder shows `Instructions from: <path relative to the workspace root>`, the content without trailing newlines and, for a cut file, `[truncated: showing first <bytesRead> of <size> bytes]` (`discover.ts:267-276`). Node delivers an empty `AGENTS.md` with an empty body; Rust does not announce an empty file.
+- Announcement text (full and delta): `Contents of <path> (<type>):` and a blank line and the body, per file, after the preamble (`instruction-files.ts:19-52`). The types are the project, user and auto-memory phrases only. The Rust text already matches; the delta text is checked against Node's `renderInstructionDelta` in `instructions_tests.rs`.
+
+Under the Node profile, in Rust:
+
+- One owner: `Scope::lookup` (the profile). `startup`, `directory` (`/cd`) and `nested` read it, and every consumer reaches the files through those three (the first announcement and the cold-resume delta, `/context`, the reread at a compaction boundary, the auxiliary requests, `/cd`, `nested_memory`).
+- `startup`: the user file, then the Project file chosen by `Layers`, both read raw with the 100 KiB rule. Nothing else: no Managed file, no `rules` directory, no `AGENTS.local.md`, no `@include`.
+- `directory` (`/cd`): the Project file only.
+- `nested`: per folder strictly between the touched file and the workspace root, `AGENTS.md` read as Node reads a nested file (16 KiB, character boundary, LF, no trailing newlines, truncation notice). No `AGENTS.local.md`, no `.zcode/rules`, no `@include`, no Managed or User conditional rules.
+- The TUI and `-p` (all ancestors) keep every source and the 4 MiB rule, unchanged.
+
+### Known differences that remain
+
+These are not turned off. They are about how Node delivers nested files, not about which files it loads, and the user has not decided on them:
+
+- **Nested delivery channel.** Node appends the nested files as one `nested_agents_md` reminder to the tool result that touched the folder, with marker lines, an intro text and a budget (`specs/nested-agents-md.md`). Rust delivers each file as a `nested_memory` attachment on the next step. The files and their text are the same; the wrapper is not.
+- **Nested triggers.** Node also triggers on Glob, Grep, ApplyPatch and on the working directory after a Bash call. Rust triggers on Read, Write and Edit only.
+- **Nested budget.** Node caps the nested bytes visible in the history at 64 KiB and drops broader folders first (`discover.ts:20`). Rust has no total cap.
+- **Legacy encodings.** Node's text reader detects GBK, GB2312, GB18030 and UTF-16LE files. Rust decodes every file as UTF-8 with replacement characters. A nested file with a NUL byte is skipped, as Node refuses a binary file.
+- **JavaScript `trim()` and U+0085.** Rust trims the announced body with `str::trim`, which strips U+0085 and keeps U+FEFF. The loader strips U+FEFF itself, so only a file that begins or ends with U+0085 differs from Node.
 
 ### Acceptance cases
 
-Unit tests are in `crates/context/src/rules_lookup_tests.rs` and `rules_lookup_edge_tests.rs`. Cases 1 to 6 are replayed from the golden `crates/context/tests/golden/instruction-lookup.json`, written by Node's own code with its production config (`scripts/rust-cli/instruction-lookup-goldens.ts`).
+Unit tests are in `crates/context/src/rules_lookup_tests.rs`, `rules_lookup_edge_tests.rs` and `rules_sources_tests.rs`. Cases 1 to 6 are replayed from the golden `crates/context/tests/golden/instruction-lookup.json`, cases 12 to 17 from `instruction-sources.json`. Both are written by Node's own code with its production config (`scripts/rust-cli/instruction-lookup-goldens.ts`, scenarios in `instruction-sources-scenarios.ts`).
 
 1. A stray `AGENTS.md` above the git root is ignored.
 2. The first match wins over deeper parents (an `AGENTS.md` in the git root beats the one above it; a nearer one beats the git root's).
@@ -1901,8 +1927,15 @@ Unit tests are in `crates/context/src/rules_lookup_tests.rs` and `rules_lookup_e
 9. The TUI profile still loads every ancestor and both file names.
 10. `/cd` directory rules, the nested ancestor rules and the nested descendant walk follow the profile.
 11. Box: `conversation-session/context/conversation-session-instruction-file-delta` passes on Rust, and `conversation-session/context/conversation-session-memory` still passes.
+12. Each of the Managed file, `~/.zcode/rules`, `AGENTS.local.md`, `.zcode/rules`, `.zcode/AGENTS.md` and an `@include` is absent on the desktop and present in the TUI.
+13. The body is raw on the desktop: frontmatter, comments, `@include` lines and CRLF stay; a BOM is trimmed.
+14. A file of 102400 bytes is whole; one of 102401 is cut and ends with `[File truncated: AGENTS.md]`; a cut inside a two or three byte character matches Node; a file over 4 MiB loads its first 100 KiB; the user file is cut the same way.
+15. A whitespace-only file announces nothing.
+16. Nested files match Node: one `AGENTS.md` per folder below the workspace root, root first; none from the workspace root; a 16 KiB file is whole, 16 KiB plus one byte is cut with the notice; CRLF becomes LF; no local file, rules or includes.
+17. The delta text equals Node's `renderInstructionDelta`.
+18. The first announcement, `/context`, an auxiliary request, a cold-resume delta, a compaction reread, `/cd` and `nested_memory` all see the same two startup files and the one nested file on the desktop, and every source in the TUI.
 
-Box result (2026-11-29, OrbStack box, Rust binary built from the change): the instruction file delta spec passes 1 of 1 and the memory spec passes 1 of 1.
+Box result of the first change (2026-11-29, OrbStack box): the instruction file delta spec passes 1 of 1 and the memory spec passes 1 of 1. The box result of the sources change is in the pull request.
 
 ## Known differences kept on purpose
 
