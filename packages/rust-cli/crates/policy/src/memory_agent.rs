@@ -156,8 +156,7 @@ fn contained_markdown_removal(command: &str, scope: &AgentScope<'_>) -> bool {
         if !style.is_absolute(argument) || !argument.ends_with(".md") {
             return false;
         }
-        let Some(relative) =
-            contained_relative(style, scope.root, &style.normalize(argument))
+        let Some(relative) = contained_relative(style, scope.root, &style.normalize(argument))
         else {
             return false;
         };

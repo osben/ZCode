@@ -145,7 +145,9 @@ fn contains_user_prose(messages: &[Message], cursor: Option<&MessageId>) -> bool
         matches!(user.origin, UserOrigin::Human)
             && user.content.iter().any(|block| match block {
                 ContentBlock::Text { text } => {
-                    text.split(is_js_space).filter(|word| !word.is_empty()).count()
+                    text.split(is_js_space)
+                        .filter(|word| !word.is_empty())
+                        .count()
                         >= MINIMUM_USER_WORDS
                 }
                 _ => false,

@@ -332,6 +332,34 @@ pub trait ModelDirectory: Send + Sync {
     async fn catalog(&self) -> ModelCatalog;
 }
 
+/// Node `AUXILIARY_MAX_OUTPUT_TOKENS`.
+const AUXILIARY_MAX_OUTPUT_TOKENS: u64 = 5_000;
+
+/// Node `auxiliaryModelOptions` (`core/src/model/auxiliary-model-options.ts`): the lowest reasoning level of the catalog card
+/// (its first) and the output limit `min(5000, the card's)`. A model the catalog does not list keeps its selection and 5000.
+pub async fn auxiliary_selection(
+    directory: Option<&dyn ModelDirectory>,
+    mut selection: ModelSelection,
+) -> (ModelSelection, u32) {
+    let mut max_tokens = AUXILIARY_MAX_OUTPUT_TOKENS;
+    if let Some(directory) = directory {
+        let catalog = directory.catalog().await;
+        let card = catalog
+            .models
+            .iter()
+            .find(|card| card.provider == selection.provider && card.model == selection.model);
+        if let Some(card) = card {
+            if let Some(level) = card.reasoning_levels.first() {
+                selection.reasoning = Some(level.clone());
+            }
+            if card.max_output_tokens > 0 {
+                max_tokens = max_tokens.min(card.max_output_tokens);
+            }
+        }
+    }
+    (selection, u32::try_from(max_tokens).unwrap_or(u32::MAX))
+}
+
 /// Fork (9.63): the model directory the workflow tools and the run service resolve model names against (Node
 /// `ModelCatalogPort`), set once the composition has opened the platform. Unset means the host has no catalog: the
 /// tools refuse `subagent_model` and the models a script names, as Node does without a port.

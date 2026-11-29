@@ -177,6 +177,8 @@ pub(crate) struct Setup {
     pub typed_compact: bool,
     /// Fork: `SessionDeps::hook_rows`; off by default (the TUI and `-p`).
     pub hook_rows: bool,
+    /// Fork (project memory, slice 4): `SessionDeps::memory_agents`; none by default.
+    pub memory_agents: Option<Arc<dyn rust_cli_kernel_api::memory_agent::ProjectMemoryAgents>>,
     /// 共用的存储（重开会话的测试）；缺省每次新建。
     pub store: Option<Arc<MemoryStore>>,
     /// 会话 actor 看到的存储外面再包一层全委托的代理（记下每一批、让某一批失败，peer_merged_tests.rs）；缺省不包。
@@ -240,6 +242,7 @@ impl Setup {
             session_start_extras: true,
             typed_compact: false,
             hook_rows: false,
+            memory_agents: None,
             store: None,
             store_hooks: None,
             machines: None,
@@ -356,6 +359,7 @@ impl Setup {
                 session_start_extras: self.session_start_extras,
                 typed_compact: self.typed_compact,
                 hook_rows: self.hook_rows,
+                memory_agents: self.memory_agents,
             },
             SessionState {
                 preserved_usage: Vec::new(),

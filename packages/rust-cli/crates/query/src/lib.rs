@@ -10,6 +10,7 @@
 //! 已实现：文本回路、工具执行器与中断语义。恢复分支、自动压缩、Stop hooks、中途输入属于
 //! 工作线 L1 的后续步骤。
 
+mod agent_run;
 mod assembler;
 mod compaction;
 // Classifier for `v4/conversation/contextComposition`; its consumer (the protocol handler) follows in the next PR.
@@ -35,6 +36,7 @@ mod step;
 mod stop_hooks;
 mod texts;
 
+pub use agent_run::{AgentMessage, AgentReply, AgentRun, AgentRunSpec};
 pub use deferred::{session_setting, step_tool_search};
 /// Fork (desktop App): the transcript the goal completion verifier reads (as the stop-time `/goal` evaluation).
 pub use limits::{RequestLimits, StopContinuations, ThinkingTokens, ToolHookContexts};

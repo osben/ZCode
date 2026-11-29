@@ -636,8 +636,12 @@ impl Actor {
             TurnOutcome::Success | TurnOutcome::HookStopped | TurnOutcome::StopHookPrevented
         );
         let failed = matches!(outcome, TurnOutcome::Failed { .. });
+        // Fork (project memory, slice 4): only a turn that ended in success feeds the extraction (Node schedules at the turn's
+        // completion, not after an interrupt, a failure or a hook stop).
+        let succeeded = matches!(outcome, TurnOutcome::Success);
         // A compaction turn has no run (`start_compaction`); only main-loop turns pause the queue.
         let main_loop = running.run.is_some();
+        let running_run = running.run.clone();
         let turn = running.turn.clone();
         let anchor_turn = running.turn.clone();
         // Fork (D2): Node's appendBrowserTurnScreenshot runs after the loop completed and before TurnComplete, and
@@ -665,6 +669,9 @@ impl Actor {
             usage,
         });
         self.turn_duration(turn, running.timing, interrupted).await;
+        if succeeded && main_loop {
+            self.schedule_extraction(running_run).await;
+        }
         self.goal_touched = true;
         self.after_turn(completed);
         if interrupted {

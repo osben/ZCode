@@ -47,11 +47,14 @@ pub enum SideSource {
     /// Fork: the mobile remote control's input prediction (`v4/conversation/inputPrediction`, Node `input_prediction`;
     /// specs/fork-rust-input-prediction.md). A workspace-scoped model call on the session's model.
     InputPrediction,
+    /// Fork (project memory, specs/fork-rust-project-memory.md slice 4): the extraction agent's requests (Node
+    /// `project_memory_extract`, the same name in the usage table and in the request header).
+    ProjectMemoryExtract,
 }
 
 impl SideSource {
     /// 全部来源（`from_wire` 按它查；测试核对它列全了）。
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::SessionTitle,
         Self::Rename,
         Self::HookPrompt,
@@ -64,6 +67,7 @@ impl SideSource {
         Self::ConnectivityProbe,
         Self::McpSampling,
         Self::InputPrediction,
+        Self::ProjectMemoryExtract,
     ];
 
     /// 本工程的来源名（`QuerySource` 序列化后的 `name`；用量表与请求头另经 [`Self::node_name`]）。
@@ -81,6 +85,7 @@ impl SideSource {
             Self::ConnectivityProbe => "provider_settings_connectivity",
             Self::McpSampling => "mcp_app_sampling",
             Self::InputPrediction => "input_prediction",
+            Self::ProjectMemoryExtract => "project_memory_extract",
         }
     }
 
@@ -105,7 +110,8 @@ impl SideSource {
             | Self::GitCommitMessage
             | Self::ConnectivityProbe
             | Self::McpSampling
-            | Self::InputPrediction => self.as_wire(),
+            | Self::InputPrediction
+            | Self::ProjectMemoryExtract => self.as_wire(),
         }
     }
 
@@ -121,7 +127,11 @@ impl SideSource {
             | Self::ConnectivityProbe
             | Self::McpSampling
             | Self::InputPrediction => true,
-            Self::SessionTitle | Self::Rename | Self::GoalSummaryTitle => false,
+            // The extraction runs in the background after the turn: an overloaded endpoint fails it (the cursor stays).
+            Self::SessionTitle
+            | Self::Rename
+            | Self::GoalSummaryTitle
+            | Self::ProjectMemoryExtract => false,
         }
     }
 
@@ -138,7 +148,8 @@ impl SideSource {
             | Self::GitCommitMessage
             | Self::ConnectivityProbe
             | Self::McpSampling
-            | Self::InputPrediction => false,
+            | Self::InputPrediction
+            | Self::ProjectMemoryExtract => false,
         }
     }
 
@@ -156,7 +167,8 @@ impl SideSource {
             | Self::GitCommitMessage
             | Self::ConnectivityProbe
             | Self::McpSampling
-            | Self::InputPrediction => false,
+            | Self::InputPrediction
+            | Self::ProjectMemoryExtract => false,
         }
     }
 
@@ -176,7 +188,8 @@ impl SideSource {
             | Self::WebFetch
             | Self::WebSearch
             | Self::GoalSummaryTitle
-            | Self::GoalVerification => false,
+            | Self::GoalVerification
+            | Self::ProjectMemoryExtract => false,
         }
     }
 }

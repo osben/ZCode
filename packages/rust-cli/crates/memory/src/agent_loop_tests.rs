@@ -194,7 +194,11 @@ async fn a_reply_without_a_tool_call_ends_the_run() {
 async fn a_tool_round_feeds_the_next_request_with_the_assistant_turn_and_the_results() {
     let host = Fake::new(|index| {
         Ok(if index == 0 {
-            reply(vec![call("t1", "Read", json!({ "file_path": "/mem/MEMORY.md" }))])
+            reply(vec![call(
+                "t1",
+                "Read",
+                json!({ "file_path": "/mem/MEMORY.md" }),
+            )])
         } else {
             say("Nothing to save.")
         })
@@ -234,9 +238,17 @@ async fn denied_calls_get_their_text_in_place_and_never_reach_the_host() {
                 call("a", "Read", json!({})),
                 call("b", "Agent", json!({})),
                 call("c", "Bash", json!({ "command": "git commit -m x" })),
-                call("d", "Write", json!({ "file_path": "/mem/x.md", "content": "c" })),
+                call(
+                    "d",
+                    "Write",
+                    json!({ "file_path": "/mem/x.md", "content": "c" }),
+                ),
                 call("e", "Missing", json!({})),
-                call("f", "Write", json!({ "file_path": "/etc/x.md", "content": "c" })),
+                call(
+                    "f",
+                    "Write",
+                    json!({ "file_path": "/etc/x.md", "content": "c" }),
+                ),
             ])
         } else {
             say("done")
@@ -261,7 +273,11 @@ async fn denied_calls_get_their_text_in_place_and_never_reach_the_host() {
             true
         )
     );
-    assert!(found[2].1.starts_with("Only read-only shell commands and rm"));
+    assert!(
+        found[2]
+            .1
+            .starts_with("Only read-only shell commands and rm")
+    );
     assert_eq!(found[3], ("d".to_owned(), "ran Write".to_owned(), false));
     assert_eq!(
         found[4].1,
@@ -274,7 +290,10 @@ async fn denied_calls_get_their_text_in_place_and_never_reach_the_host() {
 async fn a_call_without_a_result_gets_the_missing_result_text() {
     let mut host = Fake::new(|index| {
         Ok(if index == 0 {
-            reply(vec![call("a", "Read", json!({})), call("b", "Grep", json!({}))])
+            reply(vec![
+                call("a", "Read", json!({})),
+                call("b", "Grep", json!({})),
+            ])
         } else {
             say("done")
         })
@@ -302,7 +321,10 @@ async fn results_follow_the_calls_order_and_the_batch_messages_follow_the_result
     use rust_cli_kernel_api::message::AttachmentMessage;
     let mut host = Fake::new(|index| {
         Ok(if index == 0 {
-            reply(vec![call("a", "Read", json!({})), call("b", "Read", json!({}))])
+            reply(vec![
+                call("a", "Read", json!({})),
+                call("b", "Read", json!({})),
+            ])
         } else {
             say("done")
         })
@@ -360,14 +382,24 @@ async fn a_tool_error_is_a_result_not_a_failure() {
     let renders = host.renders.lock().unwrap();
     assert_eq!(
         results(&renders[1]),
-        vec![("a".to_owned(), "File has not been read yet".to_owned(), true)]
+        vec![(
+            "a".to_owned(),
+            "File has not been read yet".to_owned(),
+            true
+        )]
     );
 }
 
 #[tokio::test]
 async fn a_close_while_the_request_is_in_flight_runs_no_tool() {
     let cancel = CancellationToken::new();
-    let mut host = Fake::new(|_| Ok(reply(vec![call("a", "Write", json!({ "file_path": "/mem/x.md", "content": "c" }))])));
+    let mut host = Fake::new(|_| {
+        Ok(reply(vec![call(
+            "a",
+            "Write",
+            json!({ "file_path": "/mem/x.md", "content": "c" }),
+        )]))
+    });
     host.cancel_on_generate = Some(cancel.clone());
     let ending = run_agent_loop(&host, prompt(), 5, &scope(), &cancel).await;
     assert_eq!(ending, Ending::Aborted);

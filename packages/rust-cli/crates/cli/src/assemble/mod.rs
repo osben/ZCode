@@ -783,6 +783,9 @@ pub(crate) async fn kernel(
                 .with_fallback(Arc::new(project_memory::ProjectFileRoots(roots.clone()))),
         ));
         extensions.memory_roots = Some(roots);
+        // Slice 4: the extraction after a successful turn (the runtime builds it from the table and the gates above) reads the
+        // `memory-extraction` override from the same home as the guidance override.
+        extensions.memory_overrides_home = project_memory::overrides_home(env);
     }
     // Fork (rule 18): Node's `memory.storageRoot` is the configured storage dir (not its `cli` subdirectory).
     extensions.agent_memory_root = rust_cli_runtime::configured_agent_memory_root(

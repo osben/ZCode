@@ -25,7 +25,8 @@ fn materialize(case: &ManifestCase) -> tempfile::TempDir {
             continue;
         }
         fs::write(&target, file.content.clone().unwrap_or_default()).expect("write");
-        let when = UNIX_EPOCH + Duration::from_millis(u64::try_from(file.mtime_ms).expect("positive"));
+        let when =
+            UNIX_EPOCH + Duration::from_millis(u64::try_from(file.mtime_ms).expect("positive"));
         fs::File::options()
             .write(true)
             .open(&target)

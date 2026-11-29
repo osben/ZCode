@@ -103,7 +103,10 @@ async fn read_preview(path: &Path) -> Option<String> {
     use tokio::io::AsyncReadExt;
     let file = rust_cli_fs::open_read(path).await.ok()?;
     let mut bytes = Vec::new();
-    file.take(PREVIEW_BYTES).read_to_end(&mut bytes).await.ok()?;
+    file.take(PREVIEW_BYTES)
+        .read_to_end(&mut bytes)
+        .await
+        .ok()?;
     let text = String::from_utf8_lossy(&bytes);
     Some(
         text.split_inclusive('\n')

@@ -209,6 +209,10 @@ pub struct RequestOptions {
     /// the compact summary's fallback after its streaming leg failed before any content block finished.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub non_streaming: bool,
+    /// Fork (project memory, slice 4): the request is not written to the model trace (Node `skipTranscript` of the extraction).
+    /// Never serialized; false for every other request.
+    #[serde(skip)]
+    pub skip_transcript: bool,
     /// Fork: where the transport writes how far the last attempt got (the compact summary's replay gate). Never
     /// serialized; `None` for every ordinary request.
     #[serde(skip)]

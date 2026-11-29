@@ -264,6 +264,7 @@ async fn session_with_hooks(
             session_start_extras: true,
             typed_compact,
             hook_rows,
+            memory_agents: None,
         },
         SessionState {
             preserved_usage: Vec::new(),

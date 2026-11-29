@@ -37,6 +37,7 @@ rust-cli-compact.workspace = true
 rust-cli-context.workspace = true
 rust-cli-ext.workspace = true
 rust-cli-hooks.workspace = true
+rust-cli-memory.workspace = true
 rust-cli-policy.workspace = true
 # /context 的延迟加载规则看模型卡片（docs/specs/rust-cli/context-usage.md §3）。
 rust-cli-prompts.workspace = true

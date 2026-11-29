@@ -5,7 +5,8 @@ use crate::extraction_golden::{GoldenEntry, golden};
 fn every_prompt_case_equals_nodes_output() {
     for case in golden().prompt_cases {
         let manifest: Vec<_> = case.manifest.iter().map(GoldenEntry::entry).collect();
-        let built = build_extraction_prompt(&manifest, case.message_count, case.override_body.as_deref());
+        let built =
+            build_extraction_prompt(&manifest, case.message_count, case.override_body.as_deref());
         assert_eq!(built, case.expected, "{}", case.name);
     }
 }
@@ -18,7 +19,9 @@ fn the_frozen_fixture_is_the_default_prompt_with_a_manifest() {
     let entry = ManifestEntry {
         filename: "database-test-policy.md".to_owned(),
         mtime_ms: 1_784_163_723_456,
-        description: Some("Database tests must use the real database rather than mocks.".to_owned()),
+        description: Some(
+            "Database tests must use the real database rather than mocks.".to_owned(),
+        ),
         kind: Some("feedback".to_owned()),
     };
     let built = build_extraction_prompt(&[entry], 2, None);
@@ -32,9 +35,18 @@ fn iso_timestamps_follow_to_iso_string() {
     assert_eq!(iso_timestamp(1_784_163_723_456), "2026-07-16T01:02:03.456Z");
     assert_eq!(iso_timestamp(-1), "1969-12-31T23:59:59.999Z");
     assert_eq!(iso_timestamp(951_782_400_000), "2000-02-29T00:00:00.000Z");
-    assert_eq!(iso_timestamp(253_402_300_799_999), "9999-12-31T23:59:59.999Z");
-    assert_eq!(iso_timestamp(253_402_300_800_000), "+010000-01-01T00:00:00.000Z");
-    assert_eq!(iso_timestamp(-62_198_755_200_000), "-000001-01-01T00:00:00.000Z");
+    assert_eq!(
+        iso_timestamp(253_402_300_799_999),
+        "9999-12-31T23:59:59.999Z"
+    );
+    assert_eq!(
+        iso_timestamp(253_402_300_800_000),
+        "+010000-01-01T00:00:00.000Z"
+    );
+    assert_eq!(
+        iso_timestamp(-62_198_755_200_000),
+        "-000001-01-01T00:00:00.000Z"
+    );
 }
 
 #[test]

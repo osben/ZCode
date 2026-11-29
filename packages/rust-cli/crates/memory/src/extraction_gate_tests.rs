@@ -61,7 +61,11 @@ fn a_tool_result_message_is_not_a_conversation_message() {
 fn a_write_without_a_path_or_with_a_non_string_path_is_not_a_direct_write() {
     use rust_cli_kernel_api::message::AssistantMessage;
     use serde_json::json;
-    let tools = [json!({}), json!({ "file_path": 4 }), json!({ "file_path": "" })];
+    let tools = [
+        json!({}),
+        json!({ "file_path": 4 }),
+        json!({ "file_path": "" }),
+    ];
     for input in tools {
         let history = vec![
             messages(&golden().eligibility[0].messages).remove(0),

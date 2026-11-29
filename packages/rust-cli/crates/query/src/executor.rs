@@ -118,7 +118,7 @@ enum Unwrapped {
     Refused(String),
 }
 
-fn text_output(text: String) -> ToolOutput {
+pub(crate) fn text_output(text: String) -> ToolOutput {
     ToolOutput {
         content: vec![ToolResultContent::Text { text }],
         is_error: true,
@@ -641,7 +641,7 @@ async fn execute_when_connected(
 }
 
 /// 执行一个调用：登记意图 → 通知开始 → 执行管线（进度同时转发）。管线排在结果前后的消息一并交出。
-async fn execute(
+pub(crate) async fn execute(
     scope: Arc<RunScope>,
     tool: Arc<dyn Tool>,
     id: ToolUseId,

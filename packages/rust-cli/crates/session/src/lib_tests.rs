@@ -361,6 +361,7 @@ pub(super) async fn tool_session_with(
             session_start_extras: true,
             typed_compact: false,
             hook_rows,
+            memory_agents: None,
         },
         SessionState {
             preserved_usage: Vec::new(),

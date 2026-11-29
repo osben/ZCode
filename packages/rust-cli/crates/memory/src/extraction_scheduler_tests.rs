@@ -31,7 +31,12 @@ fn every_scripted_scenario_matches_nodes_scheduler() {
                     None
                 }
                 _ => {
-                    assert_eq!(op.exec, Some(running - 1), "{}: the running one ends", case.name);
+                    assert_eq!(
+                        op.exec,
+                        Some(running - 1),
+                        "{}: the running one ends",
+                        case.name
+                    );
                     scheduler.finished(match op.status.as_deref() {
                         Some("success") => Status::Success,
                         Some("no-op") => Status::NoOp,

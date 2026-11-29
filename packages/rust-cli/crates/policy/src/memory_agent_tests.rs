@@ -70,7 +70,8 @@ fn the_two_deny_texts_and_the_catalog_miss_are_fixed() {
     assert_eq!(
         evaluate_agent_call("Agent", &input, true, &scope),
         Verdict::Denied(
-            "only Read, Grep, Glob, read-only Bash, and Edit/Write within /m are allowed".to_owned()
+            "only Read, Grep, Glob, read-only Bash, and Edit/Write within /m are allowed"
+                .to_owned()
         )
     );
     assert_eq!(
