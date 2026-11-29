@@ -117,7 +117,7 @@ Filled from the Rust E2E run; one row per method family or command group. Status
 
 The PR gate is the curated spec list below, run one spec at a time (`pnpm test:e2e -- --spec <file>` with `ZCODE_E2E_AGENT_RUNTIME=rust`), never with `ZCODE_E2E_MAX_INSTANCES>1` on the shared `.e2e-home` (workers wipe each other's HOME). A failing gate spec is rerun under Node: a failure on both runtimes is not a parity gap.
 
-`first-send`, `stop-empty`, `v4-vertical-slice`, `v4-permission`, `permission-full-access`, `ask-user-question-keyboard-navigation`, `v4-model-switch`, `model-config`, `v4-rename`, `v4-compact`, `compact`, `v4-edit`, `v4-fork`, `v4-rewind-files`, `v4-delete`, `v4-queue`, `queue-operations`, `running-queue`, `v4-sendnow`, `v4-attachment`, `attachment-resume`, `v4-goal`, `tool-actions`, `bash-direct-output`, `v4-plan-shortcut`, `plan-mode-capabilities`, `v4-input-control`, `v4-load-older`, `context-window-cold-resume`, `tool-history-order`, `v4-stop-queue`, `interrupted-actions`, `background-file-diff`, `guarded-batch-delete`, `subagent-parallel-projection`, `send-message-resume-stop`, `v4-background-work`, `v4-rewind-queue-background`, `running-send-now`, `compact-manual-queue`, `running-actions`, `subagent-interaction-delegate`, `background-bash-output`, `background` (all under `test/e2e/conversation-session/conversation-session-*.test.ts`), and `context/conversation-session-memory` (`test/e2e/conversation-session/context/conversation-session-memory.test.ts`; passes 1 of 1 on Rust and on Node, 2026-11-29, [fork-rust-project-memory.md](fork-rust-project-memory.md) section 6.6).
+`first-send`, `stop-empty`, `v4-vertical-slice`, `v4-permission`, `permission-full-access`, `ask-user-question-keyboard-navigation`, `v4-model-switch`, `model-config`, `v4-rename`, `v4-compact`, `compact`, `v4-edit`, `v4-fork`, `v4-rewind-files`, `v4-delete`, `v4-queue`, `queue-operations`, `running-queue`, `v4-sendnow`, `v4-attachment`, `attachment-resume`, `v4-goal`, `tool-actions`, `bash-direct-output`, `v4-plan-shortcut`, `plan-mode-capabilities`, `v4-input-control`, `v4-load-older`, `context-window-cold-resume`, `tool-history-order`, `v4-stop-queue`, `interrupted-actions`, `background-file-diff`, `guarded-batch-delete`, `subagent-parallel-projection`, `send-message-resume-stop`, `v4-background-work`, `v4-rewind-queue-background`, `running-send-now`, `compact-manual-queue`, `running-actions`, `subagent-interaction-delegate`, `background-bash-output`, `background` (all under `test/e2e/conversation-session/conversation-session-*.test.ts`), and `context/conversation-session-memory` (`test/e2e/conversation-session/context/conversation-session-memory.test.ts`; passes 1 of 1 on Rust and on Node, 2026-11-29, [fork-rust-project-memory.md](fork-rust-project-memory.md) section 6.6), and `context/conversation-session-instruction-file-delta` (same directory; passes 1 of 1 on Rust after the lookup change below, 2026-11-29).
 
 `hooks/conversation-session-hooks-lifecycle` (in the `hooks/` subfolder, which the list above does not cover) is not in the gate: HK-LC-01 fails on Node too (container run on 6d9b41880), and HK17 and the other cases in "Open gaps" fail only on Rust. HK17 fails on both runtimes, at different points: Node runs the first-input `/compact` and fails later at the SessionStart details of the follow-up turn (`assertHookTurnDetails` finds 0 of 5 rows; the coverage matrix's 5/5 is the strict-case-local replay `desktop-e2e-20260828-081558-366`, not a current run), while Rust stopped at the `/compact` itself: an empty history made the manual compaction fail with `NoMessages` instead of Node's healthy no-op — fixed (a manual compaction with no history is `Skipped`, like too little history; `compact` crate).
 
@@ -921,8 +921,8 @@ Two memory profiles exist, one per surface. They never run in the same session.
 - Why the desktop does not take the auto-memory directory: it is computed once per process from the git root at start. The E2E `instruction-file-delta` runs `git init` after the app
   starts, so the live prompt named the parent repo's directory and a cold resume named a new one. Node passes because it has no such section.
 - Acceptance: `cli` `options` unit tests (desktop offers no auto-memory directory even without the disable flag; TUI offers one; the disable flag still wins on TUI). E2E
-  `conversation-session-memory` on Rust and on Node in the box, 1 of 1 each (2026-11-29). `instruction-file-delta` still fails on Rust for a different reason (the rules loader reads
-  ancestor files above the git root, [fork-rust-project-memory.md](fork-rust-project-memory.md) section 6.6), not because of memory.
+  `conversation-session-memory` on Rust and on Node in the box, 1 of 1 each (2026-11-29). `instruction-file-delta` failed on Rust for a different reason (the rules loader read
+  ancestor files above the git root, [fork-rust-project-memory.md](fork-rust-project-memory.md) section 6.6), not because of memory; see "Project instruction file lookup on the desktop app-server".
 
 ## Gen UI widget state (`sendText.genUiContext`, Node `gen-ui-model-context.md`, `attachGenUiContext`)
 
@@ -1886,6 +1886,8 @@ All are unit tests in `crates/context/src/rules_lookup_tests.rs`. The Node colum
 7. The TUI profile still loads every ancestor.
 8. `/cd` directory rules and nested conditional rules follow the profile.
 9. Box: `conversation-session/context/conversation-session-instruction-file-delta` passes on Rust, and `conversation-session/context/conversation-session-memory` still passes.
+
+Box result (2026-11-29, OrbStack box, Rust binary built from the change): the instruction file delta spec passes 1 of 1 and the memory spec passes 1 of 1.
 
 ## Known differences kept on purpose
 
