@@ -287,3 +287,6 @@ mod always_ask;
 
 #[path = "lib_tests_generic.rs"]
 mod generic_contents;
+
+#[path = "lib_tests_memory.rs"]
+mod memory_rule;

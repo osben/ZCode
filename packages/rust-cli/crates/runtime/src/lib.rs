@@ -306,7 +306,11 @@ impl LocalKernel {
             extensions.streaming_input,
         );
         let late = Arc::new(late::LateCompactor::default());
-        let gate = assemble::gate(&ports, extensions.node_desktop);
+        let gate = assemble::gate(
+            &ports,
+            extensions.node_desktop,
+            extensions.memory_files.clone(),
+        );
         let base = assemble::base_tools(&ports, &defaults, &extensions, (traits, &gate));
         let ext = assemble::ext(
             &ports,
@@ -396,7 +400,10 @@ impl LocalKernel {
                     as Arc<dyn rust_cli_kernel_api::subagent_config::SubagentSkillGrants>,
                 extensions.agent_memory_root.clone(),
             ),
-            extensions.project_memory.clone(),
+            (
+                extensions.project_memory.clone(),
+                extensions.memory_files.clone(),
+            ),
         ));
         // Fork: a subagent reads its root session's tool-search mode and memory switch.
         if let Some(modes) = &extensions.tool_search_modes {
@@ -439,6 +446,7 @@ impl LocalKernel {
                 off_peak: off_peak_decisions,
                 tool_search_modes: extensions.tool_search_modes.clone(),
                 project_memory: extensions.project_memory.clone(),
+                memory_files: extensions.memory_files.clone(),
             },
         });
         // 两处晚绑定（late.rs）：ToolSearch 的目录看 agents 的注册表；任务提醒读 agents 的清单（agents 要用上下文）。

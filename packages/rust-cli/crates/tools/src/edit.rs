@@ -290,6 +290,8 @@ impl Tool for EditTool {
         let new_string = adapt_new(&input.old_string, &actual, &input.new_string);
         let updated = apply(&content, &actual, &new_string, input.replace_all)
             .map_err(|message| failed(message.to_owned()))?;
+        // Fork (project memory): Node stamps the edited content before it is written, remembered and published.
+        let updated = self.files.stamped(&context, &path, updated).await;
         let not_in_context =
             exists && (!lastly.as_ref().is_some_and(FileState::is_in_context) || recovered);
         let bytes = encode(&updated, encoding, endings);

@@ -226,3 +226,33 @@ async fn a_child_reads_the_root_sessions_switch_and_a_failed_read_is_off() {
         None
     );
 }
+
+/// Fork (project memory, slice 3): the child's own root is what its Write and Edit may use while it runs, never the parent's.
+#[tokio::test]
+async fn a_childs_root_is_registered_for_its_run_only() {
+    use rust_cli_kernel_api::memory_files::{MemoryFileRootTable, MemoryFileRoots};
+    let table = Arc::new(MemoryFileRootTable::new());
+    let parent = SessionId::new("sess_main");
+    let child = SessionId::new("sess_subagent_agent_1");
+    table.set(&parent, PathBuf::from("/store/memories/projects/p/memory"));
+    let own = root(
+        AgentMemoryScope::Project,
+        Path::new("/store"),
+        Path::new("/work"),
+        "code reviewer",
+    );
+    let guard = super::register_root(Some(&table), &child, own.clone());
+    assert_eq!(
+        table.root(&child).await.as_deref(),
+        own.to_str(),
+        "the child's own root"
+    );
+    assert_eq!(
+        table.root(&parent).await.as_deref(),
+        Some("/store/memories/projects/p/memory"),
+        "the parent keeps its own"
+    );
+    drop(guard);
+    assert_eq!(table.root(&child).await, None);
+    assert!(super::register_root(None, &child, own).is_none());
+}

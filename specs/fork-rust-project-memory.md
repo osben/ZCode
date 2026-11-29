@@ -69,8 +69,14 @@ The gate function is `resolveEnabledProjectMemoryRoot` (`core/src/runtime/helper
   the model through Write/Edit. The runtime stamps `metadata.node_type: memory` and `metadata.originSessionId` once, only when
   the origin is missing or empty (`core/src/memory/origin-session.ts:8-51`, called from `core/src/tool/handlers/write.ts:131` and
   `edit.ts:535`): the front matter is parsed with the `yaml` package `Document`, `node_type` is put first in `metadata`, the
-  document is serialized again, CRLF is kept. A file whose front matter is missing, broken, or whose `metadata` is not a map is
-  written untouched. The same stamp applies to a custom agent's own root.
+  document is serialized again with `Document.toString()`. That rewrites the whole block, not only `metadata`: a scalar longer
+  than 80 UTF-16 units is folded, children are indented by two spaces, a flow map is rewritten, a quoted empty origin keeps its
+  quote style. The line ending of the opening fence decides the line ending of the rewritten block (a file with LF in the fence and
+  CRLF below it comes out LF in the block). A file whose front matter is missing, broken (a YAML error such as `: ` in a plain
+  value or a duplicate key), or whose `metadata` is not a map is written untouched. So is a map with no `metadata` key: `set`
+  stores a plain object there, which is not a map node (checked against yaml 2.9.1; section 6.3). A front matter with no
+  content at all (only blank lines) is stamped, because the document has no root yet and `set` builds a real mapping. The same
+  stamp applies to a custom agent's own root.
 - Index (`core/src/memory/index-content.ts:16-130`): drop a leading YAML block, drop top-level HTML comment tokens found by
   `marked` `Lexer` (`gfm: false`), trim, then cap at 200 lines and 25,000 UTF-16 units. Over the cap the middle is replaced by a marker
   line, 30 percent of the budget stays at the head, 70 percent at the tail, and a fixed warning line is appended.
@@ -96,7 +102,10 @@ All of it only when the gate is open.
 `updatedInput` recheck `permission-input-recheck.ts:58-74`): a Write or Edit whose resolved path is inside the memory root, ends in
 `.md`, and has no sensitive segment is allowed (`ruleId memory.file.markdown`), also in plan mode. It never overrides an
 explicit deny (except `mode.plan.nonReadOnly`), `alwaysAsk`, a project ask rule or a PreToolUse ask. Everything else keeps the
-normal decision. The root comes from the tool executor's `getMemoryRoot`; for a custom agent it is that agent's own root
+normal decision. Node's auto mode denies every call (`mode.auto.unimplemented`) before this rule, so the rule never applies there.
+After a PermissionRequest hook rewrote the input, `permission-input-recheck.ts` decides again (not in guarded mode): a deny
+stays a deny, an ask is put to the user again (without running the hooks) only when a project ask rule asked or the new path is
+anywhere under the memory root, and any other result lets the hook's answer stand. The root comes from the tool executor's `getMemoryRoot`; for a custom agent it is that agent's own root
 (`core/src/runtime/methods/subagent.ts:470`).
 
 ### 1.5 Extraction
@@ -426,6 +435,65 @@ Order: 1, then 2, then 3, then 4, then 5, then 6. Slices 2 and 3 can run in para
   `memory.use`, storage root). It reads the switch only for a child whose profile has a `memory` scope. A failed read counts as off for the
   child. The TUI and `-p` have no table and keep their behavior.
 - Not in this slice: `query::run` does not `ensure` the table. Slice 2 adds that call beside the tool-search one, so a session whose open read failed asks again before its first request.
+
+### 6.3 Slice 3 as built
+
+- Where the code is. Slice 2 owns the `memory` crate, so the containment, the sensitive segments and the stamp are not there:
+  `policy/src/memory_file.rs` (containment, segments, the rule as a step on the inner result), `tools/src/memory_stamp.rs`,
+  `memory_stamp_yaml.rs` and `memory_stamp_fold.rs` (the stamp). `kernel-api/src/memory_files.rs` is the one new kernel-api file.
+- Where the root comes from. `MemoryFileRoots` (session to memory directory, read by the policy gate and the file tools) and its
+  one writable owner `MemoryFileRootTable`. A session with no entry has no rule and no stamp; a subagent child never reads its
+  parent's entry. The agents crate registers a child's own persistent root for the length of its run (a guard forgets it on every
+  exit path). The runtime takes the table from `Extensions::memory_files`, hands it to the gate, the file tools and the agents, and
+  forgets a session's entry at close. **Nothing in production gives that table yet, so the rule and the stamp are off everywhere
+  until slice 2 does.** The table must only be offered where project memory may exist, which excludes a primary environment that is
+  not local (section 7): the only place that knows is the assembly (`Deployment::primary_is_local`), which slice 2 owns, and a
+  remote primary must not widen the allow rule to paths on the remote machine. Slice 2's `MemoryRoots` (the gate, then
+  `ProjectMemoryRoot::resolve`) must create the table when the gate may be open, put it in `Extensions::memory_files`, and call
+  `MemoryFileRootTable::set(session, root)` at session open for a root session, a fork and a side chat. A custom agent's own root
+  needs only the table.
+- Decision order. The rule is applied to the inner result of the decision chain, after the auto-base denial and before the outer
+  chain (plan, dont-ask, no-prompt, classifier). A plain ask (the mode's, or the safety check that asks for any path with a `.zcode`
+  ancestor, which every real root has) of a safe target becomes an allow. A deny, an ask rule, an always-ask and any call in auto mode
+  stay as they were. The safety ask is why the rule must sit before the outer chain: under Node's plan mode the outer chain would turn
+  that ask into the plan denial. A call on an extra machine, and any tool but Write and Edit, are not memory writes.
+  `check_rules` (the check after a hook allows or asks) applies the same step, so a PreToolUse hook's own ask still reaches the user
+  with the hook's message, as Node keeps `hook.PreToolUse.ask`.
+- The recheck. `PermissionGate::recheck_updated_input` (default: none; an additive method on the kernel-api trait, so no
+  implementor changes) runs the inner chain with the memory step on the input a PermissionRequest hook rewrote: deny gives deny, an
+  ask rule or a target anywhere under the root (also a sensitive path or a name that is not lower-case `.md`) gives an ask that the
+  pipeline puts to the user without running the hooks again, anything else lets the hook's answer stand (also in plan mode, where
+  only the calls the plan gate lets through can reach a prompt). Not in guarded mode. This is Node's whole recheck, so for every
+  tool a hook rewrite into a path with a deny rule is now refused (before, Rust ran it).
+- Read before write. `FileTools::auto_allowed` (Rust only, the rule that skips the read check when a permission rule already allows
+  the write) is false for anything under the memory root: Node requires a Read before an existing memory file is overwritten, and the
+  allow rule must not turn that off.
+- The stamp. `stamp(content, resolved path, root, session id)` runs before the bytes are encoded in Write and in Edit, and the stamped
+  text is what is written, kept in the read state, sent to the language server and recorded in the checkpoint. The session id is the
+  tool context's session, `sess_<uuid>` for a root session and `sess_subagent_agent_<uuid>` for a child, the same strings Node
+  writes. Nothing is stamped unless the path ends in lower-case `.md` and is under the root (a sensitive segment does not matter
+  here, as in Node).
+- Byte equality for the stamp. The Rust emitter reproduces `Document.toString()` for the shapes a model writes: top-level `key: value`
+  lines and one `metadata:` block of the same lines, where a value is a one-line plain, single quoted or double quoted string, a
+  boolean, a null or a plain integer. It reproduces the 80 column fold of `foldFlowLines` in UTF-16 units, the quoting a plain value
+  needs, and the style of a replaced origin. Anything outside that set is declined and the file is written untouched (no stamp): a
+  comment, a blank line, a flow collection, a block scalar, an anchor, a tab, a multi-line scalar, a double quoted escape other than
+  `\"` and `\\`, a number that is not a plain integer, a nested map other than `metadata`. Node stamps most of those, so this is the
+  documented divergence on exotic input. Where Node reports a YAML error it also writes the file untouched, so declining is never
+  stricter than Node on a broken file.
+- Goldens. `scripts/rust-cli/project-memory-write-goldens.ts` (with three helper modules, run with
+  `TSX_TSCONFIG_PATH=$PWD/scripts/rust-cli/tsconfig.memory-write-goldens.json pnpm exec tsx ...`) writes
+  `policy/tests/golden/memory-file-permission.json` (88 inputs by 8 base decisions, Node's `targetsMemoryFile` too) and
+  `tools/tests/golden/memory-stamp.json` (about 80 named files and 420 seeded cases, 416 stamped by Node, yaml 2.9.1). The tests
+  require byte equality on every case marked as a model shape (218 cases) and "exact or untouched" on the rest (283 cases: 268 are
+  exact, 15 are untouched).
+- Known differences. (1) No table is given in production yet, so no session, main or child, gets the rule or the stamp (see
+  above). (2) The rule judges the path the tool writes: Rust trims a path argument (`" /root/x.md"` is `/root/x.md`), Node's rule
+  does not, so Node's rule would not have matched that string. (3) Node's `relative` check on Windows is not covered (the generator
+  runs on POSIX). (4) The exotic shapes above. (5) A `\r` that is not part of a line break declines the file.
+- What slice 4 needs. The table and the registration of main-equivalent sessions above; the extraction and dream tool gates are
+  separate `ScopedGate`s and do not use this rule (Node's memory agents have their own allow lists).
+- Not run. No desktop E2E (turn E): it needs the box and the main-session registration.
 
 ## 7. Decisions (2026-11-28)
 
