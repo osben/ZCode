@@ -22,8 +22,6 @@ pub(crate) struct Golden {
     pub(crate) scheduler_cases: Vec<SchedulerCase>,
     #[serde(rename = "manifestCases")]
     pub(crate) manifest_cases: Vec<ManifestCase>,
-    #[serde(rename = "requestShapes")]
-    pub(crate) request_shapes: Vec<Value>,
 }
 
 pub(crate) fn golden() -> Golden {

@@ -1,10 +1,10 @@
 use super::*;
-use crate::extraction_golden::golden;
+use crate::extraction_golden::{GoldenEntry, golden};
 
 #[test]
 fn every_prompt_case_equals_nodes_output() {
     for case in golden().prompt_cases {
-        let manifest: Vec<_> = case.manifest.iter().map(|entry| entry.entry()).collect();
+        let manifest: Vec<_> = case.manifest.iter().map(GoldenEntry::entry).collect();
         let built = build_extraction_prompt(&manifest, case.message_count, case.override_body.as_deref());
         assert_eq!(built, case.expected, "{}", case.name);
     }

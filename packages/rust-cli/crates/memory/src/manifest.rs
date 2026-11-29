@@ -27,7 +27,7 @@ pub async fn scan_manifest(root: &Path) -> Vec<ManifestEntry> {
         }
     }
     // Stable, as `Array.prototype.sort`: files of one modification time keep the listing order.
-    entries.sort_by(|left, right| right.mtime_ms.cmp(&left.mtime_ms));
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.mtime_ms));
     entries.truncate(FILE_LIMIT);
     entries
 }

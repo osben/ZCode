@@ -1,8 +1,13 @@
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test: prepares a temporary directory with the standard library"
+)]
+
 use std::fs;
 use std::time::{Duration, UNIX_EPOCH};
 
 use super::*;
-use crate::extraction_golden::{ManifestCase, golden};
+use crate::extraction_golden::{GoldenEntry, ManifestCase, golden};
 use crate::extraction_prompt::format_manifest;
 
 fn materialize(case: &ManifestCase) -> tempfile::TempDir {
@@ -40,7 +45,7 @@ async fn every_manifest_case_equals_nodes_scan() {
             scan = scan.join(sub);
         }
         let found = scan_manifest(&scan).await;
-        let expected: Vec<_> = case.expected.iter().map(|entry| entry.entry()).collect();
+        let expected: Vec<_> = case.expected.iter().map(GoldenEntry::entry).collect();
         if cfg!(unix) {
             assert_eq!(found, expected, "{}", case.name);
             assert_eq!(format_manifest(&found), case.formatted, "{}", case.name);

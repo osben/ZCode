@@ -22,6 +22,7 @@ mod files;
 mod generic;
 mod guarded;
 mod local_rules;
+pub mod memory_agent;
 pub mod memory_file;
 mod paths;
 mod removal;
