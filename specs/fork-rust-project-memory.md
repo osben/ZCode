@@ -467,8 +467,8 @@ Order: 1, then 2, then 3, then 4, then 5, then 6. Slices 2 and 3 can run in para
   `{{x{{memoryRoot}}` substitutes the inner name, `{{ memoryRoot }}` stays. Order in the session text: Memory, then the execution worktree
   notice if any, Context management, Working style, `# Finishing work`, `# Memory, notes and feedback`, Token budget. Finishing work and
   the notes are sent with every desktop main request (and its compaction request) that uses the default prompt, memory on or off, from
-  texts written by the generator out of Node's constants. Rust's own "Working style" text is the third paragraph of Node's Context
-  management and stays. `/context` lists "Memory" (gate open), "Finishing work" and "Memory notes".
+  texts written by the generator out of Node's constants. Rust's "Context management" and "Working style" sections joined by a blank line are byte for byte
+  Node's Context management section (checked), so they stay. `/context` lists "Memory" (gate open), "Finishing work" and "Memory notes".
 - Index. `rust_cli_memory::format_project_memory_index` is Node's formatter. The comment stripper is a port of marked 16.4's block lexer
   (`memory/src/blocks.rs`, regexes kept verbatim and run by `regress`, which has JS semantics), including the places where raw text is merged or
   dropped. Agreement with marked is tested on 79 hand-written cases and a seeded corpus of 700 mixes of block shapes next to comments
@@ -477,14 +477,21 @@ Order: 1, then 2, then 3, then 4, then 5, then 6. Slices 2 and 3 can run in para
   surrogate; inside a list item, positions are counted in characters and not UTF-16 units, which matters only for astral characters that
   feed nested link definitions; marked throws `Infinite loop on byte` on input no regex can consume, the port stops instead (no such input
   exists, `text` takes any line). Limits for a hostile or huge file, tested under a time limit: regress costs O(text length) for a successful
-  match, so the lexer first tries windows of 4 KiB and 64 KiB and accepts a match that ends before the window's end (large documents lex
-  to the same tokens with and without the windows, tested); marked recurses without a limit and Node's index read reports a `RangeError`
-  as unreadable, while here a nesting deeper than 48 levels makes the lexer give up and leave the text as it is, comments included.
+  match of the html pattern, which made a large index with a comment every few entries quadratic. A block that opens with a comment (up to
+  three spaces, then `<!--`) is therefore matched without the regex: no alternative before the comment one can match there, so the
+  pattern is the comment alternative alone, and a test compares the two on every comment start of the corpus. Matching a prefix of the
+  text instead (an earlier attempt) is unsound for the definition, paragraph and setext patterns, whose optional tails and lookaheads
+  read the cut as the end of input; the inputs that showed it (a repeated definition with a 5,000 character title, an underline followed
+  by spaces to the cut, at 4 KiB and 64 KiB) are goldens from Node now. marked recurses without a limit and Node's index read reports a `RangeError`
+  as unreadable, while here a nesting deeper than 48 levels makes the lexer give up and leave the text as it is, comments included (a
+  known difference: Node would not announce the index at all).
 - Announcement. The index is an `AutoMem` rule file at `<root>/MEMORY.md`, the last one, read when the rule cache misses (session start and
   each compaction boundary, as Node reads at context initialization and at each compaction). With `memoryIndexAsContext` the full
   announcement is `# agentsMd`, the instructions text, a blank line, then `# Project Memory (background context)` with the index and the
   footer; without instruction files only the memory block. The delta text after a change is the same in both layouts (Node's
-  `renderInstructionDelta` takes no flag). A read error other than not-found (Rust: any `EnvError` but `NotFound`) keeps what was announced:
+  `renderInstructionDelta` takes no flag). A read or stat error other than not-found (Rust: any `EnvError` but `NotFound`) of the index or, on the desktop profile, of an
+  instruction file keeps what was announced (Node `unreadableInstructionPaths`; the desktop profile loads through a recording file port,
+  the TUI and `-p` still read such a file as absent):
   the path is remembered as unreadable and left out of the removed list. After a compaction the earlier announcement is gone from the
   window, so a held index that cannot be read abandons the whole reread, as Node's `rereadInstructionSources` does, and the previous snapshot
   is announced again; a changed index is announced with its new text. Node rereads when the compaction completes and Rust at the first

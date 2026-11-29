@@ -1,7 +1,7 @@
 //! The block lexer port: it compiles and splits the shapes a MEMORY.md has. The agreement with marked on generated input is
 //! `index_tests` (the corpus).
 
-use super::{Kind, lex, lex_windowed, rules};
+use super::{Kind, lex, rules};
 
 #[test]
 fn every_regex_compiles() {
@@ -32,36 +32,50 @@ fn a_repeated_link_definition_loses_its_raw_text() {
     assert!(!joined.contains("y.test"));
 }
 
-/// The windows in front of the whole-text match change nothing: large documents made of the corpus' block shapes lex to the
-/// same tokens with and without them.
+/// The comment fast path is the html pattern: on every line start of the corpus and of some edge texts it matches the same
+/// length as the regex.
 #[test]
-fn the_windows_do_not_change_the_tokens_of_large_documents() {
+fn the_comment_fast_path_matches_the_html_pattern() {
     let corpus: serde_json::Value =
         serde_json::from_str(include_str!("../tests/golden/index-corpus.json")).unwrap();
-    let inputs: Vec<&str> = corpus["cases"]
+    let mut texts: Vec<String> = corpus["cases"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|case| case["input"].as_str().unwrap())
+        .map(|case| case["input"].as_str().unwrap().replace("\r\n", "\n"))
         .collect();
-    let mut documents: Vec<String> = inputs.chunks(120).map(|chunk| chunk.join("\n\n")).collect();
-    documents.push(inputs.join("\n"));
-    documents.push(
-        inputs
-            .iter()
-            .rev()
-            .copied()
-            .collect::<Vec<_>>()
-            .join("\n\n"),
-    );
-    assert!(documents.iter().any(|document| document.len() > 70_000));
-    for (index, document) in documents.iter().enumerate() {
-        let windowed = lex_windowed(document, true).unwrap();
-        let plain = lex_windowed(document, false).unwrap();
-        assert_eq!(windowed.len(), plain.len(), "document {index}");
-        for (position, (left, right)) in windowed.iter().zip(&plain).enumerate() {
-            assert_eq!(left.kind, right.kind, "document {index} token {position}");
-            assert_eq!(left.raw, right.raw, "document {index} token {position}");
+    for edge in [
+        "<!-->",
+        "<!--->",
+        "<!---->",
+        "<!-- a -->",
+        "<!-- a",
+        "<!--",
+        " <!-- a --> tail\n\nx",
+        "   <!-- a -->\n\n\nx",
+        "    <!-- a -->",
+        "<!-- a -->>",
+        "<!-- a --\n-->\n",
+        "<!--->x\n",
+        "<!-->\n\n",
+        "<!-- a -->\r\nb",
+    ] {
+        texts.push(edge.to_owned());
+    }
+    let mut compared = 0;
+    for text in &texts {
+        let mut starts = vec![0];
+        starts.extend(text.match_indices('\n').map(|(at, _)| at + 1));
+        for start in starts {
+            let tail = &text[start..];
+            if let Some(fast) = super::comment_block_for_tests(tail) {
+                assert_eq!(Some(fast), super::html_regex_for_tests(tail), "{tail:?}");
+                compared += 1;
+            }
         }
     }
+    assert!(
+        compared > 300,
+        "only {compared} comment starts were compared"
+    );
 }

@@ -64,17 +64,24 @@ fn an_empty_or_blank_index_formats_to_nothing() {
 /// A request must not hang on a hostile or huge MEMORY.md: the regexes of the lexer are backtracking ones. Each shape is
 /// formatted under a time limit (a generous one, since the test build is unoptimized).
 mod bounded {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use super::format_project_memory_index;
 
     const LIMIT: Duration = Duration::from_secs(20);
 
+    /// The work runs on its own thread, so a hang fails the test after the limit instead of hanging it.
     fn within(name: &str, input: &str) {
-        let started = Instant::now();
-        let _ = format_project_memory_index(input);
-        let took = started.elapsed();
-        assert!(took < LIMIT, "{name} took {took:?}");
+        let input = input.to_owned();
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = format_project_memory_index(&input);
+            let _ = done.send(());
+        });
+        assert!(
+            finished.recv_timeout(LIMIT).is_ok(),
+            "{name} did not finish within {LIMIT:?}"
+        );
     }
 
     #[test]

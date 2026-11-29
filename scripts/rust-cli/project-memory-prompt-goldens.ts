@@ -216,6 +216,28 @@ const formatCases: FormatCase[] = [
   { name: "size in kilobytes with three quarters", input: padLines(25_344) },
   { name: "size in megabytes", input: padLines(1_572_864) },
   { name: "megabytes with a quarter", input: padLines(1_310_720) },
+  // Round 2 review: inputs whose match depends on text past a 4 KiB or 64 KiB cut (an optional tail before an end anchor, and
+  // a negative lookahead that reaches the cut). Each is compared with and without a comment after it.
+  ...[4_096, 65_536].flatMap((cut) =>
+    [-1, 0, 1].flatMap((shift) => [
+      {
+        name: `repeated definition with a long title, cut ${cut} shift ${shift}`,
+        input: `[a]: x\n\n[a]: y\n "${"z".repeat(cut + shift)}"\n<!-- c -->\n`,
+      },
+      {
+        name: `setext underline followed by spaces to the cut ${cut} shift ${shift}`,
+        input: `a\n---${" ".repeat(cut - 5 + shift)}x\n<!-- c -->\n`,
+      },
+      {
+        name: `html block ending near the cut ${cut} shift ${shift}`,
+        input: `<div>\n${"x".repeat(cut - 7 + shift)}\n \n  \n<!-- c -->\n`,
+      },
+      {
+        name: `comment after a long paragraph ${cut} shift ${shift}`,
+        input: `${"word ".repeat(Math.floor(cut / 5) + shift)}\n<!-- c -->\n`,
+      },
+    ]),
+  ),
   { name: "lines over cap and characters under", input: lines(250, () => "- a") },
 ];
 

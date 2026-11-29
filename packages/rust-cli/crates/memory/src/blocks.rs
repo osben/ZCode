@@ -232,42 +232,7 @@ struct Hit {
     groups: Vec<Option<std::ops::Range<usize>>>,
 }
 
-/// Windows tried before the whole text. regress costs O(length of the text) for a successful match, however short the match,
-/// so lexing a large index token by token was quadratic (minutes for a 2 MB file). A match that ends before the end of a
-/// window cannot depend on the text after it: every alternative that reads on until a terminator ends at the end of input
-/// (`$`) when the terminator is missing, and that end is the window's end, which is not accepted.
-const WINDOWS: [usize; 2] = [4 * 1024, 64 * 1024];
-
-thread_local! {
-    /// Tests turn the windows off to compare against the plain whole-text match.
-    static WINDOWED: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-}
-
-/// The largest index not past `at` that is a character boundary.
-fn char_floor(text: &str, at: usize) -> usize {
-    let mut cut = at.min(text.len());
-    while !text.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    cut
-}
-
 fn exec(regex: &Regex, text: &str) -> Option<Hit> {
-    if WINDOWED.with(std::cell::Cell::get) {
-        for window in WINDOWS {
-            if text.len() <= window {
-                break;
-            }
-            let cut = char_floor(text, window);
-            if let Some(hit) = exec_whole(regex, &text[..cut]).filter(|hit| hit.whole < cut) {
-                return Some(hit);
-            }
-        }
-    }
-    exec_whole(regex, text)
-}
-
-fn exec_whole(regex: &Regex, text: &str) -> Option<Hit> {
     let found = regex.find(text)?;
     if found.start() != 0 {
         return None;
@@ -285,6 +250,47 @@ impl Hit {
             .and_then(Option::as_ref)
             .map(|range| &text[range.clone()])
     }
+}
+
+/// The html block rule for a block that opens with a comment, without the regex. regress costs O(length of the rest of the
+/// text) for every successful match of the html pattern, which made a large index with a comment every few entries quadratic.
+/// When the text starts with up to three spaces and `<!--`, no alternative before the comment one can match (they need
+/// `<script`, `<pre`, `<style` or `<textarea`), so the pattern is the comment alternative alone:
+/// `<!--(?:-?>|[\s\S]*?(?:-->|$))[^\n]*(\n+|$)`. Returns the length of the match; tests compare it with the regex.
+fn comment_block(text: &str) -> Option<usize> {
+    let indent = text.bytes().take_while(|byte| *byte == b' ').count();
+    if indent > 3 || !text[indent..].starts_with("<!--") {
+        return None;
+    }
+    let after_open = indent + 4;
+    let rest = &text[after_open..];
+    let mut end = if rest.starts_with('>') {
+        after_open + 1
+    } else if rest.starts_with("->") {
+        after_open + 2
+    } else {
+        rest.find("-->")
+            .map_or(text.len(), |at| after_open + at + 3)
+    };
+    // `[^\n]*`, then one or more newlines or the end of the text.
+    end += text[end..].find('\n').unwrap_or(text.len() - end);
+    end += text[end..]
+        .bytes()
+        .take_while(|byte| *byte == b'\n')
+        .count();
+    Some(end)
+}
+
+#[cfg(test)]
+pub(crate) fn comment_block_for_tests(text: &str) -> Option<usize> {
+    comment_block(text)
+}
+
+#[cfg(test)]
+pub(crate) fn html_regex_for_tests(text: &str) -> Option<usize> {
+    rules()
+        .and_then(|rules| exec(&rules.html, text))
+        .map(|hit| hit.whole)
 }
 
 fn rtrim_newlines(text: &str) -> &str {
@@ -383,9 +389,12 @@ impl Lexer<'_> {
                 tokens.push(token);
                 continue;
             }
-            if let Some(hit) = exec(&self.rules.html, src) {
-                let raw = &src[..hit.whole];
-                src = &src[hit.whole..];
+            let comment = comment_block(src);
+            if let Some(whole) =
+                comment.or_else(|| exec(&self.rules.html, src).map(|hit| hit.whole))
+            {
+                let raw = &src[..whole];
+                src = &src[whole..];
                 tokens.push(Token {
                     kind: Kind::Html,
                     raw: raw.to_owned(),
@@ -734,15 +743,6 @@ fn collapse_spaces(text: &str) -> String {
         out.push(' ');
     }
     out
-}
-
-/// [`lex`] with the windows off or on (tests compare the two).
-#[cfg(test)]
-pub(crate) fn lex_windowed(text: &str, windowed: bool) -> Option<Vec<Token>> {
-    WINDOWED.with(|cell| cell.set(windowed));
-    let tokens = lex(text);
-    WINDOWED.with(|cell| cell.set(true));
-    tokens
 }
 
 /// `new Lexer({ gfm: false }).lex(text)` reduced to the top-level tokens. `None` when the regexes did not compile (a

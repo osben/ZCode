@@ -85,8 +85,8 @@ async fn a_read_that_keeps_failing_fails_the_run_before_any_request() {
     assert_eq!(gates.known(&SessionId::new("sess_1")), None);
 }
 
-/// One preferences answer feeds the tool-search mode and the memory switch. With both wired to a source that fails, the run
-/// fails once, at the first read (tool search), and with a source that answers both pass.
+/// Both reads wired to one source object; the tool-search read answers and the memory read fails, so the run fails in the
+/// memory branch.
 #[derive(Default)]
 struct Shared {
     fail: bool,
@@ -112,11 +112,8 @@ impl rust_cli_kernel_api::tool_search_mode::ToolSearchModeSource for Shared {
         _session: &SessionId,
     ) -> Result<rust_cli_prompts::models::HostToolSearchMode, String> {
         self.reads.fetch_add(1, Ordering::SeqCst);
-        if self.fail {
-            Err("the host is gone".to_owned())
-        } else {
-            Ok(rust_cli_prompts::models::HostToolSearchMode::Off)
-        }
+        // The tool-search read always answers, so a failure can only come from the memory branch.
+        Ok(rust_cli_prompts::models::HostToolSearchMode::Off)
     }
 }
 
@@ -146,7 +143,12 @@ async fn run_shared(fail: bool) -> (Result<(), String>, usize) {
 #[tokio::test]
 async fn a_failed_shared_preferences_read_fails_the_run_and_a_good_one_passes() {
     let (outcome, requests) = run_shared(true).await;
-    assert!(outcome.unwrap_err().contains("could not be read"));
+    assert!(
+        outcome
+            .unwrap_err()
+            .contains("memory switch could not be read"),
+        "the memory branch must be the one that fails"
+    );
     assert_eq!(requests, 0);
     let (outcome, requests) = run_shared(false).await;
     assert!(outcome.is_ok());

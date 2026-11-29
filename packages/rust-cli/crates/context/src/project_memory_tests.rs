@@ -103,6 +103,8 @@ impl ReadSeed for Seeds {
 struct Flaky {
     inner: Arc<MemoryEnvironment>,
     broken: Mutex<bool>,
+    /// Paths (by suffix) whose read fails with an IO error, as an unreadable instruction file does.
+    broken_files: Mutex<Vec<String>>,
     /// Served instead of the file for MEMORY.md (the file changed on disk).
     replacement: Mutex<Option<String>>,
 }
@@ -117,6 +119,17 @@ impl Files for Flaky {
         if *self.broken.lock().unwrap() && request.path.as_str().ends_with("/MEMORY.md") {
             return Err(EnvError::Io {
                 message: "device busy".to_owned(),
+            });
+        }
+        if self
+            .broken_files
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|suffix| request.path.as_str().ends_with(suffix.as_str()))
+        {
+            return Err(EnvError::Io {
+                message: "permission denied".to_owned(),
             });
         }
         if request.path.as_str().ends_with("/MEMORY.md")
@@ -173,6 +186,7 @@ fn setup_budget(env: MemoryEnvironment, roots: Arc<Roots>, token_budget: bool) -
         inner: env.clone(),
         broken: Mutex::new(false),
         replacement: Mutex::new(None),
+        broken_files: Mutex::new(Vec::new()),
     });
     let seeds = Arc::new(Seeds::default());
     let context = PromptAssembler::new(
@@ -883,4 +897,64 @@ async fn a_changed_index_after_a_real_compaction_is_announced_with_the_new_text(
     *run.flaky.replacement.lock().unwrap() = Some("- [New](new.md) \u{2014} fresh".to_owned());
     let (_, after) = step(&run.context, &history).await;
     assert!(instructions(&after).unwrap().contains("[New](new.md)"));
+}
+
+/// Node `unreadableInstructionPaths`: an instruction file that cannot be read is held back like the index. Held AGENTS.md
+/// becomes unreadable, MEMORY.md changes, a compaction comes: the whole reread is abandoned, so the model keeps AGENTS.md and the
+/// old index.
+#[tokio::test]
+async fn an_unreadable_held_agents_file_keeps_the_previous_snapshot_even_with_a_changed_index() {
+    let env = environment().with_file("/work/repo/AGENTS.md", "Use tabs.");
+    let run = setup(env, Roots::new(false, None));
+    let (_, first) = step(&run.context, &[human()]).await;
+    let first_text = instructions(&first).unwrap();
+    assert!(first_text.contains("Use tabs."));
+    let mut history = vec![human()];
+    history.extend(first.into_iter().map(Message::Attachment));
+    history.push(boundary());
+    run.flaky
+        .broken_files
+        .lock()
+        .unwrap()
+        .push("/work/repo/AGENTS.md".to_owned());
+    *run.flaky.replacement.lock().unwrap() = Some("- [New](new.md) \u{2014} fresh".to_owned());
+    let (_, after) = step(&run.context, &history).await;
+    assert_eq!(instructions(&after), Some(first_text));
+}
+
+/// The TUI and `-p` (no port) keep what they do today: an unreadable instruction file reads as absent.
+#[tokio::test]
+async fn without_the_project_profile_an_unreadable_instruction_file_still_reads_as_absent() {
+    let env =
+        Arc::new(MemoryEnvironment::new(facts()).with_file("/work/repo/AGENTS.md", "Use tabs."));
+    let flaky = Arc::new(Flaky {
+        inner: env.clone(),
+        broken: Mutex::new(false),
+        replacement: Mutex::new(None),
+        broken_files: Mutex::new(Vec::new()),
+    });
+    let context = PromptAssembler::new(
+        ContextPorts {
+            info: env.clone(),
+            files: flaky.clone(),
+            shell: env.clone(),
+            git: env,
+            clock: Arc::new(FixedClock(1_792_224_000_000)),
+            ids: Arc::new(SequentialIds::default()),
+            listings: Arc::new(NoListings),
+        },
+        ContextConfig::new(Surface::Print),
+    );
+    let (_, first) = step(&context, &[human()]).await;
+    assert!(instructions(&first).unwrap().contains("Use tabs."));
+    let mut history = vec![human()];
+    history.extend(first.into_iter().map(Message::Attachment));
+    history.push(boundary());
+    flaky
+        .broken_files
+        .lock()
+        .unwrap()
+        .push("/work/repo/AGENTS.md".to_owned());
+    let (_, after) = step(&context, &history).await;
+    assert!(instructions(&after).is_none(), "{after:?}");
 }

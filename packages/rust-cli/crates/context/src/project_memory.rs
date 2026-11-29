@@ -266,3 +266,82 @@ impl PromptAssembler {
         self
     }
 }
+
+/// The local file port as the rule loader sees it, remembering the paths whose read or stat failed for a reason other than
+/// "not there" (Node `unreadableInstructionPaths`: a `CONTEXT_SOURCE_INSTRUCTIONS_READ_FAILED` diagnostic). Only the desktop
+/// profile loads through it; the TUI and `-p` read as before, where such a file is simply absent.
+pub(crate) struct Recording<'a> {
+    inner: &'a dyn rust_cli_kernel_api::machine::Files,
+    failed: Mutex<Vec<String>>,
+}
+
+impl<'a> Recording<'a> {
+    pub(crate) fn new(inner: &'a dyn rust_cli_kernel_api::machine::Files) -> Self {
+        Self {
+            inner,
+            failed: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub(crate) fn failed(&self) -> Vec<String> {
+        self.failed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn note(&self, path: &str, error: &EnvError) {
+        if !matches!(error, EnvError::NotFound { .. }) {
+            let mut failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
+            if !failed.iter().any(|known| known == path) {
+                failed.push(path.to_owned());
+            }
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl rust_cli_kernel_api::machine::Files for Recording<'_> {
+    async fn read_file(
+        &self,
+        workspace: &rust_cli_kernel_api::env::WorkspaceRef,
+        request: ReadFile,
+    ) -> Result<rust_cli_kernel_api::env::FileContent, EnvError> {
+        let path = request.path.as_str().to_owned();
+        let found = self.inner.read_file(workspace, request).await;
+        if let Err(error) = &found {
+            self.note(&path, error);
+        }
+        found
+    }
+
+    async fn write_file(
+        &self,
+        workspace: &rust_cli_kernel_api::env::WorkspaceRef,
+        context: rust_cli_kernel_api::env::OperationContext,
+        request: rust_cli_kernel_api::env::WriteFile,
+    ) -> Result<rust_cli_kernel_api::env::WriteReceipt, EnvError> {
+        self.inner.write_file(workspace, context, request).await
+    }
+
+    async fn stat(
+        &self,
+        workspace: &rust_cli_kernel_api::env::WorkspaceRef,
+        request: rust_cli_kernel_api::env_files::StatFile,
+    ) -> Result<Option<rust_cli_kernel_api::env_files::FileStat>, EnvError> {
+        let path = request.path.as_str().to_owned();
+        let found = self.inner.stat(workspace, request).await;
+        if let Err(error) = &found {
+            self.note(&path, error);
+        }
+        found
+    }
+
+    async fn list_dir(
+        &self,
+        workspace: &rust_cli_kernel_api::env::WorkspaceRef,
+        request: rust_cli_kernel_api::env_files::ListDir,
+    ) -> Result<Vec<rust_cli_kernel_api::env_files::DirEntry>, EnvError> {
+        self.inner.list_dir(workspace, request).await
+    }
+}

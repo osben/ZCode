@@ -320,7 +320,12 @@ impl PromptAssembler {
         facts: &EnvFacts,
         memory: Option<&MemoryView>,
     ) -> Loaded {
-        let scope = self.scope(request, facts);
+        // Fork: the desktop profile remembers the instruction files it could not read (Node `unreadableInstructionPaths`).
+        let recorder = project_memory::Recording::new(self.ports.files.as_ref());
+        let mut scope = self.scope(request, facts);
+        if self.memory_roots.is_some() {
+            scope.files = &recorder;
+        }
         // Fork: incognito without `projectInstructions` reads no rule files; the auto-memory index follows `memory`.
         let mut loaded = Loaded {
             files: if self.excludes(request, IncognitoKey::ProjectInstructions) {
@@ -340,6 +345,11 @@ impl PromptAssembler {
                 loaded.add_index(scope.project_index(project).await);
             }
             None => {}
+        }
+        for path in recorder.failed() {
+            if !loaded.unreadable.contains(&path) {
+                loaded.unreadable.push(path);
+            }
         }
         loaded
     }
