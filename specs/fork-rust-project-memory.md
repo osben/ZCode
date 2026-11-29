@@ -387,7 +387,16 @@ into the same crate in slice 2, because the Node tree and the desktop spec's pat
 
 Order: 1, then 2, then 3, then 4, then 5, then 6. Slices 2 and 3 can run in parallel after 1. Slice 4 needs 2 and 3. Slice 5 needs 4 for the loop.
 
-## 7. Open questions
+## 7. Decisions (2026-11-28)
+
+All four follow Node's code or are technical, so they were taken without a user question:
+
+- Overrides: (a), only the three memory keys; the other five get a removal-plan row.
+- Dream transcript root: (a), the whole `modelIoDir`, as in Node.
+- Remote or non-local primary environment: (a), no project memory, as Node's `runProjectMemoryDream` and the extraction gate return early on `isRemoteWorkspace()`.
+- Byte equality on exotic input: (a), exact on the shapes models write, with goldens, a differential corpus and a documented divergence.
+
+The options considered:
 
 1. System prompt overrides. Rust reads nothing under `$HOME/.zcode/system-prompt/`, and the removal plan has no row for it. The memory port needs the keys
    `memory-guidance`, `memory-extraction` and `memory-dream`.
