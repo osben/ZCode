@@ -188,8 +188,43 @@ fn is_recursive_short(argument: &str) -> bool {
 /// Node `collectDreamTouchedPaths` for one call: the `.md` files inside the memory root a `Write`, an `Edit` or an `rm` names, in
 /// first-seen order, resolved against the working directory. The caller keeps the set and its order across calls.
 pub fn dream_touched_paths(name: &str, input: &Value, scope: &AgentScope<'_>) -> Vec<String> {
-    let _ = (name, input, scope);
-    Vec::new()
+    let mut found = Vec::new();
+    match name {
+        "Write" | "Edit" => {
+            let path = string_property(input, "file_path").filter(|path| !path.is_empty());
+            found.extend(path.and_then(|path| touched_markdown(path, scope)));
+        }
+        "Bash" => {
+            let command = string_property(input, "command").filter(|command| !command.is_empty());
+            for invocation in command
+                .map(analyze)
+                .iter()
+                .flat_map(|analysis| &analysis.commands)
+            {
+                if invocation.argv.first().map(String::as_str) != Some("rm") {
+                    continue;
+                }
+                for argument in &invocation.argv[1..] {
+                    if argument == "--" || argument.starts_with('-') {
+                        continue;
+                    }
+                    found.extend(touched_markdown(argument, scope));
+                }
+            }
+        }
+        _ => {}
+    }
+    found
+}
+
+/// Node `resolveTouchedPath`: a `.md` path that resolves inside the root (a sensitive segment is not looked at here; the
+/// journal refuses its own directory when it snapshots).
+fn touched_markdown(path: &str, scope: &AgentScope<'_>) -> Option<String> {
+    if !path.ends_with(".md") {
+        return None;
+    }
+    let resolved = resolve(path, scope);
+    contained_relative(style(), scope.root, &resolved).map(|_| resolved)
 }
 
 #[cfg(test)]

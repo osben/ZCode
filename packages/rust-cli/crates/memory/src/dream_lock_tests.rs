@@ -21,9 +21,9 @@ fn symbols() -> HashMap<&'static str, String> {
 }
 
 fn expand(template: &str, table: &HashMap<&str, String>) -> String {
-    table
-        .iter()
-        .fold(template.to_owned(), |text, (name, pid)| text.replace(name, pid))
+    table.iter().fold(template.to_owned(), |text, (name, pid)| {
+        text.replace(name, pid)
+    })
 }
 
 /// The marker with this run's token and pids replaced by the golden's symbols.
@@ -116,11 +116,17 @@ async fn every_marker_decides_as_nodes_lock_does() {
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-            assert_eq!(format!("{mode:o}"), case["mode"].as_str().unwrap(), "{name}");
+            assert_eq!(
+                format!("{mode:o}"),
+                case["mode"].as_str().unwrap(),
+                "{name}"
+            );
         }
 
         // Success: the marker becomes `succeeded` with the lease's mtime and `.consolidated-at` appears.
-        write_consolidated_at(dir.path(), Some(&lease)).await.unwrap();
+        write_consolidated_at(dir.path(), Some(&lease))
+            .await
+            .unwrap();
         let succeeded = std::fs::read_to_string(&path).unwrap();
         assert_eq!(
             normalize(&succeeded, &table),
@@ -212,7 +218,10 @@ async fn a_failed_restore_lets_the_same_process_take_the_marker_again() {
     remember_failed("t-failed", &path);
     let lease = acquire(dir.path(), now, 1).await.unwrap();
     assert!(lease.is_some());
-    assert_eq!(lease.unwrap().prior.unwrap().token.as_deref(), Some("t-failed"));
+    assert_eq!(
+        lease.unwrap().prior.unwrap().token.as_deref(),
+        Some("t-failed")
+    );
 }
 
 #[tokio::test]

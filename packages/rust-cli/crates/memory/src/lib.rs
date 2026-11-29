@@ -11,14 +11,14 @@
 
 mod agent_loop;
 mod blocks;
+#[cfg(test)]
+mod dream_golden;
 mod dream_journal;
 mod dream_lock;
 mod dream_sessions;
 mod dream_text;
 pub mod entrypoint;
 mod extraction_gate;
-#[cfg(test)]
-mod dream_golden;
 #[cfg(test)]
 mod extraction_golden;
 mod extraction_prompt;

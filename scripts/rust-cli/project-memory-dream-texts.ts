@@ -32,7 +32,8 @@ export async function textsGolden(): Promise<Record<string, unknown>> {
     "x".repeat(130),
     "\nstarts empty",
     `${"y".repeat(119)}éz`,
-    "😀".repeat(70),
+    "😀".repeat(10),
+    "é".repeat(130),
   ];
   type RawError =
     | { kind: "error"; message: string }
@@ -134,7 +135,7 @@ export async function textsGolden(): Promise<Record<string, unknown>> {
     { name: "Read", input: [] },
     { name: "Bash", input: { command: "x".repeat(200) } },
     { name: "Bash", input: { command: "é".repeat(130) } },
-    { name: "Bash", input: { command: "😀".repeat(70) } },
+    { name: "Bash", input: { command: `${"😀".repeat(10)}${"x".repeat(200)}` } },
     { name: "Tool", input: { query: "q", path: "p" } },
     { name: "Tool", input: { file_path: 5, command: "c" } },
   ].map((entry) => ({ ...entry, label: helper.module.describeDreamToolActivity(entry) }));

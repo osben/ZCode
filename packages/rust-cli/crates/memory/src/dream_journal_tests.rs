@@ -79,7 +79,14 @@ async fn a_learned_run_leaves_the_files_node_leaves() {
         write(root, file, body);
     }
     let handle = begin(root, Trigger::Manual, at(0)).await.unwrap();
-    for file in ["a.md", "b.md", "gone.md", "same.md", "temp.md", "nested/n.md"] {
+    for file in [
+        "a.md",
+        "b.md",
+        "gone.md",
+        "same.md",
+        "temp.md",
+        "nested/n.md",
+    ] {
         handle
             .snapshot_before_first_touch(&root.join(file))
             .await
@@ -173,7 +180,10 @@ async fn skip_rows_are_capped_on_their_own() {
     }
     let listed = list_runs(dir.path(), RUN_LIMIT).await.unwrap();
     assert_eq!(listed.len() as u64, case["count"].as_u64().unwrap());
-    assert_eq!(dump(dir.path()).len() as u64, case["files"].as_u64().unwrap());
+    assert_eq!(
+        dump(dir.path()).len() as u64,
+        case["files"].as_u64().unwrap()
+    );
     assert_eq!(
         listed[0].reason_code.as_deref(),
         case["newestReason"].as_str()
@@ -197,9 +207,14 @@ async fn the_total_cap_evicts_skip_rows_first() {
             .await
             .unwrap();
         if index % 8 == 0 {
-            record_skip(dir.path(), Trigger::Manual, "lock_held", at(index * 1000 + 500))
-                .await
-                .unwrap();
+            record_skip(
+                dir.path(),
+                Trigger::Manual,
+                "lock_held",
+                at(index * 1000 + 500),
+            )
+            .await
+            .unwrap();
         }
     }
     let listed = list_runs(dir.path(), 100).await.unwrap();
@@ -215,10 +230,7 @@ async fn the_total_cap_evicts_skip_rows_first() {
         listed.last().unwrap().started_at,
         case["oldest"].as_str().unwrap()
     );
-    assert_eq!(
-        listed[0].started_at,
-        case["newest"].as_str().unwrap()
-    );
+    assert_eq!(listed[0].started_at, case["newest"].as_str().unwrap());
 }
 
 #[tokio::test]
@@ -270,7 +282,12 @@ async fn the_parse_corpus_is_accepted_and_refused_as_node_does() {
             entry["id"].as_str().unwrap(),
         )
         .is_some();
-        assert_eq!(accepted, entry["accepted"].as_bool().unwrap(), "{}", entry["name"]);
+        assert_eq!(
+            accepted,
+            entry["accepted"].as_bool().unwrap(),
+            "{}",
+            entry["name"]
+        );
     }
     let listed = list_runs(dir.path(), 100).await.unwrap();
     let mut ids: Vec<String> = listed.iter().map(|run| run.id.clone()).collect();

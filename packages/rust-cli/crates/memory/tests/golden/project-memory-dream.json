@@ -338,29 +338,54 @@
       "text": "Background memory consolidation (dream) finished.\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyéz\nFiles changed: /m/a.md, /m/b.md"
     },
     {
-      "name": "consolidated, summary \"😀😀😀😀😀😀😀😀😀😀😀\ud83d, no files",
+      "name": "consolidated, summary \"😀😀😀😀😀😀😀😀😀😀\", no files",
       "outcome": {
         "status": "consolidated",
-        "summary": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+        "summary": "😀😀😀😀😀😀😀😀😀😀",
         "touchedPaths": []
       },
-      "description": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
-      "title": "Dream: 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\ud83d",
-      "text": "Background memory consolidation (dream) finished.\n😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      "description": "😀😀😀😀😀😀😀😀😀😀",
+      "title": "Dream: 😀😀😀😀😀😀😀😀😀😀",
+      "text": "Background memory consolidation (dream) finished.\n😀😀😀😀😀😀😀😀😀😀"
     },
     {
-      "name": "consolidated, summary \"😀😀😀😀😀😀😀😀😀😀😀\ud83d, two files",
+      "name": "consolidated, summary \"😀😀😀😀😀😀😀😀😀😀\", two files",
       "outcome": {
         "status": "consolidated",
-        "summary": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+        "summary": "😀😀😀😀😀😀😀😀😀😀",
         "touchedPaths": [
           "/m/a.md",
           "/m/b.md"
         ]
       },
-      "description": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
-      "title": "Dream: 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\ud83d",
-      "text": "Background memory consolidation (dream) finished.\n😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\nFiles changed: /m/a.md, /m/b.md"
+      "description": "😀😀😀😀😀😀😀😀😀😀",
+      "title": "Dream: 😀😀😀😀😀😀😀😀😀😀",
+      "text": "Background memory consolidation (dream) finished.\n😀😀😀😀😀😀😀😀😀😀\nFiles changed: /m/a.md, /m/b.md"
+    },
+    {
+      "name": "consolidated, summary \"ééééééééééééééééééééééé, no files",
+      "outcome": {
+        "status": "consolidated",
+        "summary": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "touchedPaths": []
+      },
+      "description": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "title": "Dream: ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "text": "Background memory consolidation (dream) finished.\néééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+    },
+    {
+      "name": "consolidated, summary \"ééééééééééééééééééééééé, two files",
+      "outcome": {
+        "status": "consolidated",
+        "summary": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "touchedPaths": [
+          "/m/a.md",
+          "/m/b.md"
+        ]
+      },
+      "description": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "title": "Dream: ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "text": "Background memory consolidation (dream) finished.\néééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\nFiles changed: /m/a.md, /m/b.md"
     },
     {
       "name": "failed with an Error",
@@ -531,9 +556,9 @@
     {
       "name": "Bash",
       "input": {
-        "command": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+        "command": "😀😀😀😀😀😀😀😀😀😀xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
       },
-      "label": "Bash 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\ud83d"
+      "label": "Bash 😀😀😀😀😀😀😀😀😀😀xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
     },
     {
       "name": "Tool",

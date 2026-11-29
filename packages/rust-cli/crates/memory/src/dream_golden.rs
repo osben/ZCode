@@ -8,8 +8,10 @@ pub(crate) fn text_golden() -> Value {
 }
 
 pub(crate) fn lock_golden() -> Value {
-    serde_json::from_str(include_str!("../tests/golden/project-memory-dream-lock.json"))
-        .expect("the dream lock golden parses")
+    serde_json::from_str(include_str!(
+        "../tests/golden/project-memory-dream-lock.json"
+    ))
+    .expect("the dream lock golden parses")
 }
 
 pub(crate) fn journal_golden() -> Value {

@@ -744,6 +744,25 @@ pub async fn file_modified(path: &Path) -> io::Result<Option<SystemTime>> {
     }
 }
 
+/// Fork (slice 5 of specs/fork-rust-project-memory.md): sets a file's modification time (Node `utimes`; the dream lock marker's
+/// mtime is the time of the last consolidation).
+pub async fn set_file_modified(path: &Path, when: SystemTime) -> io::Result<()> {
+    let path = path.to_path_buf();
+    rust_cli_base::blocking(move || {
+        std::fs::File::options()
+            .write(true)
+            .open(&path)?
+            .set_modified(when)
+    })
+    .await
+    .map_err(io::Error::other)?
+}
+
+/// Fork (slice 5): Node `fs.rename`, for setting a corrupt journal file aside.
+pub async fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    tokio::fs::rename(from, to).await
+}
+
 /// 目录下普通文件的名字，按名字排序；目录不存在时为空（运行日志的保留清理，logging.md §1）。
 pub async fn file_names(path: &Path) -> io::Result<Vec<String>> {
     let mut entries = match tokio::fs::read_dir(path).await {
