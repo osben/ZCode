@@ -75,10 +75,6 @@ impl ProjectMemoryGates {
         self.values.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn cell(&self, root: &SessionId) -> Cell {
-        self.table().entry(root.clone()).or_default().clone()
-    }
-
     /// The session's values (its root's for a child); off until the Host's answer is in.
     pub fn host(&self, session: &SessionId) -> HostMemory {
         self.table()
@@ -96,21 +92,36 @@ impl ProjectMemoryGates {
             .map(|value| value.enabled)
     }
 
+    /// The session opens: registers its generation. Only a registered generation is filled (see [`Self::ensure`]).
+    pub fn open(&self, session: &SessionId) {
+        self.table().entry(session.clone()).or_default();
+    }
+
     /// Reads the Host's answer for the session's root when the generation has none; concurrent callers share the one
-    /// read. A failed read leaves the cell empty, so the next call asks again.
+    /// read. A failed read leaves the cell empty, so the next call asks again. Only a registered generation is filled:
+    /// a session that closed since its [`open`](Self::open) is refused, so a close can never leave an entry behind for a
+    /// later reopen to reuse without a read.
     pub async fn ensure(&self, session: &SessionId) -> Result<HostMemory, String> {
         let root = self.root(session);
-        let cell = self.cell(&root);
+        let cell = self
+            .table()
+            .get(&root)
+            .cloned()
+            .ok_or_else(|| format!("the session {root} is not open"))?;
         cell.get_or_try_init(|| self.source.read(&root))
             .await
             .copied()
     }
 
     /// A fork or a side chat copies its parent's values (Node `source.kind === "inherit"`) by sharing the parent's cell.
-    /// A parent that has not read yet is given its cell now, so the fork never reads the Host on its own.
+    /// A parent that has not read yet still shares its pending read, so the fork never reads the Host on its own. A parent
+    /// that is not open (closed, or never opened here) gives nothing and gets no entry made for it.
     pub fn inherit(&self, parent: &SessionId, child: &SessionId) {
-        let cell = self.cell(&self.root(parent));
-        self.table().insert(child.clone(), cell);
+        let parent = self.root(parent);
+        let mut table = self.table();
+        if let Some(cell) = table.get(&parent).cloned() {
+            table.insert(child.clone(), cell);
+        }
     }
 
     /// The session closed: forget its generation and the source's cached answer.

@@ -52,6 +52,7 @@ fn with_child_of_root(gates: &ProjectMemoryGates) {
 async fn a_session_is_off_until_the_host_answered() {
     let gates = ProjectMemoryGates::new(Fixed::new(true));
     assert!(!gates.host(&id("s1")).enabled);
+    gates.open(&id("s1"));
     assert_eq!(gates.known(&id("s1")), None);
     let read = gates.ensure(&id("s1")).await.unwrap();
     assert!(read.enabled);
@@ -63,6 +64,7 @@ async fn a_session_is_off_until_the_host_answered() {
 async fn the_host_is_asked_once_per_root_session() {
     let source = Fixed::new(true);
     let gates = ProjectMemoryGates::new(source.clone());
+    gates.open(&id("s1"));
     for _ in 0..3 {
         gates.ensure(&id("s1")).await.unwrap();
     }
@@ -77,6 +79,7 @@ async fn a_failed_read_is_not_remembered() {
         fail: true,
     });
     let gates = ProjectMemoryGates::new(source.clone());
+    gates.open(&id("s1"));
     assert!(gates.ensure(&id("s1")).await.is_err());
     assert!(gates.ensure(&id("s1")).await.is_err());
     assert_eq!(source.reads.load(Ordering::SeqCst), 2);
@@ -88,6 +91,7 @@ async fn a_child_reads_its_roots_value_and_never_asks() {
     let source = Fixed::new(true);
     let gates = ProjectMemoryGates::new(source.clone());
     with_child_of_root(&gates);
+    gates.open(&id("root"));
     gates.ensure(&id("root")).await.unwrap();
     assert!(gates.host(&id("child")).enabled);
     assert!(gates.ensure(&id("child")).await.unwrap().enabled);
@@ -98,6 +102,7 @@ async fn a_child_reads_its_roots_value_and_never_asks() {
 async fn a_fork_copies_the_frozen_value_of_its_parent() {
     let source = Fixed::new(true);
     let gates = ProjectMemoryGates::new(source.clone());
+    gates.open(&id("parent"));
     gates.ensure(&id("parent")).await.unwrap();
     gates.inherit(&id("parent"), &id("fork"));
     assert!(gates.host(&id("fork")).enabled);
@@ -111,6 +116,7 @@ async fn a_fork_copies_the_frozen_value_of_its_parent() {
 async fn a_fork_of_a_parent_without_a_value_shares_the_parents_read() {
     let source = Fixed::new(true);
     let gates = ProjectMemoryGates::new(source.clone());
+    gates.open(&id("parent"));
     gates.inherit(&id("parent"), &id("fork"));
     assert_eq!(gates.known(&id("fork")), None);
     let (fork_id, parent_id) = (id("fork"), id("parent"));
@@ -150,6 +156,7 @@ async fn a_read_pending_at_close_does_not_overwrite_the_reopened_session() {
         waiting: Mutex::new(vec![first_rx, second_rx]),
     });
     let gates = Arc::new(ProjectMemoryGates::new(source.clone()));
+    gates.open(&id("s1"));
     let old = tokio::spawn({
         let gates = gates.clone();
         async move { gates.ensure(&id("s1")).await }
@@ -158,6 +165,7 @@ async fn a_read_pending_at_close_does_not_overwrite_the_reopened_session() {
         tokio::task::yield_now().await;
     }
     gates.forget(&id("s1"));
+    gates.open(&id("s1"));
     let reopened = tokio::spawn({
         let gates = gates.clone();
         async move { gates.ensure(&id("s1")).await }
@@ -181,11 +189,45 @@ async fn a_read_pending_at_close_does_not_overwrite_the_reopened_session() {
 async fn a_closed_session_forgets_and_asks_again() {
     let source = Fixed::new(true);
     let gates = ProjectMemoryGates::new(source.clone());
+    gates.open(&id("s1"));
     gates.ensure(&id("s1")).await.unwrap();
     gates.forget(&id("s1"));
     assert_eq!(gates.known(&id("s1")), None);
+    gates.open(&id("s1"));
     gates.ensure(&id("s1")).await.unwrap();
     assert_eq!(source.reads.load(Ordering::SeqCst), 2);
+}
+
+/// A close that lands between the open and the read must not leave a generation behind: `ensure` only fills a registered
+/// session, so a closed one reads nothing, and the reopen asks again.
+#[tokio::test]
+async fn a_close_before_the_read_leaves_no_generation_behind() {
+    let source = Fixed::new(true);
+    let gates = ProjectMemoryGates::new(source.clone());
+    gates.open(&id("s1"));
+    gates.forget(&id("s1"));
+    assert!(gates.ensure(&id("s1")).await.is_err(), "closed");
+    assert_eq!(source.reads.load(Ordering::SeqCst), 0);
+    assert_eq!(gates.known(&id("s1")), None);
+    gates.open(&id("s1"));
+    assert!(gates.ensure(&id("s1")).await.unwrap().enabled);
+    assert_eq!(source.reads.load(Ordering::SeqCst), 1, "the reopen asked");
+}
+
+/// A fork of a parent that is no longer open copies nothing and creates nothing for the parent.
+#[tokio::test]
+async fn a_fork_of_a_closed_parent_gets_no_generation() {
+    let source = Fixed::new(true);
+    let gates = ProjectMemoryGates::new(source.clone());
+    gates.inherit(&id("parent"), &id("fork"));
+    assert!(gates.ensure(&id("fork")).await.is_err());
+    gates.open(&id("parent"));
+    assert_eq!(
+        gates.known(&id("parent")),
+        None,
+        "no cell was made for the closed parent"
+    );
+    assert_eq!(source.reads.load(Ordering::SeqCst), 0);
 }
 
 fn open_gate() -> MemoryGate {

@@ -99,6 +99,7 @@ async fn other_acks_keep_the_memory_switch_false() {
 /// The value is read by the ACK path (or by a run) before facts carry it.
 async fn prime(context: &Context, session: &str) {
     let gates = context.project_memory().unwrap();
+    gates.open(&SessionId::new(session));
     gates.ensure(&SessionId::new(session)).await.unwrap();
 }
 

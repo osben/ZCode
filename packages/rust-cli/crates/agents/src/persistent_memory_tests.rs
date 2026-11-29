@@ -154,6 +154,7 @@ impl ProjectMemorySource for HostDown {
 
 fn gates(source: impl ProjectMemorySource + 'static) -> Arc<ProjectMemoryGates> {
     let gates = ProjectMemoryGates::new(Arc::new(source));
+    gates.open(&SessionId::new("root"));
     gates.set_roots(Arc::new(|session: &SessionId| {
         if session.as_str().starts_with("sess_subagent_") {
             SessionId::new("root")

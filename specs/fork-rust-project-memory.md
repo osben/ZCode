@@ -398,10 +398,16 @@ Order: 1, then 2, then 3, then 4, then 5, then 6. Slices 2 and 3 can run in para
   (`Context::inherit_host_preferences`), so it copies the parent's value or waits for the parent's pending read and never reads the Host on its
   own; a child reads its root; close forgets (`SessionScoped::released`). A non-boolean value fails the reply through the generated inbound
   schema, so the run that needed it fails, as in Node.
-- Freeze: `Server::open_session` reads the table (`ensure`) at the open that makes the session, create or cold open, before any ACK or fact
-  of it (Node `resolveSessionStartupPreferences` at materialization). A read that fails is logged; the value then stays unknown (ACK `false`,
-  facts omit the field) and the next ensure asks again. A subagent's child session does not read. The desktop test hosts of
-  `crates/cli/tests` answer the request like the real Host does.
+- Freeze: `Server::open_session` registers the session's generation (`ProjectMemoryGates::open`) in the open that makes it, and every open of a
+  non-subagent session, not only the maker, awaits `ensure` before returning (cheap on a filled cell, concurrent callers share the one read), so a
+  command that races the opener is not ACKed before the value is in (Node `resolveSessionStartupPreferences` at materialization). `ensure` and
+  `inherit` only use a registered generation and never create one: a close between the open and the read, or a fork of a closed parent, leaves
+  nothing for a reopen to reuse without a read. A read that fails is logged; the value then stays unknown (ACK `false`, facts omit the field)
+  and the next ensure asks again. A subagent's child session does not read. The desktop test hosts of `crates/cli/tests` answer the request like
+  the real Host does. Slice 2 must register (`open`) every session whose runs it gates that does not come through `Server::open_session`.
+- Known differences (not changed): a fork or side chat still asks the Host under its own id for the tool-search mode and the subagent gate when the
+  parent has no value yet (unchanged since the tool-search port; Node copies all startup fields from the parent), and the reverse request carries no
+  `directorySessionId` for the cold resume of a child (Node sends it).
 - Gate: `MemoryGate::is_open` combines the inputs of 1.1 and rule 1. `enabled()` is Node's `config.memory.enabled`: the Host switch only
   ever writes `false` (`runtime-config.ts` writes `memory: {enabled: false}` when off and nothing when on), so the product of the Host switch,
   `features.memory` and the incognito key is the value, and an on switch never turns a disabled feature on. Nothing reads `is_open` before
