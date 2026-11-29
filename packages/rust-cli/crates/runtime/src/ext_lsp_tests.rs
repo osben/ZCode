@@ -108,6 +108,7 @@ async fn the_code_intelligence_sees_the_session_profiles() {
             hook_transcripts: None,
             subagent_config: None,
             tool_search_modes: None,
+            project_memory: None,
             models: None,
         },
     );

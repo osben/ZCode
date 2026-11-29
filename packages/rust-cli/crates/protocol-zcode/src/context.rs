@@ -70,6 +70,10 @@ pub struct Context {
     /// fork or a side chat copies its parent's value from it, as Node's `inherit` start does.
     tool_search_modes:
         std::sync::OnceLock<Arc<rust_cli_kernel_api::tool_search_mode::ToolSearchModes>>,
+    /// Fork (specs/fork-rust-project-memory.md, slice 1): the sessions' Host memory switch, set once by the composition
+    /// root; the ACK and the telemetry facts read it, a fork or a side chat copies its parent's value from it.
+    project_memory:
+        std::sync::OnceLock<Arc<rust_cli_kernel_api::project_memory::ProjectMemoryGates>>,
     /// Fork (specs/fork-rust-workflow-engine.md, 9.30): the run service's lifecycle, set once by the composition root
     /// when it builds the service; the shutdown closes the live runs through it.
     workflow_runs: std::sync::OnceLock<Arc<dyn rust_cli_kernel_api::workflow_run::WorkflowRunHost>>,
@@ -202,15 +206,32 @@ impl Context {
         let _ = self.tool_search_modes.set(modes);
     }
 
-    /// Fork: a forked session keeps its parent's tool-search mode, whatever the Host's setting is now. Without a table (a
-    /// Host-less run) there is nothing to copy.
-    pub(crate) fn inherit_tool_search_mode(
+    /// Fork (specs/fork-rust-project-memory.md, slice 1): the table of the sessions' Host memory switch (set once).
+    pub fn set_project_memory(
+        &self,
+        gates: Arc<rust_cli_kernel_api::project_memory::ProjectMemoryGates>,
+    ) {
+        let _ = self.project_memory.set(gates);
+    }
+
+    pub(crate) fn project_memory(
+        &self,
+    ) -> Option<&Arc<rust_cli_kernel_api::project_memory::ProjectMemoryGates>> {
+        self.project_memory.get()
+    }
+
+    /// Fork: a forked session or a side chat keeps its parent's Host values (tool-search mode and memory switch),
+    /// whatever the Host's setting is now. Without a table (a Host-less run) there is nothing to copy.
+    pub(crate) fn inherit_host_preferences(
         &self,
         parent: &rust_cli_kernel_api::ids::SessionId,
         child: &rust_cli_kernel_api::ids::SessionId,
     ) {
         if let Some(modes) = self.tool_search_modes.get() {
             modes.inherit(parent, child);
+        }
+        if let Some(gates) = self.project_memory.get() {
+            gates.inherit(parent, child);
         }
     }
 
@@ -396,6 +417,7 @@ impl Context {
             dynamic_workflow_runs: std::sync::OnceLock::new(),
             dynamic_workflow_gates: Arc::default(),
             tool_search_modes: std::sync::OnceLock::new(),
+            project_memory: std::sync::OnceLock::new(),
             live_bridge: std::sync::OnceLock::new(),
             workflow_runs: std::sync::OnceLock::new(),
             model_port: std::sync::OnceLock::new(),

@@ -131,6 +131,10 @@ pub struct AgentsPorts {
     /// Fork (slice 3 layer B): the Host's off-peak port. Every start of a subagent, a resume included, binds it to the
     /// session's current open run through it (`OffPeakPort::child_binding`). None outside the desktop Host.
     pub off_peak: Option<Arc<dyn rust_cli_kernel_api::off_peak::OffPeakPort>>,
+    /// Fork (specs/fork-rust-project-memory.md, slice 1): the Host's per-session memory switch. With it, a child's
+    /// persistent memory root is offered only while its root session's switch is on (Node `memory.enabled`). None
+    /// (the TUI and `-p`): no Host switch.
+    pub project_memory: Option<Arc<rust_cli_kernel_api::project_memory::ProjectMemoryGates>>,
 }
 
 /// Task v2 四个工具开不开（[`task_tools_enabled`]）。

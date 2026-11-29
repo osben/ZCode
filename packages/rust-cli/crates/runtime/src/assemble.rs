@@ -438,6 +438,7 @@ pub(crate) fn agents(
         Arc<dyn rust_cli_kernel_api::subagent_config::SubagentSkillGrants>,
         Option<std::path::PathBuf>,
     ),
+    project_memory: Option<Arc<rust_cli_kernel_api::project_memory::ProjectMemoryGates>>,
 ) -> Agents {
     Agents::new(
         AgentsPorts {
@@ -460,6 +461,7 @@ pub(crate) fn agents(
             operations: parts.operations.clone(),
             incognito: incognito.clone(),
             off_peak,
+            project_memory,
         },
         parts.tools.clone(),
         AgentsConfig {

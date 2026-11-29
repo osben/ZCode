@@ -150,6 +150,8 @@ pub(crate) struct SessionScoped {
     /// Fork: a session close drops its Host tool-search mode (specs/fork-rust-tool-search-mode.md).
     pub(crate) tool_search_modes:
         Option<Arc<rust_cli_kernel_api::tool_search_mode::ToolSearchModes>>,
+    /// Fork: a session close drops its Host memory switch (specs/fork-rust-project-memory.md, slice 1).
+    pub(crate) project_memory: Option<Arc<rust_cli_kernel_api::project_memory::ProjectMemoryGates>>,
 }
 
 impl SessionScoped {
@@ -194,6 +196,9 @@ impl SessionScoped {
         self.off_peak.forget(session);
         if let Some(modes) = &self.tool_search_modes {
             modes.forget(session);
+        }
+        if let Some(gates) = &self.project_memory {
+            gates.forget(session);
         }
     }
 }

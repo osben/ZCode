@@ -76,6 +76,16 @@ impl rust_cli_kernel_api::tool_search_mode::ToolSearchModeSource for Unused {
     }
 }
 
+#[async_trait]
+impl rust_cli_kernel_api::project_memory::ProjectMemorySource for Unused {
+    async fn read(
+        &self,
+        _session: &SessionId,
+    ) -> Result<rust_cli_kernel_api::project_memory::HostMemory, String> {
+        Ok(Default::default())
+    }
+}
+
 /// Node's desktop agent sends the `<total_tokens>` budget: the system prompt's "Token budget" section and the
 /// per-step `total_tokens_reminder` (`apps/zcode-cli/packages/core/src/context/builder.ts`, `runtime/methods/turn-loop.ts`).
 /// The app-server composition must therefore keep the budget on.
@@ -91,12 +101,15 @@ fn the_desktop_composition_keeps_the_total_tokens_budget() {
         (
             port.clone(),
             Arc::new(rust_cli_kernel_api::tool_search_mode::ToolSearchModes::new(
-                port,
+                port.clone(),
             )),
+            Arc::new(rust_cli_kernel_api::project_memory::ProjectMemoryGates::new(port)),
         ),
         true,
     );
     assert!(spec.token_budget);
     // The Host's per-session tool-search mode is installed under the desktop app-server only.
     assert!(spec.tool_search_modes.is_some());
+    // The Host's memory switch likewise (specs/fork-rust-project-memory.md, slice 1).
+    assert!(spec.project_memory.is_some());
 }

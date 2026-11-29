@@ -2276,7 +2276,9 @@ dependencies = [
 name = "rust-cli-memory"
 version = "0.1.0"
 dependencies = [
+ "rust-cli-base",
  "rust-cli-kernel-api",
+ "serde_json",
  "tokio",
 ]
 

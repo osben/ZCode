@@ -396,11 +396,16 @@ impl LocalKernel {
                     as Arc<dyn rust_cli_kernel_api::subagent_config::SubagentSkillGrants>,
                 extensions.agent_memory_root.clone(),
             ),
+            extensions.project_memory.clone(),
         ));
-        // Fork: a subagent reads its root session's tool-search mode.
+        // Fork: a subagent reads its root session's tool-search mode and memory switch.
         if let Some(modes) = &extensions.tool_search_modes {
             let catalog = agent_catalog.clone();
             modes.set_roots(Arc::new(move |session| catalog.root_of(session)));
+        }
+        if let Some(gates) = &extensions.project_memory {
+            let catalog = agent_catalog.clone();
+            gates.set_roots(Arc::new(move |session| catalog.root_of(session)));
         }
         // Fork: ACP agent processes by session; a session close releases its process.
         let acp_host = extensions.acp.clone().map(|setup| {
@@ -433,6 +438,7 @@ impl LocalKernel {
                 agent_catalog: agent_catalog.clone(),
                 off_peak: off_peak_decisions,
                 tool_search_modes: extensions.tool_search_modes.clone(),
+                project_memory: extensions.project_memory.clone(),
             },
         });
         // 两处晚绑定（late.rs）：ToolSearch 的目录看 agents 的注册表；任务提醒读 agents 的清单（agents 要用上下文）。

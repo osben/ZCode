@@ -1,7 +1,10 @@
 //! Fork (rule 18, specs/fork-rust-subagent-runtime-config.md): a subagent's persistent memory.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use rust_cli_kernel_api::ids::SessionId;
+use rust_cli_kernel_api::project_memory::{HostMemory, ProjectMemoryGates, ProjectMemorySource};
 use rust_cli_kernel_api::subagent_config::AgentMemoryScope;
 
 use super::{project_memory_tools, prompt, root, sanitize_key};
@@ -126,4 +129,99 @@ fn the_storage_root_is_configured_only_when_memory_is_enabled_and_used() {
     assert_eq!(super::configured_root(false, true, Some(storage)), None);
     assert_eq!(super::configured_root(true, false, Some(storage)), None);
     assert_eq!(super::configured_root(true, true, None), None);
+}
+
+struct HostSwitch(bool);
+
+#[async_trait::async_trait]
+impl ProjectMemorySource for HostSwitch {
+    async fn read(&self, _session: &SessionId) -> Result<HostMemory, String> {
+        Ok(HostMemory {
+            enabled: self.0,
+            index_as_context: false,
+        })
+    }
+}
+
+struct HostDown;
+
+#[async_trait::async_trait]
+impl ProjectMemorySource for HostDown {
+    async fn read(&self, _session: &SessionId) -> Result<HostMemory, String> {
+        Err("the host is gone".to_owned())
+    }
+}
+
+fn gates(source: impl ProjectMemorySource + 'static) -> Arc<ProjectMemoryGates> {
+    let gates = ProjectMemoryGates::new(Arc::new(source));
+    gates.set_roots(Arc::new(|session: &SessionId| {
+        if session.as_str().starts_with("sess_subagent_") {
+            SessionId::new("root")
+        } else {
+            session.clone()
+        }
+    }));
+    Arc::new(gates)
+}
+
+/// specs/fork-rust-project-memory.md slice 1 (Node `loadPersistentAgentMemory`'s `memory.enabled`): a child's own memory
+/// root needs the root session's Host switch on, besides `features.memory`, `memory.use`, the incognito profile and a
+/// storage root. Without a Host (the TUI and `-p`) there is no Host switch.
+#[tokio::test]
+async fn a_child_memory_root_follows_the_hosts_switch() {
+    let storage = Path::new("/store");
+    let child = SessionId::new("sess_subagent_a1");
+    let on = gates(HostSwitch(true));
+    assert_eq!(
+        super::child_root(Some(&on), false, &child, Some(storage)).await,
+        Some(storage)
+    );
+    let off = gates(HostSwitch(false));
+    assert_eq!(
+        super::child_root(Some(&off), false, &child, Some(storage)).await,
+        None,
+        "the switch is off"
+    );
+    assert_eq!(
+        super::child_root(None, false, &child, Some(storage)).await,
+        Some(storage),
+        "no Host, no switch"
+    );
+    assert_eq!(
+        super::child_root(Some(&on), true, &child, Some(storage)).await,
+        None,
+        "incognito without memory"
+    );
+    assert_eq!(
+        super::child_root(Some(&on), false, &child, None).await,
+        None,
+        "no storage root"
+    );
+}
+
+/// The child reads its root's value; the Host is asked once for the whole tree.
+#[tokio::test]
+async fn a_child_reads_the_root_sessions_switch_and_a_failed_read_is_off() {
+    let storage = Path::new("/store");
+    let on = gates(HostSwitch(true));
+    on.ensure(&SessionId::new("root")).await.unwrap();
+    on.inherit(&SessionId::new("root"), &SessionId::new("fork"));
+    for session in ["root", "sess_subagent_x", "fork"] {
+        assert_eq!(
+            super::child_root(Some(&on), false, &SessionId::new(session), Some(storage)).await,
+            Some(storage),
+            "{session}"
+        );
+    }
+    let down = gates(HostDown);
+    assert_eq!(
+        super::child_root(
+            Some(&down),
+            false,
+            &SessionId::new("sess_subagent_a1"),
+            Some(storage)
+        )
+        .await,
+        None
+    );
 }

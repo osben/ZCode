@@ -776,6 +776,7 @@ fn built_full(
         sessions: Default::default(),
         skill_grants: grants.clone(),
         off_peak: Some(off_peak.clone()),
+        project_memory: None,
     };
     let agents = Agents::new(
         ports,

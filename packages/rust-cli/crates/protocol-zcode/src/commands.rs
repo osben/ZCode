@@ -401,6 +401,9 @@ pub async fn command(server: &Server, params: Value) -> Result<Value, RpcError> 
         ),
         Ok(()) => decide(server, &envelope).await,
     };
+    // Fork (specs/fork-rust-project-memory.md, slice 1): an accepted command carries the session's frozen Host memory
+    // switch (Node `getSessionMemoryEnabled`); before the ACK is remembered, so a duplicate replays the same value.
+    let ack = crate::host_memory::stamp_ack(&server.context, &envelope, ack).await;
     // Like Node (`remember: false`), a stale ack is not remembered: a resend of the same command
     // after the client caught up is decided again instead of replaying the stale verdict.
     if !matches!(ack.status, Status::Duplicate | Status::Stale) {

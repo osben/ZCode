@@ -1295,13 +1295,17 @@ impl Live {
                 self.topics.upsert(&self.workspace, row);
             }
         }
-        for fact in outgoing.facts {
+        // Fork (specs/fork-rust-project-memory.md, slice 1): the session's frozen Host memory switch rides on every fact.
+        let (mut facts, mut metrics) = (outgoing.facts, outgoing.metrics);
+        crate::host_memory::stamp_facts(&self.context, &self.session, &mut facts).await;
+        crate::host_memory::stamp_facts(&self.context, &self.session, &mut metrics).await;
+        for fact in facts {
             self.context
                 .peer
                 .notify(crate::telemetry::FACT, &fact)
                 .await;
         }
-        for metric in outgoing.metrics {
+        for metric in metrics {
             self.context
                 .peer
                 .notify(crate::telemetry::METRICS, &metric)

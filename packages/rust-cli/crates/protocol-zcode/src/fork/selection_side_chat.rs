@@ -49,10 +49,10 @@ pub(super) async fn create(
         }
         KernelAck::Rejected { reason } => return failed(envelope, &reason, revision),
     };
-    // Fork (specs/fork-rust-tool-search-mode.md): the side chat keeps its parent's tool-search mode.
+    // Fork (specs/fork-rust-tool-search-mode.md): the side chat keeps its parent's Host values (tool-search mode, memory switch).
     server
         .context
-        .inherit_tool_search_mode(live.handle.id(), &forked.session);
+        .inherit_host_preferences(live.handle.id(), &forked.session);
     // Node `host.createSelectionSideSession`: the child keeps the parent's follow-up mode (mode, model and thought
     // level travel in the forked session's own state).
     let parent_followup = server
