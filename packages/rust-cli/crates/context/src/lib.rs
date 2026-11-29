@@ -36,6 +36,7 @@ mod rules;
 mod rules_frontmatter;
 mod rules_load;
 mod rules_markdown;
+mod rules_node;
 mod session_context;
 mod silent;
 mod subagent;
@@ -826,6 +827,10 @@ mod rules_lookup_tests;
 #[cfg(test)]
 #[path = "rules_lookup_edge_tests.rs"]
 mod rules_lookup_edge_tests;
+
+#[cfg(test)]
+#[path = "rules_sources_tests.rs"]
+mod rules_sources_tests;
 
 #[cfg(test)]
 #[path = "automem_tests.rs"]
