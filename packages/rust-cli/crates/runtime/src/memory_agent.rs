@@ -112,10 +112,11 @@ impl ProjectMemoryAgents for MemoryAgents {
             run,
             usage,
             selection,
-            session: job.session.clone(),
-            workspace: job.view.workspace.clone(),
-            read_files: self.read_files.clone(),
-            touched: Mutex::default(),
+            guard: ReadStateGuard::new(
+                self.read_files.clone(),
+                job.session.clone(),
+                working_directory.clone(),
+            ),
         };
         let scope = AgentScope {
             root: &root,
@@ -123,7 +124,7 @@ impl ProjectMemoryAgents for MemoryAgents {
         };
         let ending = run_agent_loop(&host, entries, MAX_REQUESTS, &scope, &cancel).await;
         // The agent worked on Main's read state; give it back whatever the run changed, even when it ended early.
-        host.restore_read_state();
+        host.guard.restore();
         match ending {
             Ending::Finished { .. } => ExtractionOutcome::Success,
             Ending::Aborted => ExtractionOutcome::Aborted,
@@ -140,21 +141,28 @@ impl ProjectMemoryAgents for MemoryAgents {
     }
 }
 
-/// What the loop needs of one run.
-struct RunHost {
-    run: AgentRun,
-    usage: Arc<dyn UsageSink>,
-    selection: rust_cli_kernel_api::model::ModelSelection,
-    session: SessionId,
-    workspace: WorkspaceRef,
+/// Main's read state during a run. Node gives the agent a copy, so the agent's reads and writes never reach Main's. The tools here
+/// share the session's one table, so the guard remembers Main's entry of each file the run names (just before the first call that
+/// does) and puts it back at the end: Main's own record comes back, or goes when Main had none.
+struct ReadStateGuard {
     read_files: Arc<ReadFileState>,
-    /// Main's own record of each file the run read or wrote, taken just before the first call that named it.
+    session: SessionId,
+    working_directory: String,
     touched: Mutex<HashMap<String, Option<FileState>>>,
 }
 
-impl RunHost {
-    fn note_paths(&self, calls: &[AgentCall]) {
-        let style = rust_cli_kernel_api::env_files::PathStyle::infer(self.workspace.root.as_str());
+impl ReadStateGuard {
+    fn new(read_files: Arc<ReadFileState>, session: SessionId, working_directory: String) -> Self {
+        Self {
+            read_files,
+            session,
+            working_directory,
+            touched: Mutex::default(),
+        }
+    }
+
+    fn note(&self, calls: &[AgentCall]) {
+        let style = rust_cli_kernel_api::env_files::PathStyle::infer(&self.working_directory);
         let machine = MachineName::primary();
         let mut touched = self.touched.lock().unwrap_or_else(PoisonError::into_inner);
         for call in calls {
@@ -167,19 +175,18 @@ impl RunHost {
             let resolved = if style.is_absolute(path) {
                 style.normalize(path)
             } else {
-                style.normalize(&style.join(self.workspace.root.as_str(), &[path]))
+                style.normalize(&style.join(&self.working_directory, &[path]))
             };
             touched.entry(resolved.clone()).or_insert_with(|| {
-                self.read_files
-                    .get_at(&self.session, &machine, &resolved)
+                self.read_files.get_at(&self.session, &machine, &resolved)
             });
         }
     }
 
-    /// Main's entry of each touched file comes back, or goes when Main had none: the agent's reads and writes were not Main's.
-    fn restore_read_state(&self) {
+    fn restore(&self) {
         let machine = MachineName::primary();
-        let touched = std::mem::take(&mut *self.touched.lock().unwrap_or_else(PoisonError::into_inner));
+        let touched =
+            std::mem::take(&mut *self.touched.lock().unwrap_or_else(PoisonError::into_inner));
         for (path, before) in touched {
             match before {
                 Some(state) => self.read_files.set_at(&self.session, &machine, &path, state),
@@ -189,6 +196,14 @@ impl RunHost {
             }
         }
     }
+}
+
+/// What the loop needs of one run.
+struct RunHost {
+    run: AgentRun,
+    usage: Arc<dyn UsageSink>,
+    selection: rust_cli_kernel_api::model::ModelSelection,
+    guard: ReadStateGuard,
 }
 
 #[async_trait]
@@ -249,7 +264,7 @@ impl AgentHost for RunHost {
     }
 
     async fn execute(&self, calls: Vec<AgentCall>, cancel: &CancellationToken) -> Vec<Executed> {
-        self.note_paths(&calls);
+        self.guard.note(&calls);
         let calls = calls
             .into_iter()
             .map(|call| (call.id, call.name, call.input))
