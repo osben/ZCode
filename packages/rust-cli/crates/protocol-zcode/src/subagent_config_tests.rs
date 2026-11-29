@@ -665,3 +665,65 @@ async fn a_non_boolean_memory_switch_fails_the_reply() {
         );
     }
 }
+
+/// Node derives every startup field from one response. The memory reader, the tool-search reader and the subagent gate
+/// asking at the same time share one in-flight request and the same answer.
+#[tokio::test]
+async fn concurrent_readers_share_one_request_and_one_answer() {
+    let (source, mut host, _scope) = connect();
+    let memory_reader = reading_memory(memory(&source));
+    let mode_reader = reading_mode(tool_search(&source));
+    let gate_reader = reading(&source);
+    let request = host.next().await;
+    assert_eq!(request["method"], PREFERENCES);
+    let mut answer = preferences(Some(true));
+    answer["memoryEnabled"] = json!(true);
+    answer["toolSearchMode"] = json!("local");
+    host.answer(&request, answer).await;
+    assert_eq!(
+        memory_reader.await.unwrap(),
+        Ok(HostMemory {
+            enabled: true,
+            index_as_context: false
+        })
+    );
+    assert_eq!(mode_reader.await.unwrap(), Ok(HostToolSearchMode::Local));
+    // The subagent gate opened by the same answer sends its snapshot request, and no second preferences request came.
+    let next = host.next().await;
+    assert_eq!(next["method"], READ);
+    host.answer(&next, json!({"kind": "built-in-fallback"}))
+        .await;
+    assert!(gate_reader.await.unwrap().is_ok());
+}
+
+/// Node takes a fresh snapshot per cold materialization: a read pending at close is dropped, and the reopened session's
+/// own answer wins.
+#[tokio::test]
+async fn a_read_pending_at_close_is_dropped_and_the_reopen_asks_again() {
+    let (source, mut host, _scope) = connect();
+    let old = reading_memory(memory(&source));
+    let first = host.next().await;
+    // The session closes while the first request is pending, then opens again.
+    memory(&source).forget(&SessionId::new(SESSION));
+    let new = reading_memory(memory(&source));
+    let second = host.next().await;
+    assert_eq!(second["method"], PREFERENCES);
+    assert_ne!(first["id"], second["id"]);
+    let mut fresh = preferences(None);
+    fresh["memoryEnabled"] = json!(true);
+    host.answer(&second, fresh).await;
+    assert!(new.await.unwrap().unwrap().enabled);
+    // The old request answers last, with the old setting.
+    let mut stale = preferences(None);
+    stale["memoryEnabled"] = json!(false);
+    host.answer(&first, stale).await;
+    let _ = old.await.unwrap();
+    assert!(
+        memory(&source)
+            .read(&SessionId::new(SESSION))
+            .await
+            .unwrap()
+            .enabled,
+        "the remembered answer is the reopened one"
+    );
+}

@@ -17,9 +17,6 @@ use crate::wire::{self, Envelope, Purpose};
 pub const FRAME: &str = "v4/conversation/frame";
 
 /// 写帧的一方与时间。会话投影、会话列表与工作区配置的发布者共用。
-/// The sessions whose memory switch read the wire path started.
-pub(crate) type MemoryPrimed = Arc<Mutex<std::collections::HashSet<String>>>;
-
 pub struct Context {
     pub peer: Peer,
     pub clock: Arc<dyn Clock>,
@@ -77,9 +74,6 @@ pub struct Context {
     /// root; the ACK and the telemetry facts read it, a fork or a side chat copies its parent's value from it.
     project_memory:
         std::sync::OnceLock<Arc<rust_cli_kernel_api::project_memory::ProjectMemoryGates>>,
-    /// Sessions whose memory switch read the wire path already started (once per session; a failed read is retried by the
-    /// next run's own ensure, not from here).
-    memory_primed: MemoryPrimed,
     /// Fork (specs/fork-rust-workflow-engine.md, 9.30): the run service's lifecycle, set once by the composition root
     /// when it builds the service; the shutdown closes the live runs through it.
     workflow_runs: std::sync::OnceLock<Arc<dyn rust_cli_kernel_api::workflow_run::WorkflowRunHost>>,
@@ -218,15 +212,6 @@ impl Context {
         gates: Arc<rust_cli_kernel_api::project_memory::ProjectMemoryGates>,
     ) {
         let _ = self.project_memory.set(gates);
-    }
-
-    /// Records that the wire path started the read of `session`'s memory switch; true when it was not started yet. The
-    /// returned set lets the detached read undo the mark when it fails, so the next ACK starts another.
-    pub(crate) fn mark_memory_primed(&self, session: &str) -> Option<MemoryPrimed> {
-        self.memory_primed
-            .lock_unpoisoned()
-            .insert(session.to_owned())
-            .then(|| self.memory_primed.clone())
     }
 
     pub(crate) fn project_memory(
@@ -433,7 +418,6 @@ impl Context {
             dynamic_workflow_gates: Arc::default(),
             tool_search_modes: std::sync::OnceLock::new(),
             project_memory: std::sync::OnceLock::new(),
-            memory_primed: MemoryPrimed::default(),
             live_bridge: std::sync::OnceLock::new(),
             workflow_runs: std::sync::OnceLock::new(),
             model_port: std::sync::OnceLock::new(),

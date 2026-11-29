@@ -162,6 +162,13 @@ impl Server {
                 panic!("no matching frame; seen:\n{}", self.seen.join("\n"));
             };
             self.seen.push(frame.to_string());
+            // The Host answers the agent's startup preferences request, which the agent sends when a session opens (Node
+            // materialization); the defaults are all this test needs.
+            if frame["method"] == "session/requestRuntimePreferences" && frame.get("id").is_some() {
+                let reply = json!({"jsonrpc": "2.0", "id": frame["id"], "result": {}});
+                writeln!(self.stdin, "{reply}").unwrap();
+                self.stdin.flush().unwrap();
+            }
             if matches(&frame) {
                 return frame;
             }

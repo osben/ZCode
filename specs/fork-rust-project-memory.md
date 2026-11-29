@@ -390,11 +390,18 @@ Order: 1, then 2, then 3, then 4, then 5, then 6. Slices 2 and 3 can run in para
 ### 6.1 Slice 1 as built
 
 - Host values: `HostProjectMemorySource` (`protocol-zcode/src/subagent_config.rs`) reads `memoryEnabled` and `memoryIndexAsContext` from the
-  one per-root `session/requestRuntimePreferences` answer (shared with `subagentRuntimeConfigEnabled` and `toolSearchMode`, no second
-  request). The table is `ProjectMemoryGates` (`kernel-api/src/project_memory.rs`), same shape as `ToolSearchModes`: first answer wins, a
-  failed read is not kept, fork and side chat copy the parent (`Context::inherit_host_preferences`), a child reads its root, close forgets
-  (`SessionScoped::released`). A non-boolean value fails the reply through the generated inbound schema, so the run that needed it fails,
-  as in Node.
+  one per-root `session/requestRuntimePreferences` answer. `HostPreferences` keeps one cell per session generation, so the subagent gate,
+  the tool-search mode and the memory switch share one in-flight request and one answer, as Node derives all startup fields from one
+  response (a failed request leaves the cell empty and the next call asks again; a close removes the cell, so a request still pending at
+  close fills an orphaned cell and a reopen asks afresh, as Node takes a fresh snapshot per cold materialization). The table is
+  `ProjectMemoryGates` (`kernel-api/src/project_memory.rs`) with the same per-generation cell: a fork or side chat shares its parent's cell
+  (`Context::inherit_host_preferences`), so it copies the parent's value or waits for the parent's pending read and never reads the Host on its
+  own; a child reads its root; close forgets (`SessionScoped::released`). A non-boolean value fails the reply through the generated inbound
+  schema, so the run that needed it fails, as in Node.
+- Freeze: `Server::open_session` reads the table (`ensure`) at the open that makes the session, create or cold open, before any ACK or fact
+  of it (Node `resolveSessionStartupPreferences` at materialization). A read that fails is logged; the value then stays unknown (ACK `false`,
+  facts omit the field) and the next ensure asks again. A subagent's child session does not read. The desktop test hosts of
+  `crates/cli/tests` answer the request like the real Host does.
 - Gate: `MemoryGate::is_open` combines the inputs of 1.1 and rule 1. `enabled()` is Node's `config.memory.enabled`: the Host switch only
   ever writes `false` (`runtime-config.ts` writes `memory: {enabled: false}` when off and nothing when on), so the product of the Host switch,
   `features.memory` and the incognito key is the value, and an on switch never turns a disabled feature on. Nothing reads `is_open` before
@@ -406,18 +413,13 @@ Order: 1, then 2, then 3, then 4, then 5, then 6. Slices 2 and 3 can run in para
   JS `trim` is reproduced (it strips U+FEFF and keeps U+0085, the opposite of Rust's `trim`).
 - Wire: the ACK of an accepted command carries the session's value, `host_memory::stamp_ack` (a create names the new session in its result,
   every other command the envelope's session, as `v4-gateway.ts:2909`). Every live telemetry fact and model-request metrics fact carries it,
-  `host_memory::stamp_facts`, called from `Live::write`. Neither waits for the Host: the ACK reads the table, and
-  when the value is not known it starts the read in a detached task (once per session, retried by the next ACK after a failure) and
-  says `false` that time; facts only read the table and omit the field until it is known. Rust does not read the preferences at session
-  open as Node does, so the first ACK of a session can say `false` while Node's says the real value. A blocking read was tried first and
-  rejected: a Host that does not answer would delay every ACK (the ACP turn tests of `crates/cli/tests` have such a Host). The first model
-  request of slice 2 calls `ensure` as well, so a run never starts without the value. Known difference: Node omits the ACK field for a session it has no record of;
-  the Rust ACK always has the boolean (false then).
+  `host_memory::stamp_facts`, called from `Live::write`. Both only read the table the open filled, so the first ACK and the first fact of a
+  session already carry the real value and a replayed duplicate ACK carries the same one. Known difference: Node omits the ACK field for a
+  session it has no record of; the Rust ACK always has the boolean (false then).
 - Child memory root: `agents::persistent_memory::child_root` adds the Host switch to the existing gates (incognito, `features.memory`,
   `memory.use`, storage root). It reads the switch only for a child whose profile has a `memory` scope. A failed read counts as off for the
   child. The TUI and `-p` have no table and keep their behavior.
-- Not in this slice: the first model request does not `ensure` the table (nothing reads it there yet); slice 2 adds that call beside the
-  tool-search one in `query::run`.
+- Not in this slice: `query::run` does not `ensure` the table. Slice 2 adds that call beside the tool-search one, so a session whose open read failed asks again before its first request.
 
 ## 7. Decisions (2026-11-28)
 

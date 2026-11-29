@@ -828,6 +828,78 @@ async fn two_concurrent_cold_opens_run_the_session_open_hook_once() {
     );
 }
 
+/// The Host's frozen memory switch, counting its reads.
+struct CountedSwitch(std::sync::atomic::AtomicUsize);
+
+#[async_trait]
+impl rust_cli_kernel_api::project_memory::ProjectMemorySource for CountedSwitch {
+    async fn read(
+        &self,
+        _session: &SessionId,
+    ) -> Result<rust_cli_kernel_api::project_memory::HostMemory, String> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(rust_cli_kernel_api::project_memory::HostMemory {
+            enabled: true,
+            index_as_context: false,
+        })
+    }
+}
+
+/// specs/fork-rust-project-memory.md slice 1 (Node `resolveSessionStartupPreferences`): the Host's snapshot is read when
+/// the session opens, before any ACK of it, so the first ACK and the first telemetry fact carry the real value, and the
+/// open reads it once.
+#[tokio::test]
+async fn the_open_freezes_the_hosts_memory_switch_before_the_first_ack_and_fact() {
+    let scope = TaskScope::root("test", |_| {});
+    let (out, _reader) = tokio::io::duplex(1 << 16);
+    let (peer, _writer) = connection::start(out, &scope.spawner(), Options::default());
+    let context = Arc::new(Context::new(peer, Arc::new(FixedClock(5))));
+    let switch = Arc::new(CountedSwitch(Default::default()));
+    context.set_project_memory(Arc::new(
+        rust_cli_kernel_api::project_memory::ProjectMemoryGates::new(switch.clone()),
+    ));
+    let handle = Arc::new(TestHandle {
+        id: SessionId::new("s1"),
+        view: SessionView::new(meta(), Vec::new(), selection(), PermissionMode::Default),
+        closes: StdMutex::new(Vec::new()),
+        log: Log::default(),
+        accepts: std::sync::atomic::AtomicBool::new(false),
+        table: StdMutex::new(None),
+        background: StdMutex::default(),
+    });
+    let kernel = Arc::new(CloseKernel {
+        handle,
+        queries: Arc::new(DraftQueries::default()),
+    });
+    let server = Server::new(
+        context.clone(),
+        kernel,
+        scope.spawner(),
+        Defaults {
+            selection: selection().into(),
+            mode: PermissionMode::Default,
+            environment: EnvironmentId::new("local"),
+        },
+    );
+    server.live(&SessionId::new("s1")).await.unwrap();
+    // A second open of the open session does not read again.
+    server.live(&SessionId::new("s1")).await.unwrap();
+    assert_eq!(switch.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let envelope: crate::inbox::Envelope = serde_json::from_value(json!({
+        "commandId": "c1", "clientId": "client", "sessionId": "s1", "type": "sendText", "payload": {},
+    }))
+    .unwrap();
+    let ack = crate::host_memory::stamp_ack(
+        &context,
+        &envelope,
+        crate::inbox::Ack::accepted("c1", 0, None),
+    );
+    assert!(ack.memory_enabled, "the first ACK carries the value");
+    let mut facts = vec![json!({"kind": "turn.started"})];
+    crate::host_memory::stamp_facts(&context, "s1", &mut facts);
+    assert_eq!(facts[0]["memoryEnabled"], json!(true));
+}
+
 /// Fork (specs/fork-rust-activity-summary.md): a run's progress delta for `status`, at `revision`.
 fn run_delta(revision: u64, status: &str) -> Value {
     json!({

@@ -48,7 +48,7 @@ struct Answer {
 pub struct HostPreferences {
     context: Arc<Context>,
     limit: Duration,
-    answers: Mutex<HashMap<SessionId, Answer>>,
+    answers: Mutex<HashMap<SessionId, Arc<tokio::sync::OnceCell<Answer>>>>,
 }
 
 impl HostPreferences {
@@ -89,27 +89,38 @@ impl HostPreferences {
         }
     }
 
+    /// The session's answer. One request is in flight per session generation, shared by every reader (the subagent gate,
+    /// the tool-search mode and the memory switch), as Node derives all startup fields from one response. A failed
+    /// request leaves the cell empty, so the next call asks again. A close removes the cell: a request still pending then
+    /// fills an orphaned one, and a reopen asks afresh.
     async fn answer(&self, session: &SessionId, workspace: &Value) -> Result<Answer, String> {
-        if let Some(known) = self.answers.lock_unpoisoned().get(session) {
-            return Ok(*known);
-        }
+        let cell = self
+            .answers
+            .lock_unpoisoned()
+            .entry(session.clone())
+            .or_default()
+            .clone();
+        cell.get_or_try_init(|| self.request(session, workspace))
+            .await
+            .copied()
+    }
+
+    async fn request(&self, session: &SessionId, workspace: &Value) -> Result<Answer, String> {
         let params = json!({
             "sessionId": session.as_str(),
             "scope": "runtime-materialization",
             "workspace": workspace,
         });
-        let answer = match self.ask(PREFERENCES, &params).await? {
-            Err((code, _)) if NOT_OFFERED.contains(&code) => Answer::default(),
-            Err((code, message)) => {
-                return Err(format!(
-                    "{PREFERENCES} failed (JSON-RPC error {code}: {message})"
-                ));
-            }
+        match self.ask(PREFERENCES, &params).await? {
+            Err((code, _)) if NOT_OFFERED.contains(&code) => Ok(Answer::default()),
+            Err((code, message)) => Err(format!(
+                "{PREFERENCES} failed (JSON-RPC error {code}: {message})"
+            )),
             Ok(result) => {
                 Inbound::get()
                     .reply(PREFERENCES, &result)
                     .map_err(|error| format!("invalid {PREFERENCES} reply: {error}"))?;
-                Answer {
+                Ok(Answer {
                     subagent_config: result["subagentRuntimeConfigEnabled"] == true,
                     // An absent field is off (shared compat default); the inbound check already refused other values.
                     tool_search: result["toolSearchMode"]
@@ -121,13 +132,9 @@ impl HostPreferences {
                         enabled: result["memoryEnabled"] == true,
                         index_as_context: result["memoryIndexAsContext"] == true,
                     },
-                }
+                })
             }
-        };
-        self.answers
-            .lock_unpoisoned()
-            .insert(session.clone(), answer);
-        Ok(answer)
+        }
     }
 
     fn forget(&self, session: &SessionId) {

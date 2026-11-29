@@ -23,7 +23,7 @@ use crate::telemetry::{Observed, Provider, Role, Telemetry};
 use crate::wire::Purpose;
 
 /// Fork: the session ID prefix of a subagent's child session (node-store `NodeIds::subagent`).
-const SUBAGENT_SESSION_PREFIX: &str = "sess_subagent_";
+pub(crate) const SUBAGENT_SESSION_PREFIX: &str = "sess_subagent_";
 
 /// Fork: whether a session's summary goes to the sessions index. A subagent's child session is not a task: Node's
 /// cold list skips `subagent_child` and its gateway publishes no index row for it, so the sidebar lists only the parent.

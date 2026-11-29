@@ -323,6 +323,24 @@ impl Server {
             })
             .await?;
         if made.load(std::sync::atomic::Ordering::Relaxed) {
+            // Fork (specs/fork-rust-project-memory.md, slice 1): the Host's startup preferences are read and frozen at the
+            // open that makes the session, before any ACK or fact of it, as Node's materialization does
+            // (`resolveSessionStartupPreferences`). A fork or side chat already shares its parent's snapshot; a subagent's
+            // child session reads its root's. A failed read is logged: the value stays unknown (ACK `false`, facts omit it)
+            // and the next run asks again.
+            if let Some(gates) = self.context.project_memory()
+                && !session
+                    .as_str()
+                    .starts_with(crate::live::SUBAGENT_SESSION_PREFIX)
+                && let Err(error) = gates.ensure(session).await
+            {
+                tracing::warn!(
+                    event = "protocol.memory_switch.unavailable",
+                    session = session.as_str(),
+                    error = %error,
+                    "the Host's memory switch could not be read at the session open"
+                );
+            }
             // Fork (W7-14, 9.47, closes 496): every cold open rebuilds the session's gate record and restores its on-demand
             // activation, on the v4 path as on the legacy resume.
             if !preparing {

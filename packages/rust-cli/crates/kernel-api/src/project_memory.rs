@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use async_trait::async_trait;
+use tokio::sync::OnceCell;
 
 use crate::ids::SessionId;
 use crate::tool_search_mode::RootOf;
@@ -36,11 +37,18 @@ pub trait ProjectMemorySource: Send + Sync {
     fn forget(&self, _session: &SessionId) {}
 }
 
+/// One session generation's snapshot: filled once, by one read that every caller of the generation shares.
+type Cell = Arc<OnceCell<HostMemory>>;
+
 /// The per-session table. A session with no entry is off, so a session can never get memory the Host did not turn on.
+///
+/// Each entry is one generation of a session: the cell its read fills. A close removes the entry, so a read that is still
+/// pending fills an orphaned cell nobody reads (Node takes a fresh snapshot per cold materialization). A fork or a side
+/// chat shares its parent's cell, so it copies the parent's value, or waits for the parent's pending read.
 pub struct ProjectMemoryGates {
     source: Arc<dyn ProjectMemorySource>,
     roots: OnceLock<RootOf>,
-    values: Mutex<HashMap<SessionId, HostMemory>>,
+    values: Mutex<HashMap<SessionId, Cell>>,
 }
 
 impl ProjectMemoryGates {
@@ -63,15 +71,19 @@ impl ProjectMemoryGates {
             .map_or_else(|| session.clone(), |roots| roots(session))
     }
 
-    fn table(&self) -> MutexGuard<'_, HashMap<SessionId, HostMemory>> {
+    fn table(&self) -> MutexGuard<'_, HashMap<SessionId, Cell>> {
         self.values.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn cell(&self, root: &SessionId) -> Cell {
+        self.table().entry(root.clone()).or_default().clone()
     }
 
     /// The session's values (its root's for a child); off until the Host's answer is in.
     pub fn host(&self, session: &SessionId) -> HostMemory {
         self.table()
             .get(&self.root(session))
-            .copied()
+            .and_then(|cell| cell.get().copied())
             .unwrap_or_default()
     }
 
@@ -80,32 +92,28 @@ impl ProjectMemoryGates {
     pub fn known(&self, session: &SessionId) -> Option<bool> {
         self.table()
             .get(&self.root(session))
+            .and_then(|cell| cell.get())
             .map(|value| value.enabled)
     }
 
-    /// Reads the Host's answer for the session's root when the table has none. A failed read leaves the table as it
-    /// was.
+    /// Reads the Host's answer for the session's root when the generation has none; concurrent callers share the one
+    /// read. A failed read leaves the cell empty, so the next call asks again.
     pub async fn ensure(&self, session: &SessionId) -> Result<HostMemory, String> {
         let root = self.root(session);
-        if let Some(known) = self.table().get(&root) {
-            return Ok(*known);
-        }
-        let read = self.source.read(&root).await?;
-        // A concurrent ensure may have recorded one already: the first answer stays (the value is fixed per runtime).
-        Ok(*self.table().entry(root).or_insert(read))
+        let cell = self.cell(&root);
+        cell.get_or_try_init(|| self.source.read(&root))
+            .await
+            .copied()
     }
 
-    /// A fork or a side chat copies its parent's values (Node `source.kind === "inherit"`). No-op when the parent has
-    /// none: the fork then asks the Host like any new session.
+    /// A fork or a side chat copies its parent's values (Node `source.kind === "inherit"`) by sharing the parent's cell.
+    /// A parent that has not read yet is given its cell now, so the fork never reads the Host on its own.
     pub fn inherit(&self, parent: &SessionId, child: &SessionId) {
-        let parent = self.root(parent);
-        let mut table = self.table();
-        if let Some(value) = table.get(&parent).copied() {
-            table.insert(child.clone(), value);
-        }
+        let cell = self.cell(&self.root(parent));
+        self.table().insert(child.clone(), cell);
     }
 
-    /// The session closed: forget its entry and the source's cached answer.
+    /// The session closed: forget its generation and the source's cached answer.
     pub fn forget(&self, session: &SessionId) {
         self.table().remove(session);
         self.source.forget(session);
