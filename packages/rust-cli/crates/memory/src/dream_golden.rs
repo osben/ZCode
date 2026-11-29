@@ -33,3 +33,18 @@ pub(crate) fn strings(value: &Value) -> Vec<String> {
         })
         .unwrap_or_default()
 }
+
+/// Test ids: one counter for the whole test binary, so no two ids ever repeat, whichever source made them.
+#[derive(Default)]
+pub(crate) struct Counter;
+
+static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+impl crate::ids::IdSource for Counter {
+    fn next_id(&self) -> String {
+        format!(
+            "id-{}",
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        )
+    }
+}

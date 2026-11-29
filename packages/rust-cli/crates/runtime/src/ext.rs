@@ -77,6 +77,9 @@ pub struct Extensions {
     /// Fork (slice 4): the user's home, where the `memory-extraction` override file lives. With `memory_files` it makes the
     /// session actors run Node's extraction after a successful turn; None reads no override.
     pub memory_overrides_home: Option<std::path::PathBuf>,
+    /// Fork (slice 5): what the manual `/dream` needs: the directory of the model-io files and the table of its reminders. With
+    /// `memory_files` it makes the session actors answer `/dream`; None answers it as disabled.
+    pub dream: Option<DreamExtension>,
     /// Fork: the platform's model catalog, which a desktop subagent's own selection is checked against before it
     /// starts (specs/fork-rust-subagent-runtime-config.md rule 9). Only the desktop app-server gives it.
     pub models: Option<Arc<dyn rust_cli_kernel_api::provider::ModelDirectory>>,
@@ -88,6 +91,16 @@ pub struct Extensions {
     /// Fork (W7-1, specs/fork-rust-workflow-engine.md 9.2): the dynamic-workflow gate and the tools it gates. The tools
     /// reach a session only through its recorded gate, and a session without a record sees none; None registers none.
     pub dynamic_workflow: Option<DynamicWorkflowGating>,
+}
+
+/// Fork (slice 5): the dream's environment, given by the app-server.
+#[derive(Clone)]
+pub struct DreamExtension {
+    /// Where `model-io-<session>.jsonl` files are written (`debug` or `rollout` under the CLI storage), which the dream's prompt
+    /// names as the transcript root.
+    pub model_io_dir: std::path::PathBuf,
+    /// The reminders a finished dream leaves; the context step takes them.
+    pub updates: Arc<rust_cli_kernel_api::dream::MemoryUpdates>,
 }
 
 /// Fork (W7-1): the per-session gate source and the dynamic-workflow tools it gates (`runtime::workflow_gate`).
@@ -119,6 +132,7 @@ impl Extensions {
             memory_files: None,
             memory_roots: None,
             memory_overrides_home: None,
+            dream: None,
             models: None,
             hook_transcripts: None,
             agent_memory_root: None,

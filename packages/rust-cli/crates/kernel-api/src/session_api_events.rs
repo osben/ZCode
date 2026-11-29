@@ -319,6 +319,11 @@ pub enum KernelEvent {
         work: String,
         status: crate::env_shell::BackgroundStatus,
     },
+    /// Fork (slice 5): the manual `/dream`'s `backgroundWorks` entry changed (Node's `BackgroundTaskStarted`, `Updated` and
+    /// `Completed` with `taskKind: "dream"`). Live only: a dream that ended before a restart is not replayed.
+    DreamWork {
+        work: crate::dream::DreamWork,
+    },
     CompactStarted {
         trigger: CompactTrigger,
     },

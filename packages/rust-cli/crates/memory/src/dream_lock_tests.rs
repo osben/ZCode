@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::time::{Duration, UNIX_EPOCH};
 
 use super::*;
-use crate::dream_golden::lock_golden;
+use crate::dream_golden::{Counter, lock_golden};
 
 fn symbols() -> HashMap<&'static str, String> {
     let dead = std::process::Command::new("sh")
@@ -93,7 +93,9 @@ async fn every_marker_decides_as_nodes_lock_does() {
         };
         let name = case["name"].as_str().unwrap();
         let dir = root_with(&case["marker"], now, &table);
-        let lease = acquire(dir.path(), now, pid).await.unwrap();
+        let lease = acquire(dir.path(), now, pid, &Counter::default())
+            .await
+            .unwrap();
         assert_eq!(lease.is_some(), granted, "{name}");
         let Some(lease) = lease else {
             continue;
@@ -142,7 +144,10 @@ async fn every_marker_decides_as_nodes_lock_does() {
 
         // Failure: a first lock goes away, a prior one is rewritten as `0` with its old mtime.
         let again = root_with(&case["marker"], now, &table);
-        let second = acquire(again.path(), now, pid).await.unwrap().unwrap();
+        let second = acquire(again.path(), now, pid, &Counter::default())
+            .await
+            .unwrap()
+            .unwrap();
         restore_after_failure(again.path(), &second).await.unwrap();
         let restored = again.path().join(".consolidate-lock");
         match case["restoredMarker"].as_str() {
@@ -167,7 +172,7 @@ async fn a_stale_owner_cannot_restore_or_complete_over_a_replacement() {
         .unwrap();
     let now = now_of(&golden);
     let dir = tempfile::tempdir().unwrap();
-    let first = acquire(dir.path(), now, std::process::id())
+    let first = acquire(dir.path(), now, std::process::id(), &Counter::default())
         .await
         .unwrap()
         .unwrap();
@@ -214,9 +219,16 @@ async fn a_failed_restore_lets_the_same_process_take_the_marker_again() {
     );
     std::fs::write(&path, marker).unwrap();
     set_mtime(&path, now - 1000.0);
-    assert!(acquire(dir.path(), now, 1).await.unwrap().is_none());
+    assert!(
+        acquire(dir.path(), now, 1, &Counter::default())
+            .await
+            .unwrap()
+            .is_none()
+    );
     remember_failed("t-failed", &path);
-    let lease = acquire(dir.path(), now, 1).await.unwrap();
+    let lease = acquire(dir.path(), now, 1, &Counter::default())
+        .await
+        .unwrap();
     assert!(lease.is_some());
     assert_eq!(
         lease.unwrap().prior.unwrap().token.as_deref(),
@@ -238,7 +250,12 @@ async fn a_remembered_token_of_another_marker_is_forgotten() {
     );
     std::fs::write(&path, marker).unwrap();
     set_mtime(&path, now - 1000.0);
-    assert!(acquire(dir.path(), now, 1).await.unwrap().is_none());
+    assert!(
+        acquire(dir.path(), now, 1, &Counter::default())
+            .await
+            .unwrap()
+            .is_none()
+    );
     // And it stays forgotten: a marker that carries it again is not reclaimed.
     let again = format!(
         r#"{{"pid":{},"token":"old-token","status":"running"}}"#,
@@ -246,5 +263,10 @@ async fn a_remembered_token_of_another_marker_is_forgotten() {
     );
     std::fs::write(&path, again).unwrap();
     set_mtime(&path, now - 1000.0);
-    assert!(acquire(dir.path(), now, 1).await.unwrap().is_none());
+    assert!(
+        acquire(dir.path(), now, 1, &Counter::default())
+            .await
+            .unwrap()
+            .is_none()
+    );
 }

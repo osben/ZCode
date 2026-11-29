@@ -19,6 +19,7 @@ use rust_cli_fs::{
 use rust_cli_kernel_api::dream::{DreamLease, PriorMarker};
 use serde_json::{Map, Value};
 
+use crate::ids::IdSource;
 use crate::js::trim_js;
 
 const LOCK_FILE: &str = ".consolidate-lock";
@@ -173,7 +174,12 @@ fn running_marker(pid: u32, token: &str) -> String {
 
 /// Node `acquireDreamLock`: takes the marker, or None when a run holds it. `now_ms` is the clock of the age rules and the mtime of
 /// the new marker; `pid` is written into it.
-pub async fn acquire(memory_root: &Path, now_ms: f64, pid: u32) -> io::Result<Option<DreamLease>> {
+pub async fn acquire(
+    memory_root: &Path,
+    now_ms: f64,
+    pid: u32,
+    ids: &dyn IdSource,
+) -> io::Result<Option<DreamLease>> {
     let path = memory_root.join(LOCK_FILE);
     with_file_lock(&path, &LockOptions::default(), async || {
         let prior = read_marker(&path).await?;
@@ -206,7 +212,7 @@ pub async fn acquire(memory_root: &Path, now_ms: f64, pid: u32) -> io::Result<Op
                 return Ok(None);
             }
         }
-        let token = uuid::Uuid::new_v4().to_string();
+        let token = ids.next_id();
         atomic_write(&path, running_marker(pid, &token).as_bytes(), PRIVATE_WRITE).await?;
         set_file_modified(&path, at_millis(now_ms)).await?;
         if let Some(prior_token) = &prior_token {

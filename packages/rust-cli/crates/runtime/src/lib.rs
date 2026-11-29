@@ -24,6 +24,7 @@ mod kernel;
 mod late;
 mod listings;
 mod memory_agent;
+mod memory_dream;
 mod memory_seed;
 // Fork: the `LSP` tool's availability before a main-thread run (specs/fork-rust-lsp.md "Tool (D2)").
 mod lsp_tool;
@@ -80,7 +81,7 @@ use table::{Closer, OpenSessions};
 use crate::assemble::SurfaceTraits;
 
 pub use acp::{AcpSetup, external_agent};
-pub use ext::{DynamicWorkflowGating, ExtConfig, Extensions};
+pub use ext::{DreamExtension, DynamicWorkflowGating, ExtConfig, Extensions};
 pub use hook_transcripts::LocalHookTranscripts;
 pub use rust_cli_compact::{AutoCompactAt, CompactConfig, Thresholds as CompactThresholds};
 pub use rust_cli_context::{Attribution, ContextConfig, DesktopContext, OutputStyle, Surface};
@@ -385,6 +386,7 @@ impl LocalKernel {
             &incognito,
             extensions.code_intelligence.clone(),
             extensions.memory_roots.clone(),
+            extensions.dream.as_ref().map(|dream| dream.updates.clone()),
         );
         let sessions = OpenSessions::default();
         // W7-6: the process's one residency ledger, owned with the session table; the close and the deletion read it.
@@ -509,6 +511,16 @@ impl LocalKernel {
                     incognito: incognito.clone(),
                     home: extensions.memory_overrides_home.clone(),
                     environments: ports.environments.clone(),
+                    dream: extensions
+                        .dream
+                        .as_ref()
+                        .map(|dream| memory_dream::DreamSupport {
+                            store: ports.store.clone(),
+                            model_io_dir: dream.model_io_dir.clone(),
+                            updates: dream.updates.clone(),
+                            clock: ports.clock.clone(),
+                            ids: ports.ids.clone(),
+                        }),
                 })),
                 _ => None,
             };

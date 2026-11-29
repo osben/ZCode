@@ -264,6 +264,15 @@ impl QuerySource {
             Self::Side(side) => side.node_name(),
         }
     }
+
+    /// Fork (slice 5): the name the request carries (`x-zcode-query-source` and the model-io record). It is the usage name
+    /// except for the dream, which Node records under two names.
+    pub const fn request_name(&self) -> &'static str {
+        match self {
+            Self::Side(side) => side.request_name(),
+            other => other.node_name(),
+        }
+    }
 }
 
 /// 选中的模型（Provider 由平台层解析成具体端点与凭据）。

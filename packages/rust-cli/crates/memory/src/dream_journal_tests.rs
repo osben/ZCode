@@ -6,10 +6,14 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::dream_golden::journal_golden;
+use crate::dream_golden::{Counter, journal_golden};
 
 /// Date.UTC(2026, 10, 29, 12, 0, 0), the clock of the generator.
 const START_MS: i64 = 1_795_953_600_000;
+
+fn ids() -> std::sync::Arc<dyn crate::ids::IdSource> {
+    std::sync::Arc::new(Counter::default())
+}
 
 fn at(offset: i64) -> i64 {
     START_MS + offset
@@ -78,7 +82,7 @@ async fn a_learned_run_leaves_the_files_node_leaves() {
     ] {
         write(root, file, body);
     }
-    let handle = begin(root, Trigger::Manual, at(0)).await.unwrap();
+    let handle = begin(root, Trigger::Manual, at(0), ids()).await.unwrap();
     for file in [
         "a.md",
         "b.md",
@@ -142,7 +146,7 @@ async fn a_run_that_changed_nothing_and_a_failed_one() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     write(root, "a.md", "a");
-    let nothing = begin(root, Trigger::Manual, at(0)).await.unwrap();
+    let nothing = begin(root, Trigger::Manual, at(0), ids()).await.unwrap();
     nothing
         .snapshot_before_first_touch(&root.join("a.md"))
         .await
@@ -151,7 +155,9 @@ async fn a_run_that_changed_nothing_and_a_failed_one() {
         .finalize(Status::Succeeded, None, at(1))
         .await
         .unwrap();
-    let failed = begin(root, Trigger::Scheduled, at(10)).await.unwrap();
+    let failed = begin(root, Trigger::Scheduled, at(10), ids())
+        .await
+        .unwrap();
     failed
         .snapshot_before_first_touch(&root.join("a.md"))
         .await
@@ -174,9 +180,15 @@ async fn skip_rows_are_capped_on_their_own() {
         } else {
             "no_new_turns"
         };
-        record_skip(dir.path(), Trigger::Manual, reason, at(index * 1000))
-            .await
-            .unwrap();
+        record_skip(
+            dir.path(),
+            Trigger::Manual,
+            reason,
+            at(index * 1000),
+            &Counter::default(),
+        )
+        .await
+        .unwrap();
     }
     let listed = list_runs(dir.path(), RUN_LIMIT).await.unwrap();
     assert_eq!(listed.len() as u64, case["count"].as_u64().unwrap());
@@ -199,7 +211,7 @@ async fn the_total_cap_evicts_skip_rows_first() {
     let case = scenario("total cap");
     let dir = tempfile::tempdir().unwrap();
     for index in 0..32 {
-        let handle = begin(dir.path(), Trigger::Manual, at(index * 1000))
+        let handle = begin(dir.path(), Trigger::Manual, at(index * 1000), ids())
             .await
             .unwrap();
         handle
@@ -212,6 +224,7 @@ async fn the_total_cap_evicts_skip_rows_first() {
                 Trigger::Manual,
                 "lock_held",
                 at(index * 1000 + 500),
+                &Counter::default(),
             )
             .await
             .unwrap();
@@ -247,7 +260,7 @@ async fn an_interrupted_run_is_settled_from_disk_by_the_next_begin() {
         &format!("{DIRECTORY_NAME}/stale-run.json"),
         &stored.to_string(),
     );
-    begin(root, Trigger::Manual, at(0)).await.unwrap();
+    begin(root, Trigger::Manual, at(0), ids()).await.unwrap();
     assert_eq!(dump(root), golden_runs(&case));
 }
 

@@ -23,6 +23,7 @@ mod extraction_gate;
 mod extraction_golden;
 mod extraction_prompt;
 mod extraction_scheduler;
+mod ids;
 mod index;
 mod js;
 mod manifest;
@@ -32,6 +33,7 @@ mod project_root;
 
 pub use agent_loop::{
     AgentCall, AgentHost, Ending, Executed, MISSING_RESULT, Reply, run_agent_loop,
+    run_agent_loop_in_place,
 };
 pub use dream_journal::{
     Action as JournalAction, DIRECTORY_NAME as JOURNAL_DIRECTORY, Item as JournalItem,
@@ -53,6 +55,7 @@ pub use dream_text::{
 pub use extraction_gate::{Decision, PathScope, SkipReason, evaluate};
 pub use extraction_prompt::{ManifestEntry, build_extraction_prompt, format_manifest};
 pub use extraction_scheduler::{Run, Scheduler, Snapshot, Status};
+pub use ids::IdSource;
 pub use index::format_project_memory_index;
 pub use manifest::scan_manifest;
 pub use overrides::{MemoryOverrides, load_memory_overrides};

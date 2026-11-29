@@ -20,6 +20,15 @@ pub fn origin_meta_for(
     execution: Option<&str>,
     workflow: Option<&Value>,
 ) -> Option<Value> {
+    // Fork (slice 5): a dream's notification is not a `<task-notification>` block, so its `originMeta` (`backgroundSource: "dream"`,
+    // `title`, `workId`) travels whole as the fragment; only a fragment that says so is taken as the meta.
+    if let Some(fragment) = workflow
+        && fragment["backgroundSource"] == "dream"
+        && fragment["title"].is_string()
+        && fragment["workId"].is_string()
+    {
+        return Some(fragment.clone());
+    }
     let mut meta = origin_meta_with_execution(text, execution)?;
     // Only a workflow base takes a workflow payload, so the fragment cannot be grafted onto another source's meta.
     let is_workflow = meta["backgroundSource"] == "workflow";

@@ -41,7 +41,7 @@ use tokio_util::sync::CancellationToken;
 /// Node `EXTRACTION_MAX_TURNS`.
 const MAX_REQUESTS: usize = 5;
 /// Main's catalog without it: the memory agent's policy has no use for it and a historical reference is projected away.
-const EXCLUDED_TOOL: &str = "ToolSearch";
+pub(crate) const EXCLUDED_TOOL: &str = "ToolSearch";
 const SOURCE: SideSource = SideSource::ProjectMemoryExtract;
 
 pub(crate) struct MemoryAgents {
@@ -56,6 +56,8 @@ pub(crate) struct MemoryAgents {
     /// The user's home for the `memory-extraction` override file; None reads none.
     pub(crate) home: Option<PathBuf>,
     pub(crate) environments: Arc<dyn rust_cli_kernel_api::env_registry::EnvironmentRegistry>,
+    /// Slice 5: what the manual `/dream` needs beyond the extraction; None offers no dream.
+    pub(crate) dream: Option<crate::memory_dream::DreamSupport>,
 }
 
 #[async_trait]
@@ -72,6 +74,29 @@ impl ProjectMemoryAgents for MemoryAgents {
         self.read_files.fork_pinned(session, &key);
         let read_files = self.read_files.clone();
         ReadStateCopy::new(key, move |key| read_files.forget(key))
+    }
+
+    async fn dream_admit(
+        &self,
+        session: &SessionId,
+        running_here: bool,
+    ) -> rust_cli_kernel_api::dream::DreamAdmission {
+        self.admit_dream(session, running_here).await
+    }
+
+    async fn dream_abandon(&self, slot: rust_cli_kernel_api::dream::DreamSlot) {
+        self.abandon_dream(slot).await;
+    }
+
+    async fn dream_run(
+        &self,
+        job: rust_cli_kernel_api::memory_agent::DreamJob,
+        slot: rust_cli_kernel_api::dream::DreamSlot,
+        progress: Arc<dyn rust_cli_kernel_api::memory_agent::DreamProgress>,
+        usage: Arc<dyn UsageSink>,
+        cancel: CancellationToken,
+    ) -> rust_cli_kernel_api::dream::DreamOutcome {
+        self.run_dream(job, slot, progress, usage, cancel).await
     }
 
     async fn extract(
@@ -93,6 +118,7 @@ impl ProjectMemoryAgents for MemoryAgents {
             source: QuerySource::Side(SOURCE),
             max_tokens,
             excluded_tools: vec![EXCLUDED_TOOL.to_owned()],
+            skip_transcript: true,
             files: IsolatedFiles {
                 read_state: job.read_state.key().clone(),
                 working_directory: EnvPath::new(working_directory.clone()),
@@ -136,6 +162,7 @@ impl ProjectMemoryAgents for MemoryAgents {
             run,
             usage,
             selection,
+            source: SOURCE,
         };
         let scope = AgentScope {
             root: &root,
@@ -159,10 +186,12 @@ impl ProjectMemoryAgents for MemoryAgents {
 }
 
 /// What the loop needs of one run.
-struct RunHost {
-    run: AgentRun,
-    usage: Arc<dyn UsageSink>,
-    selection: rust_cli_kernel_api::model::ModelSelection,
+pub(crate) struct RunHost {
+    pub(crate) run: AgentRun,
+    pub(crate) usage: Arc<dyn UsageSink>,
+    pub(crate) selection: rust_cli_kernel_api::model::ModelSelection,
+    /// The side source the requests and their usage rows carry.
+    pub(crate) source: SideSource,
 }
 
 #[async_trait]
@@ -187,7 +216,7 @@ impl AgentHost for RunHost {
         };
         let mut call = ModelCall::new(
             self.run.message_id(),
-            QuerySource::Side(SOURCE),
+            QuerySource::Side(self.source),
             self.selection.clone(),
             done.started_ms,
             done.completed_ms,
@@ -245,9 +274,9 @@ impl AgentHost for RunHost {
 }
 
 /// The memory agent's permission gate: the policy of its loop, checked again where the call is admitted.
-struct MemoryAgentGate {
-    root: String,
-    working_directory: String,
+pub(crate) struct MemoryAgentGate {
+    pub(crate) root: String,
+    pub(crate) working_directory: String,
 }
 
 #[async_trait]
@@ -283,7 +312,7 @@ impl PermissionGate for MemoryAgentGate {
 }
 
 /// The memory agent runs no hooks.
-struct Unhooked;
+pub(crate) struct Unhooked;
 
 #[async_trait]
 impl rust_cli_kernel_api::orchestration::HookRunner for Unhooked {
@@ -306,4 +335,4 @@ impl rust_cli_kernel_api::orchestration::HookRunner for Unhooked {
 
 #[cfg(test)]
 #[path = "memory_agent_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -19,7 +19,8 @@ fn every_source_is_listed_and_reads_back() {
             | SideSource::ConnectivityProbe
             | SideSource::McpSampling
             | SideSource::InputPrediction
-            | SideSource::ProjectMemoryExtract => {}
+            | SideSource::ProjectMemoryExtract
+            | SideSource::ProjectMemoryDream => {}
         }
         assert_eq!(SideSource::from_wire(source.as_wire()), Some(source));
     }
@@ -82,6 +83,12 @@ fn names_are_the_previous_strings() {
             "project_memory_extract",
             "project_memory_extract",
         ),
+        // Node writes the dream under two names: `dream` in the usage table, `project_memory_dream` in the request.
+        (
+            SideSource::ProjectMemoryDream,
+            "project_memory_dream",
+            "dream",
+        ),
     ];
     for (source, wire, node) in table {
         assert_eq!(source.as_wire(), wire);
@@ -117,6 +124,7 @@ fn the_rules_match_the_previous_lists() {
         (SideSource::McpSampling, true, false),
         (SideSource::InputPrediction, true, false),
         (SideSource::ProjectMemoryExtract, false, false),
+        (SideSource::ProjectMemoryDream, false, false),
     ];
     for (source, foreground, quiet) in table {
         assert_eq!(source.foreground(), foreground, "{source:?}");
@@ -143,7 +151,8 @@ fn only_the_workspace_model_calls_are_workspace_scoped() {
             | SideSource::WebSearch
             | SideSource::GoalSummaryTitle
             | SideSource::GoalVerification
-            | SideSource::ProjectMemoryExtract => false,
+            | SideSource::ProjectMemoryExtract
+            | SideSource::ProjectMemoryDream => false,
         };
         assert_eq!(source.workspace_scoped(), expected, "{source:?}");
     }
@@ -289,4 +298,19 @@ async fn the_first_error_ends_the_collection() {
     let items = vec![Ok(events().remove(0)), Err(error.clone())];
     let stream = futures_util::stream::iter(items).boxed();
     assert_eq!(SideReply::collect(stream).await.unwrap_err(), error);
+}
+
+/// Fork (slice 5): the request carries the name Node's request metadata does, the usage table the other one.
+#[test]
+fn the_dream_has_a_usage_name_and_a_request_name() {
+    let source = QuerySource::Side(SideSource::ProjectMemoryDream);
+    assert_eq!(source.node_name(), "dream");
+    assert_eq!(source.request_name(), "project_memory_dream");
+    // Every other source has one name for both.
+    for other in SideSource::ALL {
+        if other != SideSource::ProjectMemoryDream {
+            assert_eq!(other.request_name(), other.node_name(), "{other:?}");
+        }
+    }
+    assert_eq!(QuerySource::MainThread.request_name(), "main_turn");
 }

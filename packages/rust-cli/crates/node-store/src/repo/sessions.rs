@@ -146,7 +146,7 @@ pub fn freeze_incognito(
 
 /// Fork: `fork_incognito` as text. A value that is not text (a BLOB, a number) is still present, so it reads as an
 /// unparseable profile, i.e. lockdown (Node `parseStoredIncognitoProfile`), instead of failing the whole row.
-fn stored_incognito(value: rusqlite::types::ValueRef<'_>) -> Option<String> {
+pub fn stored_incognito(value: rusqlite::types::ValueRef<'_>) -> Option<String> {
     use rusqlite::types::ValueRef;
     match value {
         ValueRef::Null => None,

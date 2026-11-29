@@ -84,7 +84,7 @@ impl Tool for Counting {
     }
 }
 
-fn tools(calls: &Arc<AtomicUsize>, names: &[&'static str]) -> Vec<Arc<dyn Tool>> {
+pub(crate) fn tools(calls: &Arc<AtomicUsize>, names: &[&'static str]) -> Vec<Arc<dyn Tool>> {
     names
         .iter()
         .map(|name| {
@@ -96,7 +96,7 @@ fn tools(calls: &Arc<AtomicUsize>, names: &[&'static str]) -> Vec<Arc<dyn Tool>>
         .collect()
 }
 
-fn parts(model: Arc<dyn ModelPort>, tools: Vec<Arc<dyn Tool>>) -> QueryParts {
+pub(crate) fn parts(model: Arc<dyn ModelPort>, tools: Vec<Arc<dyn Tool>>) -> QueryParts {
     let env = Arc::new(UnusedEnvironment);
     let ids: Arc<dyn rust_cli_kernel_api::clock::Ids> = Arc::new(SequentialIds::default());
     QueryParts {
@@ -141,7 +141,7 @@ impl ModelDirectory for Directory {
 }
 
 #[derive(Default)]
-struct Rows(Mutex<Vec<ModelCall>>);
+pub(crate) struct Rows(pub(crate) Mutex<Vec<ModelCall>>);
 
 #[async_trait]
 impl UsageSink for Rows {
@@ -169,12 +169,13 @@ fn agents(
             incognito: Default::default(),
             home,
             environments,
+            dream: None,
         },
         read_files,
     )
 }
 
-fn user(id: &str, text: &str) -> Message {
+pub(crate) fn user(id: &str, text: &str) -> Message {
     Message::User(UserMessage {
         id: rust_cli_kernel_api::ids::MessageId::new(id),
         content: vec![ContentBlock::Text {
@@ -188,7 +189,7 @@ fn user(id: &str, text: &str) -> Message {
     })
 }
 
-fn job(root: &str) -> ExtractionJob {
+pub(crate) fn job(root: &str) -> ExtractionJob {
     ExtractionJob {
         session: SessionId::new("sess_1"),
         run: RunId::new("run_1"),
@@ -490,8 +491,8 @@ async fn a_failed_request_ends_the_run_with_an_error_and_one_row() {
 }
 
 /// A model that holds the request until the token is cancelled, as the real one does.
-struct Blocked {
-    entered: Arc<Notify>,
+pub(crate) struct Blocked {
+    pub(crate) entered: Arc<Notify>,
 }
 
 impl ModelPort for Blocked {
@@ -535,7 +536,7 @@ async fn a_close_during_a_blocked_request_ends_the_run_without_running_a_tool() 
 
 /// A model that ignores the token: its reply arrives after the close.
 struct Late {
-    entered: Arc<Notify>,
+    pub(crate) entered: Arc<Notify>,
     release: Arc<Notify>,
 }
 
@@ -617,7 +618,7 @@ async fn a_write_outside_the_root_is_refused_by_the_policy_and_the_gate() {
     );
 }
 
-fn state(content: &str) -> FileState {
+pub(crate) fn state(content: &str) -> FileState {
     FileState {
         content: content.to_owned(),
         baseline: rust_cli_tools::file_state::Baseline::Version(

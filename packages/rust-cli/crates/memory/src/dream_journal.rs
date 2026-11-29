@@ -21,6 +21,7 @@ use rust_cli_policy::memory_file::contained_relative;
 use serde_json::{Map, Value, json};
 
 use crate::extraction_prompt::iso_timestamp;
+use crate::ids::IdSource;
 
 /// Node `DREAM_JOURNAL_DIRECTORY_NAME`.
 pub const DIRECTORY_NAME: &str = ".fork_dream-journal";
@@ -184,6 +185,7 @@ fn valid_id(id: &str) -> bool {
 /// One open run. It owns the run it wrote.
 pub struct RunHandle {
     root: PathBuf,
+    ids: Arc<dyn IdSource>,
     run: Mutex<Run>,
     snapshots: Mutex<HashSet<String>>,
     /// Set inside the locked finalize, so snapshots queued before it still land. Once sealed, later snapshots are no-ops.
@@ -191,14 +193,19 @@ pub struct RunHandle {
 }
 
 /// Node `beginDreamJournalRun`: settles any run left `running` (interrupted), writes this one, prunes.
-pub async fn begin(root: &Path, trigger: Trigger, now_ms: i64) -> io::Result<RunHandle> {
+pub async fn begin(
+    root: &Path,
+    trigger: Trigger,
+    now_ms: i64,
+    ids: Arc<dyn IdSource>,
+) -> io::Result<RunHandle> {
     let lock = queue(root);
     let _permit = lock.acquire().await.map_err(io::Error::other)?;
     // A run still marked running with the lock now free was interrupted (crash, kill). Settle it from disk so its applied changes
     // stay recorded and undoable.
     recover_interrupted(root, now_ms).await?;
     let run = Run {
-        id: uuid::Uuid::new_v4().to_string(),
+        id: ids.next_id(),
         started_at: iso_timestamp(now_ms),
         finished_at: None,
         trigger,
@@ -210,6 +217,7 @@ pub async fn begin(root: &Path, trigger: Trigger, now_ms: i64) -> io::Result<Run
     prune(root).await?;
     Ok(RunHandle {
         root: root.to_path_buf(),
+        ids,
         run: Mutex::new(run),
         snapshots: Mutex::default(),
         sealed: AtomicBool::new(false),
@@ -258,7 +266,7 @@ impl RunHandle {
         // The root's permit serializes every writer of this run, so the copy cannot go stale.
         let mut run = self.current();
         run.items.push(Item {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: self.ids.next_id(),
             action: None,
             file: relative,
             before,
@@ -364,12 +372,13 @@ pub async fn record_skip(
     trigger: Trigger,
     reason_code: &str,
     now_ms: i64,
+    ids: &dyn IdSource,
 ) -> io::Result<Run> {
     let lock = queue(root);
     let _permit = lock.acquire().await.map_err(io::Error::other)?;
     let stamp = iso_timestamp(now_ms);
     let run = Run {
-        id: uuid::Uuid::new_v4().to_string(),
+        id: ids.next_id(),
         started_at: stamp.clone(),
         finished_at: Some(stamp),
         trigger,
@@ -459,7 +468,9 @@ async fn read_run_file(root: &Path, id: &str) -> io::Result<Option<Run>> {
         return Ok(Some(run));
     }
     // Keep the bytes for diagnosis; a fresh record for this id is never written over them.
-    let suffix = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    // Node's suffix is random; any text that is not the name of a run works, and the bytes' own hash cannot collide with a
+    // different corrupt body of the same run id.
+    let suffix = rust_cli_base::hash::short_id(&String::from_utf8_lossy(&bytes));
     let aside = directory(root).join(format!("{id}{RUN_FILE_EXTENSION}{CORRUPT_MARKER}{suffix}"));
     rename(&path, &aside).await?;
     Ok(None)

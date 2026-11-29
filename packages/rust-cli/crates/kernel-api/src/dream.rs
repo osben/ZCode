@@ -47,6 +47,8 @@ pub struct DreamLease {
 pub enum DreamAdmission {
     Skipped(DreamSkip),
     Admitted(Box<DreamSlot>),
+    /// The launch itself failed (the store or the lock could not be read). Node throws, and the command turn fails with it.
+    Failed(String),
 }
 
 /// An admitted launch: the lock is held, the journal has not started. The session either runs it or gives it back
