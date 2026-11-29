@@ -785,7 +785,7 @@ async function readMainMemoryFixture(): Promise<string> {
   const content = normalizeTextFixtureLineEndings(
     await readFile(
       new URL(
-        "../../../../../../apps/zcode-cli/packages/core/tests/fixtures/memory/main-memory-default-index.md",
+        "../../../../../../packages/rust-cli/crates/memory/tests/golden/main-memory-default-index.md",
         import.meta.url,
       ),
       "utf8",
@@ -798,7 +798,7 @@ async function readMainMemoryIndexFixture(): Promise<string> {
   const content = normalizeTextFixtureLineEndings(
     await readFile(
       new URL(
-        "../../../../../../apps/zcode-cli/packages/core/tests/fixtures/memory/main-memory-index.md",
+        "../../../../../../packages/rust-cli/crates/memory/tests/golden/main-memory-index.md",
         import.meta.url,
       ),
       "utf8",
