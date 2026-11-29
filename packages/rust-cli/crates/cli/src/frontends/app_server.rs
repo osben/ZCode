@@ -20,8 +20,8 @@ use rust_cli_node_store::LOCAL_ENVIRONMENT;
 use rust_cli_protocol_core::connection::{self, Options};
 use rust_cli_protocol_zcode::{
     Context, Defaults, HOST_ATTACH_ACK_ENV, HostAutomations, HostCredentialCipher, HostHeaders,
-    HostOffPeak, HostPreferences, HostSubagentConfig, HostToolSearchSource, HostTopicResources,
-    NetworkCapture, Startup,
+    HostOffPeak, HostPreferences, HostProjectMemorySource, HostSubagentConfig,
+    HostToolSearchSource, HostTopicResources, NetworkCapture, Startup,
 };
 
 use crate::assemble::{self, Controller};
@@ -160,6 +160,13 @@ async fn serve(
     ));
     // A fork or a side chat copies its parent's value (the protocol server writes it).
     context.set_tool_search_modes(tool_search_modes.clone());
+    // Fork (specs/fork-rust-project-memory.md, slice 1): the Host's memory switch comes from the same answer.
+    let project_memory = Arc::new(
+        rust_cli_kernel_api::project_memory::ProjectMemoryGates::new(Arc::new(
+            HostProjectMemorySource::new(preferences.clone()),
+        )),
+    );
+    context.set_project_memory(project_memory.clone());
     let mut spec = Controller::app(
         Arc::new(HostHeaders::new(context.clone())),
         Arc::new(HostCredentialCipher::new(context.clone())),
@@ -171,6 +178,7 @@ async fn serve(
         (
             Arc::new(HostSubagentConfig::new(preferences.clone())),
             tool_search_modes,
+            project_memory,
         ),
         desktop_context,
     );

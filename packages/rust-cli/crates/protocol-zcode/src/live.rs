@@ -23,7 +23,7 @@ use crate::telemetry::{Observed, Provider, Role, Telemetry};
 use crate::wire::Purpose;
 
 /// Fork: the session ID prefix of a subagent's child session (node-store `NodeIds::subagent`).
-const SUBAGENT_SESSION_PREFIX: &str = "sess_subagent_";
+pub(crate) const SUBAGENT_SESSION_PREFIX: &str = "sess_subagent_";
 
 /// Fork: whether a session's summary goes to the sessions index. A subagent's child session is not a task: Node's
 /// cold list skips `subagent_child` and its gateway publishes no index row for it, so the sidebar lists only the parent.
@@ -1295,13 +1295,17 @@ impl Live {
                 self.topics.upsert(&self.workspace, row);
             }
         }
-        for fact in outgoing.facts {
+        // Fork (specs/fork-rust-project-memory.md, slice 1): the session's frozen Host memory switch rides on every fact.
+        let (mut facts, mut metrics) = (outgoing.facts, outgoing.metrics);
+        crate::host_memory::stamp_facts(&self.context, &self.session, &mut facts);
+        crate::host_memory::stamp_facts(&self.context, &self.session, &mut metrics);
+        for fact in facts {
             self.context
                 .peer
                 .notify(crate::telemetry::FACT, &fact)
                 .await;
         }
-        for metric in outgoing.metrics {
+        for metric in metrics {
             self.context
                 .peer
                 .notify(crate::telemetry::METRICS, &metric)

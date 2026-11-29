@@ -67,6 +67,12 @@ fn prepared_worktree_updates_pass_the_real_command_path() {
         loop {
             let line = frames.recv_timeout(REPLY_WAIT).unwrap();
             let frame: Value = serde_json::from_str(&line).unwrap();
+            // The Host answers the agent's startup preferences request, sent when a session opens (Node materialization).
+            if frame["method"] == "session/requestRuntimePreferences" && frame.get("id").is_some() {
+                let reply = json!({"jsonrpc": "2.0", "id": frame["id"], "result": {}});
+                writeln!(stdin, "{reply}").unwrap();
+                stdin.flush().unwrap();
+            }
             if frame["id"] == next && frame.get("method").is_none() {
                 assert!(frame.get("error").is_none(), "{frame}");
                 return frame["result"].clone();

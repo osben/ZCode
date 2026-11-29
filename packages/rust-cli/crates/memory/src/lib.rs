@@ -8,5 +8,7 @@
 
 pub mod entrypoint;
 mod project;
+mod project_root;
 
 pub use project::project_root;
+pub use project_root::ProjectMemoryRoot;

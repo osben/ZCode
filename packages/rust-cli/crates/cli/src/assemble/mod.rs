@@ -161,6 +161,9 @@ pub(crate) struct Controller {
     /// setting (`ENABLE_TOOL_SEARCH`).
     pub(crate) tool_search_modes:
         Option<Arc<rust_cli_kernel_api::tool_search_mode::ToolSearchModes>>,
+    /// Fork: the Host's per-session memory switch (specs/fork-rust-project-memory.md, slice 1); None (the TUI and
+    /// `-p`) has no Host switch.
+    pub(crate) project_memory: Option<Arc<rust_cli_kernel_api::project_memory::ProjectMemoryGates>>,
     pub(crate) root_bypass: RootBypass,
     /// 组装时等不等缺省模型定下（工作线 F140，performance.md §12.3）：交互界面不等（第一帧不等模型目录），`-p` 与
     /// app-server 当场等。
@@ -207,6 +210,7 @@ impl Controller {
             observer: None,
             subagent_config: None,
             tool_search_modes: None,
+            project_memory: None,
             root_bypass: RootBypass::Refuse,
             wait_model: false,
             token_budget: true,
@@ -241,6 +245,7 @@ impl Controller {
             observer: None,
             subagent_config: None,
             tool_search_modes: None,
+            project_memory: None,
             root_bypass: RootBypass::Refuse,
             wait_model: true,
             token_budget: true,
@@ -266,9 +271,10 @@ impl Controller {
         observer: Arc<dyn RequestObserver>,
         topic_resources: Arc<dyn TopicResources>,
         // The Host's preferences: the subagent snapshot and the per-session tool-search mode.
-        (subagent_config, tool_search_modes): (
+        (subagent_config, tool_search_modes, project_memory): (
             Arc<dyn SubagentConfigSource>,
             Arc<rust_cli_kernel_api::tool_search_mode::ToolSearchModes>,
+            Arc<rust_cli_kernel_api::project_memory::ProjectMemoryGates>,
         ),
         desktop_context: bool,
     ) -> Self {
@@ -283,6 +289,7 @@ impl Controller {
             observer: Some(observer),
             subagent_config: Some(subagent_config),
             tool_search_modes: Some(tool_search_modes),
+            project_memory: Some(project_memory),
             root_bypass: RootBypass::Allow,
             wait_model: true,
             token_budget: true,
@@ -752,6 +759,7 @@ pub(crate) async fn kernel(
     extensions.node_desktop = spec.node_desktop;
     extensions.subagent_config = spec.subagent_config.clone();
     extensions.tool_search_modes = spec.tool_search_modes.clone();
+    extensions.project_memory = spec.project_memory.clone();
     // Fork (rule 18): Node's `memory.storageRoot` is the configured storage dir (not its `cli` subdirectory).
     extensions.agent_memory_root = rust_cli_runtime::configured_agent_memory_root(
         config.memory_enabled,

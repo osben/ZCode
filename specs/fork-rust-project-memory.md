@@ -1,6 +1,6 @@
 # Rust app-server: Node project memory (extraction, dream, index)
 
-Status: plan, written 2026-11-28 against origin/fork 2a6be7026. Nothing is implemented. This is the row "Memory: recall,
+Status: plan, written 2026-11-28 against origin/fork 2a6be7026. Slice 1 is implemented (section 6.1); the rest is not. This is the row "Memory: recall,
 extraction and dream" of [fork-node-agent-removal.md](fork-node-agent-removal.md). Parent spec:
 [fork-rust-agent-parity.md](fork-rust-agent-parity.md), section "No zcode-rs auto-memory on the desktop app-server".
 
@@ -386,6 +386,46 @@ into the same crate in slice 2, because the Node tree and the desktop spec's pat
 | 6   | Gate, fixtures move, spec cleanup                    | S    | `packages/desktop/test/e2e/.../conversation-session-memory.test.ts` (golden paths), the copied fixtures, `specs/fork-rust-agent-parity.md`, `specs/fork-node-agent-removal.md`                                                                                                                                                                                           | Full desktop E2E gate on Rust in the box with the memory spec added to the curated list; the spec reads its goldens from the Rust crate; the parity section "No zcode-rs auto-memory on the desktop app-server" is rewritten to describe the two profiles; the removal row is marked done.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 Order: 1, then 2, then 3, then 4, then 5, then 6. Slices 2 and 3 can run in parallel after 1. Slice 4 needs 2 and 3. Slice 5 needs 4 for the loop.
+
+### 6.1 Slice 1 as built
+
+- Host values: `HostProjectMemorySource` (`protocol-zcode/src/subagent_config.rs`) reads `memoryEnabled` and `memoryIndexAsContext` from the
+  one per-root `session/requestRuntimePreferences` answer. `HostPreferences` keeps one cell per session generation, so the subagent gate,
+  the tool-search mode and the memory switch share one in-flight request and one answer, as Node derives all startup fields from one
+  response (a failed request leaves the cell empty and the next call asks again; a close removes the cell, so a request still pending at
+  close fills an orphaned cell and a reopen asks afresh, as Node takes a fresh snapshot per cold materialization). The table is
+  `ProjectMemoryGates` (`kernel-api/src/project_memory.rs`) with the same per-generation cell: a fork or side chat shares its parent's cell
+  (`Context::inherit_host_preferences`), so it copies the parent's value or waits for the parent's pending read and never reads the Host on its
+  own; a child reads its root; close forgets (`SessionScoped::released`). A non-boolean value fails the reply through the generated inbound
+  schema, so the run that needed it fails, as in Node.
+- Freeze: `Server::open_session` registers the session's generation (`ProjectMemoryGates::open`) in the open that makes it, and every open of a
+  non-subagent session, not only the maker, awaits `ensure` before returning (cheap on a filled cell, concurrent callers share the one read), so a
+  command that races the opener is not ACKed before the value is in (Node `resolveSessionStartupPreferences` at materialization). `ensure` and
+  `inherit` only use a registered generation and never create one: a close between the open and the read, or a fork of a closed parent, leaves
+  nothing for a reopen to reuse without a read. A read that fails is logged; the value then stays unknown (ACK `false`, facts omit the field)
+  and the next ensure asks again. A subagent's child session does not read. The desktop test hosts of `crates/cli/tests` answer the request like
+  the real Host does. Slice 2 must register (`open`) every session whose runs it gates that does not come through `Server::open_session`.
+- Known differences (not changed): a fork or side chat still asks the Host under its own id for the tool-search mode and the subagent gate when the
+  parent has no value yet (unchanged since the tool-search port; Node copies all startup fields from the parent), and the reverse request carries no
+  `directorySessionId` for the cold resume of a child (Node sends it).
+- Gate: `MemoryGate::is_open` combines the inputs of 1.1 and rule 1. `enabled()` is Node's `config.memory.enabled`: the Host switch only
+  ever writes `false` (`runtime-config.ts` writes `memory: {enabled: false}` when off and nothing when on), so the product of the Host switch,
+  `features.memory` and the incognito key is the value, and an on switch never turns a disabled feature on. Nothing reads `is_open` before
+  slice 2: the type with its tests is here so that slice 2 and 3 do not re-derive it. The port `MemoryRoots` (gate plus root for a session)
+  is also left to slice 2, whose first consumer defines which session facts (task type, workspace key, primary environment) it reads.
+- Root: `ProjectMemoryRoot::resolve` (`memory/src/project_root.rs`), a pure function with 31 goldens from Node's own `resolveProjectMemoryRoot`
+  (`scripts/rust-cli/project-memory-root-goldens.ts`, `memory/tests/golden/project-root.json`). The Windows goldens flip only
+  `process.platform` (lower-casing of the key source); the path rules of Windows are not covered because the generator runs on POSIX.
+  JS `trim` is reproduced (it strips U+FEFF and keeps U+0085, the opposite of Rust's `trim`).
+- Wire: the ACK of an accepted command carries the session's value, `host_memory::stamp_ack` (a create names the new session in its result,
+  every other command the envelope's session, as `v4-gateway.ts:2909`). Every live telemetry fact and model-request metrics fact carries it,
+  `host_memory::stamp_facts`, called from `Live::write`. Both only read the table the open filled, so the first ACK and the first fact of a
+  session already carry the real value and a replayed duplicate ACK carries the same one. Known difference: Node omits the ACK field for a
+  session it has no record of; the Rust ACK always has the boolean (false then).
+- Child memory root: `agents::persistent_memory::child_root` adds the Host switch to the existing gates (incognito, `features.memory`,
+  `memory.use`, storage root). It reads the switch only for a child whose profile has a `memory` scope. A failed read counts as off for the
+  child. The TUI and `-p` have no table and keep their behavior.
+- Not in this slice: `query::run` does not `ensure` the table. Slice 2 adds that call beside the tool-search one, so a session whose open read failed asks again before its first request.
 
 ## 7. Decisions (2026-11-28)
 

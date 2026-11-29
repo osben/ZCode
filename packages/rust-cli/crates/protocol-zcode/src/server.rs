@@ -298,10 +298,25 @@ impl Server {
         // Fork (W7-14, 9.47): whether the loaded history shows a workflow, read once from the view the open loads.
         let history = std::sync::atomic::AtomicBool::new(false);
         let history_here = &history;
+        // Fork (specs/fork-rust-project-memory.md, slice 1): the memory gates register the session's generation in the open that
+        // makes it, so a read only ever fills a generation that a close has not removed.
+        let gates = self
+            .context
+            .project_memory()
+            .filter(|_| {
+                !session
+                    .as_str()
+                    .starts_with(crate::live::SUBAGENT_SESSION_PREFIX)
+            })
+            .cloned();
+        let gates_here = gates.clone();
         let live = self
             .bridge
             .open(session, move |handle, view| {
                 made_here.store(true, std::sync::atomic::Ordering::Relaxed);
+                if let Some(gates) = &gates_here {
+                    gates.open(handle.id());
+                }
                 resumed_here.store(
                     view.meta.kind == rust_cli_kernel_api::store::SessionKind::Interactive
                         && !view.messages.is_empty(),
@@ -322,6 +337,20 @@ impl Server {
                 )
             })
             .await?;
+        // Every open of a session awaits the snapshot, not only the one that made the projection: a command that races the
+        // opener must not be ACKed before the value is in. It is cheap on a filled cell, and concurrent callers share the
+        // one read. A fork or side chat already shares its parent's snapshot; a subagent's child session reads its root's.
+        // A failed read is logged: the value stays unknown (ACK `false`, facts omit it) and the next run asks again.
+        if let Some(gates) = &gates
+            && let Err(error) = gates.ensure(session).await
+        {
+            tracing::warn!(
+                event = "protocol.memory_switch.unavailable",
+                session = session.as_str(),
+                error = %error,
+                "the Host's memory switch could not be read at the session open"
+            );
+        }
         if made.load(std::sync::atomic::Ordering::Relaxed) {
             // Fork (W7-14, 9.47, closes 496): every cold open rebuilds the session's gate record and restores its on-demand
             // activation, on the v4 path as on the legacy resume.

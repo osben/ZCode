@@ -412,13 +412,20 @@ async fn run_loop(
     // runtime has a storage root for agent memory.
     let mut definition = agent.definition.as_ref().clone();
     // A session that excludes memory (incognito) gets none, as Node's `incognitoExcludes(…, "memory")` gate.
-    let memory_root = if core.ports.incognito.excludes(
-        &agent.child,
-        rust_cli_kernel_api::incognito::IncognitoKey::Memory,
-    ) {
-        None
+    // The Host's switch is read only for a child that asks for memory.
+    let memory_root = if definition.memory.is_some() {
+        crate::persistent_memory::child_root(
+            core.ports.project_memory.as_ref(),
+            core.ports.incognito.excludes(
+                &agent.child,
+                rust_cli_kernel_api::incognito::IncognitoKey::Memory,
+            ),
+            &agent.child,
+            core.agent_memory_root.as_deref(),
+        )
+        .await
     } else {
-        core.agent_memory_root.as_deref()
+        None
     };
     if let (Some(scope), Some(storage_root)) = (definition.memory, memory_root) {
         let memory_prompt = crate::persistent_memory::load(

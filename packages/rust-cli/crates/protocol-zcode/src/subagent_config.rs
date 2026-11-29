@@ -1,7 +1,8 @@
 //! Fork (desktop App): the Host's runtime preferences and the subagent snapshot
 //! (specs/fork-rust-subagent-runtime-config.md, specs/fork-rust-tool-search-mode.md). One reverse request,
 //! `session/requestRuntimePreferences`, is asked once per root session; its answer feeds both the subagent gate
-//! (`subagentRuntimeConfigEnabled`) and the tool-search mode (`toolSearchMode`), as Node's one startup snapshot does. The
+//! (`subagentRuntimeConfigEnabled`), the tool-search mode (`toolSearchMode`) and the project memory switch
+//! (`memoryEnabled`, `memoryIndexAsContext`), as Node's one startup snapshot does. The
 //! snapshot itself is `subagents/readRuntimeConfig`. Both are reverse requests like the credential cipher's.
 
 use std::collections::HashMap;
@@ -14,6 +15,7 @@ use rust_cli_base::sync::LockUnpoisoned;
 use rust_cli_kernel_api::ids::SessionId;
 use rust_cli_kernel_api::model::ModelSelection;
 use rust_cli_kernel_api::permission::PermissionMode;
+use rust_cli_kernel_api::project_memory::{HostMemory, ProjectMemorySource};
 use rust_cli_kernel_api::subagent_config::{
     ProfileSource, SubagentConfigSource, SubagentProfile, SubagentSnapshot,
 };
@@ -33,11 +35,12 @@ const LIMIT: Duration = Duration::from_secs(15);
 const NOT_OFFERED: [i64; 2] = [-32601, -32020];
 
 /// What a root session's preferences answer holds. A Host without the feature answers the defaults (Node's fallback:
-/// subagent config off, tool search off).
+/// subagent config off, tool search off, memory off).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Answer {
     subagent_config: bool,
     tool_search: HostToolSearchMode,
+    memory: HostMemory,
 }
 
 /// The one reader of `session/requestRuntimePreferences`: asks once per root session and remembers the answer (never a
@@ -45,7 +48,7 @@ struct Answer {
 pub struct HostPreferences {
     context: Arc<Context>,
     limit: Duration,
-    answers: Mutex<HashMap<SessionId, Answer>>,
+    answers: Mutex<HashMap<SessionId, Arc<tokio::sync::OnceCell<Answer>>>>,
 }
 
 impl HostPreferences {
@@ -86,40 +89,52 @@ impl HostPreferences {
         }
     }
 
+    /// The session's answer. One request is in flight per session generation, shared by every reader (the subagent gate,
+    /// the tool-search mode and the memory switch), as Node derives all startup fields from one response. A failed
+    /// request leaves the cell empty, so the next call asks again. A close removes the cell: a request still pending then
+    /// fills an orphaned one, and a reopen asks afresh.
     async fn answer(&self, session: &SessionId, workspace: &Value) -> Result<Answer, String> {
-        if let Some(known) = self.answers.lock_unpoisoned().get(session) {
-            return Ok(*known);
-        }
+        let cell = self
+            .answers
+            .lock_unpoisoned()
+            .entry(session.clone())
+            .or_default()
+            .clone();
+        cell.get_or_try_init(|| self.request(session, workspace))
+            .await
+            .copied()
+    }
+
+    async fn request(&self, session: &SessionId, workspace: &Value) -> Result<Answer, String> {
         let params = json!({
             "sessionId": session.as_str(),
             "scope": "runtime-materialization",
             "workspace": workspace,
         });
-        let answer = match self.ask(PREFERENCES, &params).await? {
-            Err((code, _)) if NOT_OFFERED.contains(&code) => Answer::default(),
-            Err((code, message)) => {
-                return Err(format!(
-                    "{PREFERENCES} failed (JSON-RPC error {code}: {message})"
-                ));
-            }
+        match self.ask(PREFERENCES, &params).await? {
+            Err((code, _)) if NOT_OFFERED.contains(&code) => Ok(Answer::default()),
+            Err((code, message)) => Err(format!(
+                "{PREFERENCES} failed (JSON-RPC error {code}: {message})"
+            )),
             Ok(result) => {
                 Inbound::get()
                     .reply(PREFERENCES, &result)
                     .map_err(|error| format!("invalid {PREFERENCES} reply: {error}"))?;
-                Answer {
+                Ok(Answer {
                     subagent_config: result["subagentRuntimeConfigEnabled"] == true,
                     // An absent field is off (shared compat default); the inbound check already refused other values.
                     tool_search: result["toolSearchMode"]
                         .as_str()
                         .and_then(HostToolSearchMode::parse)
                         .unwrap_or_default(),
-                }
+                    // Absent is off; the inbound check already refused a non-boolean (zod `z.boolean().default(false)`).
+                    memory: HostMemory {
+                        enabled: result["memoryEnabled"] == true,
+                        index_as_context: result["memoryIndexAsContext"] == true,
+                    },
+                })
             }
-        };
-        self.answers
-            .lock_unpoisoned()
-            .insert(session.clone(), answer);
-        Ok(answer)
+        }
     }
 
     fn forget(&self, session: &SessionId) {
@@ -180,6 +195,33 @@ impl ToolSearchModeSource for HostToolSearchSource {
             .answer(session, &workspace)
             .await?
             .tool_search)
+    }
+
+    fn forget(&self, session: &SessionId) {
+        self.preferences.forget(session);
+    }
+}
+
+/// The project memory switch of a root session from the same preferences answer.
+pub struct HostProjectMemorySource {
+    preferences: Arc<HostPreferences>,
+}
+
+impl HostProjectMemorySource {
+    pub fn new(preferences: Arc<HostPreferences>) -> Self {
+        Self { preferences }
+    }
+}
+
+#[async_trait]
+impl ProjectMemorySource for HostProjectMemorySource {
+    async fn read(&self, session: &SessionId) -> Result<HostMemory, String> {
+        let workspace = self
+            .preferences
+            .context
+            .workspace_ref(session.as_str())
+            .ok_or_else(|| "the session is not open in this agent".to_owned())?;
+        Ok(self.preferences.answer(session, &workspace).await?.memory)
     }
 
     fn forget(&self, session: &SessionId) {

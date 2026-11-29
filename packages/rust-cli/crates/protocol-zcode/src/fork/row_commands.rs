@@ -827,10 +827,10 @@ pub(super) async fn fork(
             return refused(envelope, "guard.forkTargetNotStable", reason, revision);
         }
     };
-    // Fork (specs/fork-rust-tool-search-mode.md): the fork keeps its parent's tool-search mode.
+    // Fork (specs/fork-rust-tool-search-mode.md): the fork keeps its parent's Host values (tool-search mode, memory switch).
     server
         .context
-        .inherit_tool_search_mode(live.handle.id(), &forked.session);
+        .inherit_host_preferences(live.handle.id(), &forked.session);
     // B1.3: the creation fact is durable before the child opens on it, so the open below seeds the
     // projection with the `worktreeCreated` marker like a cold restore does (B1.1's placement: Node writes
     // its `worktree_creation` timeline part beside the fork notice turn, `builders.ts`

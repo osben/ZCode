@@ -565,3 +565,165 @@ async fn an_unknown_tool_search_mode_fails_the_reply() {
         "{error}"
     );
 }
+
+fn memory(source: &Arc<HostSubagentConfig>) -> HostProjectMemorySource {
+    HostProjectMemorySource::new(source.preferences())
+}
+
+fn reading_memory(
+    source: HostProjectMemorySource,
+) -> tokio::task::JoinHandle<Result<HostMemory, String>> {
+    tokio::spawn(async move { source.read(&SessionId::new(SESSION)).await })
+}
+
+/// specs/fork-rust-project-memory.md slice 1: `memoryEnabled` and `memoryIndexAsContext` come from the same preferences
+/// answer as the subagent gate and the tool-search mode, so one request serves all three.
+#[tokio::test]
+async fn one_preferences_request_feeds_the_memory_switch_too() {
+    for (enabled, index) in [(true, true), (true, false), (false, true), (false, false)] {
+        let (source, mut host, _scope) = connect();
+        let asking = reading_memory(memory(&source));
+        let request = host.next().await;
+        assert_eq!(request["method"], PREFERENCES);
+        let mut answer = preferences(Some(true));
+        answer["memoryEnabled"] = json!(enabled);
+        answer["memoryIndexAsContext"] = json!(index);
+        answer["toolSearchMode"] = json!("local");
+        host.answer(&request, answer).await;
+        let expected = HostMemory {
+            enabled,
+            index_as_context: index,
+        };
+        assert_eq!(asking.await.unwrap(), Ok(expected));
+        // No second request: the memory reader, the tool-search reader and the subagent gate share the answer.
+        assert_eq!(
+            memory(&source).read(&SessionId::new(SESSION)).await,
+            Ok(expected)
+        );
+        assert_eq!(
+            tool_search(&source).read(&SessionId::new(SESSION)).await,
+            Ok(HostToolSearchMode::Local)
+        );
+        let snapshot = reading(&source);
+        let snapshot_request = host.next().await;
+        assert_eq!(
+            snapshot_request["method"], READ,
+            "the gate was already open"
+        );
+        host.answer(&snapshot_request, json!({"kind": "built-in-fallback"}))
+            .await;
+        assert!(snapshot.await.unwrap().is_ok());
+    }
+}
+
+/// An absent field is off (the schema default and Node's product default).
+#[tokio::test]
+async fn an_absent_memory_switch_is_off() {
+    let (source, mut host, _scope) = connect();
+    let asking = reading_memory(memory(&source));
+    let request = host.next().await;
+    host.answer(&request, preferences(None)).await;
+    assert_eq!(asking.await.unwrap(), Ok(HostMemory::default()));
+}
+
+/// -32601 and -32020 mean off (Node's compatibility fallback); another error fails the read.
+#[tokio::test]
+async fn a_host_without_the_preferences_means_memory_off() {
+    for code in [-32601, -32020] {
+        let (source, mut host, _scope) = connect();
+        let asking = reading_memory(memory(&source));
+        let request = host.next().await;
+        host.fail(&request, code).await;
+        assert_eq!(asking.await.unwrap(), Ok(HostMemory::default()), "{code}");
+    }
+    let (source, mut host, _scope) = connect();
+    let asking = reading_memory(memory(&source));
+    let request = host.next().await;
+    host.fail(&request, -32603).await;
+    assert!(asking.await.unwrap().is_err());
+}
+
+/// Node's zod schema takes a boolean only, so any other type fails the reply and the run (not "off").
+#[tokio::test]
+async fn a_non_boolean_memory_switch_fails_the_reply() {
+    for (field, value) in [
+        ("memoryEnabled", json!("true")),
+        ("memoryEnabled", json!(1)),
+        ("memoryEnabled", json!(null)),
+        ("memoryIndexAsContext", json!("yes")),
+    ] {
+        let (source, mut host, _scope) = connect();
+        let asking = reading_memory(memory(&source));
+        let request = host.next().await;
+        let mut answer = preferences(None);
+        answer[field] = value.clone();
+        host.answer(&request, answer).await;
+        let error = asking.await.unwrap().unwrap_err();
+        assert!(
+            error.starts_with("invalid session/requestRuntimePreferences reply"),
+            "{field} {value}: {error}"
+        );
+    }
+}
+
+/// Node derives every startup field from one response. The memory reader, the tool-search reader and the subagent gate
+/// asking at the same time share one in-flight request and the same answer.
+#[tokio::test]
+async fn concurrent_readers_share_one_request_and_one_answer() {
+    let (source, mut host, _scope) = connect();
+    let memory_reader = reading_memory(memory(&source));
+    let mode_reader = reading_mode(tool_search(&source));
+    let gate_reader = reading(&source);
+    let request = host.next().await;
+    assert_eq!(request["method"], PREFERENCES);
+    let mut answer = preferences(Some(true));
+    answer["memoryEnabled"] = json!(true);
+    answer["toolSearchMode"] = json!("local");
+    host.answer(&request, answer).await;
+    assert_eq!(
+        memory_reader.await.unwrap(),
+        Ok(HostMemory {
+            enabled: true,
+            index_as_context: false
+        })
+    );
+    assert_eq!(mode_reader.await.unwrap(), Ok(HostToolSearchMode::Local));
+    // The subagent gate opened by the same answer sends its snapshot request, and no second preferences request came.
+    let next = host.next().await;
+    assert_eq!(next["method"], READ);
+    host.answer(&next, json!({"kind": "built-in-fallback"}))
+        .await;
+    assert!(gate_reader.await.unwrap().is_ok());
+}
+
+/// Node takes a fresh snapshot per cold materialization: a read pending at close is dropped, and the reopened session's
+/// own answer wins.
+#[tokio::test]
+async fn a_read_pending_at_close_is_dropped_and_the_reopen_asks_again() {
+    let (source, mut host, _scope) = connect();
+    let old = reading_memory(memory(&source));
+    let first = host.next().await;
+    // The session closes while the first request is pending, then opens again.
+    memory(&source).forget(&SessionId::new(SESSION));
+    let new = reading_memory(memory(&source));
+    let second = host.next().await;
+    assert_eq!(second["method"], PREFERENCES);
+    assert_ne!(first["id"], second["id"]);
+    let mut fresh = preferences(None);
+    fresh["memoryEnabled"] = json!(true);
+    host.answer(&second, fresh).await;
+    assert!(new.await.unwrap().unwrap().enabled);
+    // The old request answers last, with the old setting.
+    let mut stale = preferences(None);
+    stale["memoryEnabled"] = json!(false);
+    host.answer(&first, stale).await;
+    let _ = old.await.unwrap();
+    assert!(
+        memory(&source)
+            .read(&SessionId::new(SESSION))
+            .await
+            .unwrap()
+            .enabled,
+        "the remembered answer is the reopened one"
+    );
+}

@@ -3,6 +3,10 @@
 
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
+use std::sync::Arc;
+
+use rust_cli_kernel_api::ids::SessionId;
+use rust_cli_kernel_api::project_memory::ProjectMemoryGates;
 use rust_cli_kernel_api::subagent_config::AgentMemoryScope;
 
 use crate::definitions::AgentDefinition;
@@ -270,6 +274,37 @@ pub(crate) async fn load(
 #[cfg(test)]
 #[path = "persistent_memory_tests.rs"]
 mod tests;
+
+/// Fork (specs/fork-rust-project-memory.md, slice 1): the storage root a child's own memory may use. Node reads the
+/// parent runtime's `memory.enabled` (`loadPersistentAgentMemory`), and that is the Host switch (written only when off),
+/// `features.memory` and the incognito profile together; `features.memory`, `memory.use` and the storage root are already
+/// in `storage_root` ([`configured_root`]). Without a Host table (the TUI and `-p`) there is no Host switch. The child
+/// reads its root session's frozen value; a read that fails counts as off.
+pub(crate) async fn child_root<'a>(
+    gates: Option<&Arc<ProjectMemoryGates>>,
+    incognito_excludes_memory: bool,
+    child: &SessionId,
+    storage_root: Option<&'a Path>,
+) -> Option<&'a Path> {
+    if incognito_excludes_memory {
+        return None;
+    }
+    if let Some(gates) = gates {
+        match gates.ensure(child).await {
+            Ok(host) if host.enabled => {}
+            Ok(_) => return None,
+            Err(error) => {
+                tracing::warn!(
+                    event = "agents.memory_switch.unavailable",
+                    error = %error,
+                    "the Host's memory switch could not be read; the child gets no persistent memory"
+                );
+                return None;
+            }
+        }
+    }
+    storage_root
+}
 
 /// Fork (rule 18, Node `loadPersistentAgentMemory`'s gate): the agent-memory storage root when `features.memory`
 /// and `memory.use` both allow memory and the runtime has a storage root; otherwise None.

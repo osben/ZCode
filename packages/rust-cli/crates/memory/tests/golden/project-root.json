@@ -1,0 +1,200 @@
+{
+  "cases": [
+    {
+      "name": "plain path",
+      "workspacePath": "/Users/dev/repo",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/repo-fa2b3ef6c5028a26/memory"
+    },
+    {
+      "name": "spaces",
+      "workspacePath": "/Users/dev/My Project",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/my-project-d1a4e7359d303977/memory"
+    },
+    {
+      "name": "trailing slash",
+      "workspacePath": "/Users/dev/repo/",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/repo-fa2b3ef6c5028a26/memory"
+    },
+    {
+      "name": "parent segment",
+      "workspacePath": "/Users/dev/a/../repo",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/repo-fa2b3ef6c5028a26/memory"
+    },
+    {
+      "name": "dot and double slash",
+      "workspacePath": "/Users/dev//repo/./x",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/x-e30b7061f7970499/memory"
+    },
+    {
+      "name": "cyrillic basename",
+      "workspacePath": "/Users/dev/проект",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/project-0a6bea334e9478b2/memory"
+    },
+    {
+      "name": "accents",
+      "workspacePath": "/Users/dev/Café Ünï",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/caf-n-0acbd2d760ad582d/memory"
+    },
+    {
+      "name": "empty slug",
+      "workspacePath": "/Users/dev/日本語",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/project-ef9be4f3c92b75bf/memory"
+    },
+    {
+      "name": "long basename",
+      "workspacePath": "/Users/dev/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbbb-878f1d9a276d0eae/memory"
+    },
+    {
+      "name": "dash after the cut",
+      "workspacePath": "/Users/dev/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-b",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa--9fda30b8597087fb/memory"
+    },
+    {
+      "name": "hidden directory",
+      "workspacePath": "/Users/dev/.hidden",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/.hidden-80bd7e472dca7706/memory"
+    },
+    {
+      "name": "dots and underscores",
+      "workspacePath": "/Users/dev/my.proj_v2-1",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/my.proj_v2-1-7cce07e68c57c954/memory"
+    },
+    {
+      "name": "filesystem root",
+      "workspacePath": "/",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/project-8a5edab282632443/memory"
+    },
+    {
+      "name": "climbs above the root",
+      "workspacePath": "/tmp/a/../../..",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/project-8a5edab282632443/memory"
+    },
+    {
+      "name": "edge dashes",
+      "workspacePath": "/x/--a--",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/a-9d1adfefd4431208/memory"
+    },
+    {
+      "name": "punctuation",
+      "workspacePath": "/x/***name***",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/name-b52af7f9022aed43/memory"
+    },
+    {
+      "name": "trailing space in name",
+      "workspacePath": "/Users/dev/My Project ",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/my-project-e47540e62de67cc1/memory"
+    },
+    {
+      "name": "upper case",
+      "workspacePath": "/Users/dev/UPPER_Case",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/upper_case-a8149e59087db85e/memory"
+    },
+    {
+      "name": "dotted capital I",
+      "workspacePath": "/x/İstanbul",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/i-stanbul-c984cf17ccee74f2/memory"
+    },
+    {
+      "name": "kelvin sign",
+      "workspacePath": "/x/Kelvin",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/kelvin-0daeb609fd361739/memory"
+    },
+    {
+      "name": "emoji",
+      "workspacePath": "/Users/dev/proj-😀-x",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/proj---x-22b8bb2e3203545a/memory"
+    },
+    {
+      "name": "tilde",
+      "workspacePath": "/Users/dev/~x",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/x-8c17b665fc368161/memory"
+    },
+    {
+      "name": "windows lower-cases the key",
+      "workspacePath": "/Users/Dev/Proj",
+      "platform": "win32",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/proj-e47e007618c28fb1/memory"
+    },
+    {
+      "name": "remote identity",
+      "workspacePath": "/home/u/repo",
+      "workspaceIdentity": "remote:ssh-host:/home/u/repo",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/project-b6c9b655e681b87f/memory"
+    },
+    {
+      "name": "identity is trimmed",
+      "workspacePath": "/Users/dev/repo",
+      "workspaceIdentity": "  id-1  ",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/project-eb66c623572f8a2a/memory"
+    },
+    {
+      "name": "blank identity falls back to the path",
+      "workspacePath": "/Users/dev/repo",
+      "workspaceIdentity": "   ",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/repo-fa2b3ef6c5028a26/memory"
+    },
+    {
+      "name": "empty identity falls back to the path",
+      "workspacePath": "/Users/dev/repo",
+      "workspaceIdentity": "",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/repo-fa2b3ef6c5028a26/memory"
+    },
+    {
+      "name": "unicode identity",
+      "workspacePath": "/Users/dev/repo",
+      "workspaceIdentity": "проект:1",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/project-eaab9877d0745adf/memory"
+    },
+    {
+      "name": "identity keeps its case on windows",
+      "workspacePath": "/Users/dev/repo",
+      "workspaceIdentity": "Remote:Host",
+      "platform": "win32",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/project-b0ea3adc32d7775e/memory"
+    },
+    {
+      "name": "js whitespace around the identity",
+      "workspacePath": "/Users/dev/repo",
+      "workspaceIdentity": " ﻿id ",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/project-a56145270ce6b3be/memory"
+    },
+    {
+      "name": "next line is not js whitespace",
+      "workspacePath": "/Users/dev/repo",
+      "workspaceIdentity": "id",
+      "cliStorageRoot": "/data/cli",
+      "root": "/data/cli/memories/projects/project-440b52806e82cb11/memory"
+    }
+  ]
+}
