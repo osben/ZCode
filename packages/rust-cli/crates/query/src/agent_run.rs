@@ -20,8 +20,9 @@ use rust_cli_kernel_api::model::{
     ModelError, ModelNotice, ModelRequest, ModelSelection, ModelStreamItem, QuerySource,
 };
 use rust_cli_kernel_api::orchestration::{
-    Absorbed, InteractionAnswer, InteractionRequest, Interactions, OrchestrationError, QueryError,
-    QueryEvent, QueryRequest, RunSink, RunView, SessionOps, ToolExecution, ToolExecutor,
+    Absorbed, InteractionAnswer, InteractionRequest, Interactions, IsolatedFiles,
+    OrchestrationError, QueryError, QueryEvent, QueryRequest, RunSink, RunView, SessionOps,
+    ToolExecution, ToolExecutor,
 };
 use rust_cli_kernel_api::store::StoreError;
 use rust_cli_kernel_api::tool::Tool;
@@ -45,6 +46,8 @@ pub struct AgentRunSpec {
     /// The name the requests go out under.
     pub source: QuerySource,
     pub max_tokens: u32,
+    /// The run's own read state and working directory (see [`IsolatedFiles`]).
+    pub files: IsolatedFiles,
     /// Tools of Main's catalog the agent does not get (`ToolSearch`).
     pub excluded_tools: Vec<String>,
 }
@@ -93,7 +96,10 @@ impl QueryLoop {
         );
         let scope = Arc::new(RunScope::new(
             &request,
-            Arc::new(AgentSink { view: spec.view }),
+            Arc::new(AgentSink {
+                view: spec.view,
+                files: spec.files,
+            }),
             parts,
             Abort::new(),
         ));
@@ -271,6 +277,7 @@ impl AgentRun {
 
 /// The sink of a run: it answers no question, keeps the session's view the turn left and drops everything else.
 struct AgentSink {
+    files: IsolatedFiles,
     view: RunView,
 }
 
@@ -302,6 +309,10 @@ fn unsupported(what: &str) -> OrchestrationError {
 
 #[async_trait]
 impl SessionOps for AgentSink {
+    fn isolated_files(&self) -> Option<IsolatedFiles> {
+        Some(self.files.clone())
+    }
+
     async fn view(&self) -> Option<RunView> {
         Some(self.view.clone())
     }

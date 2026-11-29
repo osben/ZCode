@@ -7,7 +7,7 @@ use rust_cli_kernel_api::env::EnvPath;
 use rust_cli_kernel_api::env_files::{FileKind, ReadText, TextRead};
 use rust_cli_kernel_api::tool::ToolUseContext;
 
-use crate::common::{cwd, resolve_input_stable, stat};
+use crate::common::{cwd, read_key, resolve_input_stable, stat};
 use crate::file_state::{Baseline, FileState, ReadFileState};
 
 /// `head` / `tail` 没给行数时的行数。
@@ -366,7 +366,7 @@ pub(crate) async fn record(
             continue;
         };
         if state
-            .get_at(&context.session, context.machine.name(), &path)
+            .get_at(&read_key(context), context.machine.name(), &path)
             .is_some()
         {
             continue;
@@ -396,7 +396,7 @@ pub(crate) async fn record(
             continue;
         };
         state.set_at(
-            &context.session,
+            &read_key(context),
             context.machine.name(),
             &path,
             FileState {

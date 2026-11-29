@@ -9,8 +9,9 @@
 //! task has ended, so nothing of the run outlives the session.
 //!
 //! ```text
-//! turn ends (Success, main turn, not an ACP turn)
+//! turn ends (success or a prevented Stop hook, main turn with a reply, not an ACP turn)
 //!   actor: root = agents.root(session)           none: no extraction
+//!   actor: copy read state, shell dir, turn model  taken now, as Node takes them at scheduling
 //!   actor: scheduler.schedule(snapshot)          running: the snapshot replaces the waiting one
 //!     idle -> judge now: skip moves the cursor on; run -> spawn task
 //!   task:  agents.extract(job, usage, cancel)    <= 5 requests, usage row per request through the actor
@@ -22,7 +23,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use rust_cli_kernel_api::ids::RunId;
-use rust_cli_kernel_api::memory_agent::{ExtractionJob, ExtractionOutcome, UsageSink};
+use rust_cli_kernel_api::memory_agent::{
+    ExtractionJob, ExtractionOutcome, ReadStateCopy, UsageSink,
+};
 use rust_cli_kernel_api::metering::ModelCall;
 use rust_cli_kernel_api::model::ModelSelection;
 use rust_cli_kernel_api::session_ops::RunView;
@@ -35,7 +38,12 @@ use crate::actor::{Actor, Request};
 pub(crate) struct Payload {
     run: RunId,
     view: RunView,
+    /// The model of the turn that ended, not the one chosen after it.
     selection: ModelSelection,
+    /// Main's shell directory when the extraction was scheduled.
+    working_directory: String,
+    /// The copy of Main's read state made at scheduling; a snapshot that is replaced or dropped frees it.
+    read_state: Arc<ReadStateCopy>,
 }
 
 /// The per-session state: the scheduler and the task of the run that is going.
@@ -43,6 +51,13 @@ pub(crate) struct Payload {
 pub(crate) struct Extraction {
     scheduler: Scheduler<Payload>,
     task: Option<rust_cli_base::Task<ExtractionOutcome>>,
+}
+
+impl Extraction {
+    /// The scheduler holds a running slot or a waiting snapshot, or the task of a run has not ended.
+    pub(crate) fn pending(&self) -> bool {
+        self.task.is_some() || self.scheduler.has_pending_work()
+    }
 }
 
 /// The end of the run; pending while there is none.
@@ -55,8 +70,9 @@ pub(crate) async fn extraction_done(
     }
 }
 
-/// The usage rows of the run, written by the actor like the sampling call's: attributed to the session, in a batch of their own. A
-/// request that ends after the close began is not recorded (the actor no longer takes writes).
+/// The usage rows of the run, written by the actor like the sampling call's: attributed to the session, in a batch of their own. The
+/// actor lives until the run has ended, so the row of a request that ends after the close began is still written (Node records it
+/// before the abort check).
 struct ActorUsage {
     requests: mpsc::WeakSender<Request>,
 }
@@ -71,6 +87,7 @@ impl UsageSink for ActorUsage {
         let request = Request::RecordModelCall {
             call: Box::new(call),
             reply,
+            kept: true,
         };
         if requests.send(request).await.is_err() {
             return;
@@ -84,12 +101,16 @@ impl UsageSink for ActorUsage {
 impl Actor {
     /// A main turn ended with success. Node schedules unless the turn was an external agent's; a subagent or workflow child has no
     /// project root (the port answers none for it).
-    pub(crate) async fn schedule_extraction(&mut self, run: Option<RunId>) {
+    pub(crate) async fn schedule_extraction(
+        &mut self,
+        run: Option<RunId>,
+        selection: ModelSelection,
+    ) {
         let Some(agents) = self.deps.memory_agents.clone() else {
             return;
         };
-        if self.closing.is_some() || self.shutting_down || self.selection.external_agent().is_some()
-        {
+        // The turn's own model decides: an external agent's turn feeds no extraction, whatever is selected afterwards.
+        if self.closing.is_some() || self.shutting_down || selection.external_agent().is_some() {
             return;
         }
         let Some(run) = run else {
@@ -101,15 +122,26 @@ impl Actor {
         let Some(root) = agents.root(&self.meta.id).await else {
             return;
         };
+        // Node `runtime.workingDirectory`: Main's shell directory now (a Bash `cd` moved it), not the workspace root.
+        let working_directory = rust_cli_kernel_api::env_shell::current_dir(
+            self.deps.machines.primary_machine().shell().as_ref(),
+            &self.meta.workspace,
+            &self.meta.id,
+        )
+        .await
+        .as_str()
+        .to_owned();
         let snapshot = Snapshot {
             boundary,
             messages: self.messages.clone(),
             root,
-            working_directory: self.meta.workspace.root.as_str().to_owned(),
+            working_directory: working_directory.clone(),
             payload: Payload {
                 run,
                 view: self.run_view(),
-                selection: self.selection.clone(),
+                selection,
+                working_directory,
+                read_state: Arc::new(agents.copy_read_state(&self.meta.id)),
             },
         };
         if let Some(next) = self.extraction.scheduler.schedule(snapshot) {
@@ -134,6 +166,8 @@ impl Actor {
             view: snapshot.payload.view,
             selection: snapshot.payload.selection,
             message_count,
+            working_directory: snapshot.payload.working_directory,
+            read_state: snapshot.payload.read_state,
         };
         let usage: Arc<dyn UsageSink> = Arc::new(ActorUsage {
             requests: self.asks.clone(),
@@ -168,9 +202,10 @@ impl Actor {
         self.extraction.scheduler.shutdown();
     }
 
-    /// The run's task has not ended yet. The session is not released before it has.
-    pub(crate) fn extraction_running(&self) -> bool {
-        self.extraction.task.is_some()
+    /// A run is going or a snapshot waits (Node `hasPendingWork`, which keeps the session resident). The session is not released
+    /// before this is over.
+    pub(crate) fn extraction_pending(&self) -> bool {
+        self.extraction.pending()
     }
 }
 

@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use futures_util::stream::{self, BoxStream, StreamExt};
 use rust_cli_kernel_api::env::{EnvPath, Operations, WorkspaceRef};
-use rust_cli_kernel_api::ids::{EnvironmentId, Generation, RunId, SessionId};
+use rust_cli_kernel_api::ids::{EnvironmentId, Generation, MachineName, RunId, SessionId};
 use rust_cli_kernel_api::memory_agent::{
     ExtractionJob, ExtractionOutcome, ProjectMemoryAgents, UsageSink,
 };
@@ -37,6 +37,7 @@ use rust_cli_kernel_api::tool::{
 };
 use rust_cli_query::{QueryLoop, QueryParts};
 use rust_cli_tools::ReadFileState;
+use rust_cli_tools::file_state::FileState;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 use tokio_util::sync::CancellationToken;
@@ -164,6 +165,8 @@ fn agents(
             roots: Arc::new(NoRoots),
             directory,
             read_files: read_files.clone(),
+            copies: std::sync::atomic::AtomicU64::new(0),
+            incognito: Default::default(),
             home,
             environments,
         },
@@ -211,6 +214,8 @@ fn job(root: &str) -> ExtractionJob {
         ),
         selection: selection(),
         message_count: 2,
+        working_directory: "/work".to_owned(),
+        read_state: Arc::new(ReadStateCopy::shared(&SessionId::new("sess_1"))),
     }
 }
 
@@ -625,49 +630,33 @@ fn state(content: &str) -> FileState {
     }
 }
 
-fn call(name: &str, path: &str) -> AgentCall {
-    AgentCall {
-        id: rust_cli_kernel_api::ids::ToolUseId::new("t"),
-        name: name.to_owned(),
-        input: json!({ "file_path": path }),
-    }
-}
-
 #[test]
-fn the_run_leaves_mains_read_state_as_it_found_it() {
-    let files = Arc::new(ReadFileState::default());
+fn the_agents_read_state_is_a_copy_apart_from_mains_in_both_directions() {
+    let (agents, files) = agents(
+        Arc::new(ScriptedModel::new(Vec::new())),
+        Vec::new(),
+        None,
+        None,
+    );
     let session = SessionId::new("sess_1");
     let machine = MachineName::primary();
     files.set_at(&session, &machine, "/m/index.md", state("main saw this"));
-    let guard = ReadStateGuard::new(files.clone(), session.clone(), "/work".to_owned());
-    guard.note(&[
-        call("Read", "/m/index.md"),
-        call("Write", "/m/new.md"),
-        call("Edit", "/m/index.md"),
-        // Not a file call, and not a path: nothing to remember.
-        call("Bash", "/m/skipped.md"),
-        call("Grep", "/m/skipped.md"),
-    ]);
-    // The agent's calls change what the table holds.
-    files.set_at(
-        &session,
-        &machine,
-        "/m/index.md",
-        state("the agent wrote this"),
+    let copy = agents.copy_read_state(&session);
+    let key = copy.key().clone();
+    assert_ne!(key, session, "a table of its own");
+    // The copy starts as Main's table was at scheduling.
+    assert_eq!(
+        files.get_at(&key, &machine, "/m/index.md").unwrap().content,
+        "main saw this"
     );
+    // What the agent reads and writes stays in the copy.
+    files.set_at(&key, &machine, "/m/index.md", state("the agent wrote this"));
     files.set_at(
-        &session,
+        &key,
         &machine,
         "/m/new.md",
-        state("the agent wrote a new file"),
+        state("a new file of the agent"),
     );
-    files.set_at(
-        &session,
-        &machine,
-        "/m/skipped.md",
-        state("not touched by a file call"),
-    );
-    guard.restore();
     assert_eq!(
         files
             .get_at(&session, &machine, "/m/index.md")
@@ -676,26 +665,68 @@ fn the_run_leaves_mains_read_state_as_it_found_it() {
         "main saw this"
     );
     assert!(files.get_at(&session, &machine, "/m/new.md").is_none());
-    assert!(files.get_at(&session, &machine, "/m/skipped.md").is_some());
+    // What Main reads while the run goes does not reach the copy, and Main keeps its own record.
+    files.set_at(
+        &session,
+        &machine,
+        "/m/later.md",
+        state("main read this later"),
+    );
+    assert!(files.get_at(&key, &machine, "/m/later.md").is_none());
+    assert!(files.get_at(&session, &machine, "/m/later.md").is_some());
+    // A snapshot that is dropped frees its table.
+    drop(copy);
+    assert!(files.get_at(&key, &machine, "/m/index.md").is_none());
+    assert!(files.get_at(&session, &machine, "/m/index.md").is_some());
 }
 
 #[test]
-fn a_relative_path_resolves_against_the_working_directory_and_a_second_note_keeps_the_first() {
-    let files = Arc::new(ReadFileState::default());
+fn every_copy_has_its_own_key() {
+    let (agents, _files) = agents(
+        Arc::new(ScriptedModel::new(Vec::new())),
+        Vec::new(),
+        None,
+        None,
+    );
     let session = SessionId::new("sess_1");
-    let machine = MachineName::primary();
-    files.set_at(&session, &machine, "/work/rel.md", state("first"));
-    let guard = ReadStateGuard::new(files.clone(), session.clone(), "/work".to_owned());
-    guard.note(&[call("Read", "rel.md")]);
-    files.set_at(&session, &machine, "/work/rel.md", state("second"));
-    // The file was written by the agent already; the second note must not take that for Main's.
-    guard.note(&[call("Edit", "./rel.md")]);
-    guard.restore();
-    assert_eq!(
-        files
-            .get_at(&session, &machine, "/work/rel.md")
-            .unwrap()
-            .content,
-        "first"
+    let first = agents.copy_read_state(&session);
+    let second = agents.copy_read_state(&session);
+    assert_ne!(first.key(), second.key());
+}
+
+#[tokio::test]
+async fn an_incognito_session_without_system_prompt_overrides_ignores_the_extraction_override() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("memory");
+    std::fs::create_dir_all(&root).unwrap();
+    let home = dir.path().join("home");
+    let prompts = home.join(".zcode/system-prompt");
+    std::fs::create_dir_all(&prompts).unwrap();
+    std::fs::write(prompts.join("memory-extraction.md"), "Override text.\n").unwrap();
+    let model = Arc::new(ScriptedModel::new(vec![text_response(&[
+        "Nothing to save.",
+    ])]));
+    let (agents, _files) = agents(
+        model.clone(),
+        tools(&Arc::default(), &["Read"]),
+        None,
+        Some(home),
+    );
+    agents.incognito.record(
+        &SessionId::new("sess_1"),
+        Some(rust_cli_kernel_api::incognito::IncognitoProfile::LOCKDOWN),
+    );
+    agents
+        .extract(
+            job(root.to_str().unwrap()),
+            Arc::new(Rows::default()),
+            CancellationToken::new(),
+        )
+        .await;
+    let prompt = last_text(&model.requests()[0]);
+    assert!(!prompt.contains("Override text."), "{prompt}");
+    assert!(
+        prompt.contains("Analyze the most recent ~2 messages"),
+        "{prompt}"
     );
 }

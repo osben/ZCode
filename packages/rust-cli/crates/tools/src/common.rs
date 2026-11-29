@@ -195,6 +195,10 @@ pub(crate) fn env_failure(error: EnvError) -> ToolError {
 /// 缺陷修复（F19）：以前这里是工作区根，判决链用的是 shell cwd——Bash `cd sub` 之后 `Write x.txt` 判的是
 /// `sub/x.txt`、写的是 `x.txt`（可能正是 deny 规则保护的文件）。
 pub(crate) async fn cwd(context: &ToolUseContext) -> String {
+    // Fork (project memory, slice 4): the memory agent works in the directory captured when its extraction was scheduled.
+    if let Some(files) = context.session_ops.isolated_files() {
+        return files.working_directory.as_str().to_owned();
+    }
     env_shell::current_dir(
         context.machine.shell().as_ref(),
         &context.workspace,
@@ -203,6 +207,15 @@ pub(crate) async fn cwd(context: &ToolUseContext) -> String {
     .await
     .as_str()
     .to_owned()
+}
+
+/// Fork (project memory, slice 4): the key of the read-state table this call uses. The session's own, except for the memory agent,
+/// whose table is a copy made when its extraction was scheduled (Node `new Map(runtime.readFileState)`).
+pub(crate) fn read_key(context: &ToolUseContext) -> rust_cli_kernel_api::ids::SessionId {
+    context
+        .session_ops
+        .isolated_files()
+        .map_or_else(|| context.session.clone(), |files| files.read_state)
 }
 
 /// 工作区的路径风格：按工作区根的写法推断（kernel-api `env_path`，tools-files.md §3.1）。当前目录与根同一种写法。

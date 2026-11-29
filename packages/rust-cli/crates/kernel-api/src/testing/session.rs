@@ -22,6 +22,10 @@ pub struct NoSession;
 
 #[async_trait]
 impl SessionOps for NoSession {
+    fn isolated_files(&self) -> Option<crate::session_ops::IsolatedFiles> {
+        None
+    }
+
     async fn view(&self) -> Option<RunView> {
         None
     }
@@ -60,6 +64,10 @@ pub trait OpsOverride: Send + Sync {
         &NoSession
     }
 
+    fn isolated_files(&self) -> Option<crate::session_ops::IsolatedFiles> {
+        self.ops().isolated_files()
+    }
+
     async fn view(&self) -> Option<RunView> {
         self.ops().view().await
     }
@@ -95,6 +103,10 @@ pub trait OpsOverride: Send + Sync {
 
 #[async_trait]
 impl<T: OpsOverride> SessionOps for T {
+    fn isolated_files(&self) -> Option<crate::session_ops::IsolatedFiles> {
+        OpsOverride::isolated_files(self)
+    }
+
     async fn view(&self) -> Option<RunView> {
         OpsOverride::view(self).await
     }

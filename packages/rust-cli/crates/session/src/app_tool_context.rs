@@ -79,6 +79,10 @@ fn refused(what: &str) -> OrchestrationError {
 
 #[async_trait]
 impl SessionOps for Snapshot {
+    fn isolated_files(&self) -> Option<rust_cli_kernel_api::session_ops::IsolatedFiles> {
+        None
+    }
+
     async fn view(&self) -> Option<RunView> {
         Some(self.view.clone())
     }

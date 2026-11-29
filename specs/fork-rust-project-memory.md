@@ -117,9 +117,13 @@ anywhere under the memory root, and any other result lets the hook's answer stan
 ### 1.5 Extraction
 
 - Trigger: after a successful turn of a main-equivalent session (`core/src/runtime/methods/turn.ts:1096-1104`), unless the turn was
-  an external-agent turn or carried `memoryExtraction: "skip"`. Fire and forget; the foreground answer does not wait.
+  an external-agent turn or carried `memoryExtraction: "skip"`. Fire and forget; the foreground answer does not wait. A Stop hook that
+  prevents continuation does not end the turn differently: `shouldContinueAfterStopHooks` is false, `turn-stop.ts` completes the turn as
+  a success and it reaches line 1101, so it schedules like any success. Only a prompt that a UserPromptSubmit hook blocks returns early
+  (`turn.ts:666`), before any model reply, and schedules nothing.
 - Gates inside `scheduleProjectMemoryExtraction` (`core/src/runtime/helpers/project-memory-extraction.ts:35-86`): not shutting down,
-  `extractionEnabled !== false`, root resolved, session store and file port present, a latest conversation message id exists.
+  `extractionEnabled !== false` (set to false only by the headless `-p` command, `cli/src/prompt-command.ts:277`, unless it runs the memory
+  bench; zcode-rs creates the agent port only in the desktop app-server, so `-p` and the TUI never extract), root resolved, session store and file port present, a latest conversation message id exists.
   Remote workspaces extract like local ones (the CLI is on the remote host).
 - Snapshot, taken at the schedule moment: Main's provider entries, the durable messages of the active branch cut at the turn's last
   message, the turn's model (`loopState.model`), the tool catalog without `ToolSearch`, a copy of `readFileState`, the shell selection.
@@ -608,46 +612,56 @@ Order: 1, then 2, then 3, then 4, then 5, then 6. Slices 2 and 3 can run in para
   Main's own request assembly. `session/src/extraction.rs`: the actor's side. `runtime/src/memory_agent.rs`: the host. `model`: `skip_transcript` keeps a request
   out of the model trace.
 - Owner and event order. The session actor owns one `Scheduler` per session (the running slot, the one waiting snapshot, the cursor in memory). A turn that ended
-  in `QueryStop::Completed` of a main run, on a model that is not an ACP agent's, asks the port for the root (the gate of slices 1 to 3: a registered session that is
-  its own root, switch, features, incognito, local primary), takes the snapshot (the history up to the last message, the view of the session, the model) and offers it.
+  in `QueryStop::Completed` or `QueryStop::StopHookPrevented` of a main run that got a model reply, on a model that is not an ACP agent's (the model the turn was
+  launched with, not the one selected after it), asks the port for the root (the gate of slices 1 to 3: a registered session that is
+  its own root, switch, features, incognito, local primary), takes the snapshot (the history up to the last message, the view of the session, the turn's model, Main's shell directory of that moment and a copy of Main's
+  read state) and offers it.
   The scheduler judges it when it starts to run, against the cursor of that moment: a Write or Edit of a file inside the root, or no human text block of three words,
   skips and moves the cursor on. A run is a detached task of the session's scope, not the actor's `job`: it makes no session busy, holds no queue and shows no row. Its
   end is one more arm of the actor loop, so the actor alone moves the cursor (success only) and starts the waiting snapshot. The diagram is in the header of
   `extraction.rs`.
 - Eligibility and count. As section 1.5. A cursor that is not in the history scans no writes but counts and reads prose over everything (tested against Node on 19
   cases). The count mapping: assistant messages, human messages, background task notifications (Node's model-only turn triggers, which are not hidden reminders) and
-  interrupt markers count; tool results, attachments, hook notes and other kernel notes do not. A turn that ended in a hook stop (`HookStopped`,
-  `StopHookPrevented`) does not schedule. Node's `memoryExtraction: "skip"` of an off-peak child turn needs no code: a subagent child is not its own root.
+  interrupt markers count; tool results, attachments, hook notes and other kernel notes do not. A turn that ended in `HookStopped` (a tool hook's stop) does not
+  schedule, and neither does a prompt a UserPromptSubmit hook blocked (no assistant message follows it). A Stop hook that prevents continuation (`StopHookPrevented`)
+  schedules as a success does in Node (section 1.5). Node's `memoryExtraction: "skip"` of an off-peak child turn needs no code: a subagent child is not its own root.
 - The request. `AgentRun` builds each request with `assemble`, the function the main loop uses, so the tool search projection, the machine parameter, the tool flags
   and the history filters are Main's. The system comes from the context builder asked as for a main request (a side source would drop `# Memory`); the announcements
   it would add are dropped, so the first request is Main's last one plus the prompt. The catalog is Main's without `ToolSearch`, but the system is built for the full
   names. The model is the turn's, with the first reasoning level of its card and `min(5000, card limit)` as `max_tokens` (also as the provider patch input), `non_streaming`,
   `skip_transcript`, the source `project_memory_extract` (usage row and header), the session and the run of the turn that ended. Results of a round are one tool result
   message per call in the calls' order, then the tool's attachments. The prompt text and the existing-memories block are `prompts/system/project_memory_extraction*.txt`,
-  written by the generator from Node's constant. The `memory-extraction` override is read from the home for each run (Node freezes it at runtime creation).
+  written by the generator from Node's constant. The `memory-extraction` override is read from the home for each run (Node freezes it at runtime creation), and an incognito session that does not keep
+  `systemPromptOverrides` reads none (Node drops the overrides from the config, `bootstrap/src/app/runtime-config.ts:149-151`).
 - Policy. Node's rules per call before anything runs (`policy::memory_agent`, 136 cases from Node), with the catalog miss answered first. The runtime pipeline of the agent
   has its own gate (`MemoryAgentGate`, the same function again), no hooks, and a sink that answers no question. This replaces the "ScopedGate with two allow lists" of
   section 4.2: Node's agent checks before it runs, so a check at the loop is the closest port, and the gate is only the second wall. A Windows build denies every Bash call of
   the agent (Node's cmd.exe read-only rules are not ported); git is read-only only when its working directory is trusted in Node, here never.
-- Read state. Node's agent works on a copy of Main's. The tools here share the session's table, so `ReadStateGuard` remembers Main's entry of each file the run names
-  (Read, Write, Edit) before the first call that names it and puts it back at the end of the run, on every ending. A write by the agent therefore leaves Main with its old
-  record (Node: a stale one), and Main must Read before it edits the file. A change Main makes to such a file during the run is put back to the older record too, which only
-  makes Main read again.
-- Close. A close cancels the run's token, drops the waiting snapshot and refuses later offers; the actor does not leave before the task has ended (no 60 s bound as in Node;
-  a request blocked at the endpoint ends with the token). A reply that arrives after the cancel runs no tool (the token is read after the reply and before the tools), and the
-  loop does not send a request after it. A usage row of a request that ends after the close began is not written (the actor takes no writes then).
+- Read state and working directory. Node gives the agent `new Map(runtime.readFileState)` and `runtime.workingDirectory`, both taken at scheduling
+  (`project-memory-agent.ts:90,97,163,173`). Here the port copies Main's table when the extraction is scheduled (`ProjectMemoryAgents::copy_read_state`: the
+  session's table is forked under the key `<session>/memory-agent-N`, and dropping the last handle of the copy frees it, so a replaced or dropped snapshot leaves
+  nothing). The run's `SessionOps` answers `isolated_files()` with that key and the directory (the session's shell directory at scheduling). The file tools take the
+  read-state key from it, the relative-path base of Read, Write, Edit, Grep, Glob and Bash is the directory, and Bash runs pinned there, so an agent `cd` leaves
+  Main's shell alone. The policy (`AgentScope`) and the gate use the same directory, so a path is judged where it is written. Nothing the agent does reaches Main's
+  table, and what Main reads during the run does not reach the agent's.
+- Close. A close cancels the run's token, drops the waiting snapshot and refuses later offers; the actor does not leave before the task has ended or a snapshot waits (Node's
+  `hasPendingWork` also keeps the session resident, and its runtime shutdown drains without a bound; a request blocked at the endpoint ends with the token here). A reply that arrives after the cancel runs no tool (the token is read after the reply and before the tools), and the
+  loop does not send a request after it. The usage row of a request that ends after the close began is still written: the actor lives until the task has ended
+  and takes `Request::RecordModelCall { kept: true }` while closing (Node writes the row before its abort check).
 - Usage. One `model_usage` row per request, attributed to the scheduling session through the actor (`Request::RecordModelCall`, as MCP sampling), whatever its end. No agent
   execution telemetry (section 0).
 - Goldens, all from Node's real code (`scripts/rust-cli/project-memory-extraction-goldens.ts` and its modules; the packages `contracts` and `dynamic-workflow` must be built
   once, see its header): the prompt on 9 inputs, the manifest scan over real directories (14 front matter shapes, the journal skip, symlinks, 205 files), eligibility on 19
-  cases, 12 scheduler scripts with deferred executions, the policy matrix (136 calls) and the request shape of `runMemoryAgentLoop` with a fake model on two catalogs. The
+  cases, 12 scheduler scripts with deferred executions, the policy matrix (136 calls) and the request shape of `runMemoryAgentLoop` with a fake model on two catalogs (the request fields and the tool results, not the whole system text and messages,
+  which are Main's own and covered by the Main request tests). The
   frozen `extraction-prompt.md` is compared too.
 - Spec corrections in this slice: section 4.2 (the loop and the gate, above); section 6 row 4 (`QuerySource` gets `ProjectMemoryExtract` only, the `dream` usage name and the
   `project_memory_dream` request name come with slice 5; the model-io flag is a request option); section 1.5 (the snapshot reads the tool catalog when the run starts and
-  not when it is scheduled).
-- Known differences. (1) The read state above. (2) The tool catalog is read when the run starts. (3) ACP is judged on the selection at the turn's end. (4) Manifest entries
-  of one modification time keep the order of a case-insensitive name sort, not ICU `localeCompare`; a duplicate key in a front matter is not an error here. (5) The
-  override is read per run. (6) Telemetry is a log line. (7) Windows and git, above.
+  not when it is scheduled; a Stop hook prevent schedules like a success; `extractionEnabled` is the headless command's switch).
+- Known differences. (1) The tool catalog is read when the run starts, not at scheduling (a tool added in between would show; accepted). (2) Manifest entries of
+  one modification time keep the order of a case-insensitive name sort, not ICU `localeCompare`; a duplicate key in a front matter is not an error here. (3) The
+  override is read per run. (4) Telemetry is a log line (Node has no protocol event for it, and the E2E does not depend on it). (5) A Windows build denies the agent's
+  Bash and git is never read-only (above).
 - Not run. The desktop `conversation-session-memory` E2E (turn C) needs the box; its requests match by `bodyIncludes` strings that the integration test of
   `cli/tests/project_memory_extraction.rs` also checks.
 

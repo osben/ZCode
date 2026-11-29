@@ -31,6 +31,57 @@ pub struct ExtractionJob {
     pub selection: ModelSelection,
     /// The `~N messages` of the prompt.
     pub message_count: usize,
+    /// Main's shell directory when the extraction was scheduled (Node `runtime.workingDirectory`): the policy and the tools both
+    /// resolve relative paths against it, whatever Main's shell does afterwards.
+    pub working_directory: String,
+    /// The run's own copy of Main's read state, taken when the extraction was scheduled.
+    pub read_state: Arc<ReadStateCopy>,
+}
+
+type Release = Box<dyn Fn(&SessionId) + Send + Sync>;
+
+/// A copy of a session's read state under a key of its own. Dropping the last handle frees it, so a snapshot that is replaced or
+/// dropped while it waits leaves nothing behind.
+pub struct ReadStateCopy {
+    key: SessionId,
+    release: Option<Release>,
+}
+
+impl ReadStateCopy {
+    pub fn new(key: SessionId, release: impl Fn(&SessionId) + Send + Sync + 'static) -> Self {
+        Self {
+            key,
+            release: Some(Box::new(release)),
+        }
+    }
+
+    /// No copy: the run shares the session's own table (a double of the port that has no read state).
+    pub fn shared(session: &SessionId) -> Self {
+        Self {
+            key: session.clone(),
+            release: None,
+        }
+    }
+
+    pub fn key(&self) -> &SessionId {
+        &self.key
+    }
+}
+
+impl Drop for ReadStateCopy {
+    fn drop(&mut self) {
+        if let Some(release) = &self.release {
+            release(&self.key);
+        }
+    }
+}
+
+impl std::fmt::Debug for ReadStateCopy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReadStateCopy")
+            .field("key", &self.key)
+            .finish()
+    }
 }
 
 /// How a run ended. The session moves its cursor on `Success` only.
@@ -53,6 +104,12 @@ pub trait ProjectMemoryAgents: Send + Sync {
     /// The project memory root of the session when its gate is open now (Host switch, features, incognito, main-equivalent,
     /// local primary): None means the session gets no extraction.
     async fn root(&self, session: &SessionId) -> Option<String>;
+
+    /// Copies the session's read state now, when the extraction is scheduled (Node `new Map(runtime.readFileState)`). Nothing the
+    /// run does to the copy reaches the session, and what the session does afterwards does not reach the copy.
+    fn copy_read_state(&self, session: &SessionId) -> ReadStateCopy {
+        ReadStateCopy::shared(session)
+    }
 
     /// Runs one extraction to its end. `cancel` is the session's close: once it is cancelled no further request is sent and no tool
     /// runs.

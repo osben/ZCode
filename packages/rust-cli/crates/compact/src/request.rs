@@ -86,6 +86,10 @@ fn unsupported(what: &str) -> OrchestrationError {
 
 #[async_trait]
 impl SessionOps for CollectSink {
+    fn isolated_files(&self) -> Option<rust_cli_kernel_api::session_ops::IsolatedFiles> {
+        None
+    }
+
     async fn view(&self) -> Option<RunView> {
         None
     }

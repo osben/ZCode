@@ -945,7 +945,7 @@ pub use crate::interaction::{
     Answer, DetachedAsk, DetachedEvent, InteractionAnswer, McpElicitationAnswer, PermissionAnswer,
     PlanApprovalAnswer, QuestionAnnotation, QuestionAnswer,
 };
-pub use crate::session_ops::{ExecutionWorktreeFact, RunView, SessionOps};
+pub use crate::session_ops::{ExecutionWorktreeFact, IsolatedFiles, RunView, SessionOps};
 
 /// 询问用户（权限、提问、计划审批）。会话的读与命令在 [`SessionOps`]（工作线 F134，审查 C3：以前 10 个方法里混着
 /// 会话命令）；各方法的 `session` 参数生产实现都不用，一起删掉（询问总是交给给出入口的会话）。

@@ -1,25 +1,28 @@
 //! Fork (specs/fork-rust-project-memory.md, slice 4): the runtime side of the project memory agent.
 //!
 //! [`MemoryAgents`] implements the kernel-api port the session actor starts runs through. One run: the extraction prompt (manifest,
-//! override, message count), the loop of the memory crate over a [`RunHost`], and the clean-up of Main's read state. The host builds
+//! override, message count) and the loop of the memory crate over a [`RunHost`]. The run works on a copy of Main's read state and in
+//! the directory captured at scheduling (query's `IsolatedFiles`), so nothing it does reaches Main. The host builds
 //! every request through query's [`AgentRun`] (Main's renderer) and runs the allowed calls through a pipeline of its own: the
 //! memory agent's gate, no hooks, and a sink that answers no question. Node runs them in yolo mode with a broker that denies every
 //! ask; here the gate allows exactly what the policy allows and denies the rest, which is the same set.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
-use rust_cli_kernel_api::env::WorkspaceRef;
-use rust_cli_kernel_api::ids::{MachineName, MessageId, SessionId};
+use rust_cli_kernel_api::env::{EnvPath, WorkspaceRef};
+use rust_cli_kernel_api::ids::{MessageId, SessionId};
+use rust_cli_kernel_api::incognito::{IncognitoKey, IncognitoProfiles};
 use rust_cli_kernel_api::memory_agent::{
-    ExtractionJob, ExtractionOutcome, ProjectMemoryAgents, UsageSink,
+    ExtractionJob, ExtractionOutcome, ProjectMemoryAgents, ReadStateCopy, UsageSink,
 };
 use rust_cli_kernel_api::memory_files::MemoryFileRoots;
 use rust_cli_kernel_api::message::{ContentBlock, Message, UserMessage, UserOrigin};
 use rust_cli_kernel_api::metering::{CallStatus, ModelCall};
 use rust_cli_kernel_api::model::{ModelError, ModelRequest, QuerySource};
+use rust_cli_kernel_api::orchestration::IsolatedFiles;
 use rust_cli_kernel_api::orchestration::PermissionGate;
 use rust_cli_kernel_api::permission::PermissionDecision;
 use rust_cli_kernel_api::provider::{ModelDirectory, auxiliary_selection};
@@ -32,7 +35,6 @@ use rust_cli_memory::{
 use rust_cli_policy::memory_agent::{AgentScope, Verdict, evaluate_agent_call};
 use rust_cli_query::{AgentRun, AgentRunSpec, QueryLoop};
 use rust_cli_tools::ReadFileState;
-use rust_cli_tools::file_state::{FileKey, FileState};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -47,6 +49,10 @@ pub(crate) struct MemoryAgents {
     pub(crate) roots: Arc<dyn MemoryFileRoots>,
     pub(crate) directory: Option<Arc<dyn ModelDirectory>>,
     pub(crate) read_files: Arc<ReadFileState>,
+    /// Counts the read-state copies, so every run has a key of its own.
+    pub(crate) copies: AtomicU64,
+    /// Incognito profiles: a session without `systemPromptOverrides` reads no override file.
+    pub(crate) incognito: IncognitoProfiles,
     /// The user's home for the `memory-extraction` override file; None reads none.
     pub(crate) home: Option<PathBuf>,
     pub(crate) environments: Arc<dyn rust_cli_kernel_api::env_registry::EnvironmentRegistry>,
@@ -58,6 +64,16 @@ impl ProjectMemoryAgents for MemoryAgents {
         self.roots.root(session).await
     }
 
+    fn copy_read_state(&self, session: &SessionId) -> ReadStateCopy {
+        let key = SessionId::new(format!(
+            "{session}/memory-agent-{}",
+            self.copies.fetch_add(1, Ordering::Relaxed)
+        ));
+        self.read_files.fork(session, &key);
+        let read_files = self.read_files.clone();
+        ReadStateCopy::new(key, move |key| read_files.forget(key))
+    }
+
     async fn extract(
         &self,
         job: ExtractionJob,
@@ -65,6 +81,8 @@ impl ProjectMemoryAgents for MemoryAgents {
         cancel: CancellationToken,
     ) -> ExtractionOutcome {
         let root = job.root.clone();
+        // Node `runtime.workingDirectory` at scheduling: the policy and the tools resolve relative paths against the same value.
+        let working_directory = job.working_directory.clone();
         let (selection, max_tokens) =
             auxiliary_selection(self.directory.as_deref(), job.selection.clone()).await;
         let spec = AgentRunSpec {
@@ -75,8 +93,11 @@ impl ProjectMemoryAgents for MemoryAgents {
             source: QuerySource::Side(SOURCE),
             max_tokens,
             excluded_tools: vec![EXCLUDED_TOOL.to_owned()],
+            files: IsolatedFiles {
+                read_state: job.read_state.key().clone(),
+                working_directory: EnvPath::new(working_directory.clone()),
+            },
         };
-        let working_directory = job.view.workspace.root.as_str().to_owned();
         let pipeline = Arc::new(
             rust_cli_tools::Pipeline::new(
                 Arc::new(MemoryAgentGate {
@@ -92,9 +113,13 @@ impl ProjectMemoryAgents for MemoryAgents {
         if cancel.is_cancelled() {
             return ExtractionOutcome::Aborted;
         }
-        let overrides = match &self.home {
-            Some(home) => load_memory_overrides(home).await.extraction,
-            None => None,
+        // An incognito profile without `systemPromptOverrides` ignores the override files (Node drops them from the config).
+        let overrides_allowed = !self
+            .incognito
+            .excludes(&job.session, IncognitoKey::SystemPromptOverrides);
+        let overrides = match (&self.home, overrides_allowed) {
+            (Some(home), true) => load_memory_overrides(home).await.extraction,
+            _ => None,
         };
         let prompt = build_extraction_prompt(&manifest, job.message_count, overrides.as_deref());
         let mut entries = job.history;
@@ -111,19 +136,12 @@ impl ProjectMemoryAgents for MemoryAgents {
             run,
             usage,
             selection,
-            guard: ReadStateGuard::new(
-                self.read_files.clone(),
-                job.session.clone(),
-                working_directory.clone(),
-            ),
         };
         let scope = AgentScope {
             root: &root,
             working_directory: &working_directory,
         };
         let ending = run_agent_loop(&host, entries, MAX_REQUESTS, &scope, &cancel).await;
-        // The agent worked on Main's read state; give it back whatever the run changed, even when it ended early.
-        host.guard.restore();
         match ending {
             Ending::Finished { .. } => ExtractionOutcome::Success,
             Ending::Aborted => ExtractionOutcome::Aborted,
@@ -140,71 +158,11 @@ impl ProjectMemoryAgents for MemoryAgents {
     }
 }
 
-/// Main's read state during a run. Node gives the agent a copy, so the agent's reads and writes never reach Main's. The tools here
-/// share the session's one table, so the guard remembers Main's entry of each file the run names (just before the first call that
-/// does) and puts it back at the end: Main's own record comes back, or goes when Main had none.
-struct ReadStateGuard {
-    read_files: Arc<ReadFileState>,
-    session: SessionId,
-    working_directory: String,
-    touched: Mutex<HashMap<String, Option<FileState>>>,
-}
-
-impl ReadStateGuard {
-    fn new(read_files: Arc<ReadFileState>, session: SessionId, working_directory: String) -> Self {
-        Self {
-            read_files,
-            session,
-            working_directory,
-            touched: Mutex::default(),
-        }
-    }
-
-    fn note(&self, calls: &[AgentCall]) {
-        let style = rust_cli_kernel_api::env_files::PathStyle::infer(&self.working_directory);
-        let machine = MachineName::primary();
-        let mut touched = self.touched.lock().unwrap_or_else(PoisonError::into_inner);
-        for call in calls {
-            if !matches!(call.name.as_str(), "Read" | "Write" | "Edit") {
-                continue;
-            }
-            let Some(path) = call.input.get("file_path").and_then(Value::as_str) else {
-                continue;
-            };
-            let resolved = if style.is_absolute(path) {
-                style.normalize(path)
-            } else {
-                style.normalize(&style.join(&self.working_directory, &[path]))
-            };
-            touched
-                .entry(resolved.clone())
-                .or_insert_with(|| self.read_files.get_at(&self.session, &machine, &resolved));
-        }
-    }
-
-    fn restore(&self) {
-        let machine = MachineName::primary();
-        let touched =
-            std::mem::take(&mut *self.touched.lock().unwrap_or_else(PoisonError::into_inner));
-        for (path, before) in touched {
-            match before {
-                Some(state) => self
-                    .read_files
-                    .set_at(&self.session, &machine, &path, state),
-                None => self
-                    .read_files
-                    .remove_at(&self.session, &FileKey::new(machine.clone(), &path)),
-            }
-        }
-    }
-}
-
 /// What the loop needs of one run.
 struct RunHost {
     run: AgentRun,
     usage: Arc<dyn UsageSink>,
     selection: rust_cli_kernel_api::model::ModelSelection,
-    guard: ReadStateGuard,
 }
 
 #[async_trait]
@@ -265,7 +223,6 @@ impl AgentHost for RunHost {
     }
 
     async fn execute(&self, calls: Vec<AgentCall>, cancel: &CancellationToken) -> Vec<Executed> {
-        self.guard.note(&calls);
         let calls = calls
             .into_iter()
             .map(|call| (call.id, call.name, call.input))

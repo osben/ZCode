@@ -505,6 +505,8 @@ impl LocalKernel {
                     roots: roots.clone(),
                     directory: extensions.models.clone(),
                     read_files: base.read_files.clone(),
+                    copies: std::sync::atomic::AtomicU64::new(0),
+                    incognito: incognito.clone(),
                     home: extensions.memory_overrides_home.clone(),
                     environments: ports.environments.clone(),
                 })),

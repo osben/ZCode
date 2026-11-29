@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::common::{
-    FileTools, cwd, env_failure, escape_control, missing_workspace, resolve_input, stable_path,
-    stat, style, unstable_input,
+    FileTools, cwd, env_failure, escape_control, missing_workspace, read_key, resolve_input,
+    stable_path, stat, style, unstable_input,
 };
 use crate::encoding::{Decoded, Encoding, LineEndings, decode, encode, normalize};
 use crate::file_state::{Baseline, FileState};
@@ -60,7 +60,7 @@ impl WriteTool {
         let prior = self
             .files
             .state
-            .get_at(&context.session, context.machine.name(), path);
+            .get_at(&read_key(context), context.machine.name(), path);
         match prior {
             Some(prior) if !prior.partial => prior
                 .changed(current, content)
@@ -239,7 +239,7 @@ impl Tool for WriteTool {
         };
         let checkpoint = checkpoint::record(&context, change).await;
         self.files.state.set_at(
-            &context.session,
+            &read_key(&context),
             context.machine.name(),
             &path,
             FileState {

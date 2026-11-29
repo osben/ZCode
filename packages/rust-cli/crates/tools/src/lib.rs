@@ -46,6 +46,8 @@ mod glob;
 mod grep;
 mod grep_output;
 mod html_markdown;
+#[cfg(test)]
+mod isolated_files_tests;
 mod line_diff;
 mod lsp_range;
 mod memory_stamp;

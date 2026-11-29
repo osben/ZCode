@@ -454,3 +454,65 @@ fn the_switch_off_and_a_two_word_turn_extract_nothing() {
         assert!(!world.root.join("deployment-approval-policy.md").exists());
     }
 }
+
+/// Main's `cd sub` moves its shell directory. The agent's relative paths resolve against that directory when the extraction was
+/// scheduled, in the policy and in the tool alike (Node `runtime.workingDirectory`), so a path that reaches the memory root from
+/// the workspace root reaches nothing of it from `sub`, and the write is refused instead of landing outside the root.
+#[test]
+fn a_relative_path_resolves_against_the_directory_main_had_when_the_extraction_was_scheduled() {
+    let world = World::new();
+    std::fs::create_dir_all(world.work.join("sub")).unwrap();
+    let base = world.work.parent().unwrap();
+    // From the workspace root this names `<root>/stray.md`; from `sub` it names `<work>/home/...`, which is outside the root.
+    let relative = format!(
+        "../{}/stray.md",
+        world.root.strip_prefix(base).unwrap().display()
+    );
+    let script = vec![
+        sse::Reply::Fixed(sse::tools_reply(&[sse::tool_block(
+            0,
+            "toolu_cd",
+            "Bash",
+            r#"{"command":"cd sub"}"#,
+        )])),
+        sse::Reply::Fixed(sse::text_reply("Moved.")),
+        sse::Reply::Fixed(message(
+            &[tool(
+                "toolu_stray",
+                "Write",
+                &json!({"file_path": relative, "content": FACT}),
+            )],
+            "tool_use",
+        )),
+        sse::Reply::Fixed(message(
+            &[json!({"type": "text", "text": "Nothing to save."})],
+            "end_turn",
+        )),
+    ];
+    let model = sse::serve_with(script);
+    let mut app = App::start(&world, &model.url, ON());
+    let session = app.create(&world.work);
+    app.say(&session, "please move into the sub folder now");
+    let requests = &model.requests;
+    app.until("the two extraction requests", &mut || {
+        requests.lock().unwrap().len() >= 4
+    });
+    app.drain(Duration::from_millis(500));
+    let requests = model.main_requests();
+    assert_eq!(
+        requests.len(),
+        4,
+        "two main requests, two extraction requests"
+    );
+    assert!(contains_extraction(&requests[2]));
+    let refusal = requests[3].to_string();
+    assert!(
+        refusal.contains("toolu_stray") && refusal.contains("Edit/Write within"),
+        "the write was refused: {refusal}"
+    );
+    assert!(!world.root.join("stray.md").exists());
+    assert!(
+        !world.work.join("home").exists(),
+        "nothing landed under the workspace"
+    );
+}

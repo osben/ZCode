@@ -638,7 +638,19 @@ impl Actor {
         let failed = matches!(outcome, TurnOutcome::Failed { .. });
         // Fork (project memory, slice 4): only a turn that ended in success feeds the extraction (Node schedules at the turn's
         // completion, not after an interrupt, a failure or a hook stop).
-        let succeeded = matches!(outcome, TurnOutcome::Success);
+        // Node completes a turn whose Stop hook prevented continuation as a success and schedules after it; only a prompt a
+        // hook blocked returns before the loop (`turn.ts`), and that turn has no model reply to learn from.
+        let succeeded = matches!(
+            outcome,
+            TurnOutcome::Success | TurnOutcome::StopHookPrevented
+        ) && running.prompt.as_ref().is_none_or(|prompt| {
+            self.messages
+                .iter()
+                .skip_while(|message| message.id() != prompt)
+                .skip(1)
+                .any(|message| matches!(message, Message::Assistant(_)))
+        });
+        let selection = running.selection.clone();
         // A compaction turn has no run (`start_compaction`); only main-loop turns pause the queue.
         let main_loop = running.run.is_some();
         let running_run = running.run.clone();
@@ -670,7 +682,7 @@ impl Actor {
         });
         self.turn_duration(turn, running.timing, interrupted).await;
         if succeeded && main_loop {
-            self.schedule_extraction(running_run).await;
+            self.schedule_extraction(running_run, selection).await;
         }
         self.goal_touched = true;
         self.after_turn(completed);

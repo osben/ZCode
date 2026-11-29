@@ -121,6 +121,9 @@ pub(crate) enum Request {
     RecordModelCall {
         call: Box<rust_cli_kernel_api::metering::ModelCall>,
         reply: oneshot::Sender<Result<(), String>>,
+        /// Fork (project memory, slice 4): the row of a request the session is waiting for (the extraction's), written even
+        /// when a close has begun; the actor lives until that run has ended.
+        kept: bool,
     },
 }
 
@@ -174,6 +177,9 @@ pub(crate) struct Running {
     pub(crate) timing: crate::duration::TurnTiming,
     /// Fork: the limits the input that opened this turn set (automation id, hidden tools); they end with the turn.
     pub(crate) limits: rust_cli_kernel_api::turn_limits::TurnLimits,
+    /// Fork (project memory, slice 4): the model the turn runs on (Node `loopState.model`), which a model chosen while it runs
+    /// does not change. The extraction after the turn uses it, and an external agent's turn is known by it.
+    pub(crate) selection: rust_cli_kernel_api::model::ModelSelection,
 }
 
 enum Next {
@@ -621,7 +627,7 @@ impl Actor {
             // The extraction run is detached from the turn, but a session is not released with it still going: it holds the
             // store and the model port, and a request that ends after the release would find nothing to write to.
             if !self.busy()
-                && !self.extraction_running()
+                && !self.extraction_pending()
                 && let Some(reply) = self.closing.take()
             {
                 self.peers_close().await;
@@ -743,12 +749,12 @@ impl Actor {
             Request::SamplingSelection { reply } => {
                 let _ = reply.send(self.selection.clone());
             }
-            Request::RecordModelCall { reply, .. }
-                if self.closing.is_some() || self.shutting_down =>
-            {
+            Request::RecordModelCall {
+                reply, kept: false, ..
+            } if self.closing.is_some() || self.shutting_down => {
                 drop(reply);
             }
-            Request::RecordModelCall { call, reply } => {
+            Request::RecordModelCall { call, reply, .. } => {
                 let _ = reply.send(self.record_model_call(*call).await);
             }
             Request::Close { reply, reason } => self.close(reply, reason).await,

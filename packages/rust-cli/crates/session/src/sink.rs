@@ -190,6 +190,10 @@ impl ActorSink {
 /// 会话状态与对话的 owner 是会话 actor：按请求时的值回答，不另存副本。
 #[async_trait]
 impl SessionOps for ActorSink {
+    fn isolated_files(&self) -> Option<rust_cli_kernel_api::session_ops::IsolatedFiles> {
+        None
+    }
+
     async fn view(&self) -> Option<RunView> {
         let (reply, answer) = oneshot::channel();
         self.sender.send(SinkRequest::View { reply }).await.ok()?;

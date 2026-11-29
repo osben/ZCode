@@ -23,8 +23,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::common::{
-    FileTools, cwd, env_failure, format_bytes, missing_file, resolve_input, stable_path, stat,
-    unstable_input,
+    FileTools, cwd, env_failure, format_bytes, missing_file, read_key, resolve_input, stable_path,
+    stat, unstable_input,
 };
 use crate::file_state::{Baseline, FileState};
 use crate::read_support::{
@@ -162,7 +162,7 @@ impl ReadTool {
         }
         check_tokens(&content, ".ipynb")?;
         self.files.state.set_at(
-            &context.session,
+            &read_key(context),
             context.machine.name(),
             path,
             FileState {
@@ -227,7 +227,7 @@ impl ReadTool {
         let Some(prior) = self
             .files
             .state
-            .get_at(&context.session, context.machine.name(), path)
+            .get_at(&read_key(context), context.machine.name(), path)
         else {
             return false;
         };
@@ -446,7 +446,7 @@ impl Tool for ReadTool {
             "startLine": offset, "totalLines": slice.total_lines,
         }});
         self.files.state.set_at(
-            &context.session,
+            &read_key(&context),
             context.machine.name(),
             &path,
             FileState {

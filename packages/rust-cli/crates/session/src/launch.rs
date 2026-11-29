@@ -98,7 +98,13 @@ impl Actor {
             sink: _,
             requests,
         } = opening;
+        // The same choice `main_request` made for this turn.
+        let selection = limits
+            .off_peak_selection()
+            .cloned()
+            .unwrap_or_else(|| self.selection.clone());
         self.running = Some(Running {
+            selection,
             turn,
             run,
             abort,
