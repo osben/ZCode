@@ -824,6 +824,10 @@ mod rules_flow_tests;
 mod rules_lookup_tests;
 
 #[cfg(test)]
+#[path = "rules_lookup_edge_tests.rs"]
+mod rules_lookup_edge_tests;
+
+#[cfg(test)]
 #[path = "automem_tests.rs"]
 mod automem_tests;
 

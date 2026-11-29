@@ -86,7 +86,7 @@
       ]
     },
     {
-      "name": "the priority order inside one directory",
+      "name": "a .zcode/AGENTS.md beside AGENTS.md is not read",
       "files": {
         "p/AGENTS.md": "first",
         "p/.zcode/AGENTS.md": "second"
@@ -96,10 +96,6 @@
       ],
       "cwd": "p",
       "home": "home",
-      "priority": [
-        "AGENTS.md",
-        ".zcode/AGENTS.md"
-      ],
       "sources": [
         {
           "scope": "workspace",
@@ -108,7 +104,7 @@
       ]
     },
     {
-      "name": "the second priority file is taken when the first is missing",
+      "name": "a .zcode/AGENTS.md alone is not a candidate",
       "files": {
         "p/.zcode/AGENTS.md": "second",
         "AGENTS.md": "stray"
@@ -118,36 +114,23 @@
       ],
       "cwd": "p/src",
       "home": "home",
-      "priority": [
-        "AGENTS.md",
-        ".zcode/AGENTS.md"
-      ],
-      "sources": [
-        {
-          "scope": "workspace",
-          "path": "p/.zcode/AGENTS.md"
-        }
-      ]
+      "sources": []
     },
     {
-      "name": "a nearer second priority file beats a farther first priority file",
+      "name": "a nearer .zcode/AGENTS.md does not beat a farther AGENTS.md",
       "files": {
-        "p/AGENTS.md": "far first",
-        "p/src/.zcode/AGENTS.md": "near second"
+        "repo/AGENTS.md": "root",
+        "repo/src/.zcode/AGENTS.md": "near"
       },
       "git": [
-        "p"
+        "repo"
       ],
-      "cwd": "p/src",
+      "cwd": "repo/src",
       "home": "home",
-      "priority": [
-        "AGENTS.md",
-        ".zcode/AGENTS.md"
-      ],
       "sources": [
         {
           "scope": "workspace",
-          "path": "p/src/.zcode/AGENTS.md"
+          "path": "repo/AGENTS.md"
         }
       ]
     },

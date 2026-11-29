@@ -15,7 +15,7 @@ use crate::config::InstructionLookup;
 use crate::rules::{Kind, RuleFile, Scope};
 use crate::{ContextConfig, ContextPorts, NoListings, PromptAssembler, Surface};
 
-fn facts(cwd: &str, home: &str) -> EnvFacts {
+pub(crate) fn facts(cwd: &str, home: &str) -> EnvFacts {
     EnvFacts {
         cwd: EnvPath::new(cwd),
         platform: "linux".to_owned(),
@@ -27,14 +27,14 @@ fn facts(cwd: &str, home: &str) -> EnvFacts {
     }
 }
 
-fn workspace(cwd: &str) -> WorkspaceRef {
+pub(crate) fn workspace(cwd: &str) -> WorkspaceRef {
     WorkspaceRef {
         environment: EnvironmentId::new("local"),
         root: EnvPath::new(cwd),
     }
 }
 
-fn scope<'a>(
+pub(crate) fn scope<'a>(
     env: &'a MemoryEnvironment,
     ws: &'a WorkspaceRef,
     home: &str,
@@ -109,7 +109,7 @@ fn stray_parent_env() -> MemoryEnvironment {
         .with_file("/w/proj/.zcode/rules/p.md", "project rule")
 }
 
-fn summary(files: &[RuleFile]) -> Vec<(&str, Kind)> {
+pub(crate) fn summary(files: &[RuleFile]) -> Vec<(&str, Kind)> {
     files
         .iter()
         .map(|file| (file.path.as_str(), file.kind))
@@ -154,7 +154,7 @@ async fn the_tui_and_print_profile_still_load_every_ancestor() {
 }
 
 #[tokio::test]
-async fn the_desktop_takes_one_file_per_session_not_one_per_directory() {
+async fn only_agents_md_counts_on_the_desktop_and_a_nearer_dot_zcode_file_does_not_win() {
     let env = MemoryEnvironment::new(facts("/r/src", "/Users/dev"))
         .with_file("/r/.git/HEAD", "ref")
         .with_file("/r/AGENTS.md", "root")
@@ -163,10 +163,7 @@ async fn the_desktop_takes_one_file_per_session_not_one_per_directory() {
     let desktop = scope(&env, &ws, "/Users/dev", InstructionLookup::Node)
         .startup("linux")
         .await;
-    assert_eq!(
-        summary(&desktop),
-        [("/r/src/.zcode/AGENTS.md", Kind::Project)]
-    );
+    assert_eq!(summary(&desktop), [("/r/AGENTS.md", Kind::Project)]);
     let tui = scope(&env, &ws, "/Users/dev", InstructionLookup::AllAncestors)
         .startup("linux")
         .await;

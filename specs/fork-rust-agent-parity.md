@@ -1854,8 +1854,9 @@ Status: user decision 2026-11-29. Found by the box run of `conversation-session/
 `resolveUserInstructions` (`apps/zcode-cli/packages/adapters/src/context/index.ts:120-163`) builds at most two sources and merges them:
 
 - The user file `~/.zcode/AGENTS.md` (`findDefaultUserInstructionFile`, `:266-275`). The home directory is `HOME`, then `USERPROFILE`, then the OS home (`resolveUserHomeDir`, `:277-280`). It is looked up only when the priority files include `AGENTS.md`.
-- One workspace file (`findInstructionFile`, `:232-259`). The walk starts at the working directory. Each directory is tried in the order of the priority files (`DEFAULT_PRIORITY_FILES = ["AGENTS.md"]`, `:26`), and the first path that is a file ends the search, whatever its content (an empty file counts). A stat error other than "missing" also counts as a hit (`isInstructionFileCandidate`, `:371-377`). The walk stops after the directory that is the project root, or at the filesystem root. The project root is the nearest directory with a `.git` entry, file or directory (`findProjectRoot`, `:354-356`, `findGitRoot` in `git-snapshot.ts:41-47`); it is null outside a repository, so the walk then goes to the filesystem root.
-- `dedupeInstructionFileCandidates` (`:187-201`) drops a later candidate with the same resolved path as an earlier one (the user file wins). `DEFAULT_MAX_BYTES` is 100 KiB (`:27`); the Rust loader keeps its own 4 MiB cap and is not changed here.
+- One workspace file (`findInstructionFile`, `:232-259`). The walk starts at the working directory. Each directory is tried with the priority files. The production config has one priority file, `AGENTS.md` (`DEFAULT_PRIORITY_FILES`, `:26`; no production caller passes `priorityFiles`, bootstrap `runtime-config.ts:64`), so `.zcode/AGENTS.md` is not a candidate. The first path that is a hit ends the search, whatever its content (an empty file counts). A hit is a file, or any stat error other than ENOENT, EISDIR and ENOTDIR (`isInstructionFileCandidate`, `:371-377`). The check of a directory comes before the stop test (`:243-255`), so the project root is searched, and so is the filesystem root when the walk reaches it. The walk stops after the project root, the nearest directory whose `.git` stats, of any kind (`findProjectRoot`, `:354-356`; `findGitRoot` and `hasGitEntry`, `git-snapshot.ts:41-47`, `:112-118`). It is null outside a repository, so the walk then goes to the filesystem root.
+- `dedupeInstructionFileCandidates` (`:187-201`) drops a later candidate with the same resolved path as an earlier one (the user file wins).
+- Nested discovery (core `context/nested-instructions/discover.ts`) reads `AGENTS.md` only.
 
 ### The two profiles
 
@@ -1864,28 +1865,42 @@ Status: user decision 2026-11-29. Found by the box run of `conversation-session/
 | Node lookup   | The desktop app-server (`spec.node_desktop`, `cli/src/assemble/mod.rs`) | Node's rule: the nearest file only, nothing above the project root |
 | All ancestors | The TUI and `-p`                                                        | Every ancestor's file up to the filesystem root (unchanged)        |
 
-The owner of the profile is `ContextConfig::instruction_lookup`, set once in `assemble`. It travels in `Scope` and is read by one function in `rules_load.rs`, so every consumer sees the same set: the first announcement and the cold-resume delta, `/context`, the reread at a compaction boundary, the auxiliary requests, the `/cd` directory rules and the ancestor conditional rules of nested memory.
+The owner of the profile is `ContextConfig::instruction_lookup`, set once in `assemble`. It travels in `Scope` and is read by one function in `rules_load.rs` (`Scope::layers`) and by the nested walk, so every consumer sees the same Project instruction file: the first announcement and the cold-resume delta, `/context`, the reread at a compaction boundary, the auxiliary requests, the `/cd` directory rules, and the nested walks (ancestors and descendants).
 
 ### Node lookup in Rust
 
-- The candidates of one directory, in order: `AGENTS.md`, `.zcode/AGENTS.md` (the two Project files the loader knows). The first one that is a file is the only Project instruction file. Its `@include` files load as before.
-- The range is the directories from the working directory up to the nearest git root, inclusive. Without a git root it is every ancestor. A directory outside the range loads no Project file, no `AGENTS.local.md` and no `.zcode/rules` (Node's desktop agent has none of these, so the stray parent's files must not leak in through them either). Inside the range, `AGENTS.local.md` and `.zcode/rules` load as before.
-- The Managed and User layers are unchanged. The user file is deduplicated against the project file by path, as Node does (the user file wins; a project file equal to it also ends the search).
-- Kept difference: Node reads at most 100 KiB of a file; Rust still reads up to 4 MiB.
+- The only candidate of a directory is `AGENTS.md`. The all-ancestors profile keeps `AGENTS.md` and `.zcode/AGENTS.md`. The first hit is the only Project instruction file. Its `@include` files load as before.
+- The range is the directories from the working directory up to the nearest git root, inclusive; the git root is the nearest directory whose `.git` stats, of any kind (the worktree detection keeps its file-or-directory rule). Without a git root, or when the git root is the filesystem root, the range also includes the root itself (`/` or a drive root), which `PathStyle::ancestors` leaves out.
+- A stat error other than "missing" counts as a hit and ends the search, as in Node; the read then fails and nothing loads. A directory named `AGENTS.md` and a missing path are not hits. Kept difference: the Files port reports ENOTDIR as an I/O error, so it counts as a hit. It cannot arise for `<ancestor>/AGENTS.md` of an existing workspace root.
+- A directory outside the range loads no Project file, no `AGENTS.local.md` and no `.zcode/rules`. Inside the range those two sources still load.
+- In the nested descendant walk the Project instruction file of a directory is `AGENTS.md` only; `.zcode/AGENTS.md` is skipped.
+- The user file is deduplicated against the project file by path, as Node does (the user file wins; a project file equal to it also ends the search).
+
+### Known differences pending a user decision
+
+The Rust desktop loads sources that Node's instruction lookup has no counterpart for. This change does not touch them:
+
+- the Managed `AGENTS.md` and `rules` directory;
+- the user `~/.zcode/rules` directory;
+- `AGENTS.local.md` and `.zcode/rules` inside the range;
+- `@include` expansion of the files above;
+- the size cap: Node reads the first 100 KiB of a file (`DEFAULT_MAX_BYTES`, `:27`), Rust skips a file over 4 MiB.
 
 ### Acceptance cases
 
-All are unit tests in `crates/context/src/rules_lookup_tests.rs`. The Node column of cases 1 to 6 is replayed from the golden `crates/context/tests/golden/instruction-lookup.json`, written by Node's own code (`scripts/rust-cli/instruction-lookup-goldens.ts`).
+Unit tests are in `crates/context/src/rules_lookup_tests.rs` and `rules_lookup_edge_tests.rs`. Cases 1 to 6 are replayed from the golden `crates/context/tests/golden/instruction-lookup.json`, written by Node's own code with its production config (`scripts/rust-cli/instruction-lookup-goldens.ts`).
 
 1. A stray `AGENTS.md` above the git root is ignored.
 2. The first match wins over deeper parents (an `AGENTS.md` in the git root beats the one above it; a nearer one beats the git root's).
-3. The priority order inside one directory: `AGENTS.md` before `.zcode/AGENTS.md`.
-4. No git root: the walk goes to the filesystem root and takes the nearest file.
+3. Only `AGENTS.md` counts: with `/repo/AGENTS.md` and `/repo/src/.zcode/AGENTS.md` and a workspace root of `/repo/src`, the result is `/repo/AGENTS.md`.
+4. No git root: the walk goes to the filesystem root and takes the nearest file, root included (POSIX root, Windows drive root, workspace root equal to the root, git root equal to the root).
 5. The user file is included next to the project file.
 6. Dedupe: a project file that is the user file loads once; an empty first match still ends the search.
-7. The TUI profile still loads every ancestor.
-8. `/cd` directory rules and nested conditional rules follow the profile.
-9. Box: `conversation-session/context/conversation-session-instruction-file-delta` passes on Rust, and `conversation-session/context/conversation-session-memory` still passes.
+7. A stat error other than "missing" ends the search; a directory named `AGENTS.md` does not.
+8. A `.git` of any kind marks the git root on the desktop.
+9. The TUI profile still loads every ancestor and both file names.
+10. `/cd` directory rules, the nested ancestor rules and the nested descendant walk follow the profile.
+11. Box: `conversation-session/context/conversation-session-instruction-file-delta` passes on Rust, and `conversation-session/context/conversation-session-memory` still passes.
 
 Box result (2026-11-29, OrbStack box, Rust binary built from the change): the instruction file delta spec passes 1 of 1 and the memory spec passes 1 of 1.
 

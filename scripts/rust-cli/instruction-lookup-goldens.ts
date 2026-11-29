@@ -29,7 +29,6 @@ interface Scenario {
   git: string[];
   cwd: string;
   home: string;
-  priority?: string[];
 }
 
 const scenarios: Scenario[] = [
@@ -69,28 +68,25 @@ const scenarios: Scenario[] = [
     home: "home",
   },
   {
-    name: "the priority order inside one directory",
+    name: "a .zcode/AGENTS.md beside AGENTS.md is not read",
     files: { "p/AGENTS.md": "first", "p/.zcode/AGENTS.md": "second" },
     git: ["p"],
     cwd: "p",
     home: "home",
-    priority: ["AGENTS.md", ".zcode/AGENTS.md"],
   },
   {
-    name: "the second priority file is taken when the first is missing",
+    name: "a .zcode/AGENTS.md alone is not a candidate",
     files: { "p/.zcode/AGENTS.md": "second", "AGENTS.md": "stray" },
     git: ["p"],
     cwd: "p/src",
     home: "home",
-    priority: ["AGENTS.md", ".zcode/AGENTS.md"],
   },
   {
-    name: "a nearer second priority file beats a farther first priority file",
-    files: { "p/AGENTS.md": "far first", "p/src/.zcode/AGENTS.md": "near second" },
-    git: ["p"],
-    cwd: "p/src",
+    name: "a nearer .zcode/AGENTS.md does not beat a farther AGENTS.md",
+    files: { "repo/AGENTS.md": "root", "repo/src/.zcode/AGENTS.md": "near" },
+    git: ["repo"],
+    cwd: "repo/src",
     home: "home",
-    priority: ["AGENTS.md", ".zcode/AGENTS.md"],
   },
   {
     name: "no git root takes the nearest file",
@@ -168,7 +164,6 @@ for (const scenario of scenarios) {
       currentDate: "2026-11-29",
       userInstructions: {
         workingDirectory: join(root, scenario.cwd),
-        ...(scenario.priority ? { priorityFiles: scenario.priority } : {}),
       },
     });
     cases.push({
