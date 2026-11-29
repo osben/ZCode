@@ -302,6 +302,7 @@ pub(crate) fn context(
     (agent_catalog, tools, ext): (&Arc<AgentCatalog>, &BaseTools, &Ext),
     incognito: &rust_cli_kernel_api::incognito::IncognitoProfiles,
     code: Option<Arc<dyn rust_cli_kernel_api::lsp::CodeIntelligence>>,
+    memory_roots: Option<Arc<dyn rust_cli_kernel_api::project_memory::MemoryRoots>>,
 ) -> Arc<PromptAssembler> {
     let machine = ports.environments.primary_machine();
     let assembler = PromptAssembler::new(
@@ -327,6 +328,14 @@ pub(crate) fn context(
     .with_machines(ports.environments.clone())
     .with_incognito(incognito.clone())
     .with_code_intelligence(code);
+    // Fork (specs/fork-rust-project-memory.md, slice 2): the desktop app-server's project memory profile; the announced
+    // index is recorded in the same readFileState the file tools use.
+    let assembler = match memory_roots {
+        Some(roots) => assembler.with_memory_roots(roots).with_read_seed(Arc::new(
+            crate::memory_seed::IndexSeed(tools.read_files.clone()),
+        )),
+        None => assembler,
+    };
     Arc::new(assembler)
 }
 
@@ -421,6 +430,7 @@ pub(crate) fn query_parts(
         // Replaced by the main loop's store where the parts are bound (runtime lib.rs); child loops keep this one.
         compositions: Default::default(),
         tool_search_modes: None,
+        project_memory: None,
     }
 }
 

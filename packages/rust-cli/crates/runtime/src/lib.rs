@@ -23,6 +23,7 @@ mod hook_transcripts;
 mod kernel;
 mod late;
 mod listings;
+mod memory_seed;
 // Fork: the `LSP` tool's availability before a main-thread run (specs/fork-rust-lsp.md "Tool (D2)").
 mod lsp_tool;
 mod permissions;
@@ -365,6 +366,7 @@ impl LocalKernel {
             (&agent_catalog, &base, &ext),
             &incognito,
             extensions.code_intelligence.clone(),
+            extensions.memory_roots.clone(),
         );
         let sessions = OpenSessions::default();
         // W7-6: the process's one residency ledger, owned with the session table; the close and the deletion read it.
@@ -383,6 +385,8 @@ impl LocalKernel {
         );
         // Fork (specs/fork-rust-tool-search-mode.md): the main loop and every subagent loop read the session's Host mode.
         parts.tool_search_modes = extensions.tool_search_modes.clone();
+        // Fork (specs/fork-rust-project-memory.md, slice 2): the main loop reads the session's Host memory values too.
+        parts.project_memory = extensions.project_memory.clone();
         let agents = Arc::new(assemble::agents(
             &ports,
             (&parts, tasks, &agent_catalog),

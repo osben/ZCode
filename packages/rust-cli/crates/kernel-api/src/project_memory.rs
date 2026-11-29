@@ -8,12 +8,15 @@
 //! telemetry, the command acknowledgement and the child memory gate read it. Only the desktop app-server installs one.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use async_trait::async_trait;
 use tokio::sync::OnceCell;
 
+use crate::env::FileVersion;
 use crate::ids::SessionId;
+use crate::orchestration::ContextRequest;
 use crate::tool_search_mode::RootOf;
 
 /// What the Host's preferences answer says about memory. A Host that does not send the fields, or does not offer the
@@ -97,6 +100,17 @@ impl ProjectMemoryGates {
         self.table().entry(session.clone()).or_default();
     }
 
+    /// The session's generation (its root's for a child) is registered. A session that never came through the open that
+    /// registers one (an internal helper session) has no project memory, and [`Self::ensure`] would refuse it.
+    pub fn registered(&self, session: &SessionId) -> bool {
+        self.table().contains_key(&self.root(session))
+    }
+
+    /// The session is its own root: a root session, a fork or a side chat. A subagent or workflow child answers false.
+    pub fn is_root(&self, session: &SessionId) -> bool {
+        self.root(session) == *session
+    }
+
     /// Reads the Host's answer for the session's root when the generation has none; concurrent callers share the one
     /// read. A failed read leaves the cell empty, so the next call asks again. Only a registered generation is filled:
     /// a session that closed since its [`open`](Self::open) is refused, so a close can never leave an entry behind for a
@@ -167,6 +181,40 @@ impl MemoryGate {
             && self.main_equivalent
             && self.local_primary
     }
+}
+
+/// Fork (slice 2): a session's project memory, resolved once from the gate when the session first needs it. Node
+/// freezes all of it at runtime creation, so it does not change while the session lives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectMemory {
+    /// `<cli storage>/memories/projects/<slug>-<hash16>/memory`, without a trailing separator.
+    pub root: PathBuf,
+    /// The Host's `memoryIndexAsContext`.
+    pub index_as_context: bool,
+    /// The `memory-guidance` override (trimmed, never empty); None keeps the built-in text.
+    pub guidance: Option<String>,
+}
+
+/// Fork (slice 2): the port of the project profile. The context assembler asks it per request; None means the session has
+/// no project memory (gate closed, or a request that is not a main-equivalent one). The assembler itself drops the answer
+/// for an incognito session without `memory`.
+#[async_trait]
+pub trait MemoryRoots: Send + Sync {
+    async fn project(&self, request: &ContextRequest) -> Option<ProjectMemory>;
+}
+
+/// Fork (slice 2): Node's `seededFromContext` read state record of the announced index (`runtime/methods/context.ts`
+/// `readProjectMemoryIndex`): the index counts as read, with the file's version, so a Write or Edit of it needs no Read first.
+/// `partial` is Node's `isPartialView`: the announced text differs from the file.
+pub trait ReadSeed: Send + Sync {
+    fn seed(
+        &self,
+        session: &SessionId,
+        path: &str,
+        content: &str,
+        version: FileVersion,
+        partial: bool,
+    );
 }
 
 #[cfg(test)]

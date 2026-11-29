@@ -195,6 +195,7 @@ async fn session_with_hooks(
     let runner = Arc::new(rust_cli_query::QueryLoop::new(rust_cli_query::QueryParts {
         compositions: Default::default(),
         tool_search_modes: None,
+        project_memory: None,
         model: Arc::new(ScriptedModel::new(Vec::new())),
         context: Arc::new(rust_cli_kernel_api::testing::FixedContext(Vec::new())),
         tools: Arc::new(rust_cli_kernel_api::testing::NoTools),
