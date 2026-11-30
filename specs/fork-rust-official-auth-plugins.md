@@ -431,25 +431,60 @@ Desktop behavior (E2E, section 11):
 - AO-25: settings MCP list shows the official servers connected when signed in and `not_authenticated` when signed out.
 - AO-26: an expired JWT (fixture answers 401) ends as `official_auth_rejected` after one retry.
 
+Desktop E2E results (box runner, Linux arm64, 2026-11-30; each spec ran on both agents):
+
+| Spec (`packages/desktop/test/e2e/plugins/official-auth/`) | Covers                     | rust | node |
+| --------------------------------------------------------- | -------------------------- | ---- | ---- |
+| `official-auth-image-search.test.ts`                      | AO-20, AO-21, AO-22, AO-26 | pass | pass |
+| `official-auth-sites-command.test.ts`                     | AO-24 (endpoint)           | pass | pass |
+| `official-auth-sites-panel.test.ts`                       | AO-23 (panel lists data)   | pass | pass |
+
+Not covered by an E2E yet: AO-25 (settings row states), delete and rename from the panel, a `/site-status` typed
+through the composer (the probe is a Bash call from a model turn, see 11.1).
+
 ## 11. Desktop E2E that exist
 
-Search of `packages/desktop/test/e2e` for `image-search`, `image_search`, `zcode-site`, `officialAuth`:
+Before this change the only official-auth coverage was `settings/mcp/manual-review/pending/mcp-official-auth-routing.test.ts`
+(`OMCP-SETTINGS-01`, `-04`, inline plugin `e2e-official-auth`, Node CLI `mcp-status` lane). It does not cover Rust or the
+helper: a plugin outside the `zcode-plugins-official` marketplace is not helper-hosted (13.4).
 
-- No spec drives the `image-search` or `zcode-site` plugins.
-- The only official-auth coverage is the settings probe scenario:
-  - `settings/mcp/manual-review/pending/mcp-official-auth-routing.test.ts` (candidate, `OMCP-SETTINGS-01`, `-04`),
-  - case file `fixtures/cases/settings/mcp-official-auth-routing.json` and `fixtures/upstream/settings/...`,
-  - fixture `fixtures/mcp/official-auth-routing-proxy.mjs`, helpers `helpers/mcp-official-auth-routing-fixture.ts`
-    (inline plugin `e2e-official-auth`, server `identity`) and `helpers/mcp-official-auth-routing-runtime.ts`
-    (real service plus CLI, fake credential port, malicious reverse frames, sign-out).
-    It runs the `mcp-status` lane on the Node CLI (`commandResolver` points at `zcode.cjs`), so it does not cover Rust or
-    the helper.
-- `settings/mcp/mcp-dual-era-version-negotiation.test.ts` is about protocol versions, not auth.
-- `docs/testing/conversation-session-e2e-coverage-matrix.md` mentions official MCP auth only as a gap.
+New specs (2026-11-30) in `packages/desktop/test/e2e/plugins/official-auth/`, all run under both agents:
 
-New E2E needed: AO-20 to AO-26, built on the fixture above (a controlled zcode-server fixture that records which
-requests carried an identity header, a fake credential source in the Host test service, and the Rust agent with the
-helper). Run in the Linux box runner, targeted specs first (project rules).
+- They use the real `image-search` and `zcode-site` plugins from the seeded official plugin cache (default-enabled), not
+  an inline copy, so the Rust marketplace gate (`select.rs` `node_dependency`) is the one that ships.
+- `helpers/official-auth-plugins-fixture.ts` (hooked in `wdio.conf.ts`, keyed by spec name) starts a fake zcode-server
+  and makes it the `ZCODE_BASE_URL` origin (plus `ZCODE_ENDPOINT_ORIGIN`, `ZAI_BUSINESS_BASE_URL` and
+  `ZCODE_OFFICIAL_MCP_DEV_TRUSTED_ORIGINS`). It records, per request, the path, the JSON-RPC method, the identity header
+  names and the `Authorization` value (a fake token). Unknown paths get an empty successful envelope, never a 401.
+- The fake login is a credential store with an OAuth zai profile and `zcodejwttoken` `mock-token`. The Host re-reads the
+  store for every identity request, so the spec signs out by removing `zcodejwttoken` and signs in again with
+  `mock-token-relogin` (file lock plus atomic write, as `credentialFault`). No real account, no real token.
+- Model traffic is replayed from hand-written fixtures (`fixtures/upstream/plugin-management/official-auth-*.json`,
+  cases in `fixtures/cases/plugins/`): a tool call, then a final text, per turn.
+
+  11.1 What each spec asserts:
+
+- `official-auth-image-search`: four turns in one conversation. Signed in: the `tools/call` carries `Authorization:
+Bearer mock-token` and the tool result reaches the model. Signed out: the call still goes out with no identity header at
+  all and the model gets the server's `not authenticated` error. Signed in with another token: the call carries the new
+  token and the number of `initialize` requests did not grow (no reconnect). Server answers 401 to `tools/call`: exactly
+  two attempts (one retry), and the model gets "official MCP rejected the current credential". Only `tools/call` is gated
+  in the fixture so the connection itself survives the phases.
+- `official-auth-sites-command`: a Bash child of the session reads `ZCODE_OFFICIAL_ENDPOINT` and
+  `ZCODE_OFFICIAL_ENDPOINT_TOKEN` and requests `/api/v1/sites` over the socket (what `zcode-site.mjs status` does). With
+  the session token: 200, the fixture saw `Authorization: Bearer mock-token` and `X-ZCode-App-Version` (added by the
+  endpoint). With a token the endpoint never issued: 403, `X-ZCode-Official-Endpoint-Error: invalid`, nothing reached the
+  server. This stands for "a token from another session": a second session's token is not cheap to obtain in one
+  conversation. Signed out: 401 with `unauthenticated`, nothing reached the server.
+- `official-auth-sites-panel`: the plugin store opens the Sites panel in the plugin sandbox; the stdio server reads
+  `zcode-site://sites` with `params._meta["com.zcode/official-mcp-auth"]`, so the fixture sees `GET /api/v1/sites` with the
+  fake bearer and the panel shows the fixture site. In this spec nothing else talks to the endpoint, so every request on
+  that path comes from the plugin process.
+
+  11.2 Differences between the agents seen in these specs:
+
+- The text of the tool error for a rejected credential is the same, but Rust prefixes it with `MCP error -32603: `. The
+  spec pins only the common part.
 
 ## 12. Decisions (2026-11-29)
 
@@ -584,4 +619,4 @@ endpoint token: the helper's endpoint (issuer), Rust (per-session cache, release
   names accepted, foreground, background, user, hook and session-less commands.
 - Node `tests/fork-rust-helper/official-auth.test.ts` (fork manifest): AO-10 to AO-15 and the env cases, and a scan of
   the helper's log directory and storage for the fake token.
-- Not run here: the desktop E2E AO-20 to AO-26 (section 11).
+- Desktop E2E: AO-20 to AO-24 and AO-26, section 11 and the table in section 10. AO-25 is not covered.

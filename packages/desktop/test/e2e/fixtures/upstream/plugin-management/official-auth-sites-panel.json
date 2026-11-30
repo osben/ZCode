@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "caseName": "official-auth-sites-panel",
+  "spec": "./test/e2e/plugins/official-auth/official-auth-sites-panel.test.ts",
+  "providerRequestPolicy": "none",
+  "fixtures": []
+}
