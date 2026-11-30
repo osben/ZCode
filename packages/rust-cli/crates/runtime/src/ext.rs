@@ -77,6 +77,9 @@ pub struct Extensions {
     /// Fork (slice 4): the user's home, where the `memory-extraction` override file lives. With `memory_files` it makes the
     /// session actors run Node's extraction after a successful turn; None reads no override.
     pub memory_overrides_home: Option<std::path::PathBuf>,
+    /// Fork (specs/fork-rust-communication-prompt.md): the persisted `communication` prompt override of the main sessions,
+    /// frozen per session; only the desktop app-server gives it. None: no override is read.
+    pub prompt_overrides: Option<Arc<dyn rust_cli_kernel_api::prompt_overrides::PromptOverrides>>,
     /// Fork (slice 5): what the manual `/dream` needs: the directory of the model-io files and the table of its reminders. With
     /// `memory_files` it makes the session actors answer `/dream`; None answers it as disabled.
     pub dream: Option<DreamExtension>,
@@ -132,6 +135,7 @@ impl Extensions {
             memory_files: None,
             memory_roots: None,
             memory_overrides_home: None,
+            prompt_overrides: None,
             dream: None,
             models: None,
             hook_transcripts: None,

@@ -67,6 +67,20 @@ pub struct ContextConfig {
     /// Fork: which Project instruction files load (specs/fork-rust-agent-parity.md, "Project instruction file lookup on the
     /// desktop app-server"). The one owner of the choice; every consumer of the loaded set reads it through `Scope`.
     pub instruction_lookup: InstructionLookup,
+    /// Fork: which Communication text a default system prompt carries (specs/fork-rust-communication-prompt.md). The one
+    /// owner of the choice.
+    pub communication: CommunicationPrompt,
+}
+
+/// Fork: the text of the Communication part of the system prompt.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CommunicationPrompt {
+    /// The short zcode-rs sections (`Communication`, `Pronouns`, `Caution`): the TUI and `-p`.
+    #[default]
+    Lean,
+    /// Node's `DEFAULT_COMMUNICATION_PROMPT` in one section, or the user's `communication` override in its place (the desktop
+    /// app-server).
+    Node,
 }
 
 /// Fork: how the loader picks Project instruction files.
@@ -100,6 +114,7 @@ impl ContextConfig {
             desktop: None,
             subagent_git_status: true,
             instruction_lookup: InstructionLookup::AllAncestors,
+            communication: CommunicationPrompt::Lean,
         }
     }
 }

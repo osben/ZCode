@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use super::{MemoryOverrides, load_memory_overrides};
+use super::{MemoryOverrides, load_communication_override, load_memory_overrides};
 
 fn write(home: &Path, name: &str, text: &str) {
     let directory = home.join(".zcode").join("system-prompt");
@@ -56,7 +56,7 @@ async fn an_empty_or_blank_file_keeps_the_built_in_text() {
     );
 }
 
-/// The other five keys are not read: a file for one of them changes nothing.
+/// `load_memory_overrides` reads its three keys only: a file for another key changes nothing there.
 #[tokio::test]
 async fn only_the_three_memory_keys_are_read() {
     let home = tempfile::tempdir().unwrap();
@@ -85,4 +85,32 @@ async fn an_unreadable_file_is_ignored() {
     let loaded = load_memory_overrides(home.path()).await;
     assert_eq!(loaded.guidance, None);
     assert_eq!(loaded.dream.as_deref(), Some("dream"));
+}
+
+/// The `communication` key has its own reader, with the same trim and fallbacks as the memory keys.
+#[tokio::test]
+async fn the_communication_override_is_read_trimmed() {
+    let home = tempfile::tempdir().unwrap();
+    assert_eq!(load_communication_override(home.path()).await, None);
+    write(
+        home.path(),
+        "communication.md",
+        "\n\u{FEFF} Speak plainly. \n\n",
+    );
+    assert_eq!(
+        load_communication_override(home.path()).await.as_deref(),
+        Some("Speak plainly.")
+    );
+    write(home.path(), "communication.md", " \n\t ");
+    assert_eq!(load_communication_override(home.path()).await, None);
+    write(home.path(), "communication.md", "");
+    assert_eq!(load_communication_override(home.path()).await, None);
+}
+
+#[tokio::test]
+async fn an_unreadable_communication_file_keeps_the_default() {
+    let home = tempfile::tempdir().unwrap();
+    let directory = home.path().join(".zcode").join("system-prompt");
+    std::fs::create_dir_all(directory.join("communication.md")).unwrap();
+    assert_eq!(load_communication_override(home.path()).await, None);
 }

@@ -391,3 +391,10 @@ fn only_the_desktop_app_server_uses_the_node_instruction_lookup() {
     assert_eq!(instruction_lookup(true), InstructionLookup::Node);
     assert_eq!(instruction_lookup(false), InstructionLookup::AllAncestors);
 }
+
+#[test]
+fn only_the_desktop_app_server_sends_nodes_communication_prompt() {
+    use rust_cli_runtime::CommunicationPrompt;
+    assert_eq!(communication_prompt(true), CommunicationPrompt::Node);
+    assert_eq!(communication_prompt(false), CommunicationPrompt::Lean);
+}

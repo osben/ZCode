@@ -13,6 +13,9 @@ mod announce;
 mod auto_mode;
 mod auxiliary;
 mod changed;
+mod communication;
+#[cfg(test)]
+mod communication_tests;
 mod config;
 mod desktop;
 #[cfg(test)]
@@ -81,7 +84,8 @@ use serde_json::Value;
 
 pub use analysis::{Analysis, MemoryFile, PromptSection};
 pub use config::{
-    Attribution, ContextConfig, DesktopContext, InstructionLookup, OutputStyle, Surface,
+    Attribution, CommunicationPrompt, ContextConfig, DesktopContext, InstructionLookup,
+    OutputStyle, Surface,
 };
 
 use crate::instructions::{Lookup, Memo};
@@ -161,6 +165,8 @@ pub struct PromptAssembler {
     read_seed: Option<Arc<dyn rust_cli_kernel_api::project_memory::ReadSeed>>,
     /// Fork: the open answers of `memory_roots`, by session.
     projects: Projects,
+    /// Fork (specs/fork-rust-communication-prompt.md): the desktop app-server's `communication` override, frozen per session.
+    prompt_overrides: Option<Arc<dyn rust_cli_kernel_api::prompt_overrides::PromptOverrides>>,
 }
 
 /// 当步 attachment 属于哪个循环（docs/specs/rust-cli/agents.md §4.3）。
@@ -196,6 +202,9 @@ impl PromptAssembler {
     pub fn session_closed(&self, session: &rust_cli_kernel_api::ids::SessionId) {
         self.rules.forget(session);
         self.projects.forget(session);
+        if let Some(overrides) = &self.prompt_overrides {
+            overrides.forget(session);
+        }
         self.nested.forget(session);
         self.nested_misses.forget(session);
         if let Some(code) = &self.code {
@@ -220,6 +229,7 @@ impl PromptAssembler {
             memory_updates: None,
             read_seed: None,
             projects: Projects::default(),
+            prompt_overrides: None,
         }
     }
 
@@ -702,6 +712,7 @@ impl ContextBuilder for PromptAssembler {
             .await?;
         let worktree = crate::worktree_section(&request);
         let memory = self.memory(&request).await;
+        let communication_override = self.communication_override(&request).await;
         let facts = PromptFacts {
             surface: self.config.surface,
             system_turns: crate::system::facts_system_turns(&request),
@@ -713,6 +724,10 @@ impl ContextBuilder for PromptAssembler {
                 .and_then(MemoryView::project)
                 .map(project_memory::ProjectView::facts),
             node_tail: self.node_tail(&request),
+            communication: system::Communication::of(
+                self.config.communication,
+                communication_override.as_deref(),
+            ),
             output_style: self.output_style(&request),
             custom: self.prompt_overrides(&request).0,
             append: self.prompt_overrides(&request).1,

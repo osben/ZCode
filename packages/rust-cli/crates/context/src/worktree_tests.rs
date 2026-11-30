@@ -6,7 +6,7 @@ use rust_cli_kernel_api::model::CacheControl;
 use rust_cli_prompts::texts::{self, render};
 
 use crate::config::Surface;
-use crate::system::{PromptFacts, sections, system_blocks};
+use crate::system::{Communication, PromptFacts, sections, system_blocks};
 
 const WORKTREE: &str = "# Environment\n- Execution worktree: this session runs in a linked git worktree of /w (branch a); file changes stay in the worktree until they are merged.";
 
@@ -23,6 +23,7 @@ fn facts(tool_names: &[String]) -> PromptFacts<'_> {
         memory_dir: Some("/m/"),
         project: None,
         node_tail: false,
+        communication: Communication::Lean,
         output_style: None,
         custom: None,
         append: None,

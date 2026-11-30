@@ -1931,6 +1931,10 @@ Unit tests are in `crates/context/src/rules_lookup_tests.rs`, `rules_lookup_edge
 
 Box result of the first change (2026-11-29, OrbStack box): the instruction file delta spec passes 1 of 1 and the memory spec passes 1 of 1. Box result of the sources change (2026-11-29, OrbStack box, Rust binary built from the change): the instruction file delta spec passes 1 of 1 and the memory spec passes 1 of 1. `conversation-session/subagents/conversation-session-subagent-prompt-assembly` fails on Rust with and without the change (the replay answers 500 "Missing Upstream e2e fixture" for the child request), so it is not a regression of this change. No desktop spec uses `AGENTS.local.md`, `.zcode/rules` or `@include`.
 
+## Communication section on the desktop app-server
+
+Status: user decision 2026-11-29. The desktop app-server sends Node's `DEFAULT_COMMUNICATION_PROMPT` in one `Communication` section (the Pronouns and Caution sections are inside it) and honours the `communication` override file; the TUI and `-p` keep the short Rust text. Rules, acceptance cases and the known differences (the other override keys, the leading separator of the dynamic block, `/context` names) are in [fork-rust-communication-prompt.md](fork-rust-communication-prompt.md).
+
 ## Known differences kept on purpose
 
 - **Tool search `auto` on coding-plan providers (user decision 2026-11-28).** Node resolves the Host `toolSearchMode` `auto` to native tool search on the z.ai and bigmodel coding plans. Rust has no native tool search, so `auto` resolves to local there (`HostToolSearchMode::setting`). Everything else follows Node ([fork-rust-tool-search-mode.md](fork-rust-tool-search-mode.md)).
