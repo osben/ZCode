@@ -157,6 +157,7 @@ impl Actor {
         limits: rust_cli_kernel_api::turn_limits::TurnLimits,
     ) -> Result<(), StoreError> {
         let input = self.typed_compact(input);
+        self.drop_ended_off_peak_baseline();
         // The held SessionStart result is written first: Node's `session_persistence` phase runs before the
         // turn's `TurnStarted`, the UserPromptSubmit hook and the input. Bash and compaction are not turns in Node
         // (`turn.ts` returns before that phase for `/compact`), so they do not write it.

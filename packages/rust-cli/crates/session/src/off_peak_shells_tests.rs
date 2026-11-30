@@ -94,3 +94,34 @@ async fn a_cancel_interrupts_the_runs_own_turn_only() {
         }
     )));
 }
+
+/// An ended baseline (its last adoption failed) does not outlive the next turn: a command an ordinary turn starts later is
+/// never tagged as the old run's, so a cancel of that run leaves it alone.
+#[tokio::test]
+async fn an_ended_baseline_is_dropped_when_an_ordinary_turn_starts() {
+    let env = Arc::new(NoticeEnvironment::default());
+    let turn = gated(2);
+    let mut setup = Setup::new(turn.gated.clone());
+    setup.set_machine(rust_cli_kernel_api::testing::machine(env.clone()));
+    let built = setup.build().await;
+    let session = &built.session;
+    let mut events = session.subscribe(Some(0));
+    session.send(submit_run("c1", "exe_1")).await;
+    until_started(&mut events).await;
+    // Every read of the turn's end fails, whichever reads there are.
+    env.fail_next_shell_states(1000);
+    turn.gate.notify_one();
+    until_finished(&mut events, 1).await;
+    env.fail_next_shell_states(0);
+    // The ordinary turn starts a command (it is listed from the turn's start on) and ends: its end must not adopt it.
+    env.run_in(SessionId::new("sess_1"), shell_notice(5, "mine"));
+    session
+        .send(crate::test_support::submit("c2", "plain"))
+        .await;
+    until_finished(&mut events, 1).await;
+    session.off_peak_cancel("exe_1").await;
+    assert!(
+        is_listed(&env, "mine").await,
+        "a command of an ordinary turn is not the cancelled run's"
+    );
+}

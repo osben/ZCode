@@ -492,7 +492,9 @@ the run's execution (`setOffPeakExecutionId`). Here the shell ledger (the execut
 liveness and ack, and the session actor owns one more fact: which of those commands belong to a run
 (`off_peak_shells` in `session/src/off_peak_shells.rs`, task id to execution). The tag is written from the ledger itself, so
 no tool, executor or wire type changes. When the turn ends and its last adoption fails, the baseline stays and the next
-trigger adopts, then drops it:
+trigger adopts, then drops it. A baseline that stays like this is dropped when any later turn starts (a human input, a
+notification turn, a compaction), so a command a later ordinary turn starts is never tagged as that run's; this
+under-tags, the same accepted direction as the unknown baseline:
 
 - A turn whose limits carry an execution (the run's own turn, or a notification turn bound to the run, below) reads the
   ledger when it launches: those ids are the baseline, commands that existed before and are not the run's. A failed read

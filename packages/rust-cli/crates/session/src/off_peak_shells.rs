@@ -84,6 +84,19 @@ impl Actor {
         }
     }
 
+    /// A turn starts: a baseline left by an earlier turn whose last adoption failed is dropped. Commands this turn starts
+    /// must never be tagged as that run's (under-tagging is the accepted direction, as for an unknown baseline).
+    pub(crate) fn drop_ended_off_peak_baseline(&mut self) {
+        if self
+            .off_peak_shells
+            .baseline
+            .as_ref()
+            .is_some_and(|baseline| baseline.ended)
+        {
+            self.off_peak_shells.baseline = None;
+        }
+    }
+
     /// Tags every command in the ledger that is not in the baseline of the running turn. The only writer of a tag. With an
     /// unknown baseline the first successful read becomes the baseline (commands the run started in between are missed, never
     /// the user's tagged). A run that was cancelled stops what it adopts at once.
@@ -208,7 +221,6 @@ impl Actor {
     /// its queued notices are dropped and acked (an unacked notice would be delivered again when the session opens), and a
     /// notice that arrives later for its work is dropped (`enqueue_notice`).
     pub(crate) async fn off_peak_cancel(&mut self, execution: &str) {
-        self.off_peak_shells.cancelled.insert(execution.to_owned());
         // Node `cancel` stops the foreground turn when it is the run's. A turn the user took over (the loop already moved
         // to their model) is theirs and stays.
         if let Some(running) = &self.running
@@ -220,7 +232,9 @@ impl Actor {
                 .abort(rust_cli_kernel_api::abort::AbortReason::User);
             self.cancel_turn_asks();
         }
+        // Adopt before the run counts as cancelled, so everything stopped below is stopped once, by the loop.
         self.adopt_off_peak_shells().await;
+        self.off_peak_shells.cancelled.insert(execution.to_owned());
         let tasks = self.off_peak_shells.of(execution);
         self.stop_off_peak_tasks(&tasks).await;
         for dropped in self.inbox.drop_off_peak(execution) {
