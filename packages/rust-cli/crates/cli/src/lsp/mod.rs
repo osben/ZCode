@@ -106,8 +106,9 @@ pub(crate) fn for_run(
 const EXIT_CLEANUP_CAP: std::time::Duration = std::time::Duration::from_secs(6);
 
 /// The TUI's and `-p`'s exit step (specs/fork-rust-lsp.md "Plain CLI runs"): stop every server gracefully, within the
-/// cleanup cap. A server that does not answer in time is left to its own `shutdownTimeout` terminate and the process
-/// ledger's sweep.
+/// cleanup cap. One server may need up to twice its `shutdownTimeout` (the request, then the wait), so the cap can fire
+/// first; the stop future is then dropped, and the process-group kill of the ledger's `Tracked` drop at teardown ends
+/// what is left (the ledger's sweep after a hard kill).
 pub(crate) async fn stop_at_exit(host: Option<&Arc<Host>>) {
     let Some(host) = host else {
         return;
