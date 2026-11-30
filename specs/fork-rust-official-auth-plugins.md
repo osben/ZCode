@@ -547,9 +547,16 @@ endpoint token: the helper's endpoint (issuer), Rust (per-session cache, release
 - A plugin that is not in the official marketplace and declares `auth` is not helper-hosted (Node parses `auth` for any
   plugin). Not part of this change.
 
+- Classification is unchanged for every plugin that has no official-auth server: `node_dependency` itself is not
+  touched, and a plugin-host plugin without an auth server is `PluginHost` with and without a helper, as before. Only
+  the one case that was skipped on purpose with a helper (a plugin-host plugin with an auth server) now loads.
+- The default-enabled list in `select.rs` equals Node's `DEFAULT_ENABLED_OFFICIAL_PLUGIN_IDS`
+  (`packages/shared/src/plugin-marketplaces.ts:41`) at 13 ids; `zcode-site` was the only one missing, so it was
+  `Disabled` before admission. The Host does not need to enable it.
+
 ### 13.5 Test map
 
-- Rust `select_tests.rs`: AO-01, AO-02.
+- Rust `select_tests.rs`: AO-01, AO-02 (zcode-site loads with no `enabledPlugins` entry).
 - Rust `helper_official_auth_tests.rs`: AO-03 to AO-05 and AO-07 (log capture over every outcome).
 - Rust `node_helper_requests_tests.rs`: AO-06 (only the known helper requests are answered), cancel of a relayed request.
 - Rust `node_helper_endpoint_tests.rs` and `env-local/src/session_env_tests.rs`: the endpoint env, release, gate, only two

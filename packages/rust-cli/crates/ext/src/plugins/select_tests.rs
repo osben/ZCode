@@ -511,7 +511,6 @@ async fn an_official_auth_stdio_plugin_with_a_panel_loads_only_with_a_node_helpe
     )];
     let with_helper = PluginSources {
         candidates: vec![official("zcode-site")],
-        enabled_plugins: enabled(&[("zcode-site@zcode-plugins-official", true)]),
         node_helper: true,
         env: Default::default(),
         ..PluginSources::default()

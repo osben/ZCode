@@ -20,7 +20,7 @@ use crate::mcp::{McpScope, McpServer, McpServerOptions};
 const OFFICIAL: &str = rust_cli_base::names::OFFICIAL_MARKETPLACE;
 /// Node `DEFAULT_ENABLED_OFFICIAL_PLUGIN_IDS`（`official-plugin-definitions.ts` 里标了 `defaultEnabled`
 /// 的插件，与 `packages/shared/src/plugin-marketplaces.ts` 一致），都在官方市场。
-const DEFAULT_ENABLED: [&str; 12] = [
+const DEFAULT_ENABLED: [&str; 13] = [
     "browser-use",
     "image-search",
     "documents",
@@ -34,6 +34,7 @@ const DEFAULT_ENABLED: [&str; 12] = [
     "typescript-lsp",
     "zcode-guide",
     "visualize",
+    "zcode-site",
 ];
 /// The host plugin itself: it carries the node_repl runtime and is never a user-visible plugin (F4a).
 const NODE_REPL_HOST: &str = "node-repl-host";
