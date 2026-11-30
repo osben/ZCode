@@ -224,7 +224,7 @@ Status: in progress (PR after #447). This section replaces the F3 row's sketch w
 - official plugins whose MCP stdio args contain `__zcode-plugin-host`: today documents, spreadsheets, presentations and pdf. Without a helper they stay skipped (`NodeDependency::PluginHost`);
 - any plugin whose manifest declares an MCP App entry point: a non-empty `ui.surfaces`, or a `slots["composer.mention"]` entry with a `target.tool`. Without a helper these load as today, with servers Rust runs itself and no panel or mention items.
 
-All MCP servers of such a plugin are helper-hosted, because Node resolves a mention tool over all servers of the plugin and a panel may call any of them. OfficialAuth plugins stay skipped: a plugin-host plugin with any official-auth server is skipped as `OfficialAuth`, whatever the order of its servers. The node_repl plugins are F4.
+All MCP servers of such a plugin are helper-hosted, because Node resolves a mention tool over all servers of the plugin and a panel may call any of them. Official-auth plugins are helper-hosted too (user decision 2026-11-29, `specs/fork-rust-official-auth-plugins.md`): `image-search`, `zcode-site` and a plugin-host plugin with an official-auth server load with a helper, all their servers served by it, with the identity requested per request through Rust from the Host and the command endpoint hosted by the helper. Without a helper they stay skipped. The node_repl plugins are F4.
 
 Why plugin-level MCP Apps go through the helper too: the panel and the model must reach the same server instance, and only Node's adapter and `mcp-ui` code speak the panel protocol. The two MCP App E2E fixtures (`e2e-mcp-viewer`, `e2e-mcp-mention`) are inline plugins of this kind.
 

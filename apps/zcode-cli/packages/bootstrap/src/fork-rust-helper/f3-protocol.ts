@@ -19,6 +19,9 @@ export const FORK_RUST_HELPER_F3 = {
   appToolsReplace: "helper/appTools/replace",
   appToolsCall: "helper/appTools/call",
   appToolsCancel: "helper/appTools/cancel",
+  /** The command endpoint env of a session (`{sessionId, workspace}` -> `{env}`), and the release of its token. */
+  officialEndpointEnv: "helper/officialEndpoint/env",
+  officialEndpointRelease: "helper/officialEndpoint/release",
   /** Liveness check after a timed-out forwarded call; answers `{}`. */
   ping: "helper/ping",
 } as const;

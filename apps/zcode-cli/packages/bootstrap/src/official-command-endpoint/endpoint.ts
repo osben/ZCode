@@ -207,6 +207,13 @@ export function createOfficialCommandEndpoint(
         [ZCODE_OFFICIAL_ENDPOINT_TOKEN_ENV_KEY]: token,
       };
     },
+    release(sessionId) {
+      const token = tokenBySession.get(sessionId);
+      if (token) sessionByToken.delete(token);
+      tokenBySession.delete(sessionId);
+      workspaceBySession.delete(sessionId);
+      observerBySession.delete(sessionId);
+    },
     async close() {
       closed = true;
       tokenBySession.clear();

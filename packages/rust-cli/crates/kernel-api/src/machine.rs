@@ -168,6 +168,22 @@ pub trait Search: Send + Sync {
 /// 一条命令的事件：`Started`、输出、转后台，最后是终态。
 pub type CommandEvents = BoxStream<'static, Result<CommandEvent, EnvError>>;
 
+/// Fork (specs/fork-rust-official-auth-plugins.md, E1): variables added to the env of one session's commands, from a
+/// source that is not the process env (the official command endpoint's address and token, which the Node helper
+/// issues per session). A decorator of the local [`Commands`] reads it on every foreground and background command of
+/// a session; `None` means the command runs with its normal env.
+#[async_trait]
+pub trait SessionCommandEnv: Send + Sync {
+    /// The variables of `session`'s commands, or `None` when it has none.
+    async fn env_for(
+        &self,
+        session: &SessionId,
+    ) -> Option<std::collections::BTreeMap<String, String>>;
+
+    /// The session closes: whatever was issued for it is forgotten.
+    async fn release(&self, session: &SessionId);
+}
+
 /// 跑命令：启动并读输出、接回还在跑的命令、取消，会话关闭时释放。
 #[async_trait]
 pub trait Commands: Send + Sync {
@@ -423,6 +439,14 @@ impl MachineEnv {
             git: env,
             mcp,
         }
+    }
+
+    /// Fork (specs/fork-rust-official-auth-plugins.md, E1): the commands port replaced by a decorator of the same
+    /// machine's own (a per-session env overlay). The other ports stay as [`MachineEnv::new`] made them.
+    #[must_use]
+    pub fn with_decorated_commands(mut self, port: Arc<dyn Commands>) -> Self {
+        self.commands = port;
+        self
     }
 
     /// 换上机器名（额外机器由组装根命名；缺省是主 env）。

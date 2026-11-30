@@ -50,7 +50,7 @@ Sizes: S is under a day, M is a few days, L is a week or more. Sources are the p
 | Done (#677): reply language, the `# Language` reminder, `session/readReplyLanguage` and the title rule ([fork-rust-reply-language.md](fork-rust-reply-language.md))                       | L    |
 | Done: no zcode-rs auto-memory on the desktop app-server, as in Node (user decision 2026-11-28)                                                                                            | S    |
 | LSP runtime in TUI and `-p`                                                                                                                                                               | M    |
-| Official-auth plugins (image-search, zcode-site): skipped even with the helper                                                                                                            | M    |
+| Done: official-auth plugins, image-search and zcode-site ([spec](fork-rust-official-auth-plugins.md))                                                                                     | M    |
 | Done (#655): Desktop Context in the environment announcement (3.18 move)                                                                                                                  | S    |
 | Done: nested AGENTS.md delivered as Node does (tool result reminder, triggers, 64 KiB budget, history dedupe, encodings) ([fork-rust-nested-agents-md.md](fork-rust-nested-agents-md.md)) | M    |
 

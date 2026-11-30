@@ -31,6 +31,7 @@ import {
 } from "./browser-control.js";
 import { withNodeReplServer } from "./node-repl.js";
 import { ForkRustHelperMcpHost } from "./mcp-host.js";
+import { createHelperOfficialAuth, createHelperRequestClient } from "./official-auth.js";
 import { ForkRustHelperClient } from "./rust-client.js";
 import { ForkRustHelperServer } from "./server.js";
 import { createWorkflowRunReads } from "./workflow-run-reads.js";
@@ -55,6 +56,8 @@ const CONCURRENT_METHODS: ReadonlySet<string> = new Set([
   FORK_RUST_HELPER_F3.mcpSend,
   FORK_RUST_HELPER_F3.mcpClose,
   FORK_RUST_HELPER_F3.sessionOpen,
+  FORK_RUST_HELPER_F3.officialEndpointEnv,
+  FORK_RUST_HELPER_F3.officialEndpointRelease,
   FORK_RUST_HELPER_F3.sessionClose,
   FORK_RUST_HELPER_F3.appToolsCall,
   FORK_RUST_HELPER_F3.appToolsCancel,
@@ -100,9 +103,26 @@ export async function runForkRustHelper(options: RunForkRustHelperOptions): Prom
   let sessionStore: Promise<SqliteSessionStore> | undefined;
   const send = (message: unknown) => connection?.send(message as never);
   const client = new ForkRustHelperClient(send);
+  const hostClient = createHelperRequestClient(client);
   let mcpHost: ForkRustHelperMcpHost | undefined;
   let browser: ForkRustBrowserControl | undefined;
+  const network = {
+    httpProxy: configResult.config.network.httpProxy,
+    noProxy: configResult.config.network.noProxy,
+    caCertFile: configResult.config.network.caCertFile,
+  };
+  // Official-auth plugins (specs/fork-rust-official-auth-plugins.md): identity headers come from the Host through Rust,
+  // per request. The pool and the command endpoint share one Host client.
+  const officialAuth = createHelperOfficialAuth({
+    env,
+    network,
+    appVersion: env.ZCODE_APP_VERSION?.trim() || "0.0.0",
+    requestClient: (method, params, resultSchema, requestOptions) =>
+      hostClient(method, params, resultSchema, requestOptions),
+    logger,
+  });
   const pool = createMcpAdapterConnectionPool({
+    officialMcpAuth: officialAuth.officialMcpAuth,
     // A helper-hosted server's question goes to Rust's prompt through the relay (spec F3b(c) PR 2); before the MCP host
     // exists, or without a call in flight, it is declined.
     elicitation: {
@@ -113,11 +133,7 @@ export async function runForkRustHelper(options: RunForkRustHelperOptions): Prom
     clientVersion: env.ZCODE_APP_VERSION?.trim() || "0.0.0",
     env,
     logger,
-    network: {
-      httpProxy: configResult.config.network.httpProxy,
-      noProxy: configResult.config.network.noProxy,
-      caCertFile: configResult.config.network.caCertFile,
-    },
+    network,
     nodeFallback: resolveMcpNodeFallbackProvider({
       cliStorageRoot: getCliStorageRoot(storageRoot),
       logger,
@@ -145,21 +161,8 @@ export async function runForkRustHelper(options: RunForkRustHelperOptions): Prom
     },
     notify: (notification) => connection?.send(notification),
     // F4b: the broker's only Host requests are browser list and execute. They go to Rust, which relays them to Main.
-    requestClient: <T>(
-      method: string,
-      params: unknown,
-      resultSchema: { parse(input: unknown): T },
-      options?: { signal?: AbortSignal },
-    ) => {
-      if (
-        method !== zcodeProtocolMethods.interactionBrowserList &&
-        method !== zcodeProtocolMethods.interactionBrowserExecute
-      )
-        return Promise.reject(new Error("The Rust agent's Node helper has no Host client"));
-      return client
-        .request<unknown>(method, params as Record<string, unknown>, options?.signal)
-        .then((result) => resultSchema.parse(result));
-    },
+    requestClient: (method, params, resultSchema, requestOptions) =>
+      hostClient(method, params, resultSchema, requestOptions),
     sessions: new Map(),
     v4Interactions: new V4InteractionRegistry(),
     // F3: the helper's sessions are opened by Rust and are ready while present; nothing activates.
@@ -180,6 +183,7 @@ export async function runForkRustHelper(options: RunForkRustHelperOptions): Prom
     browser,
     notify: (method, params) => send({ method, params }),
     pool,
+    rememberWorkspace: officialAuth.rememberWorkspace,
     resolvePlugins: async (workspace) =>
       withNodeReplServer(
         await resolveZCodePlugins({
@@ -227,6 +231,7 @@ export async function runForkRustHelper(options: RunForkRustHelperOptions): Prom
     client,
     mcpHost,
     browser,
+    officialEndpoint: officialAuth.endpoint,
     logger,
     context,
     ensureSessionStore: async () => {
@@ -265,6 +270,7 @@ export async function runForkRustHelper(options: RunForkRustHelperOptions): Prom
     await mcpHost.dispose().catch(() => undefined);
     await browser.dispose().catch(() => undefined);
     await pool.close().catch(() => undefined);
+    await officialAuth.endpoint.close().catch(() => undefined);
     pluginDiscovery.dispose();
     await pluginPreparation.dispose();
     if (sessionStore) (await sessionStore.catch(() => undefined))?.close();

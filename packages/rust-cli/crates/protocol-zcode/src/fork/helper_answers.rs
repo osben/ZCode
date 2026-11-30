@@ -68,6 +68,34 @@ impl HelperRequests for Server {
         .await
     }
 
+    async fn official_auth(&self, params: Value) -> Result<Value, RpcError> {
+        Ok(super::helper_official_auth::relay(
+            &params,
+            |key| {
+                self.context
+                    .node_helper()
+                    .is_some_and(|helper| helper.workspace_known(key))
+            },
+            |forwarded| async move {
+                // A Host that promised the attach acknowledgement drops reverse requests sent before it, so `ask_host`
+                // waits for it inside the same bound.
+                match crate::subagent_config::ask_host(
+                    &self.context,
+                    super::helper_official_auth::LIMIT,
+                    super::helper_official_auth::REQUEST,
+                    &forwarded,
+                )
+                .await
+                {
+                    Ok(Ok(answer)) => Ok(answer),
+                    Ok(Err((code, _message))) => Err(format!("the Host answered the error {code}")),
+                    Err(reason) => Err(reason),
+                }
+            },
+        )
+        .await)
+    }
+
     async fn session_parent(&self, session: &str) -> Option<String> {
         use rust_cli_kernel_api::store::SessionKind;
         let id = rust_cli_kernel_api::ids::SessionId::new(session);

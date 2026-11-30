@@ -20,6 +20,8 @@ pub(crate) mod workspace_config;
 // Fork: specs/fork-rust-node-helper.md F3, "Helper → Rust requests".
 pub(crate) mod helper_answers;
 mod helper_elicitation;
+// Fork: specs/fork-rust-official-auth-plugins.md, the helper's identity-header request.
+mod helper_official_auth;
 mod helper_sampling;
 mod helper_session_admit;
 pub(crate) mod hook_review;

@@ -84,6 +84,8 @@ export interface ForkRustHelperMcpHostDeps {
   logger?: Logger;
   /** The helper's browser control (F4b): node_repl's broker socket, and each session's release before its lease closes. */
   browser?: ForkRustBrowserControl;
+  /** Official auth (specs/fork-rust-official-auth-plugins.md): told each workspace a connect or open names. */
+  rememberWorkspace?: (workspace: HelperWorkspace) => void;
 }
 
 const SESSION_NOT_OPEN = -32602;
@@ -164,6 +166,7 @@ export class ForkRustHelperMcpHost {
 
   /** `directory` is where the servers run: the workspace, or a session's execution worktree. */
   private connectOptions(workspace: HelperWorkspace, directory = workspace.workspacePath) {
+    this.deps.rememberWorkspace?.(workspace);
     return {
       workingDirectory: directory,
       ...(workspace.workspaceIdentity ? { workspaceIdentity: workspace.workspaceIdentity } : {}),

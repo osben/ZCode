@@ -24,6 +24,9 @@ pub(crate) const ELICITATION: &str = "helper/elicitation";
 /// F4b: the browser broker's Host requests, relayed to Main after an owned-session check (F4-D5).
 pub(crate) const BROWSER_LIST: &str = "interaction/browserList";
 pub(crate) const BROWSER_EXECUTE: &str = "interaction/browserExecute";
+/// Official-auth plugins (specs/fork-rust-official-auth-plugins.md): the helper's identity-header request, relayed to
+/// the Host after the params and the workspace are checked.
+pub(crate) const OFFICIAL_AUTH: &str = crate::fork::helper_official_auth::REQUEST;
 pub(super) const CANCEL_REQUEST: &str = "helper/cancelRequest";
 
 /// Cancels remembered for requests that have not begun yet.
@@ -61,6 +64,12 @@ pub(crate) trait HelperRequests: Send + Sync {
     /// Host sees the request.
     async fn browser_request(&self, method: &str, _params: Value) -> Result<Value, RpcError> {
         Err(RpcError::method_not_found(method))
+    }
+
+    /// `interaction/requestOfficialMcpAuthHeaders` from the helper: always answers `{ok, ...}` (a failure is
+    /// `official_auth_unavailable`), never an error. Refused by default, so an answerer without the relay refuses it.
+    async fn official_auth(&self, _params: Value) -> Result<Value, RpcError> {
+        Err(RpcError::method_not_found(OFFICIAL_AUTH))
     }
 
     /// The direct parent of a subagent session (F4-D7); `None` for a session that is not a subagent.
@@ -114,8 +123,14 @@ impl NodeHelper {
             return self.replace_app_tools(generation, &params);
         }
         let browser = method == BROWSER_LIST || method == BROWSER_EXECUTE;
+        let official_auth = method == OFFICIAL_AUTH;
         let elicitation = method == ELICITATION;
-        if method != AUTHORIZE_APP_TOOL && method != SAMPLE_MODEL && !browser && !elicitation {
+        if method != AUTHORIZE_APP_TOOL
+            && method != SAMPLE_MODEL
+            && !browser
+            && !official_auth
+            && !elicitation
+        {
             return Err(RpcError::method_not_found(method));
         }
         let Some(key) = params
@@ -130,12 +145,23 @@ impl NodeHelper {
             return Err(unavailable("the agent does not answer helper requests yet"));
         };
         let cancel = self.begin(generation, &key);
-        if browser {
-            // The helper abandons a browser call with `helper/cancelRequest`; the Host's own cancel is the broker's.
-            // `requestKey` stays in `params`: the relay (`relay_browser`) is the one layer that removes it.
+        if browser || official_auth {
+            // The helper abandons a relayed call with `helper/cancelRequest`; the Host's own cancel is the broker's.
+            // `requestKey` stays in `params`: the relay (`relay_browser`, `helper_official_auth::relay`) is the one
+            // layer that removes it.
             let result = tokio::select! {
-                result = answers.browser_request(method, params) => result,
-                () = cancel.cancelled() => Err(unavailable("the browser request was abandoned")),
+                result = async {
+                    if browser {
+                        answers.browser_request(method, params).await
+                    } else {
+                        answers.official_auth(params).await
+                    }
+                } => result,
+                () = cancel.cancelled() => Err(unavailable(if browser {
+                    "the browser request was abandoned"
+                } else {
+                    "the relayed request was abandoned"
+                })),
             };
             self.requests.lock_unpoisoned().live.remove(&key);
             return result;

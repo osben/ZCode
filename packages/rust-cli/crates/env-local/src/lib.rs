@@ -25,6 +25,7 @@ mod meta;
 mod pdf;
 mod rewind;
 mod search;
+mod session_env;
 mod shell;
 mod text;
 mod web;
@@ -73,6 +74,7 @@ use crate::shell::{Shells, environ};
 pub use crate::cron_store::LocalCronStore;
 pub use crate::hook_http::LocalHookHttp;
 pub use crate::mcp::LocalMcpTransport;
+pub use crate::session_env::SessionEnvCommands;
 pub use crate::shell::{EmbeddedSearch, ShellConfig};
 
 /// Fork: the environment a stdio server child gets from the process snapshot (the allow-list projection with

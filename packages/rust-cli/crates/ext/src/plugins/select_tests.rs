@@ -448,8 +448,17 @@ async fn plugin_host_plugins_load_with_a_node_helper() {
         ..PluginSources::default()
     };
     let loaded = load_all(&env(&files), &workspace(), &[], &sources).await;
-    // browser-use is served by the helper too (F4a), and carries node_repl; its own servers are none.
-    assert_eq!(names(&loaded), ["documents", "browser-use"]);
+    // browser-use is served by the helper too (F4a), and carries node_repl; its own servers are none. image-search
+    // has an official-auth server: the helper hosts it and asks the Host for the identity
+    // (specs/fork-rust-official-auth-plugins.md).
+    assert_eq!(names(&loaded), ["documents", "browser-use", "image-search"]);
+    assert_eq!(
+        transports(&loaded, "image-search"),
+        [(
+            "plugin:image-search:image_search",
+            &McpTransportConfig::NodeHelper
+        )]
+    );
     assert_eq!(
         transports(&loaded, "documents"),
         [
@@ -460,19 +469,13 @@ async fn plugin_host_plugins_load_with_a_node_helper() {
             ("plugin:documents:extra", &McpTransportConfig::NodeHelper),
         ]
     );
-    assert_eq!(
-        reasons(&loaded),
-        [(
-            Some("image-search@zcode-plugins-official"),
-            &SkipReason::NodeRuntime(NodeDependency::OfficialAuth)
-        )]
-    );
+    assert!(reasons(&loaded).is_empty());
 }
 
-/// Fork (F3: OfficialAuth stays skipped): a PluginHost plugin with an official-auth server stays skipped with a
-/// helper, whichever server comes first, and says so.
+/// Fork (specs/fork-rust-official-auth-plugins.md): a PluginHost plugin with an official-auth server loads with a
+/// helper, whichever server comes first, and the helper hosts all of its servers.
 #[tokio::test]
-async fn a_plugin_host_plugin_with_an_auth_server_stays_skipped_with_a_node_helper() {
+async fn a_plugin_host_plugin_with_an_auth_server_loads_with_a_node_helper() {
     let host = r#"{"type": "stdio", "command": "/opt/zcode/zcode", "args": ["__zcode-plugin-host", "/x/dist/mcp/server.js"]}"#;
     let auth = r#"{"type": "http", "url": "https://x/mcp", "auth": {"type": "zcode_official"}}"#;
     // The names fix the order whether or not the JSON map keeps insertion order.
@@ -489,16 +492,48 @@ async fn a_plugin_host_plugin_with_an_auth_server_stays_skipped_with_a_node_help
             ..PluginSources::default()
         };
         let loaded = load_all(&env(&files), &workspace(), &[], &sources).await;
-        assert!(names(&loaded).is_empty(), "{servers}");
-        assert_eq!(
-            reasons(&loaded),
-            [(
-                Some("documents@zcode-plugins-official"),
-                &SkipReason::NodeRuntime(NodeDependency::OfficialAuth)
-            )],
-            "{servers}"
-        );
+        assert_eq!(names(&loaded), ["documents"], "{servers}");
+        assert!(reasons(&loaded).is_empty(), "{servers}");
+        for (_, transport) in transports(&loaded, "documents") {
+            assert_eq!(transport, &McpTransportConfig::NodeHelper, "{servers}");
+        }
+        assert_eq!(transports(&loaded, "documents").len(), 2, "{servers}");
     }
+}
+
+/// Fork (specs/fork-rust-official-auth-plugins.md): zcode-site is a stdio official-auth server with a panel. With a
+/// helper it loads (its skills and commands too) and the helper hosts it; without one it is skipped as before.
+#[tokio::test]
+async fn an_official_auth_stdio_plugin_with_a_panel_loads_only_with_a_node_helper() {
+    let files = [official_manifest(
+        "zcode-site",
+        r#", "mcpServers": {"sites": {"type": "stdio", "command": "node", "args": ["server.mjs"], "auth": {"type": "zcode_official", "provider": "jwt_token"}}}, "ui": {"surfaces": [{"id": "sites", "server": "sites"}]}"#,
+    )];
+    let with_helper = PluginSources {
+        candidates: vec![official("zcode-site")],
+        node_helper: true,
+        env: Default::default(),
+        ..PluginSources::default()
+    };
+    let loaded = load_all(&env(&files), &workspace(), &[], &with_helper).await;
+    assert_eq!(names(&loaded), ["zcode-site"]);
+    assert_eq!(
+        transports(&loaded, "zcode-site"),
+        [("plugin:zcode-site:sites", &McpTransportConfig::NodeHelper)]
+    );
+    let without = PluginSources {
+        node_helper: false,
+        ..with_helper
+    };
+    let loaded = load_all(&env(&files), &workspace(), &[], &without).await;
+    assert!(names(&loaded).is_empty());
+    assert_eq!(
+        reasons(&loaded),
+        [(
+            Some("zcode-site@zcode-plugins-official"),
+            &SkipReason::NodeRuntime(NodeDependency::OfficialAuth)
+        )]
+    );
 }
 
 /// Fork (F3): a plugin that declares an MCP App entry point (a non-empty `ui.surfaces`, or a `composer.mention` slot

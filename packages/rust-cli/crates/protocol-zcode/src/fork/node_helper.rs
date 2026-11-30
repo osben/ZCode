@@ -218,6 +218,15 @@ pub struct NodeHelper {
     /// Every session this agent has opened in the helper (never removed: a close-time relay still arrives after the
     /// close, and the session stays this agent's). Browser relays are answered only for these or a live session.
     opened_here: StdMutex<HashSet<String>>,
+    /// The keys of the workspaces this agent itself named to the helper (a pipe connect, a session open, an endpoint env
+    /// request). The official-auth relay forwards a workspace only if it is one of these
+    /// (specs/fork-rust-official-auth-plugins.md): the helper cannot ask the Host about a workspace it was not given.
+    known_workspaces: StdMutex<HashSet<String>>,
+    /// The command endpoint env of each session, with the helper generation that issued it (`endpoint.rs`).
+    endpoint_env: StdMutex<HashMap<String, endpoint::Cached>>,
+    /// Sessions whose endpoint env request is with the helper: how many, and whether a release arrived meanwhile (the
+    /// release then wins over the late answer, `endpoint.rs`).
+    endpoint_pending: StdMutex<HashMap<String, (usize, bool)>>,
     /// F3b(b): the app-provided tools each session's `helper/appTools/replace` set, with the process that set them.
     app_tools: StdMutex<app_tools::AppToolSets>,
 }
@@ -301,8 +310,23 @@ impl NodeHelper {
             requests: StdMutex::default(),
             last_open: AtomicU64::new(0),
             opened_here: StdMutex::new(HashSet::new()),
+            known_workspaces: StdMutex::new(HashSet::new()),
+            endpoint_env: StdMutex::new(HashMap::new()),
+            endpoint_pending: StdMutex::new(HashMap::new()),
             app_tools: StdMutex::default(),
         })
+    }
+
+    /// Records the workspace (`{workspacePath, workspaceIdentity?}`) Rust names to the helper, under its key.
+    pub(crate) fn remember_workspace(&self, workspace: &Value) {
+        self.known_workspaces
+            .lock_unpoisoned()
+            .insert(mcp::workspace_key_of(workspace));
+    }
+
+    /// Whether Rust named a workspace with this key to the helper.
+    pub(crate) fn workspace_known(&self, key: &str) -> bool {
+        self.known_workspaces.lock_unpoisoned().contains(key)
     }
 
     /// Whether this agent opened `session` in the helper. Foreign sessions in the workspace-shared store are not.
@@ -552,6 +576,8 @@ fn unavailable(message: &str) -> RpcError {
 
 #[path = "node_helper_app_tools.rs"]
 mod app_tools;
+#[path = "node_helper_endpoint.rs"]
+mod endpoint;
 #[path = "node_helper_launch.rs"]
 mod launch;
 #[path = "node_helper_link.rs"]

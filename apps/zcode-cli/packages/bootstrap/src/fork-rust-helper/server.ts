@@ -72,7 +72,12 @@ import {
   FORK_RUST_HELPER_METHODS,
   FORK_RUST_HELPER_PROTOCOL_VERSION,
 } from "./methods.js";
-import { errorMessage, FORK_RUST_HELPER_F3, requireString } from "./f3-protocol.js";
+import {
+  errorMessage,
+  FORK_RUST_HELPER_F3,
+  parseWorkspace,
+  requireString,
+} from "./f3-protocol.js";
 import {
   FORK_RUST_HELPER_BROWSER_CHILD_SESSION,
   FORK_RUST_HELPER_BROWSER_CHILD_SESSION_END,
@@ -86,6 +91,7 @@ import {
 import { z } from "zod";
 import type { Logger } from "@zcode/contracts";
 import type { ForkRustHelperMcpHost } from "./mcp-host.js";
+import type { OfficialCommandEndpoint } from "../official-command-endpoint/index.js";
 import type { ForkRustHelperClient } from "./rust-client.js";
 import type { createWorkflowRunReads } from "./workflow-run-reads.js";
 import {
@@ -109,6 +115,8 @@ export interface ForkRustHelperServerDeps {
   mcpHost: ForkRustHelperMcpHost;
   /** F4b: the browser control; its child-session and turn-end messages are refused without it. */
   browser?: ForkRustBrowserControl;
+  /** The command endpoint (specs/fork-rust-official-auth-plugins.md, E1). */
+  officialEndpoint?: OfficialCommandEndpoint;
   logger?: Logger;
 }
 
@@ -256,6 +264,19 @@ export class ForkRustHelperServer {
       [FORK_RUST_HELPER_F3.sessionOpen, (params) => host.openSession(params)],
       [FORK_RUST_HELPER_F3.appToolsCall, (params) => host.callAppTool(params)],
       [FORK_RUST_HELPER_F3.ping, async () => ({})],
+      [
+        FORK_RUST_HELPER_F3.officialEndpointEnv,
+        async (params) => {
+          const endpoint = deps.officialEndpoint;
+          if (!endpoint)
+            throw new ProtocolRequestError(-32601, "The command endpoint is not configured");
+          const env = await endpoint.envForSession(
+            requireString(params, "sessionId"),
+            parseWorkspace(params?.workspace),
+          );
+          return { env };
+        },
+      ],
     ]);
     this.helperNotifications = new Map<string, HelperRequestHandler>([
       [FORK_RUST_HELPER_F3.mcpSend, (params) => host.send(params)],
@@ -266,6 +287,10 @@ export class ForkRustHelperServer {
       ],
       [FORK_RUST_HELPER_F3.sessionClose, (params) => host.closeSession(params)],
       [FORK_RUST_HELPER_F3.appToolsCancel, async (params) => host.cancelAppTool(params)],
+      [
+        FORK_RUST_HELPER_F3.officialEndpointRelease,
+        async (params) => deps.officialEndpoint?.release(requireString(params, "sessionId")),
+      ],
       [
         FORK_RUST_HELPER_BROWSER_CHILD_SESSION_END,
         (params) => browser?.childSessionEnd(params) ?? Promise.resolve(),
