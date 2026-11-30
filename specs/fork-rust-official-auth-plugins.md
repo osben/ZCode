@@ -554,6 +554,27 @@ endpoint token: the helper's endpoint (issuer), Rust (per-session cache, release
   (`packages/shared/src/plugin-marketplaces.ts:41`) at 13 ids; `zcode-site` was the only one missing, so it was
   `Disabled` before admission. The Host does not need to enable it.
 
+### 13.4a Security notes
+
+- Provenance: any admitted plugin whose `.mcp.json` or `plugin.json` declares `auth: {type: "zcode_official"}` gets
+  official provenance in the helper, whatever its marketplace, exactly as in Node (`adapters/src/plugins/mcp.ts:208-289`,
+  `mcp-official-auth.ts:42-47`). Trust for the credential is the target origin, not the plugin (see 2.1), and a stdio
+  plugin that declares it receives the identity headers in `_meta` and so is trusted code. Rust now inherits this: an
+  admitted third-party plugin that declares `auth` can ask for identity through the helper. The helper only hosts such
+  a server when Rust admitted the plugin (workspace trust and enablement as for any plugin); `select.rs` itself serves
+  the official marketplace's auth plugins, as before.
+- The relay checks the key rule (`workspaceKey == workspaceIdentity?.trim() || workspacePath`, same params) and that the
+  key is in an insert-only set of the workspaces Rust gave the helper. The set is not pruned during the process (one
+  short string per workspace); Node's agent has no such set. The helper reports the workspace's own path, not an
+  execution worktree's, so the rule holds for worktree sessions (a known difference: Node reports the worktree path in
+  the audit context).
+- The endpoint env is asked for only when the session's own workspace catalog has the helper-hosted zcode-site server
+  (never the process-wide catalog). Its token is released only when the session is really gone: `/clear` and `/resume`
+  close with `forget = false` and keep background commands, so their token stays valid; a release during a pending ask
+  wins over the late answer, which is released at once and not cached.
+- The dev stdio tap (`scripts/dev/zcode-stdio-tap.mjs`) redacts the reply to `interaction/requestOfficialMcpAuthHeaders`
+  (found by request id, both directions), as it does for the credential cipher.
+
 ### 13.5 Test map
 
 - Rust `select_tests.rs`: AO-01, AO-02 (zcode-site loads with no `enabledPlugins` entry).

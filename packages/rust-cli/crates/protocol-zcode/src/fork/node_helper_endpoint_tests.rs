@@ -130,24 +130,36 @@ async fn a_refused_ask_is_no_env() {
     assert_eq!(received(&rig.fake, "helper/officialEndpoint/env").len(), 2);
 }
 
-/// The helper is asked only for a session that has the zcode-site server helper-hosted.
-#[tokio::test]
-async fn only_a_session_with_the_site_plugin_wants_the_endpoint() {
-    let rig = rig(fake(&["plugins/list"], endpoint_helper()), timing());
-    assert!(!rig.helper.official_endpoint_wanted("s-a"));
+fn site_catalog() -> HelperCatalog {
     let mut catalog = HelperCatalog::default();
-    catalog.admit(
-        "documents@zcode-plugins-official",
-        vec!["plugin:documents:documents".to_owned()],
-    );
-    rig.helper.set_catalog(catalog.clone());
-    assert!(!rig.helper.official_endpoint_wanted("s-a"));
     catalog.admit(
         "zcode-site@zcode-plugins-official",
         vec!["plugin:zcode-site:sites".to_owned()],
     );
-    rig.helper.set_catalog(catalog);
+    catalog
+}
+
+/// The helper is asked only for a session whose OWN workspace catalog has the zcode-site server helper-hosted. The
+/// process-wide catalog (a fallback for the helper's other uses) never decides it: a session of a workspace that did not
+/// enable the plugin gets no bearer because another workspace did.
+#[tokio::test]
+async fn only_a_session_with_the_site_plugin_in_its_own_catalog_wants_the_endpoint() {
+    let rig = rig(fake(&["plugins/list"], endpoint_helper()), timing());
+    assert!(!rig.helper.official_endpoint_wanted("s-a"));
+    rig.helper.set_catalog(site_catalog());
+    assert!(
+        !rig.helper.official_endpoint_wanted("s-a"),
+        "the process catalog does not decide"
+    );
+    rig.helper
+        .set_catalog_resolver(Arc::new(|session: &str| match session {
+            "s-a" => Some(Arc::new(site_catalog())),
+            "s-b" => Some(Arc::new(HelperCatalog::default())),
+            _ => None,
+        }));
     assert!(rig.helper.official_endpoint_wanted("s-a"));
+    assert!(!rig.helper.official_endpoint_wanted("s-b"));
+    assert!(!rig.helper.official_endpoint_wanted("s-unknown"));
     assert_eq!(rig.fake.launches.load(Ordering::SeqCst), 0);
 }
 
@@ -194,12 +206,8 @@ async fn the_command_source_asks_in_the_sessions_workspace_only_for_the_site_plu
     let session = SessionId::new("s-a");
     assert_eq!(rig.helper.env_for(&session).await, None);
     assert_eq!(rig.fake.launches.load(Ordering::SeqCst), 0);
-    let mut catalog = HelperCatalog::default();
-    catalog.admit(
-        "zcode-site@zcode-plugins-official",
-        vec!["plugin:zcode-site:sites".to_owned()],
-    );
-    rig.helper.set_catalog(catalog);
+    rig.helper
+        .set_catalog_resolver(Arc::new(|_: &str| Some(Arc::new(site_catalog()))));
     let env = rig.helper.env_for(&session).await.expect("the pair");
     assert_eq!(env[ENDPOINT_TOKEN_ENV], "FAKE-s-a-1");
     assert_eq!(
@@ -212,4 +220,43 @@ async fn the_command_source_asks_in_the_sessions_workspace_only_for_the_site_plu
         received(&rig.fake, "helper/officialEndpoint/release").len(),
         1
     );
+}
+
+/// A release that arrives while the env request is still with the helper wins: the late answer is released at once and
+/// never cached, so the helper does not keep a token for a closed session.
+#[tokio::test]
+async fn a_release_during_the_ask_wins_over_the_late_answer() {
+    let behaviour = behaviour(|_, method, params| match method {
+        "helper/officialEndpoint/env" => Act::Delay {
+            after: Duration::from_millis(300),
+            result: json!({"env": {
+                "ZCODE_OFFICIAL_ENDPOINT": "/tmp/zcode-official-fake/endpoint.sock",
+                "ZCODE_OFFICIAL_ENDPOINT_TOKEN": format!("FAKE-{}", params["sessionId"].as_str().unwrap_or("")),
+            }}),
+        },
+        _ => Act::Notify(Vec::new()),
+    });
+    let rig = rig(fake(&["plugins/list"], behaviour), timing());
+    let asking = {
+        let helper = rig.helper.clone();
+        tokio::spawn(async move { helper.official_endpoint_env("s-a", &workspace()).await })
+    };
+    while received(&rig.fake, "helper/officialEndpoint/env").is_empty() {
+        tokio::task::yield_now().await;
+    }
+    rig.helper.official_endpoint_release("s-a").await;
+    assert_eq!(
+        asking.await.unwrap(),
+        None,
+        "the closed session gets no env"
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        received(&rig.fake, "helper/officialEndpoint/release"),
+        [json!({"sessionId": "s-a"})],
+        "the token the helper issued is released at once"
+    );
+    // Nothing was cached, and nothing is left pending.
+    assert!(rig.helper.endpoint_env.lock().unwrap().is_empty());
+    assert!(rig.helper.endpoint_pending.lock().unwrap().is_empty());
 }

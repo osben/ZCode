@@ -224,6 +224,9 @@ pub struct NodeHelper {
     known_workspaces: StdMutex<HashSet<String>>,
     /// The command endpoint env of each session, with the helper generation that issued it (`endpoint.rs`).
     endpoint_env: StdMutex<HashMap<String, endpoint::Cached>>,
+    /// Sessions whose endpoint env request is with the helper: how many, and whether a release arrived meanwhile (the
+    /// release then wins over the late answer, `endpoint.rs`).
+    endpoint_pending: StdMutex<HashMap<String, (usize, bool)>>,
     /// F3b(b): the app-provided tools each session's `helper/appTools/replace` set, with the process that set them.
     app_tools: StdMutex<app_tools::AppToolSets>,
 }
@@ -309,6 +312,7 @@ impl NodeHelper {
             opened_here: StdMutex::new(HashSet::new()),
             known_workspaces: StdMutex::new(HashSet::new()),
             endpoint_env: StdMutex::new(HashMap::new()),
+            endpoint_pending: StdMutex::new(HashMap::new()),
             app_tools: StdMutex::default(),
         })
     }

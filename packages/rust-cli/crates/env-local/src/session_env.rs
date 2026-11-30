@@ -83,7 +83,11 @@ impl Commands for SessionEnvCommands {
     }
 
     async fn close_session(&self, session: &SessionId, forget: bool) -> Result<(), EnvError> {
-        self.source.release(session).await;
+        // `/clear` and `/resume` close with `forget = false` and keep the session's background commands running: their
+        // endpoint token must keep working, so it is released only when the session is really gone.
+        if forget {
+            self.source.release(session).await;
+        }
         self.inner.close_session(session, forget).await
     }
 }

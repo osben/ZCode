@@ -229,11 +229,26 @@ async fn another_session_a_hook_and_a_command_without_a_session_get_nothing() {
     assert!(h.source.asked.lock().unwrap().is_empty());
 }
 
+/// `/clear` and `/resume` close the session with `forget = false` so its background commands keep running; the
+/// endpoint token of a command started before must keep working, so nothing is released then.
 #[tokio::test]
-async fn closing_a_session_releases_what_was_issued_for_it() {
+async fn a_close_that_keeps_background_commands_keeps_the_token() {
     let h = harness();
     h.commands
         .close_session(&SessionId::new("s1"), false)
+        .await
+        .unwrap();
+    assert!(h.source.released.lock().unwrap().is_empty());
+    // The same session still asks for the same pair afterwards.
+    let again = output_of(&h, "op9", agent("s1"), CommandKind::default()).await;
+    assert_eq!(again, format!("/tmp/fake.sock|{TOKEN}"));
+}
+
+#[tokio::test]
+async fn closing_a_session_for_good_releases_what_was_issued_for_it() {
+    let h = harness();
+    h.commands
+        .close_session(&SessionId::new("s1"), true)
         .await
         .unwrap();
     assert_eq!(h.source.released.lock().unwrap().as_slice(), ["s1"]);

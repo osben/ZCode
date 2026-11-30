@@ -13,6 +13,7 @@ import {
   runForkRustHelper,
 } from "../../src/fork-rust-helper/contract.js";
 import {
+  createHelperOfficialAuth,
   createHelperRequestClient,
   HELPER_HOST_METHODS,
 } from "../../src/fork-rust-helper/official-auth.js";
@@ -260,6 +261,52 @@ describe("fork: the helper's Host client", () => {
     ])
       await expect(request(method, {}, schema)).rejects.toThrow(/no Host client/);
     expect(sent).toEqual([AUTH_METHOD]);
+  });
+});
+
+describe("fork: the workspace the helper reports to the Host", () => {
+  /** The params the Host would see for one `resolveHeaders` call. */
+  async function sent(
+    remembered: { workspacePath: string; workspaceIdentity?: string },
+    request: { workspacePath: string; workspaceKey: string },
+  ) {
+    const seen: Array<Record<string, unknown>> = [];
+    const auth = createHelperOfficialAuth({
+      env: { ZCODE_ENV: "test", ZCODE_BASE_URL: ORIGIN },
+      network: {},
+      appVersion: "0.0.0",
+      requestClient: ((_method: string, params: Record<string, unknown>) => {
+        seen.push(params);
+        return Promise.resolve({ ok: false, reason: "official_auth_unavailable" });
+      }) as never,
+    });
+    auth.rememberWorkspace(remembered);
+    await auth.officialMcpAuth.authHeadersPort.resolveHeaders({
+      mcpKey: "main",
+      pluginId: "p@inline",
+      targetOrigin: ORIGIN,
+      ...request,
+    });
+    return seen[0]?.workspace as Record<string, unknown>;
+  }
+
+  it("keeps the key rule: key is the identity, else the path, in the same params", async () => {
+    expect(
+      await sent(
+        { workspacePath: "/project", workspaceIdentity: " remote:ws-1 " },
+        { workspacePath: "/project", workspaceKey: "remote:ws-1" },
+      ),
+    ).toEqual({ workspacePath: "/project", workspaceIdentity: "remote:ws-1", workspaceKey: "remote:ws-1" });
+    expect(
+      await sent({ workspacePath: "/project" }, { workspacePath: "/project", workspaceKey: "/project" }),
+    ).toEqual({ workspacePath: "/project", workspaceKey: "/project" });
+  });
+
+  it("reports the workspace's own path for an execution worktree, so the key rule still holds", async () => {
+    // A session running in a worktree connects with the worktree as its working directory but the project's key.
+    expect(
+      await sent({ workspacePath: "/project" }, { workspacePath: "/project/.wt/a", workspaceKey: "/project" }),
+    ).toEqual({ workspacePath: "/project", workspaceKey: "/project" });
   });
 });
 

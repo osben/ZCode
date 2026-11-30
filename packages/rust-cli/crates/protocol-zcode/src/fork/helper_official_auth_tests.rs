@@ -172,6 +172,17 @@ async fn malformed_params_are_refused_without_asking_the_host() {
     with(&|v| {
         v.as_object_mut().unwrap().remove("workspace");
     });
+    // Node's key rule: the key is the identity (trimmed), else the path, of the same params.
+    with(&|v| {
+        v["workspace"]["workspaceKey"] = json!("/w");
+    });
+    with(&|v| {
+        v["workspace"]
+            .as_object_mut()
+            .unwrap()
+            .remove("workspaceIdentity");
+        v["workspace"]["workspaceKey"] = json!("remote:ws-1");
+    });
     cases.push(json!(["not", "an", "object"]));
     for case in cases {
         let (out, asked) = relayed(&case, true, Ok(headers_answer())).await;
@@ -279,4 +290,22 @@ fn malformed_params_are_refused_without_asking_the_host_serially() {
 #[test]
 fn no_log_line_carries_a_header_value_serially() {
     serially(no_log_line_carries_a_header_value());
+}
+
+/// The key rule accepts exactly Node's forms: the trimmed identity, else the path.
+#[test]
+fn the_key_is_the_trimmed_identity_else_the_path() {
+    let mut padded = params();
+    padded["workspace"]["workspaceIdentity"] = json!("  remote:ws-1 ");
+    assert!(check(&padded).is_ok());
+    let mut by_path = params();
+    by_path["workspace"]
+        .as_object_mut()
+        .unwrap()
+        .remove("workspaceIdentity");
+    by_path["workspace"]["workspaceKey"] = json!("/w");
+    assert!(check(&by_path).is_ok());
+    // A blank identity counts as none, as in Node.
+    by_path["workspace"]["workspaceIdentity"] = json!(" ");
+    assert!(check(&by_path).is_err());
 }

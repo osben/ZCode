@@ -7,7 +7,10 @@
 //! This layer is the only one between the helper and the Host for this method:
 //! - the params are checked against the Host's strict schema (a field the schema does not know is a refusal, so the
 //!   helper cannot smuggle anything else through);
-//! - the workspace must be one Rust itself named to the helper (the Host routes by workspace key as well);
+//! - the workspace key must follow Node's key rule on the same params (`workspaceIdentity?.trim() || workspacePath`) and
+//!   be one Rust itself named to the helper (the Host routes by workspace key as well). What is enforced is key
+//!   membership in an insert-only set of the workspaces this agent gave the helper; the set is never pruned while the
+//!   process runs (it holds one short string per workspace the agent opened), and Node's agent has no such set to mirror;
 //! - the answer is rebuilt from known fields, so an unexpected Host or helper payload never passes through;
 //! - every failure (bad params, unknown workspace, no Host, timeout, malformed answer) is an `ok: false` answer with
 //!   `official_auth_unavailable`, never an error that a caller could read as "no identity needed";
@@ -99,13 +102,22 @@ fn check(params: &Value) -> Result<Checked, &'static str> {
     {
         return Err("workspace has a field the Host does not know");
     }
-    text(workspace, "workspacePath").ok_or("workspacePath is required")?;
+    let path = text(workspace, "workspacePath").ok_or("workspacePath is required")?;
     let key = text(workspace, "workspaceKey").ok_or("workspaceKey is required")?;
-    if workspace
-        .get("workspaceIdentity")
-        .is_some_and(|identity| identity.as_str().is_none_or(|text| text.trim().is_empty()))
-    {
-        return Err("workspaceIdentity is empty");
+    let identity = match workspace.get("workspaceIdentity") {
+        None => None,
+        Some(identity) => Some(
+            identity
+                .as_str()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .ok_or("workspaceIdentity is empty")?,
+        ),
+    };
+    // Node's key rule (`workspaceIdentity?.trim() || workspacePath`), checked on the same params: the key cannot name a
+    // workspace other than the one the params describe.
+    if key != identity.unwrap_or(path) {
+        return Err("workspaceKey is not the identity or the path of the workspace");
     }
     Ok(Checked {
         key: key.to_owned(),

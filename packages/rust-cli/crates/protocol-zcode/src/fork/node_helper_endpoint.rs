@@ -42,15 +42,20 @@ pub(super) fn parse_env(answer: &Value) -> Option<BTreeMap<String, String>> {
 }
 
 impl NodeHelper {
-    /// Whether `session` has a helper-hosted official command plugin: only then is the helper asked (and started) for
-    /// the endpoint env, so a session without zcode-site never pays for a Node process.
+    /// Whether `session`'s own workspace has a helper-hosted official command plugin: only then is the helper asked (and
+    /// started) for the endpoint env, so a session without zcode-site never pays for a Node process and never gets a
+    /// bearer. The process-wide catalog is not consulted: it holds what any workspace enabled, and a session of another
+    /// workspace must not inherit it.
     pub fn official_endpoint_wanted(&self, session: &str) -> bool {
-        self.catalog_for(session).is_some_and(|catalog| {
-            catalog
-                .servers
-                .iter()
-                .any(|server| server.starts_with(SITE_SERVER_PREFIX))
-        })
+        let resolver = self.catalog_resolver.lock_unpoisoned().clone();
+        resolver
+            .and_then(|resolve| resolve(session))
+            .is_some_and(|catalog| {
+                catalog
+                    .servers
+                    .iter()
+                    .any(|server| server.starts_with(SITE_SERVER_PREFIX))
+            })
     }
 
     /// The endpoint env of `session`, whose workspace is `workspace` (`{workspacePath, workspaceIdentity?}`); `None`
@@ -72,6 +77,9 @@ impl NodeHelper {
         {
             return Some(env.clone());
         }
+        // While the helper is asked, a release of this session wins: it marks the pending entry, and the helper's token
+        // is then released at once instead of cached.
+        let _pending = Pending::begin(self, session);
         let params = json!({"sessionId": session, "workspace": workspace});
         let answer =
             tokio::time::timeout(self.timing.timeout_for(ENV), peer.request(ENV, &params)).await;
@@ -82,6 +90,16 @@ impl NodeHelper {
             }
             Ok(Err(_)) | Err(_) => None,
         };
+        let released = self
+            .endpoint_pending
+            .lock_unpoisoned()
+            .get(session)
+            .is_some_and(|(_, released)| *released);
+        if released {
+            // The session closed while it was asked; whatever the helper issued (or still issues) is forgotten.
+            peer.notify(RELEASE, &json!({"sessionId": session})).await;
+            return None;
+        }
         let Some(env) = env else {
             tracing::warn!(
                 event = "helper.official_endpoint.env_unavailable",
@@ -98,6 +116,9 @@ impl NodeHelper {
     /// The session is closing: the helper forgets its token. Starts nothing: a helper that is not running has nothing
     /// to forget.
     pub async fn official_endpoint_release(&self, session: &str) {
+        if let Some((_, released)) = self.endpoint_pending.lock_unpoisoned().get_mut(session) {
+            *released = true;
+        }
         let had = self
             .endpoint_env
             .lock_unpoisoned()
@@ -110,6 +131,35 @@ impl NodeHelper {
         self.with_running(generation, |running| peer = Some(running.peer.clone()));
         if let Some(peer) = peer {
             peer.notify(RELEASE, &json!({"sessionId": session})).await;
+        }
+    }
+}
+
+/// An env request in flight for a session; the entry goes when the last one of the session ends.
+struct Pending<'a> {
+    helper: &'a NodeHelper,
+    session: String,
+}
+
+impl<'a> Pending<'a> {
+    fn begin(helper: &'a NodeHelper, session: &str) -> Self {
+        let mut pending = helper.endpoint_pending.lock_unpoisoned();
+        pending.entry(session.to_owned()).or_insert((0, false)).0 += 1;
+        Self {
+            helper,
+            session: session.to_owned(),
+        }
+    }
+}
+
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        let mut pending = self.helper.endpoint_pending.lock_unpoisoned();
+        if let Some(entry) = pending.get_mut(&self.session) {
+            entry.0 -= 1;
+            if entry.0 == 0 {
+                pending.remove(&self.session);
+            }
         }
     }
 }

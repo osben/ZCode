@@ -76,19 +76,24 @@ export interface HelperOfficialAuth {
  * Host's own second check uses.
  */
 export function createHelperOfficialAuth(deps: HelperOfficialAuthDeps): HelperOfficialAuth {
-  const identities = new Map<string, string>();
+  const workspaces = new Map<string, { workspacePath: string; workspaceIdentity?: string }>();
   const context: OfficialMcpAuthRequestContext = { requestClient: deps.requestClient };
   const resolveZCodeApiOrigin = (): string => resolveRuntimeZCodeEndpointOrigin(deps.env);
   const authHeadersPort = createOfficialMcpAuthHeadersPort({
     resolveContext: () => context,
-    // The key is the one Rust sent at connect; the identity is the one Rust sent with it, never guessed from the path.
+    // The key and the identity are the ones Rust sent at connect, never guessed from a path. The path reported is the
+    // workspace's own, not an execution worktree's: the Rust relay requires `workspaceKey` to equal
+    // `workspaceIdentity?.trim() || workspacePath` of the same params (Node's key rule), and a worktree session keeps
+    // its project's key.
     resolveWorkspace: ({ workspaceIdentity: identity, workspacePath, workspaceKey }) => {
-      if (!workspacePath) return undefined;
-      const known = identity?.trim() || (workspaceKey ? identities.get(workspaceKey) : undefined);
+      const known = workspaceKey ? workspaces.get(workspaceKey) : undefined;
+      const path = known?.workspacePath ?? workspacePath;
+      if (!path) return undefined;
+      const resolvedIdentity = identity?.trim() || known?.workspaceIdentity;
       return {
-        ...(known ? { workspaceIdentity: known } : {}),
-        workspaceKey: workspaceKey || known || workspacePath,
-        workspacePath,
+        ...(resolvedIdentity ? { workspaceIdentity: resolvedIdentity } : {}),
+        workspaceKey: workspaceKey || resolvedIdentity || path,
+        workspacePath: path,
       };
     },
   });
@@ -112,8 +117,11 @@ export function createHelperOfficialAuth(deps: HelperOfficialAuthDeps): HelperOf
       }),
     },
     rememberWorkspace(workspace) {
-      if (workspace.workspaceIdentity?.trim())
-        identities.set(workspaceKeyOf(workspace), workspace.workspaceIdentity.trim());
+      const identity = workspace.workspaceIdentity?.trim();
+      workspaces.set(workspaceKeyOf(workspace), {
+        workspacePath: workspace.workspacePath,
+        ...(identity ? { workspaceIdentity: identity } : {}),
+      });
     },
     endpoint,
     releaseSession: (sessionId) => endpoint.release(sessionId),
