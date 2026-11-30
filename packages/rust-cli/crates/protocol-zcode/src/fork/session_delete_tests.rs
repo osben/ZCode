@@ -247,6 +247,7 @@ async fn an_idle_session_is_closed_deleted_and_forgotten() {
                 provider_id: "prov".to_owned(),
                 provider_error_code: "3105".to_owned(),
                 selection: None,
+                request_auth: None,
             },
         )
         .unwrap();

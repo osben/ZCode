@@ -105,6 +105,9 @@ pub(crate) struct Input {
 pub(crate) struct ModelExecutionInput {
     #[serde(default)]
     off_peak: Option<OffPeakRunInput>,
+    /// The first ticket's credentials (`modelExecution.requestAuth`, checked by the inbound schema).
+    #[serde(default)]
+    request_auth: Option<Value>,
 }
 
 /// Fork: the off-peak run an input opens (`modelExecution.offPeak`, checked by the inbound schema).
@@ -1693,6 +1696,11 @@ fn admit_off_peak_run(
         provider_id: provider,
         provider_error_code: run.provider_error_code.clone(),
         selection: chosen,
+        request_auth: input
+            .model_execution
+            .as_ref()
+            .and_then(|execution| execution.request_auth.as_ref())
+            .and_then(crate::off_peak_control::supplied_auth),
     };
     server
         .context

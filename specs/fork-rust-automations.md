@@ -452,6 +452,16 @@ the App selected (`settings.selections`, `providerFamilyDomain`); the Rust agent
 entitled plan of the family counts. Highspeed, the other derived mode, is not changed. Test:
 `the_off_peak_provider_follows_a_coding_plan_of_its_family` (platform, `account_tests.rs`).
 
+Credentials of the first ticket. The Host sends the first ticket's request auth with the run's input, as
+`modelExecution.requestAuth` (a sibling of `modelExecution.offPeak`: `apiKey`, `headers` with `Authorization`,
+`X-Coding-Plan-Api-Key`, the ticket id and the Team identity, and `accountScope`); Node hands it to the run's binding as
+`initial.requestAuth` (`OffPeakTicketAuthority`, `this.requestAuth ?? source`). Later tickets arrive with
+`replace_ticket` and the same shape. The run's owner (`OffPeakRuns`) keeps it: `PendingRun.request_auth` is read from the
+input at admission (`admit_off_peak_run`) and installed when the turn opens the run (`turn_started`); a renewal replaces
+it. Before this the first ticket had none, so the first request fell back to the ordinary header source and went without
+`X-Coding-Plan-Api-Key` (the E2E checks `hasCodingPlanApiKey` on every captured request). An input without
+`requestAuth` keeps the fallback.
+
 Request URL of a run. Off-peak requests post to `{base}/v1/messages` with no query, as Node (the AI SDK sends no
 `?beta=true`; the off-peak gateway and its E2E mock match the exact path). Every other Anthropic request keeps
 `?beta=true` (upstream's choice). The owner is the endpoint the platform builds: `ModelEndpoint.anthropic_beta_query` is

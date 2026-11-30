@@ -1614,6 +1614,32 @@ async fn a_refused_off_peak_input_leaves_no_pending_run() {
     assert_eq!(server.context.off_peak.open_session("exe_1"), None);
 }
 
+/// The Host sends the first ticket's credentials as `modelExecution.requestAuth`; the admitted run keeps them (Node
+/// `initial.requestAuth`), so the first request carries the Coding Plan key.
+#[tokio::test]
+async fn an_off_peak_input_hands_its_request_auth_to_the_first_ticket() {
+    let accepted = rust_cli_kernel_api::session_api::Ack::Accepted {
+        result: rust_cli_kernel_api::session_api::CommandResult::Done,
+    };
+    let (_scope, server, _kernel) = off_peak_server(accepted);
+    let mut payload = off_peak_text("exe_1");
+    payload["modelExecution"]["requestAuth"] =
+        json!({"apiKey": "jwt", "headers": {"X-Coding-Plan-Api-Key": "plan-key"}});
+    let ack = decide(
+        &server,
+        &command_envelope("cmd_1", "sendText", Some("s1"), payload),
+    )
+    .await;
+    assert_eq!(ack.status, Status::Accepted);
+    let off_peak = &server.context.off_peak;
+    off_peak.turn_started("s1", "turn_1", Some("cmd_1"));
+    let crate::off_peak_control::Poll::Ready(ticket) = off_peak.poll_ticket("s1", "exe_1") else {
+        panic!("the first ticket is usable");
+    };
+    let auth = ticket.auth.expect("the input's credentials");
+    assert_eq!(auth.headers[0].0, "X-Coding-Plan-Api-Key");
+}
+
 /// Node `session-flow.ts` `forceStartNow` with `modelExecution.offPeak`: the input takes the foreground, preempts and
 /// starts at once on the run's model. Its run opens when its turn starts (Node `prepareOffPeakTurn`), as for a queued
 /// off-peak input; a start that fails leaves nothing behind.
