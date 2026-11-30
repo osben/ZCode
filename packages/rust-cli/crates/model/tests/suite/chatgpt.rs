@@ -89,6 +89,7 @@ impl ModelEndpoints for Plan {
             capabilities: ModelCapabilities::default(),
             renewable: true,
             compress_body_over: self.compress_body_over,
+            anthropic_beta_query: true,
         })
     }
 }

@@ -59,6 +59,7 @@ impl ModelEndpoints for Rotating {
             },
             renewable: true,
             compress_body_over: None,
+            anthropic_beta_query: true,
         })
     }
 }
@@ -330,6 +331,7 @@ impl ModelEndpoints for TicketedEndpoints {
             },
             renewable: false,
             compress_body_over: None,
+            anthropic_beta_query: true,
         })
     }
 }

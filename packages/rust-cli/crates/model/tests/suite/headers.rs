@@ -41,6 +41,7 @@ fn endpoint(base_url: String, headers: &[(&str, &str)]) -> ModelEndpoint {
         },
         renewable: false,
         compress_body_over: None,
+        anthropic_beta_query: true,
     }
 }
 

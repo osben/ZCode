@@ -452,6 +452,15 @@ the App selected (`settings.selections`, `providerFamilyDomain`); the Rust agent
 entitled plan of the family counts. Highspeed, the other derived mode, is not changed. Test:
 `the_off_peak_provider_follows_a_coding_plan_of_its_family` (platform, `account_tests.rs`).
 
+Request URL of a run. Off-peak requests post to `{base}/v1/messages` with no query, as Node (the AI SDK sends no
+`?beta=true`; the off-peak gateway and its E2E mock match the exact path). Every other Anthropic request keeps
+`?beta=true` (upstream's choice). The owner is the endpoint the platform builds: `ModelEndpoint.anthropic_beta_query` is
+false when the request carries an off-peak ticket or its provider's `access.mode` is `off-peak`, true otherwise, and the
+Anthropic adapter appends the query only when it is true. The final URL is never edited. A renewal retry and the compact
+summary of an off-peak turn ask the platform again with the same ticket, so they get the same endpoint. Tests:
+`an_off_peak_request_posts_without_the_beta_query` (platform, `lib_tests.rs`) and
+`the_messages_url_drops_the_beta_query_only_when_asked` (model, `endpoint.rs`).
+
 Divergences kept: `ticket_released` for the main turn comes when the turn ends, not at the switch; the title sidecar of an
 off-peak turn is not bound to the run's ticket.
 
