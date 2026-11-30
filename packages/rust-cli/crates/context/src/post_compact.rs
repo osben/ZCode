@@ -62,7 +62,9 @@ impl PromptAssembler {
         // Fork: incognito without `environment` announces neither the environment nor the model here either.
         // Fork (specs/fork-rust-reply-language.md): the reply language is restated after the model identity, outside the
         // environment gate (Node `restateLatestAnnouncements`); it asks the Host for nothing.
+        // Only with a reader installed (the desktop app-server): a session resumed in the TUI or `-p` persists no reminder (L11).
         let language = history
+            .filter(|_| self.reply_language.is_some())
             .and_then(|pre| language::restate(pre, kept))
             .map(|found| self.attachment(rust_cli_kernel_api::reply_language::SOURCE, found));
         if self.excludes(&request, IncognitoKey::Environment) {

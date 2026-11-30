@@ -347,6 +347,22 @@ async fn an_incognito_session_without_the_environment_still_announces_and_restat
     assert_eq!(sources(&restated), ["language"]);
 }
 
+/// Spec L11: a desktop session resumed in the TUI or `-p` (no reader) keeps its old `language` attachment but a compaction
+/// there must not persist a new reminder.
+#[tokio::test]
+async fn without_a_reader_a_compaction_restates_nothing() {
+    let context = assembler(None, None);
+    let pre = vec![
+        human(),
+        language_attachment(&reply_language::body("日本語")),
+    ];
+    let restated = context
+        .post_compact_with_history(request(QuerySource::MainThread), &pre, &[])
+        .await
+        .unwrap();
+    assert!(restated.iter().all(|a| a.source != reply_language::SOURCE));
+}
+
 #[tokio::test]
 async fn a_collection_that_is_not_due_does_not_read() {
     let source = Scripted::new();

@@ -109,7 +109,11 @@ no attachment keeps the rule. The title does not ask the Host. The language is t
 takes it when the request is built, a few microseconds later, with no await between).
 
 L11. **Sessions of the other surfaces.** The TUI and `-p` install no reader (no Host), so none of the rules above fires:
-no read, no reminder, no title rule. `/language` of the TUI is unchanged.
+no read, no reminder, no restate after a compaction (also for a desktop session resumed there: the old `language`
+attachment stays in its history, a compaction persists no new one), no title rule.
+
+The timeout is the constant `ZCODE_REPLY_LANGUAGE_REQUEST_TIMEOUT_MS = 2_000` of `packages/shared`; Node's reader passes
+it as is and reads no environment variable for it, so Rust's 2 s matches and has no override either. `/language` of the TUI is unchanged.
 
 L12. **`/context`.** `language` counts as a reminder (Node's classifier counts every known system reminder source:
 `isKnownSystemReminderSource`). Node's preview does not read the Host, so it undercounts a pending announcement; zcode-rs
