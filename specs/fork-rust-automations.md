@@ -426,15 +426,19 @@ turn has none and the summary goes on the user's model. Title generation, side r
 carry an off-peak execution here: Node's title sidecar uses the run's selection with a binding, which zcode-rs does not
 do (a known difference, below).
 
-Context prefix after a takeover (Node `refreshOffPeakTurnAfterTakeover` calls `rebuildContextPrefix`): zcode-rs keeps no
-stored prefix to rebuild. Node caches the harness text in the turn's request entries, so it rebuilds them when the model
-changes. Here the system blocks are built again on every request round: `query::request::prepare` asks
+Context prefix after a takeover (Node `refreshOffPeakTurnAfterTakeover` calls `rebuildContextPrefix`): Node caches the
+harness text in the turn's request entries, so it rebuilds them when the model changes. zcode-rs keeps no stored prefix
+for the model-dependent sentence: the system blocks are built again on every request round (`query::request::prepare` asks
 `ContextBuilder::build` with the round's `inputs.selection`, and `PromptAssembler::build` derives `system_turns` from it
-(`facts_system_turns`, the model's mid-conversation system capability) for the `# Harness` sentence. The takeover switch in
-`query/src/run.rs` replaces `inputs.selection` before the next `prepare`, so the next request already carries the sentence
-for the user's model. The model identity attachment (`announce::model`) compares the selection with the last announcement
-in the history, so it is announced at the same round. Nothing is cached between rounds, and no code was added. The test
-`a_takeover_rebuilds_the_harness_text_and_the_model_identity_for_the_new_model` (query `run_off_peak_tests.rs`) pins both.
+through `facts_system_turns`, the model's mid-conversation system capability, for the `# Harness` sentence). The takeover
+switch in `query/src/run.rs` replaces `inputs.selection` before the next `prepare`, so that sentence follows the user's
+model without any code. The other model-dependent text lives in the history: the model identity attachment
+(`announce::model`) is only compared at the start of a run and after a tool batch, which happens before the switch, so the
+user's model would have been introduced one round late. At the switch the loop now asks
+`ContextBuilder::model_announcement` (default none; `PromptAssembler` answers `announce::model` for the new selection with
+the same incognito gate) and commits the attachment before the next request. Tests:
+`a_takeover_announces_the_new_model_before_its_first_request` (query, `run_off_peak_prefix_tests.rs`) and
+`the_model_announcement_follows_the_request_model_against_the_history` (context, `lib_tests.rs`).
 
 Divergences kept: `ticket_released` for the main turn comes when the turn ends, not at the switch; the title sidecar of an
 off-peak turn is not bound to the run's ticket.

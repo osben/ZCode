@@ -393,6 +393,22 @@ pub(crate) async fn run(
             }
             inputs.selection = selection;
             step = StepTools::refresh(&scope, &inputs.selection).await;
+            // Node rebuilds the context prefix here (`rebuildContextPrefix`): the system blocks are built again every
+            // round, so only the model identity, which lives in the history, has to be announced for the new model.
+            let request = step
+                .context_request(&scope, &inputs.selection, inputs.turn().1)
+                .await;
+            if let Some(identity) = scope
+                .parts
+                .context
+                .model_announcement(request, &history)
+                .await
+                .map_err(orchestration)?
+            {
+                let message = Message::Attachment(identity);
+                scope.sink.commit_message(message.clone()).await?;
+                history.push(message);
+            }
         }
         // 自动压缩排在上下文宣布之前：压缩后按“边界之后”重新宣布规则文件与日期，
         // 环境段与模型身份在压缩附件里。已中止时不压缩（不为要被取消的回合发摘要请求，query.md §1.2）。
@@ -688,3 +704,7 @@ mod budget_tests;
 #[cfg(test)]
 #[path = "run_off_peak_tests.rs"]
 mod off_peak_tests;
+
+#[cfg(test)]
+#[path = "run_off_peak_prefix_tests.rs"]
+mod off_peak_prefix_tests;

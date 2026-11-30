@@ -340,3 +340,44 @@ async fn the_requests_worktree_fact_reaches_the_system_prompt() {
             .any(|section| section.name == "Execution Worktree")
     );
 }
+
+/// Slice 3 layer B: after the user takes an off-peak run over, the loop asks for the identity of the new model. It is
+/// compared with the history, so the same model is not announced twice.
+#[tokio::test]
+async fn the_model_announcement_follows_the_request_model_against_the_history() {
+    let context = assembler();
+    let mut opus = request(QuerySource::MainThread);
+    opus.selection = ModelSelection::new(
+        "p".to_owned(),
+        rust_cli_base::models::OPUS_5_5.to_owned(),
+    );
+    let first = context
+        .model_announcement(opus.clone(), &prompt())
+        .await
+        .unwrap()
+        .expect("an unannounced model is announced");
+    assert!(first.text.contains(rust_cli_base::models::OPUS_5_5));
+    let mut history = prompt();
+    history.push(Message::Attachment(first));
+    assert!(
+        context
+            .model_announcement(opus, &history)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let next = context
+        .model_announcement(request(QuerySource::MainThread), &history)
+        .await
+        .unwrap()
+        .expect("a changed model is announced");
+    assert!(next.text.contains(rust_cli_base::models::GLM_5_3));
+    assert!(
+        context
+            .model_announcement(request(QuerySource::Compact), &history)
+            .await
+            .unwrap()
+            .is_none(),
+        "a side request announces nothing"
+    );
+}
