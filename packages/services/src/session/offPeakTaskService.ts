@@ -241,8 +241,7 @@ export class OffPeakTaskService implements IOffPeakTaskService {
     let execution: ProjectExecutionSnapshot | undefined;
     if (params.projectId) {
       try {
-        if (params.boundSessionId || !this.deps.prepareProjectExecution)
-          throw new Error("project.creation-unavailable");
+        if (params.boundSessionId) throw new Error("project.creation-unavailable");
         execution = await this.deps.prepareProjectExecution(params.projectId);
       } catch (error) {
         return {

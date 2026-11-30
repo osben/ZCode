@@ -5153,7 +5153,7 @@ function resolveMochaTimeout(specs: string[]): number {
           // 240-300 s test budget; this.timeout inside the case cannot lift the 120 s outer timer.
           matched: specs.some(
             (spec) =>
-              spec.endsWith(OFFPEAK_SUBAGENT_MODEL_INHERITANCE_SPEC) ||
+              spec.endsWith("conversation-session-offpeak-subagent-model-inheritance.test.ts") ||
               spec.endsWith("conversation-session-off-peak-team-plan.test.ts"),
           ),
           ms: 5 * 60_000,
