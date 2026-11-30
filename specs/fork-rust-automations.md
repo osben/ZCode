@@ -510,6 +510,9 @@ Cancel (`offPeakControl` with `cancel`): after the lifecycle accepted it, the Ho
 (`notify_stop: false`, Node's `offPeakCancelled`), removes the run's queued notices from the lane and acks them (an unacked
 notice would be redelivered when the session opens again), and remembers the execution as cancelled, so a notice that
 arrives later for one of its commands is acked and dropped (Node `enqueueRuntimeCommand` returns for a cancelled source).
+`AgentSignals::off_peak_stop` stops the run's background subagents as a user stop of each does; their notices carry the
+run's stamp and are dropped the same way. The Host side is `server.rs`: an accepted `cancel` calls
+`SessionHandle::off_peak_cancel` after the lifecycle ended the run.
 
 **Notification turns after the run's own turn (as built).** Node stamps a queued `task-notification` or `subagent-message`
 with the source task's `offPeakExecutionId`, merges only commands with an equal stamp into one turn, and
@@ -521,12 +524,17 @@ ordinary model, which is what Node's `executionSelection: ordinarySelection` giv
 - The stamp. A `Waiting` notice gets its execution when it is queued: an agent notice and a subagent message from the
   sending `LiveAgent.off_peak_execution` (`AgentNotice.off_peak_execution`, `AgentSignal::SubagentMessage`), a shell notice
   from the actor's tag. A stall reminder, a peer message, a workflow or dream notice and a monitor event carry none.
-- The batch. `Inbox::next_active_input` takes the leading notices that have the same stamp as the first one.
+- The batch. `Actor::next_active_input` (`lane.rs`) takes the leading notices that have the same stamp as the first one.
   A merge at a tool boundary into a running turn is unchanged: that turn already is what it is.
 - The binding. For a batch with a stamp the actor asks `OffPeakPort::bind_notice_turn(session, turn, execution)` before
   it appends `TurnStarted`. `OffPeakRuns::bind_notice_turn` runs in one step under the run's lock: if the run is open and not
-  the user's it holds a model round (`retain_idle_model_round`), sets `run.turn = turn` and answers the run's selection and a
-  ticket source for the run. Otherwise it answers None and the turn is ordinary (Node: terminal or user-owned).
+  the user's it holds a model round (`retain_idle_model_round`), adds the turn to `run.turns` and answers the run's
+  selection; `HostOffPeak` builds the ticket source for the run (it holds no round of its own, the turn's round is the one
+  just retained). Otherwise None and the turn is ordinary (Node: terminal or user-owned).
+- Several owning turns. The actor binds the next turn right after it appended the previous turn's `TurnFinished`, and the
+  Host's pump handles that event later, so the bind can come first. A run therefore keeps the list of turns it owns
+  (`run.turns`): `turn_started` and `bind_notice_turn` add to it, `turn_finished` removes its own turn, ends the main side
+  with that turn's outcome and releases that turn's round. `main_running` is "some owned turn is open, or the session is busy".
 - The turn then runs as the run's own turn does: `TurnLimits::with_off_peak_run(execution, selection)` for its model,
   `QueryRequest.off_peak_ticket` for its ticket (resolved in the same step as the selection, so a takeover cannot land
   between the model and the ticket), `RunScope::user_took_over` for a later takeover. `turn_finished` sees `run.turn`, ends
@@ -542,16 +550,19 @@ sequenceDiagram
   T->>R: turn_finished: main_ended, round released, run still counted by work
   A-->>S: agent notice with off_peak_execution = E
   S->>S: lane stamps the notice, batch = equal stamps
-  S->>R: bind_notice_turn(session, turn, E)
-  R->>R: run open and not the user's: retain round, run.turn = turn
+  S->>R: bind_notice_turn(session, turn, E), via HostOffPeak
+  R->>R: run open and not the user's: retain round, run.turns += turn
   R-->>S: run's selection and ticket source
   S->>Q: request with the run's model and ticket, TurnStarted
   Q->>R: model requests on the ticket
   Q-->>R: turn_finished: main_ended(outcome), round released
-  S->>R: apply_work(...) completes the run when nothing is left
+  Note over R: Live (the Host's pump) applies the work read after each turn edge and completes the run when nothing is left
 ```
 
-Divergences kept: `pendingInputs` is only what `busy` covers. A command counts for a run when the turn that started it
+Divergences kept: `pendingInputs` is only what `busy` covers. A cancel does not stop the run's running foreground turn
+(Node calls `stopActiveForegroundExecution`): that turn fails at its next ticket acquire with `off_peak_cancelled`. A monitor's
+events (`Waiting::MonitorEvent`) carry no stamp, so a turn they open is ordinary; a command stopped by a path other than
+TaskStop (the Monitor tool's own stop) sends no read trigger. A command counts for a run when the turn that started it
 has the run's limits (the run's own turn, or a notification turn bound to it) and the command is in the session's own
 ledger on the primary machine: a command a subagent started lives in the child session's ledger, a command on a remote
 machine in that machine's ledger, and neither is read here (Node counts the child through its task, which the agents
