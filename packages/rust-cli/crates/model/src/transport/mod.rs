@@ -140,6 +140,18 @@ impl Route {
         profiles::vendor(self.table_base_url(endpoint))
     }
 
+    /// Fork (specs/fork-rust-automations.md, "Who reads the expiry codes"): the table a non-2xx response head is read
+    /// with. A request that names an off-peak ticket is read with the Zhipu codes whatever its host, as Node reads
+    /// 3102/3106 from any provider business error; without it a proxy or loopback origin would turn the
+    /// ticket-expired refusal into a plain `InvalidRequest`. Only the response head is affected: the stream decoder
+    /// keeps the host's vendor, and a renewal is only asked for on a refusal before the stream opened.
+    pub(crate) fn refusal_vendor(&self, endpoint: &ModelEndpoint) -> Vendor {
+        if ticket_of(endpoint).is_some() {
+            return Vendor::Zhipu;
+        }
+        self.vendor(endpoint)
+    }
+
     /// 记录方与时钟（没有记录方时 None）。
     pub(crate) fn recorder(&self) -> Option<(Arc<dyn ModelIoSink>, Arc<dyn Clock>)> {
         let sink = self.options.model_io.clone()?;
@@ -153,6 +165,19 @@ impl Route {
             .as_deref()
             .map(|headers| headers.trace_id.as_str())
     }
+}
+
+/// Fork: the off-peak ticket an endpoint names (its header, name compared case-insensitively). None when the header is
+/// absent or empty: an empty id is not a ticket the Host issued.
+pub(super) fn ticket_of(endpoint: &ModelEndpoint) -> Option<String> {
+    endpoint
+        .headers
+        .iter()
+        .find(|(name, _)| {
+            name.eq_ignore_ascii_case(rust_cli_kernel_api::off_peak_ticket::TICKET_HEADER)
+        })
+        .map(|(_, value)| value.expose().to_owned())
+        .filter(|id| !id.is_empty())
 }
 
 /// 时长的毫秒数（记录与通知用）。
@@ -606,7 +631,7 @@ impl Connect {
                             tape.text(status, &headers, &body);
                         }
                         errors::classify_response(
-                            self.vendor,
+                            self.route.refusal_vendor(&self.endpoint),
                             self.endpoint.protocol,
                             (status, &headers),
                             &body,

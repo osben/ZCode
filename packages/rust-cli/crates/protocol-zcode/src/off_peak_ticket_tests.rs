@@ -267,3 +267,50 @@ async fn a_taken_over_run_hands_out_its_ticket_to_the_open_round_only() {
     );
     assert!(matches!(source.acquire().await, Err(ModelError::Cancelled)));
 }
+
+/// Fork (specs/fork-rust-automations.md, "Who reads the expiry codes"): the run does not look at the origin. The error a
+/// ticketed request on a non-Zhipu origin now carries (provider code 3106 over an invalid-request body) is the run's
+/// expired-ticket refusal, and the refusal of one ticket reaches the Host as exactly one `ticket_needed`, even when two
+/// attempts of the run report it.
+#[tokio::test]
+async fn an_expiry_code_from_any_origin_asks_the_host_for_one_renewal() {
+    let runs = runs_with_run();
+    let (sent, sink) = sink();
+    let source = Arc::new(tickets(&runs, sink));
+    let refusal = ModelError::Provider {
+        provider: Box::new(
+            serde_json::from_value(json!({"code": "3106", "status": 400, "retryable": false}))
+                .unwrap(),
+        ),
+        error: Box::new(ModelError::InvalidRequest {
+            message: "off-peak active window expired".to_owned(),
+        }),
+    };
+    assert!(source.refused_as_expired(PROVIDER, &refusal));
+    let attempts: Vec<_> = (0..2)
+        .map(|_| {
+            let source = source.clone();
+            tokio::spawn(async move { source.expired("tkt_1").await })
+        })
+        .collect();
+    until(|| {
+        sent.lock()
+            .unwrap()
+            .iter()
+            .any(|note| note["type"] == "ticket_needed")
+    })
+    .await;
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    let needed = sent
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|note| note["type"] == "ticket_needed")
+        .count();
+    assert_eq!(needed, 1);
+    for attempt in attempts {
+        attempt.abort();
+    }
+}

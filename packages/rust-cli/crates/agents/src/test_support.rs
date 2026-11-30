@@ -430,19 +430,42 @@ pub(crate) struct Harness {
     pub(crate) _scope: TaskScope,
 }
 
-/// The session's current off-peak run as a test sets it: what `OffPeakPort::child_binding` answers (None: no run).
-#[derive(Default)]
+/// The off-peak run of the top-level session `sess_parent` as a test sets it: what `OffPeakPort::child_binding` answers
+/// (None: no run). Like the real port it answers only for the root session the run belongs to, so a caller that passes
+/// a child session instead of its root sees no run.
 pub(crate) struct FakeOffPeak {
     pub(crate) binding: Mutex<Option<rust_cli_kernel_api::off_peak::ChildBinding>>,
+    root: SessionId,
+}
+
+impl Default for FakeOffPeak {
+    fn default() -> Self {
+        Self {
+            binding: Mutex::new(None),
+            root: SessionId::new("sess_parent"),
+        }
+    }
 }
 
 #[async_trait::async_trait]
 impl rust_cli_kernel_api::off_peak::OffPeakPort for FakeOffPeak {
     fn child_binding(
         &self,
-        _session: &SessionId,
+        session: &SessionId,
     ) -> Option<rust_cli_kernel_api::off_peak::ChildBinding> {
+        if session != &self.root {
+            return None;
+        }
         self.binding.lock_unpoisoned().clone()
+    }
+
+    fn overrides_child_selection(&self, session: &SessionId) -> bool {
+        session == &self.root
+            && self
+                .binding
+                .lock_unpoisoned()
+                .as_ref()
+                .is_some_and(|binding| binding.selection.is_some())
     }
 
     async fn request(

@@ -350,6 +350,18 @@ usable, then returns its id and the credentials of its `replace_ticket` (None fo
 Node `ticketExpired`: a stale ticket retries at once, a current one waits for the renewal; a cancel fails the waiters
 with `off_peak_cancelled`. `refused_as_expired` matches the run's provider and its `providerErrorCode` or 3102/3106.
 
+**Who reads the expiry codes.** Node reads 3102 and 3106 from any provider business error (`offpeak-retry.ts`), whatever
+the host. Rust read them only from `ModelError::provider()`, which only the Zhipu classifier attaches, and the classifier
+was chosen by the base URL host. A run behind another origin (a proxy, a loopback mock) therefore saw a plain
+`InvalidRequest`, sent no `ticket_needed`, and the Host marked the run failed with no reason instead of
+`off-peak-ticket-expired`. Rule: `Route::refusal_vendor`, the table a non-2xx response head is read with, answers `Zhipu` for any
+endpoint that carries the off-peak ticket header (`TICKET_HEADER`, name compared case-insensitively), whatever its host.
+Only such a request is affected, and only its response head: the stream decoder keeps the host's vendor (a renewal is
+asked for only on a refusal before the stream opened). A request without the header keeps the host rule. Event order for a ticketed request on a non-Zhipu origin: the response
+(HTTP 400, body code 3106) is classified with the Zhipu rules, so the error carries provider code 3106;
+`refused_as_expired` accepts it, the attempt calls `expired(ticket)` once, the run sends `waiting_ticket` then exactly one
+`ticket_needed`, and the request resends on the renewed ticket without spending a retry.
+
 A `sendText` carrying `modelExecution.offPeak` is admitted as a pending run (`admit_off_peak_run`: it needs a model and
 an `offPeakTaskId`, else `off_peak_execution_identity_missing`; its execution id is trimmed like the turn's limits, and a
 blank id is the same missing identity; a session with an open run refuses it). The run opens when
@@ -413,6 +425,18 @@ With no open run the child runs on `LiveAgent.selection`, which is chosen at spa
 selection and the definition, never from the model of the off-peak turn it was spawned in (the Agent tool and a desktop
 resume read `RunView.selection` when the parent run is an off-peak run). So a child resumed after its run ended cannot
 keep the run's model. A workflow actor is never bound.
+
+**Who decides before the binding.** Node validates a subagent's own model only when the run does not override it:
+inside an open run the run's selection (the user's for a taken-over run) replaces the child's model
+(`subagent.ts` `modelOverride`, `subagent-selection.ts`), so an incomplete profile model (for example no reasoning
+level) is never looked at. Rust refused such a definition (`reasoning-level-missing`) in `AgentCatalog::selection_refusal`
+before `spawn::run_loop` reached `child_binding`. Rule: `OffPeakPort::overrides_child_selection(root session)` is a
+read-only probe (no round is retained, nothing is sent) that is true when the session's run is open (not terminal) and
+holds the selection the child would get: the run's selection, or the user's selection once the run was taken over. The
+Agent call and the SendMessage resume skip `selection_refusal` when it is true for the parent's root session. In all
+other cases (no run, terminal run, a run without a selection) the refusal stays. The model the child runs on is still
+decided only by `child_binding` at spawn, so the probe and the binding can differ only if the run changes in between;
+then the child runs on what `child_binding` answers.
 
 The held round (`RunTickets::holding_a_round`, released when the child's source is dropped) is what lets a child bound
 before a takeover keep its ticket through it, as Node's binding does; the ticket is released with the last round. A child

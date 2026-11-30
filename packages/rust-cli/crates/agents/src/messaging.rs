@@ -113,7 +113,11 @@ impl Messaging {
             )));
         };
         // Rule 9: Node fails the SendMessage call and keeps the old task.
-        if let Some(message) = self.core.catalog.selection_refusal(&definition).await {
+        if let Some(message) = self
+            .core
+            .selection_refusal(&definition, &context.session)
+            .await
+        {
             return Err(ToolError::Failed { message });
         }
         // Fork (rule 16): the same `mcpServers` check as the Agent call, before the task is restarted.

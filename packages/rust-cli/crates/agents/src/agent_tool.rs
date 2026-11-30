@@ -206,7 +206,7 @@ impl Tool for AgentTool {
         };
         // Fork (node_desktop, rule 9): Node refuses an unservable own selection before the child exists, in the
         // foreground and in the background.
-        if let Some(message) = core.catalog.selection_refusal(&definition).await {
+        if let Some(message) = core.selection_refusal(&definition, &context.session).await {
             return Err(ToolError::Failed { message });
         }
         // Fork (rule 16): a listed `mcpServers` server that the parent does not show as connected fails the call.

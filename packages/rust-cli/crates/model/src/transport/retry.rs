@@ -122,14 +122,7 @@ impl Connect {
     /// The ticket the attempt was sent on, as its endpoint named it. None when the header is absent or empty: an empty
     /// id is not a ticket the Host issued, so it is never asked to renew.
     fn refused_ticket(&self) -> Option<String> {
-        self.endpoint
-            .headers
-            .iter()
-            .find(|(name, _)| {
-                name.eq_ignore_ascii_case(rust_cli_kernel_api::off_peak_ticket::TICKET_HEADER)
-            })
-            .map(|(_, value)| value.expose().to_owned())
-            .filter(|id| !id.is_empty())
+        super::ticket_of(&self.endpoint)
     }
 
     /// Fork (slice 3 layer B): renews the run's expired ticket, then re-resolves the endpoint on the renewed ticket. The

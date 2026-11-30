@@ -291,3 +291,24 @@ fn finish_reasons_of_the_vendor() {
         Finish::Stop(StopReason::Unknown)
     );
 }
+
+/// Fork (specs/fork-rust-automations.md, "Who reads the expiry codes"): the off-peak ticket-expired codes, in the flat
+/// body the Host's mock and the coding plan send (`{"code":3106,"msg":...}`, HTTP 400), are named as provider codes by
+/// the Zhipu rules. The generic classifier does not read them, which is why a ticketed request is classified as Zhipu.
+#[test]
+fn the_ticket_expired_codes_are_provider_codes_only_under_the_zhipu_rules() {
+    for code in [3102_u32, 3106] {
+        let body = json!({"code": code, "msg": "off-peak active window expired"});
+        let verdict = response(Vendor::Zhipu, WireProtocol::AnthropicMessages, 400, &body);
+        assert_eq!(
+            verdict
+                .error
+                .provider()
+                .map(|failure| failure.code.as_str()),
+            Some(code.to_string().as_str())
+        );
+        let generic = response(Vendor::Generic, WireProtocol::AnthropicMessages, 400, &body);
+        assert!(generic.error.provider().is_none(), "{code}");
+        assert_eq!(generic.class, Class::InvalidRequest);
+    }
+}

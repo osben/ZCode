@@ -611,6 +611,56 @@ fn a_child_is_bound_to_the_models_and_ticket_of_one_snapshot() {
     assert_eq!(after.selection, Some(user));
 }
 
+/// Node `runExploreAgent`: the run's selection overrides a subagent's own model while the run is open. The probe holds
+/// no round, so asking never changes the run.
+#[test]
+fn the_probe_sees_an_open_runs_selection_and_holds_no_round() {
+    let runs = OffPeakRuns::default();
+    assert!(!runs.overrides_child_selection("sess_1"), "no run");
+    let mut queued = pending("sess_1", "exe_1");
+    queued.selection = Some(rust_cli_kernel_api::testing::selection());
+    runs.admit("sess_1", "cmd_1", queued).unwrap();
+    assert!(!runs.overrides_child_selection("sess_1"), "not open yet");
+    runs.turn_started("sess_1", "turn_1", Some("cmd_1"));
+    assert!(!runs.overrides_child_selection("sess_other"));
+    for _ in 0..3 {
+        assert!(runs.overrides_child_selection("sess_1"));
+    }
+    // A held round would keep the run open after its main turn ends; three probes held none.
+    let _ = runs.turn_finished("sess_1", "turn_1", &TurnOutcome::Success);
+    let notes = runs.apply_work("sess_1", "exe_1", work(false, false), false);
+    assert_eq!(
+        kinds(&notes),
+        ["state:completed", "ticket_released", "completed"],
+        "the probe held a round"
+    );
+    assert!(!runs.overrides_child_selection("sess_1"), "terminal");
+}
+
+/// A run whose input named no model overrides nothing; once the user took it over, their selection does; a cancelled
+/// run overrides nothing.
+#[test]
+fn the_probe_follows_the_owner_of_the_selection() {
+    let runs = OffPeakRuns::default();
+    open_run(&runs);
+    assert!(!runs.overrides_child_selection("sess_1"), "no run model");
+    let mut user = rust_cli_kernel_api::testing::selection();
+    user.model = "user-model".to_owned();
+    let _ = runs.take_over("sess_1", user);
+    assert!(runs.overrides_child_selection("sess_1"));
+
+    let runs = OffPeakRuns::default();
+    let mut queued = pending("sess_1", "exe_1");
+    queued.selection = Some(rust_cli_kernel_api::testing::selection());
+    runs.admit("sess_1", "cmd_1", queued).unwrap();
+    runs.turn_started("sess_1", "turn_1", Some("cmd_1"));
+    let _ = runs.control(
+        "sess_1",
+        &json!({"sessionId": "sess_1", "executionId": "exe_1", "action": "cancel"}),
+    );
+    assert!(!runs.overrides_child_selection("sess_1"), "cancelled");
+}
+
 /// The child that was bound before a takeover keeps its ticket through it (it holds a round of the run), and the ticket
 /// is released with the child's last round.
 #[test]
