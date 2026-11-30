@@ -45,6 +45,7 @@ fn notice(seq: u64) -> AgentSignal {
         agent: AgentId::new("agent_1"),
         status: rust_cli_kernel_api::env_shell::BackgroundStatus::Completed,
         text: "<system-reminder>\nagent done\n</system-reminder>".to_owned(),
+        off_peak_execution: None,
     })
 }
 
@@ -110,6 +111,7 @@ async fn an_agent_notice_starts_a_turn_and_is_acked_after_the_commit() {
             peers: crate::PeerDeps::off(),
             detached: None,
             one_input_per_turn: false,
+            off_peak: None,
             desktop_goals: false,
             fork_while_running: false,
             error_holds_queue: false,
@@ -237,6 +239,7 @@ async fn open_with(signals: Arc<FakeSignals>, scope: &TaskScope) -> Session {
             peers: crate::PeerDeps::off(),
             detached: None,
             one_input_per_turn: false,
+            off_peak: None,
             desktop_goals: false,
             fork_while_running: false,
             error_holds_queue: false,

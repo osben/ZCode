@@ -1566,9 +1566,13 @@ impl SessionSink for Live {
         }
         // A turn edge changes what the open run is waiting for (its own end, a notification turn, a queued input): the
         // work is read once the event batch is flushed, when the session's answers are current.
+        // A background command's notice reaching the session is one more: the command is no longer running, its notice is
+        // waiting (`off_peak_shells.rs`).
         if matches!(
             event.event,
-            KernelEvent::TurnStarted { .. } | KernelEvent::TurnFinished { .. }
+            KernelEvent::TurnStarted { .. }
+                | KernelEvent::TurnFinished { .. }
+                | KernelEvent::BackgroundWork { .. }
         ) && self.context.off_peak.has_open_run(self.session.as_str())
         {
             state.off_peak_dirty = true;

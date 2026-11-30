@@ -782,7 +782,9 @@ impl ContextBuilder for PromptAssembler {
         request: ContextRequest,
         history: &[Message],
     ) -> Result<Option<AttachmentMessage>, OrchestrationError> {
-        if Thread::of(&request.source).is_none() || self.excludes(&request, IncognitoKey::Environment) {
+        if Thread::of(&request.source).is_none()
+            || self.excludes(&request, IncognitoKey::Environment)
+        {
             return Ok(None);
         }
         Ok(announce::model(history, &request.selection)

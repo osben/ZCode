@@ -355,6 +355,7 @@ pub(super) async fn tool_session_with(
             peers: crate::PeerDeps::off(),
             detached: None,
             one_input_per_turn: false,
+            off_peak: None,
             desktop_goals: false,
             fork_while_running: false,
             error_holds_queue: false,
@@ -493,3 +494,6 @@ mod input_ledger_tests;
 
 #[path = "turn_limits_tests.rs"]
 mod turn_limits_tests;
+
+#[path = "off_peak_tests.rs"]
+mod off_peak_tests;

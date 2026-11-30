@@ -371,6 +371,7 @@ impl LocalKernel {
             peers: self.peers.clone(),
             detached: Some(self.detached.clone()),
             one_input_per_turn: self.one_input_per_turn,
+            off_peak: self.off_peak_port.clone(),
             desktop_goals: self.desktop_goals,
             fork_while_running: self.fork_while_running,
             error_holds_queue: self.error_holds_queue,

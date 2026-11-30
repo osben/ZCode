@@ -80,7 +80,11 @@ pub(crate) enum TurnInput {
     },
     /// 回合结束后还没并入的后台通知（命令与子代理，到达顺序）：连续的几条合成一个回合，每条一条
     /// meta user 消息、只调一次模型（docs/specs/rust-cli/query.md §5，通知合并）。
-    Notices(Vec<Waiting>),
+    Notices {
+        notices: Vec<Waiting>,
+        /// Fork (slice 3 layer B): the off-peak run all these notices came from (they share one stamp), if any.
+        off_peak: Option<String>,
+    },
     /// 到期的定时任务：prompt 原文作为 meta user 消息（docs/specs/rust-cli/tools-more.md §10.4）。
     Cron(rust_cli_kernel_api::cron::CronFire),
     /// 排队的 bash 模式命令（tui-input.md §2.2）。
@@ -177,6 +181,12 @@ impl Actor {
         if !dream && !matches!(input, TurnInput::Bash { .. } | TurnInput::Compact { .. }) {
             self.commit_pending_session_start().await?;
         }
+        // Fork (slice 3 layer B): a human input that opens an off-peak run's turn. The commands that exist when it launches are
+        // not the run's (`off_peak_shells.rs`).
+        if let Some(execution) = limits.off_peak_execution() {
+            self.open_off_peak_baseline(execution).await;
+        }
+        let mut notice_run = None;
         let meta = |source: &str| UserOrigin::Meta {
             source: source.to_owned(),
         };
@@ -231,7 +241,11 @@ impl Actor {
                 let prompt = self.resolve_loop_prompt(fire.prompt).await;
                 (vec![(prompt, meta(crate::cron::CRON_SOURCE))], Vec::new())
             }
-            TurnInput::Notices(mut notices) => {
+            TurnInput::Notices {
+                mut notices,
+                off_peak,
+            } => {
+                notice_run = off_peak;
                 // Node `orderTaskNotificationsForParsing`: the batch's terminal notices come first.
                 crate::lane::order_for_parsing(&mut notices);
                 // 同伴消息开回合时用空闲的写法与自己的来源（cross-session.md §1.7）。
@@ -329,25 +343,34 @@ impl Actor {
             self.ack_notice(notice).await;
         }
         let turn = self.deps.ids.turn();
+        // Cron fires and notices never carry an input's limits (see `start_turn_with`): their turn gets the defaults by
+        // construction here, not by the caller's `limits` argument. The exception is a notification turn whose notices
+        // came from an off-peak run's work (Node `prepareOffPeakTurn`, `ownsTurn`): it is bound to the run's model and
+        // ticket in one step, before `TurnStarted`, so the run counts the turn as its own from its first event.
+        let mut limits = rust_cli_kernel_api::turn_limits::TurnLimits::default();
+        let mut ticket = None;
+        if let (Some(execution), Some(port)) = (notice_run.as_deref(), &self.deps.off_peak)
+            && let Some(binding) = port.bind_notice_turn(&self.meta.id, &turn, execution)
+        {
+            limits = limits.with_off_peak_run(Some(execution), binding.selection);
+            ticket = Some(binding.ticket);
+            self.open_off_peak_baseline(execution).await;
+        }
         // 先开始回合，再发这些消息（与人类输入的回合同一个顺序）。
         self.log.append(KernelEvent::TurnStarted {
             turn: turn.clone(),
             command: None,
         });
         self.after_commit(appended).await;
-        // Cron fires and notices never carry an input's limits (see `start_turn_with`): their turn gets the defaults
-        // by construction here, not by the caller's `limits` argument.
-        let (opening, request) = self.open_main_turn(
-            turn,
-            &rust_cli_kernel_api::turn_limits::TurnLimits::default(),
-        );
+        let (opening, mut request) = self.open_main_turn(turn, &limits);
+        request.off_peak_ticket = ticket;
         let runner = self.deps.runner.clone();
         let sink = opening.sink.clone();
         let signal = opening.abort.clone();
         let task = self.deps.spawner.spawn("query-run", async move {
             runner.run(request, sink, signal).await
         });
-        self.launch(opening, task, prompt, None, Default::default());
+        self.launch(opening, task, prompt, None, limits);
         Ok(())
     }
 
@@ -578,6 +601,8 @@ impl Actor {
         // Fork (D2): Node's capture runs under the turn's abort signal; the same token reaches the capture here.
         let abort = running.abort.token().clone();
         let result = running.task.await;
+        // Fork (slice 3 layer B): what an off-peak turn started is the run's work from here on.
+        self.close_off_peak_baseline().await;
         // Fork (D2): the turn's browser candidate is consumed here, once, whatever the outcome (no stale candidate). The
         // tool side keys it by the run (`ToolUseContext::run`), the turn's run; a compaction turn has none.
         let candidate = running.run.as_ref().and_then(|run| {

@@ -107,6 +107,8 @@ pub(crate) struct LaneNotice {
     /// 在工具边界交给主循环时给它的 attachment 的消息 ID：那条消息提交之后按这个 ID 取走并 ack（lane.rs）。以前按
     /// attachment 的文字与通道里的通知全文相等找回。
     attachment: Option<MessageId>,
+    /// Fork (slice 3 layer B): the off-peak run the notice's source belongs to; only notices with equal stamps share a turn.
+    pub(crate) off_peak: Option<String>,
 }
 
 /// 序列里的一项。
@@ -263,13 +265,36 @@ impl Inbox {
     }
 
     pub(crate) fn push_notice(&mut self, waiting: Waiting) {
+        self.push_stamped(waiting, None);
+    }
+
+    /// Fork (slice 3 layer B): a notice stamped with the off-peak run its source belongs to (Node stamps the queued command
+    /// with the source task's `offPeakExecutionId`).
+    pub(crate) fn push_stamped(&mut self, waiting: Waiting, off_peak: Option<String>) {
         let key = NoticeKey(self.next_key);
         self.next_key += 1;
         self.items.push_back(Item::Notice(LaneNotice {
             waiting,
             key,
             attachment: None,
+            off_peak,
         }));
+    }
+
+    /// Fork (slice 3 layer B, Node `cancel`): removes the lane notices stamped with `execution`, for the caller to ack.
+    pub(crate) fn drop_off_peak(&mut self, execution: &str) -> Vec<Waiting> {
+        let mut dropped = Vec::new();
+        let mut kept = VecDeque::new();
+        for item in std::mem::take(&mut self.items) {
+            match item {
+                Item::Notice(notice) if notice.off_peak.as_deref() == Some(execution) => {
+                    dropped.push(notice.waiting);
+                }
+                other => kept.push_back(other),
+            }
+        }
+        self.items = kept;
+        dropped
     }
 
     /// 排队的输入，按到达顺序（`QueueChanged` 与视图的唯一来源）。

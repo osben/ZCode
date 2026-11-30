@@ -347,10 +347,8 @@ async fn the_requests_worktree_fact_reaches_the_system_prompt() {
 async fn the_model_announcement_follows_the_request_model_against_the_history() {
     let context = assembler();
     let mut opus = request(QuerySource::MainThread);
-    opus.selection = ModelSelection::new(
-        "p".to_owned(),
-        rust_cli_base::models::OPUS_5_5.to_owned(),
-    );
+    opus.selection =
+        ModelSelection::new("p".to_owned(), rust_cli_base::models::OPUS_5_5.to_owned());
     let first = context
         .model_announcement(opus.clone(), &prompt())
         .await

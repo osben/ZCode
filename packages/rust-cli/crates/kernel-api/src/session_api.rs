@@ -769,6 +769,11 @@ pub trait SessionHandle: Send + Sync {
         crate::agents::OffPeakAgentWork::default()
     }
 
+    /// Fork (slice 3 layer B, Node `OffPeakRuntimeExecution.cancel`): the Host cancelled off-peak run `execution`. The
+    /// session stops the run's background commands and agents without notices and drops (and acks) the run's queued
+    /// notices, so nothing of the run wakes the session again. Default: nothing to stop.
+    async fn off_peak_cancel(&self, _execution: &str) {}
+
     /// Fork: the run feed of one of this session's subagent child sessions ([`crate::agents::AgentSignals::child_run`]),
     /// read by the App's telemetry facts. None when the kernel keeps no live runs (the TUI).
     fn child_run(&self, _child: &SessionId) -> Option<crate::agents::ChildLiveFeed> {

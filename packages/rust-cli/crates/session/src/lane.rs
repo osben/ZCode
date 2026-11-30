@@ -213,6 +213,15 @@ fn notice_texts(message: &Message) -> Vec<&str> {
 impl Actor {
     /// 通知到达：已在对话里或已在通道里（重复送达）时只 ack；否则排进通道。返回是否新排进。
     pub(crate) async fn enqueue_notice(&mut self, notice: Waiting) -> bool {
+        // Fork (slice 3 layer B, Node `enqueueRuntimeCommand`): work of a run the Host cancelled never wakes the session.
+        let stamp = self.notice_off_peak(&notice).await;
+        if stamp
+            .as_deref()
+            .is_some_and(|run| self.off_peak_shells.is_cancelled(run))
+        {
+            self.ack_notice(&notice).await;
+            return false;
+        }
         let text = notice.text();
         let seen = self
             .messages
@@ -225,7 +234,7 @@ impl Actor {
             }
             return false;
         }
-        self.inbox.push_notice(notice);
+        self.inbox.push_stamped(notice, stamp);
         true
     }
 
@@ -558,15 +567,30 @@ impl Actor {
             }
             Some(LaneItem::Notice(_)) => {
                 let mut notices = Vec::new();
+                // Fork (slice 3 layer B, Node `dequeueNextBatch`): only notices with the same off-peak stamp share a turn.
+                let mut batch_stamp: Option<Option<String>> = None;
                 while let Some(LaneItem::Notice(notice)) = self.inbox.lane_front() {
                     if notice.waiting.passive() {
                         break;
                     }
+                    if batch_stamp
+                        .as_ref()
+                        .is_some_and(|stamp| *stamp != notice.off_peak)
+                    {
+                        break;
+                    }
                     if let Some(Item::Notice(notice)) = self.inbox.pop_lane_front() {
+                        batch_stamp.get_or_insert_with(|| notice.off_peak.clone());
                         notices.push(notice.waiting);
                     }
                 }
-                Some((TurnInput::Notices(notices), None))
+                Some((
+                    TurnInput::Notices {
+                        notices,
+                        off_peak: batch_stamp.flatten(),
+                    },
+                    None,
+                ))
             }
             None => {
                 // Fork: held stops the `later` inputs as well — they are part of the same queue.
