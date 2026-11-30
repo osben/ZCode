@@ -1,8 +1,9 @@
 //! The persisted prompt overrides of the memory sections (specs/fork-rust-project-memory.md section 7, decision 1).
 //!
 //! Node's loader (`bootstrap/src/system-prompt.ts`) reads `<home>/.zcode/system-prompt/<key>.md` for each of eight keys when a
-//! session's runtime is created: a present file with text left after `trim` replaces that section's built-in body. Only the three
-//! memory keys are read here; the other five stay ignored on Rust until their own port.
+//! session's runtime is created: a present file with text left after `trim` replaces that section's built-in body. The three
+//! memory keys and `communication` are read here; the other four stay ignored on Rust until their own port
+//! (specs/fork-rust-communication-prompt.md, section 4.1).
 
 use std::path::Path;
 
@@ -35,6 +36,12 @@ pub async fn load_memory_overrides(home: &Path) -> MemoryOverrides {
         extraction,
         dream,
     }
+}
+
+/// Fork (specs/fork-rust-communication-prompt.md): the `communication` override, read the same way as the memory keys. It has
+/// its own reader because it is not a memory prompt and must work with memory off.
+pub async fn load_communication_override(home: &Path) -> Option<String> {
+    read(&home.join(".zcode").join(DIRECTORY), "communication").await
 }
 
 async fn read(directory: &Path, key: &str) -> Option<String> {

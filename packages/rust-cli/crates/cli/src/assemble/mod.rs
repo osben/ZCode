@@ -22,6 +22,7 @@ pub(crate) mod options;
 pub(crate) mod origins;
 pub(crate) mod peers;
 pub(crate) mod project_memory;
+pub(crate) mod prompt_overrides;
 pub(crate) mod request_headers;
 pub(crate) mod setup;
 pub(crate) mod shell;
@@ -713,6 +714,7 @@ pub(crate) async fn kernel(
     // specs/fork-rust-subagent-runtime-config.md).
     context.subagent_git_status = !spec.node_desktop;
     context.instruction_lookup = options::instruction_lookup(spec.node_desktop);
+    context.communication = options::communication_prompt(spec.node_desktop);
     // Fork: the Host decides the Gen UI output root for every agent it starts (`zcodeAgentProcessManager.ts`).
     context.desktop = spec.desktop_context.then(|| DesktopContext {
         gen_ui_root: env
@@ -762,6 +764,13 @@ pub(crate) async fn kernel(
     extensions.subagent_config = spec.subagent_config.clone();
     extensions.tool_search_modes = spec.tool_search_modes.clone();
     extensions.project_memory = spec.project_memory.clone();
+    // Fork (specs/fork-rust-communication-prompt.md): Node's `communication` override file, per session; it works with memory
+    // off, so it is not part of the project memory profile below.
+    if spec.node_desktop {
+        extensions.prompt_overrides = Some(Arc::new(prompt_overrides::OverrideFiles::new(
+            project_memory::overrides_home(env),
+        )));
+    }
     // Fork (specs/fork-rust-project-memory.md, slice 2): the desktop app-server's main sessions get Node's project memory
     // profile instead of the process wide auto-memory directory (which is off there since #665).
     if spec.node_desktop

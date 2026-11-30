@@ -15,7 +15,7 @@ use rust_cli_prompts::models;
 use rust_cli_prompts::texts::{self, render};
 
 use crate::analysis::PromptSection;
-use crate::config::{OutputStyle, Surface};
+use crate::config::{CommunicationPrompt, OutputStyle, Surface};
 use crate::render::{Bullet, bullets};
 use rust_cli_kernel_api::tool_names;
 
@@ -45,6 +45,8 @@ pub(crate) struct PromptFacts<'a> {
     /// Fork: the desktop app-server's main request with the default prompt gets Node's `# Finishing work` and
     /// `# Memory, notes and feedback` sections whatever the memory gate says (core `context/builder.ts`).
     pub node_tail: bool,
+    /// Fork: the Communication part of the default prompt (specs/fork-rust-communication-prompt.md).
+    pub communication: Communication<'a>,
     pub output_style: Option<&'a OutputStyle>,
     /// `--system-prompt` 的文字（cli-args.md §4）：有它时缺省段落不出现。
     pub custom: Option<&'a str>,
@@ -58,6 +60,25 @@ pub(crate) struct PromptFacts<'a> {
     /// Fork: Node's execution worktree section (`# Environment` and the sentence), already rendered
     /// (specs/fork-rust-execution-worktree-context.md). Not gated by incognito.
     pub worktree: Option<&'a str>,
+}
+
+/// Fork: the Communication part of a default prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Communication<'a> {
+    /// The three short sections `Communication`, `Pronouns` and `Caution`.
+    Lean,
+    /// Node's one section: the user's override, or Node's default text. Both paragraphs the short sections carry are inside
+    /// Node's text, so neither of them is sent again.
+    Node { text: Option<&'a str> },
+}
+
+impl<'a> Communication<'a> {
+    pub(crate) fn of(choice: CommunicationPrompt, text: Option<&'a str>) -> Self {
+        match choice {
+            CommunicationPrompt::Lean => Self::Lean,
+            CommunicationPrompt::Node => Self::Node { text },
+        }
+    }
 }
 
 /// Fork: what the `# Memory` section of a project memory session is rendered from.
@@ -159,14 +180,33 @@ fn session_sections(facts: &PromptFacts<'_>) -> Vec<PromptSection> {
     // guidance; Caution, the confirm-first paragraph, stays as the safety floor (Node `DEFAULT_CONFIRMATION_PARAGRAPH`).
     let harness = facts.incognito.is_none_or(|profile| profile.harness);
     let mut sections = Vec::new();
-    if harness {
-        sections.push(section(
-            "Communication",
-            texts::communication_lean().to_owned(),
-        ));
-        sections.push(section("Pronouns", texts::pronouns().to_owned()));
+    match facts.communication {
+        Communication::Lean => {
+            if harness {
+                sections.push(section(
+                    "Communication",
+                    texts::communication_lean().to_owned(),
+                ));
+                sections.push(section("Pronouns", texts::pronouns().to_owned()));
+            }
+            sections.push(section("Caution", texts::action_caution().to_owned()));
+        }
+        // Node's text carries the pronoun and confirm-first paragraphs itself; a session without `harness` keeps the
+        // confirm-first paragraph alone, as Node's identity section does.
+        Communication::Node { text } => {
+            if harness {
+                sections.push(section(
+                    "Communication",
+                    text.unwrap_or_else(|| texts::communication()).to_owned(),
+                ));
+            } else {
+                sections.push(section(
+                    "Caution",
+                    texts::communication_confirmation().to_owned(),
+                ));
+            }
+        }
     }
-    sections.push(section("Caution", texts::action_caution().to_owned()));
     if harness {
         sections.extend(guidance(facts).map(|text| section("Session guidance", text)));
     }

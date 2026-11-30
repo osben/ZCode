@@ -304,6 +304,16 @@ pub(crate) fn ext(
     ext
 }
 
+/// Fork: the desktop app-server's ports of the context assembler (project memory, the dream's reminders, the persisted prompt
+/// overrides). All None in the TUI and `-p`.
+#[derive(Default)]
+pub(crate) struct ContextDesktopPorts {
+    pub(crate) memory_roots: Option<Arc<dyn rust_cli_kernel_api::project_memory::MemoryRoots>>,
+    pub(crate) memory_updates: Option<Arc<rust_cli_kernel_api::dream::MemoryUpdates>>,
+    pub(crate) prompt_overrides:
+        Option<Arc<dyn rust_cli_kernel_api::prompt_overrides::PromptOverrides>>,
+}
+
 /// 上下文组装（context.md）：agent 清单由 agents 给出（L7），延迟工具由 ToolCatalog 给出（L11a），skill 清单与 MCP
 /// instructions 由 ext 给出（L9）。读过的文件被改动（tools-files.md §4.1）用文件工具的同一份 readFileState，远端机器上
 /// 读过的文件每台每步一次批量 stat（R3，remote-exec.md §20.7.4）；连上、断开远端机器时发机器清单提醒（§20.5.3）。
@@ -313,9 +323,13 @@ pub(crate) fn context(
     (agent_catalog, tools, ext): (&Arc<AgentCatalog>, &BaseTools, &Ext),
     incognito: &rust_cli_kernel_api::incognito::IncognitoProfiles,
     code: Option<Arc<dyn rust_cli_kernel_api::lsp::CodeIntelligence>>,
-    memory_roots: Option<Arc<dyn rust_cli_kernel_api::project_memory::MemoryRoots>>,
-    memory_updates: Option<Arc<rust_cli_kernel_api::dream::MemoryUpdates>>,
+    desktop: ContextDesktopPorts,
 ) -> Arc<PromptAssembler> {
+    let ContextDesktopPorts {
+        memory_roots,
+        memory_updates,
+        prompt_overrides,
+    } = desktop;
     let machine = ports.environments.primary_machine();
     let assembler = PromptAssembler::new(
         ContextPorts {
@@ -350,6 +364,10 @@ pub(crate) fn context(
     };
     let assembler = match memory_updates {
         Some(updates) => assembler.with_memory_updates(updates),
+        None => assembler,
+    };
+    let assembler = match prompt_overrides {
+        Some(overrides) => assembler.with_prompt_overrides(overrides),
         None => assembler,
     };
     Arc::new(assembler)

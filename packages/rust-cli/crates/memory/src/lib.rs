@@ -58,6 +58,6 @@ pub use extraction_scheduler::{Run, Scheduler, Snapshot, Status};
 pub use ids::IdSource;
 pub use index::format_project_memory_index;
 pub use manifest::scan_manifest;
-pub use overrides::{MemoryOverrides, load_memory_overrides};
+pub use overrides::{MemoryOverrides, load_communication_override, load_memory_overrides};
 pub use project::project_root;
 pub use project_root::ProjectMemoryRoot;

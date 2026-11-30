@@ -139,6 +139,7 @@ pub mod dream;
 pub mod memory_agent;
 pub mod memory_files;
 pub mod project_memory;
+pub mod prompt_overrides;
 pub mod remote_identity;
 pub mod run_ledger;
 pub mod sampling;

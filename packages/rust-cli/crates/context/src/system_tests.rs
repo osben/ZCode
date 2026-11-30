@@ -14,6 +14,7 @@ fn facts<'a>(tool_names: &'a [String], surface: Surface) -> PromptFacts<'a> {
         memory_dir: Some("/m/"),
         project: None,
         node_tail: false,
+        communication: Communication::Lean,
         output_style: None,
         custom: None,
         append: None,
@@ -322,4 +323,70 @@ fn the_static_block_is_global_and_there_is_no_desktop_section() {
             .iter()
             .all(|section| section.name != "ZCode Desktop Context")
     );
+}
+
+/// Fork (specs/fork-rust-communication-prompt.md): the Node option swaps the three short sections for Node's one section.
+#[test]
+fn the_node_communication_replaces_communication_pronouns_and_caution() {
+    let tools = names(&["Skill"]);
+    let mut facts = facts(&tools, Surface::Interactive);
+    facts.communication = Communication::Node { text: None };
+    let counted = sections(&facts);
+    let listed: Vec<&str> = counted.iter().map(|section| section.name).collect();
+    assert_eq!(
+        listed,
+        [
+            "Core instructions",
+            "Communication",
+            "Session guidance",
+            "Memory",
+            "Context management",
+            "Working style",
+            "Token budget",
+        ]
+    );
+    assert_eq!(counted[1].text, texts::communication());
+    let session = &system_blocks(&facts)[2].text;
+    assert!(session.starts_with(&format!(
+        "{}\n\n# Session-specific guidance",
+        texts::communication()
+    )));
+    assert_eq!(session.matches(texts::pronouns()).count(), 1);
+    assert_eq!(
+        session.matches(texts::communication_confirmation()).count(),
+        1
+    );
+    assert!(!session.contains(texts::action_caution()));
+
+    facts.communication = Communication::Node {
+        text: Some("Speak plainly."),
+    };
+    let counted = sections(&facts);
+    assert_eq!(counted[1].text, "Speak plainly.");
+    let session = &system_blocks(&facts)[2].text;
+    assert!(!session.contains(texts::pronouns()));
+    assert!(!session.contains(texts::communication_confirmation()));
+}
+
+#[test]
+fn the_node_communication_leaves_with_harness_and_the_floor_stays() {
+    use rust_cli_kernel_api::incognito::IncognitoProfile;
+    let tools = names(&["Skill"]);
+    let mut facts = facts(&tools, Surface::Interactive);
+    facts.communication = Communication::Node {
+        text: Some("Speak plainly."),
+    };
+    facts.incognito = Some(IncognitoProfile::LOCKDOWN);
+    let counted = sections(&facts);
+    let listed: Vec<&str> = counted.iter().map(|section| section.name).collect();
+    assert!(!listed.contains(&"Communication"), "{listed:?}");
+    assert!(listed.contains(&"Caution"), "{listed:?}");
+    let session = &system_blocks(&facts)[1].text;
+    assert!(!session.contains("Speak plainly."));
+    // The floor is Node's confirm-first paragraph, not zcode-rs's older wording.
+    assert_eq!(
+        session.matches(texts::communication_confirmation()).count(),
+        1
+    );
+    assert!(!session.contains(texts::action_caution()));
 }

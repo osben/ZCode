@@ -38,7 +38,7 @@ Sizes: S is under a day, M is a few days, L is a week or more. Sources are the p
 | Done (#653): user fallback `~/.agents/mcp.json`, `MCP_TIMEOUT` on the settings lane, retired CUA MCP filter                                                                               | S    |
 | Done (#657): `SendMessage` resume kept across a second rewind                                                                                                                             | M    |
 | Done (#667 to #671, slice 6 gate): memory: extraction, `/dream`, index and the Host switch ([fork-rust-project-memory.md](fork-rust-project-memory.md))                                   | L    |
-| System prompt overrides under `$HOME/.zcode/system-prompt/` other than the three memory keys                                                                                              | M    |
+| `communication` override and Node's Communication text done ([spec](fork-rust-communication-prompt.md)). Open: keys `cli-prefix`, `identity-intro`, `harness`, `context-management`       | M    |
 | Not needed: microcompaction. Node has no config source for it ([fork-rust-microcompaction.md](fork-rust-microcompaction.md))                                                              | M    |
 | Done (#658): topic resources, bot source guidance and group task permission scope. `ReplyToChannel` is off in Node too                                                                    | M    |
 | Done (#662): imported history `sharedContext` and `removePreviousImportedSessionHistory`                                                                                                  | M    |

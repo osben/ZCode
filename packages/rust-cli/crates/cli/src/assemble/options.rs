@@ -70,6 +70,16 @@ pub(crate) fn instruction_lookup(node_desktop: bool) -> rust_cli_runtime::Instru
     }
 }
 
+/// Fork: which Communication text this process sends. The desktop app-server sends Node's text and honours the `communication`
+/// override file; the TUI and `-p` keep the short zcode-rs sections (specs/fork-rust-communication-prompt.md).
+pub(crate) fn communication_prompt(node_desktop: bool) -> rust_cli_runtime::CommunicationPrompt {
+    if node_desktop {
+        rust_cli_runtime::CommunicationPrompt::Node
+    } else {
+        rust_cli_runtime::CommunicationPrompt::Lean
+    }
+}
+
 /// 自动记忆目录：建好后返回给提示词的展示文本（末尾带分隔符）；关闭或建不了时为 None。项目根经主 env 的文件端口
 /// 找，目录的位置与建法由 `layout` 决定（deployment.md §19.1）。
 pub(crate) async fn memory_dir(

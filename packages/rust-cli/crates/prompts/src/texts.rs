@@ -31,6 +31,12 @@ texts! {
     reminders_system_turns => "system/reminders_system_turns",
     reminders_tags => "system/reminders_tags",
     communication_lean => "system/communication_lean",
+    // Fork (specs/fork-rust-communication-prompt.md): Node's `DEFAULT_COMMUNICATION_PROMPT`, written by
+    // `scripts/rust-cli/communication-prompt-goldens.ts`. The desktop app-server sends it instead of the three short sections
+    // `communication_lean`, `pronouns` and `action_caution`.
+    communication => "system/communication",
+    // The last paragraph of that text, Node's `DEFAULT_CONFIRMATION_PARAGRAPH`: the floor of a desktop session without `harness`.
+    communication_confirmation => "system/communication_confirmation",
     pronouns => "system/pronouns",
     action_caution => "system/action_caution",
     guidance => "system/guidance",

@@ -85,7 +85,8 @@ pub use ext::{DreamExtension, DynamicWorkflowGating, ExtConfig, Extensions};
 pub use hook_transcripts::LocalHookTranscripts;
 pub use rust_cli_compact::{AutoCompactAt, CompactConfig, Thresholds as CompactThresholds};
 pub use rust_cli_context::{
-    Attribution, ContextConfig, DesktopContext, InstructionLookup, OutputStyle, Surface,
+    Attribution, CommunicationPrompt, ContextConfig, DesktopContext, InstructionLookup,
+    OutputStyle, Surface,
 };
 pub use workflow_gate::wired_workflow_tools;
 // hooks 快照（`LocalKernel::replace_hooks` 的参数）：前端的测试组装它不必依赖 hooks crate（修复线 F37 的 TUI 测试）。
@@ -387,8 +388,11 @@ impl LocalKernel {
             (&agent_catalog, &base, &ext),
             &incognito,
             extensions.code_intelligence.clone(),
-            extensions.memory_roots.clone(),
-            extensions.dream.as_ref().map(|dream| dream.updates.clone()),
+            assemble::ContextDesktopPorts {
+                memory_roots: extensions.memory_roots.clone(),
+                memory_updates: extensions.dream.as_ref().map(|dream| dream.updates.clone()),
+                prompt_overrides: extensions.prompt_overrides.clone(),
+            },
         );
         let sessions = OpenSessions::default();
         // W7-6: the process's one residency ledger, owned with the session table; the close and the deletion read it.
