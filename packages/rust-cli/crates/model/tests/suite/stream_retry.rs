@@ -80,9 +80,11 @@ async fn an_overload_before_any_content_is_resent() {
         "{shape:?}"
     );
     // 第二次响应的 6 个事件（`text_response`：开始、块开始、正文、块结束、用量、结束）。
-    assert_eq!(shape[2..], ["event"; 6], "{shape:?}");
+    // Fork: the notice of the first content frame comes before them.
+    assert_eq!(shape[2], "firstcontent", "{shape:?}");
+    assert_eq!(shape[3..], ["event"; 6], "{shape:?}");
     assert!(matches!(
-        items[2],
+        items[3],
         Ok(ModelStreamItem::Event(ModelEvent::MessageStart { .. }))
     ));
     let requests = server.requests();

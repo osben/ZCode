@@ -127,7 +127,7 @@ impl AskFeed {
                 )
             }
             ModelNotice::Resumed => self.executing().into_iter().collect(),
-            ModelNotice::Stalled { .. } => Vec::new(),
+            ModelNotice::Stalled { .. } | ModelNotice::FirstContent => Vec::new(),
         }
     }
 }

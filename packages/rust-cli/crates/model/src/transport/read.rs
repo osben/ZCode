@@ -148,6 +148,8 @@ pub(crate) struct Events<B> {
     received: bool,
     /// 越过了交出边界：`pending` 里的事件可以交出（provider-errors.md §3.2，修复线 F113）。
     crossed: bool,
+    /// Fork: the first content frame was noticed ([`ModelNotice::FirstContent`]).
+    content_noticed: bool,
     /// Fork: the body read so far while no SSE frame has arrived (`StreamDecoder::whole`), up to `WHOLE_LIMIT`.
     unframed: Option<Vec<u8>>,
 }
@@ -181,6 +183,7 @@ impl<B: Body> Events<B> {
             watch: Watch::new(limits, Instant::now()),
             received: false,
             crossed: false,
+            content_noticed: false,
             unframed: Some(Vec::new()),
         }
     }
@@ -279,6 +282,17 @@ impl<B: Body> Events<B> {
                 }
             }
             self.received |= self.pending.len() > before;
+            // Fork: the first content frame is noticed when it is decoded, before the hold of the retry boundary.
+            if !self.content_noticed
+                && self
+                    .pending
+                    .iter()
+                    .skip(before)
+                    .any(ModelEvent::starts_content)
+            {
+                self.content_noticed = true;
+                self.notices.push_back(ModelNotice::FirstContent);
+            }
             // 流的终止事件之后没有别的内容：之前扣住的一起交出。
             self.crossed = self.crossed
                 || self.decoder.finished()

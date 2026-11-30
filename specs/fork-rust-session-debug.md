@@ -43,10 +43,10 @@ Limits (`SESSION_DEBUG_LIMITS` and `session-debug.ts`): 200 rounds, 100 network 
 D1. **One owner per record, one writer.**
 
 - A main session's record is owned by its `Live` (state next to the telemetry). It is created with the `Live`, written
-  only from the `KernelEvent::ModelRequestCompleted` arm of the session's event handler, and dropped with the `Live` (a
+  only from the `KernelEvent::ModelRequestCompleted` and `KernelEvent::ModelNotice` arms of the session event handler, and dropped with the `Live` (a
   session close). Nothing else writes it.
 - A subagent child's record is owned by the process-wide `ChildDebug` of the `Context`: a FIFO of 16 children, keyed by
-  the child session id. It is written only by `ChildRuns::item` reading a live `ChildLive::ModelRequestCompleted` through
+  the child session id. It is written only by `ChildRuns::item` reading a live `ChildLive::ModelRequestCompleted` or a `ChildLive::Event` notice through
   the parent `Live` (a replayed request is skipped there already, so a replay never doubles a round). A child that is not
   among the last 16 is forgotten, a child already in the FIFO keeps its place when it is observed again (Node's `Map`
   insertion order). It is not dropped when the child ends: the open pane and the running row read it after the run.
@@ -89,7 +89,12 @@ usage, retries). Per call:
 
 - Dedupe: a call whose key (its message id, the request id) was already recorded is ignored whole (Node dedupes the event
   id, then the request id for rounds; Rust has one id for both). The key set is bounded to 2000, oldest dropped first.
-- One network entry, always, for every query source (a title, a compaction or a side request has an entry too):
+- A retry or stall notice (`ModelNotice::Retrying`, `ModelNotice::Stalled`) is one more entry, in order with the
+  requests, numbered `notice-<n>` per record. The notice reaches the record on the same event paths as the completed
+  request: `KernelEvent::ModelNotice` in `Live::observe` for a main session, the child run feed's
+  `ChildLive::Event(QueryEvent::ModelNotice)` through `ChildRuns::item` for a child (the same item path as the child's
+  telemetry facts). The transport's `Resumed` and `FirstContent` notices are not entries. Fields: see K1.
+- One network entry, always, for every completed request, whatever its query source (a title, a compaction or a side request has an entry too):
   `eventKey` and `requestId` are the message id, `traceId` the turn id of the current turn (empty when no turn is known),
   `recordedAt` the completion time in ms and `timestamp` the same instant as ISO 8601 UTC with milliseconds, `statusType`
   `model_request_completed`, `providerId` and `modelId` of the call's selection, `querySource` the request name
@@ -112,6 +117,14 @@ usage, retries). Per call:
   is `null` until the first main round, then `{hitRateRequestCount, totalInputTokens, totalCacheReadTokens, hitRate}`.
 - Trims: the newest 200 rounds and the newest 100 entries.
 
+D4a. **First content time.** `timeToFirstContentMs` of the metrics notification and the round's generation time start at the
+first content frame the wire delivered, as Node stamps it (`streamTiming.firstContentAt` in `model-execution.ts`, "before any
+content buffering"), not at the moment the transport releases the event. The transport holds a tool call's start and
+argument deltas until the block ends (the retry boundary, provider-errors.md section 3.2), so a tool call that starts at 2 s
+and ends at 5 s used to be stamped at 5 s. The transport now sends `ModelNotice::FirstContent` when the frame is decoded,
+once per response; the main loop reads the clock on it and does not forward it. The old stamp at the event stays as the
+fallback for a model port that sends no such notice (ACP, test doubles).
+
 D5. **No credentials, no bodies.** The record is built from numbers, ids and names only. There is no request or response
 data in `ModelCall`, so no header or body can reach the snapshot; the header maps are always empty. A future source of
 headers must redact as Node's adapter does before it reaches the record, and is a spec change first.
@@ -124,10 +137,14 @@ cold resume starts with empty records, as Node (its records are in memory).
 
 ## 3. Known differences (kept on purpose)
 
-K1. Only completed requests. The kernel announces nothing for a request that fails, retries, stalls or starts, so the
-Network section has no `model_request_started`, `model_request_failed`, `model_retry_scheduled` or
-`model_stream_stalled` entries, and `statusCode`, `reason`, `retryable`, `delayMs`, `idleMs`, `timeoutMs` and `message`
-are absent. Rounds are not affected (Node rounds are completed requests too).
+K1. Entries only for completed requests, retries and stalls. The kernel announces nothing when a request starts or fails, so
+there are no `model_request_started` or `model_request_failed` entries, and no `statusCode`, `reason` or `retryable`.
+A retry notice has no request id (`requestId` absent), no `maxAttempts` (Rust's `max_retries` is not known to count
+attempts as Node's does), no `statusCode` and no retry reason; its `message` is the error text cut to 2048 characters. A
+stall notice has no `attempt`, `idleMs`, `timeoutMs` or `message`: its `retry_in_ms` is the time left before the watchdog
+aborts, which is neither. A notice carries the identity of the request in flight: the session's model, `main_turn` (a
+main session) or `subagent` (a child), and the turn's trace and command. A main session labels every notice `main_turn`,
+because the notice does not say which request it came from. Rounds are not affected.
 
 K2. No headers. Rust keeps no request or response headers, so the header lists are empty and their counts 0 (the pane
 shows its "no headers" label). `baseURL`, `providerKind`, `transport` and `maxAttempts` are absent: the call does not carry
@@ -151,12 +168,15 @@ the same process).
 A1. A completed main request on an open session: the snapshot has one round and one entry, `cache` holds its totals, the
 tokens per second is the output over the generation time (the desktop E2E DBG01 case: first output at 2 s, end at 5 s,
 120 output tokens: 40).
-A2. The same sequence as Node, replayed from `packages/rust-cli/crates/protocol-zcode/tests/golden/session-debug.json`
+A2. The same sequence as Node (requests and notices), replayed from `packages/rust-cli/crates/protocol-zcode/tests/golden/session-debug.json`
 (written by `scripts/rust-cli/session-debug-goldens.ts` from Node's `observeSessionDebug`, `readSessionDebug`,
 `observeDetachedChildSessionDebug` and `readDetachedChildSessionDebug`): duplicate request id, a side request (entry,
 no round), a request without usage then one with usage, no first content, first content at the end, zero input, 205
 rounds and 105 entries (the trims, `requestIndex` past 200), a child's requests (entries, no round), a 17th child evicting
-the first, a child observed again keeping its place. Snapshots are equal.
+the first, a child observed again keeping its place, retry and stall notices of a session and of a child (message cut at 2048).
+Snapshots are equal.
+A6. A tool call whose arguments start at 2 s and whose block ends at 5 s is noticed at 2 s by the transport (a real
+transport read on a paused clock), and the main loop stamps the first content at that notice.
 A3. `session/debug` on an unopened id is `-32004`; with an extra key `-32602`; on an open session without records an empty
 snapshot; on an open child pane session with a FIFO record, that record.
 A4. A replayed child request does not make a round. A closed session's record is gone when the session opens again.

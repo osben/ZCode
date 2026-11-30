@@ -15,7 +15,7 @@ use rust_cli_kernel_api::env::{EnvPath, WorkspaceRef};
 use rust_cli_kernel_api::ids::{CommandId, EnvironmentId, MessageId, SessionId, TraceId, TurnId};
 use rust_cli_kernel_api::message::Usage;
 use rust_cli_kernel_api::metering::{CallStatus, ModelCall};
-use rust_cli_kernel_api::model::{ModelSelection, QuerySource};
+use rust_cli_kernel_api::model::{ModelError, ModelNotice, ModelSelection, QuerySource};
 use rust_cli_kernel_api::permission::PermissionMode;
 use rust_cli_kernel_api::session_api::{
     Ack, CommandEnvelope, CreateSession, EndReason, Kernel, KernelError, KernelEvent,
@@ -238,13 +238,49 @@ async fn send(fixture: &Fixture, session: &str, seq: u64, event: KernelEvent) {
         .await;
 }
 
+/// The error a golden retry message reads as (its text is the error's `Display`).
+fn error_of(message: &str) -> ModelError {
+    if let Some(text) = message.strip_prefix("rate limited: ") {
+        return ModelError::RateLimited {
+            message: text.to_owned(),
+            retry_after_ms: None,
+        };
+    }
+    if let Some(text) = message.strip_prefix("server error 503: ") {
+        return ModelError::Server {
+            status: 503,
+            message: text.to_owned(),
+        };
+    }
+    let text = message
+        .strip_prefix("network error: ")
+        .expect("golden error");
+    ModelError::Network {
+        message: text.to_owned(),
+    }
+}
+
+/// The `ModelNotice` of a golden notice step.
+fn notice_of(kind: &str, item: &Value) -> ModelNotice {
+    match kind {
+        "retrying" => ModelNotice::Retrying {
+            attempt: u32::try_from(item["attempt"].as_u64().unwrap()).unwrap(),
+            max_retries: 5,
+            delay_ms: item["delayMs"].as_u64().unwrap(),
+            error: error_of(item["message"].as_str().unwrap()),
+        },
+        "stalled" => ModelNotice::Stalled { retry_in_ms: 3_000 },
+        other => panic!("golden notice {other}"),
+    }
+}
+
 /// Node's own snapshot of each scenario, replayed through the session's event sink: the turn is opened with the
 /// golden's trace and query ids (the pump learns them from the turn's events), then each request completes.
 #[tokio::test]
 async fn the_snapshot_of_each_scenario_is_the_one_node_builds() {
     let golden: Value = serde_json::from_str(GOLDEN).unwrap();
     let scenarios = golden["main"].as_array().unwrap();
-    assert!(scenarios.len() >= 9);
+    assert!(scenarios.len() >= 10);
     for scenario in scenarios {
         let fixture = fixture().await;
         let calls = scenario["calls"].as_array().unwrap();
@@ -272,15 +308,15 @@ async fn the_snapshot_of_each_scenario_is_the_one_node_builds() {
                 .await;
             }
             seq += 1;
-            send(
-                &fixture,
-                OPEN,
-                seq,
-                KernelEvent::ModelRequestCompleted {
+            let event = match item["notice"].as_str() {
+                Some(kind) => KernelEvent::ModelNotice {
+                    notice: notice_of(kind, item),
+                },
+                None => KernelEvent::ModelRequestCompleted {
                     call: Box::new(call_of(item)),
                 },
-            )
-            .await;
+            };
+            send(&fixture, OPEN, seq, event).await;
         }
         let expected = numbers_as_floats(&scenario["snapshot"]);
         let mut actual =

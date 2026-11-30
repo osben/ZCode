@@ -388,6 +388,29 @@ pub enum ModelEvent {
     MessageStop,
 }
 
+impl ModelEvent {
+    /// Fork (F105, specs/fork-rust-session-debug.md): the event is the first content of a response: a non-empty text or
+    /// reasoning delta, a tool argument delta, or the start of a tool_use block (the frames Node's
+    /// `providerSseFrameHasContent` counts).
+    pub fn starts_content(&self) -> bool {
+        match self {
+            Self::BlockDelta {
+                delta: BlockDelta::Text(text) | BlockDelta::Thinking(text),
+                ..
+            } => !text.is_empty(),
+            Self::BlockDelta {
+                delta: BlockDelta::InputJson(_),
+                ..
+            }
+            | Self::BlockStart {
+                block: ContentBlock::ToolUse { .. },
+                ..
+            } => true,
+            _ => false,
+        }
+    }
+}
+
 /// 模型请求失败。主循环按类型决定重试、压缩或回退，不解析错误文本。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -597,6 +620,11 @@ pub enum ModelNotice {
     Stalled { retry_in_ms: u64 },
     /// 前面的重试或停顿通知不再成立：重发的请求拿到了响应头，或停顿之后又收到了事件（清掉重试状态）。
     Resumed,
+    /// Fork (specs/fork-rust-session-debug.md): the first content frame of the response reached the client. The transport
+    /// holds a tool call's start and argument deltas until its block ends (retry boundary), so the events cannot tell
+    /// when the content arrived; this notice is sent when the frame is decoded, once per response. Node stamps the same
+    /// moment (`streamTiming.firstContentAt`). The main loop reads the clock on it and does not forward it.
+    FirstContent,
 }
 
 /// [`ModelPort::stream_with_notices`] 的元素。

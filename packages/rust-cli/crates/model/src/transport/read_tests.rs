@@ -151,6 +151,7 @@ async fn events_after_a_stall_resume_the_stream() {
         [
             "stalled(950)",
             "Resumed",
+            "FirstContent",
             "event",
             "event",
             "event",
@@ -251,6 +252,8 @@ async fn events_before_the_boundary_wait_for_the_first_text() {
     ];
     let mut read = events(start, chunks, limits(10_000));
     let cancel = CancellationToken::new();
+    // Fork: the first content frame is noticed when it is decoded, ahead of the held events.
+    assert_eq!(shape(read.next(&cancel).await), "FirstContent");
     assert_eq!(shape(read.next(&cancel).await), "event");
     // 第一项在非空增量到达（40 ms）时才交出。
     assert_eq!(start.elapsed(), Duration::from_millis(40));
@@ -293,6 +296,7 @@ async fn a_failure_after_the_boundary_goes_to_the_caller() {
     assert_eq!(
         shapes,
         [
+            "FirstContent",
             "event",
             "event",
             "event",
@@ -350,4 +354,69 @@ async fn a_whole_json_message_is_read_as_the_stream() {
     // A body that is not a message stays a truncated stream.
     let mut other = finite(vec![r#"{"unexpected":true}"#.to_owned()]);
     assert_eq!(drain(&mut other).await, ["early(Truncated)"]);
+}
+
+/// Fork (specs/fork-rust-session-debug.md): Node stamps the first content at the first non-empty wire frame, before any
+/// buffering (`providerSseFrameHasContent` in `model-execution.ts`). A tool call's start and argument deltas are held
+/// until the block ends, so the stamp is its own notice, delivered when the frame arrives: args start at 2 s, the
+/// block ends at 5 s.
+#[tokio::test(start_paused = true)]
+async fn the_first_content_of_a_tool_call_is_noticed_when_it_arrives_not_when_it_is_released() {
+    let start = Instant::now();
+    let tool_start = sse(
+        "content_block_start",
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"Read","input":{}}}"#,
+    );
+    let tool_delta = sse(
+        "content_block_delta",
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"a\":1}"}}"#,
+    );
+    let tool_stop = sse(
+        "content_block_stop",
+        r#"{"type":"content_block_stop","index":0}"#,
+    );
+    let chunks = vec![
+        (0, message_start()),
+        (2_000, tool_start),
+        (2_100, tool_delta),
+        (5_000, tool_stop),
+    ];
+    // A stall notice only after 8 s of silence, so the seconds-long gaps of the script are not stalls.
+    let quiet = StreamIdle {
+        events: Some(Duration::from_secs(30)),
+        bytes: Some(ByteIdle::Fixed(Duration::from_secs(30))),
+        stall_notice: Duration::from_secs(8),
+    }
+    .limits(Duration::from_secs(300));
+    let mut read = events(start, chunks, quiet);
+    let cancel = CancellationToken::new();
+    assert_eq!(shape(read.next(&cancel).await), "FirstContent");
+    assert_eq!(start.elapsed(), Duration::from_millis(2_000));
+    // The held events are released with the block's end.
+    assert_eq!(shape(read.next(&cancel).await), "event");
+    assert_eq!(start.elapsed(), Duration::from_millis(5_000));
+}
+
+/// An empty text delta is not content, and only the first content frame is noticed.
+#[tokio::test(start_paused = true)]
+async fn an_empty_delta_is_not_content_and_the_notice_is_sent_once() {
+    let start = Instant::now();
+    let chunks = vec![
+        (0, message_start()),
+        (10, text_start()),
+        (20, text_delta("")),
+        (40, text_delta("Hi")),
+        (50, text_delta("there")),
+    ];
+    let mut read = events(start, chunks, limits(10_000));
+    let cancel = CancellationToken::new();
+    assert_eq!(shape(read.next(&cancel).await), "FirstContent");
+    assert_eq!(start.elapsed(), Duration::from_millis(40));
+    let mut notices = 0;
+    for _ in 0..5 {
+        if shape(read.next(&cancel).await) == "FirstContent" {
+            notices += 1;
+        }
+    }
+    assert_eq!(notices, 0);
 }

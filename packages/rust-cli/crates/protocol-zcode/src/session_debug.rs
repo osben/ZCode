@@ -16,9 +16,11 @@ use rust_cli_base::civil::civil_from_days;
 use rust_cli_base::sync::LockUnpoisoned;
 use rust_cli_base::units;
 use rust_cli_kernel_api::metering::{ModelCall, output_tps};
-use rust_cli_kernel_api::model::QuerySource;
+use rust_cli_kernel_api::model::{ModelNotice, QuerySource};
 use serde_json::{Map, Value, json};
 
+/// Node `MAX_MESSAGE_LENGTH`: a network entry's message.
+const MESSAGE_LIMIT: usize = 2_048;
 /// Node `SESSION_DEBUG_LIMITS`.
 const ROUNDS_LIMIT: usize = 200;
 const NETWORK_LIMIT: usize = 100;
@@ -35,6 +37,18 @@ pub(crate) struct Moment<'a> {
     pub query_id: Option<&'a str>,
 }
 
+/// Who a retry or stall notice belongs to: the request in flight when it was announced. A notice carries no request id.
+pub(crate) struct Identity<'a> {
+    pub trace_id: &'a str,
+    /// The command of the turn, for a main thread request of a main session.
+    pub query_id: Option<&'a str>,
+    pub provider: &'a str,
+    pub model: &'a str,
+    /// `main_turn` for a main session, `subagent` for a child.
+    pub source: &'a str,
+    pub now_ms: u64,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Cache {
     requests: u64,
@@ -48,6 +62,8 @@ pub(crate) struct SessionDebug {
     rounds: VecDeque<Value>,
     network: VecDeque<Value>,
     cache: Option<Cache>,
+    /// The notices recorded so far; numbers their event keys (`notice-<n>`).
+    notices: u64,
     /// Node `hasUnknownCacheUsage`: a main round without usage keeps the totals' hit rate unknown for good.
     unknown_cache: bool,
     seen: HashSet<String>,
@@ -61,6 +77,7 @@ impl SessionDebug {
             rounds: VecDeque::new(),
             network: VecDeque::new(),
             cache: None,
+            notices: 0,
             unknown_cache: false,
             seen: HashSet::new(),
             order: VecDeque::new(),
@@ -184,6 +201,48 @@ impl SessionDebug {
         trim(&mut self.rounds, ROUNDS_LIMIT);
     }
 
+    /// A retry or stall notice (Node `model_retry_scheduled` and `model_stream_stalled`). The notice has the failed attempt,
+    /// the wait and the error text for a retry, and nothing but its place for a stall (Node's idle and timeout times are
+    /// not the notice's `retry_in_ms`); every other notice is not an entry.
+    pub(crate) fn notice(&mut self, notice: &ModelNotice, who: &Identity<'_>) {
+        let (status, retry) = match notice {
+            ModelNotice::Retrying {
+                attempt,
+                delay_ms,
+                error,
+                ..
+            } => ("model_retry_scheduled", Some((*attempt, *delay_ms, error))),
+            ModelNotice::Stalled { .. } => ("model_stream_stalled", None),
+            ModelNotice::Resumed | ModelNotice::FirstContent => return,
+        };
+        self.notices += 1;
+        let mut entry = Map::new();
+        entry.insert("eventKey".into(), json!(format!("notice-{}", self.notices)));
+        entry.insert("traceId".into(), json!(who.trace_id));
+        entry.insert("recordedAt".into(), json!(who.now_ms));
+        entry.insert("statusType".into(), json!(status));
+        entry.insert("providerId".into(), json!(who.provider));
+        entry.insert("modelId".into(), json!(who.model));
+        entry.insert("querySource".into(), json!(who.source));
+        if let Some(query) = who.query_id {
+            entry.insert("queryId".into(), json!(query));
+        }
+        entry.insert("timestamp".into(), json!(iso(who.now_ms)));
+        if let Some((attempt, delay_ms, error)) = retry {
+            entry.insert("attempt".into(), json!(attempt));
+            entry.insert("nextAttempt".into(), json!(u64::from(attempt) + 1));
+            entry.insert("delayMs".into(), json!(delay_ms));
+            let message: String = error.to_string().chars().take(MESSAGE_LIMIT).collect();
+            entry.insert("message".into(), json!(message));
+        }
+        entry.insert("requestHeaders".into(), json!({}));
+        entry.insert("responseHeaders".into(), json!({}));
+        entry.insert("requestHeaderCount".into(), json!(0));
+        entry.insert("responseHeaderCount".into(), json!(0));
+        self.network.push_back(Value::Object(entry));
+        trim(&mut self.network, NETWORK_LIMIT);
+    }
+
     /// Node `SessionDebugSnapshot`: exactly the schema's keys (strict at every level).
     pub(crate) fn snapshot(&self) -> Value {
         let cache = self.cache.map(|cache| {
@@ -241,7 +300,8 @@ pub(crate) struct ChildDebug {
 }
 
 impl ChildDebug {
-    pub(crate) fn observe(&self, child: &str, call: &ModelCall, trace_id: &str) {
+    /// The child's record, made when it is new (the oldest child is forgotten past 16).
+    fn with_record(&self, child: &str, write: impl FnOnce(&mut SessionDebug)) {
         let mut children = self.children.lock_unpoisoned();
         let at = match children.iter().position(|(id, _)| id == child) {
             Some(at) => at,
@@ -253,13 +313,23 @@ impl ChildDebug {
                 children.len() - 1
             }
         };
-        children[at].1.observe(
-            call,
-            &Moment {
-                trace_id,
-                query_id: None,
-            },
-        );
+        write(&mut children[at].1);
+    }
+
+    pub(crate) fn observe(&self, child: &str, call: &ModelCall, trace_id: &str) {
+        self.with_record(child, |record| {
+            record.observe(
+                call,
+                &Moment {
+                    trace_id,
+                    query_id: None,
+                },
+            );
+        });
+    }
+
+    pub(crate) fn notice(&self, child: &str, notice: &ModelNotice, who: &Identity<'_>) {
+        self.with_record(child, |record| record.notice(notice, who));
     }
 
     pub(crate) fn snapshot(&self, child: &str) -> Option<Value> {

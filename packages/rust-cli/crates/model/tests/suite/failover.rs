@@ -235,8 +235,13 @@ async fn retries_are_reported_as_notices() {
         items.get(1),
         Some(Ok(ModelStreamItem::Notice(ModelNotice::Resumed)))
     ));
+    // Fork: the notice of the first content frame comes before the response's events.
+    assert!(matches!(
+        items.get(2),
+        Some(Ok(ModelStreamItem::Notice(ModelNotice::FirstContent)))
+    ));
     assert!(
-        items[2..]
+        items[3..]
             .iter()
             .all(|item| matches!(item, Ok(ModelStreamItem::Event(_))))
     );

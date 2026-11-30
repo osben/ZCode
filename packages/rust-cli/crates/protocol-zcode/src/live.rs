@@ -384,6 +384,20 @@ impl Live {
             if let Some((call, trace)) = &read.debug {
                 self.context.child_debug.observe(child, call, trace);
             }
+            if let Some((notice, trace, provider)) = &read.debug_notice {
+                self.context.child_debug.notice(
+                    child,
+                    notice,
+                    &crate::session_debug::Identity {
+                        trace_id: trace,
+                        query_id: None,
+                        provider: &provider.provider,
+                        model: &provider.model,
+                        source: "subagent",
+                        now_ms: now,
+                    },
+                );
+            }
             // Facts and metrics drain together, as `collect` does: a metric buffered earlier in this batch is not held
             // back until the next write.
             (
@@ -1596,23 +1610,36 @@ impl SessionSink for Live {
                 }
                 _ => None,
             };
-            // `session/debug`: the same completed request, recorded in the same step (one writer).
-            let debug = match &event.event {
-                KernelEvent::ModelRequestCompleted { call } => Some((
-                    call,
-                    telemetry.turn_id().unwrap_or_default().to_owned(),
-                    telemetry.query_id(call).map(str::to_owned),
-                )),
+            // `session/debug`: the same completed request, and the retry and stall notices of the request in flight,
+            // recorded in the same step (one writer). The turn and command are the telemetry's.
+            let trace = telemetry.turn_id().unwrap_or_default().to_owned();
+            let command = telemetry.command_id().map(str::to_owned);
+            let query = match &event.event {
+                KernelEvent::ModelRequestCompleted { call } => {
+                    telemetry.query_id(call).map(str::to_owned)
+                }
                 _ => None,
             };
-            if let Some((call, trace, query)) = debug {
-                state.debug.observe(
+            match &event.event {
+                KernelEvent::ModelRequestCompleted { call } => state.debug.observe(
                     call,
                     &crate::session_debug::Moment {
                         trace_id: &trace,
                         query_id: query.as_deref(),
                     },
-                );
+                ),
+                KernelEvent::ModelNotice { notice } => state.debug.notice(
+                    notice,
+                    &crate::session_debug::Identity {
+                        trace_id: &trace,
+                        query_id: command.as_deref(),
+                        provider: &provider.provider,
+                        model: &provider.model,
+                        source: "main_turn",
+                        now_ms: now,
+                    },
+                ),
+                _ => {}
             }
             state.facts.extend(facts);
             state.metrics.extend(metric);

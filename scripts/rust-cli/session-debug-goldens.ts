@@ -53,6 +53,31 @@ interface Call {
   queryId: string | null;
 }
 
+/** A retry or stall notice of the request in flight (Rust's `ModelNotice::Retrying` and `ModelNotice::Stalled`). */
+interface NoticeStep {
+  notice: "retrying" | "stalled";
+  traceId: string;
+  queryId: string | null;
+  providerId: string;
+  modelId: string;
+  atMs: number;
+  /** retrying: the failed attempt, the wait before the next one, and the error text. */
+  attempt?: number;
+  delayMs?: number;
+  message?: string;
+}
+type Step = Call | NoticeStep;
+
+// The test session of the Rust replay selects `fixture/scripted` and its clock reads 5 ms.
+const notice = (overrides: Partial<NoticeStep> & Pick<NoticeStep, "notice">): NoticeStep => ({
+  traceId: "turn_1",
+  queryId: "command_1",
+  providerId: "fixture",
+  modelId: "scripted",
+  atMs: 5,
+  ...overrides,
+});
+
 const call = (requestId: string, overrides: Partial<Call> = {}): Call => ({
   requestId,
   source: "main_turn",
@@ -73,7 +98,36 @@ const call = (requestId: string, overrides: Partial<Call> = {}): Call => ({
  * carry `subagent` (`querySourceForTask`, core `runtime/methods/turn-model-step-usage.ts`), so Node's child record has
  * entries and no rounds.
  */
-function eventOf(sessionId: string, item: Call): SessionEvent {
+function eventOf(sessionId: string, item: Step, noticeId: string, child: boolean): SessionEvent {
+  if ("notice" in item) {
+    return {
+      id: noticeId,
+      sessionId,
+      traceId: item.traceId,
+      turnId: "turn",
+      sequenceNumber: 1,
+      timestamp: new Date(item.atMs),
+      type: SessionEventType.ModelNetworkStatus,
+      payload: {
+        type: item.notice === "retrying" ? "model_retry_scheduled" : "model_stream_stalled",
+        querySource: child ? "subagent" : "main_turn",
+        ...(item.queryId ? { queryId: item.queryId } : {}),
+        providerId: item.providerId,
+        modelId: item.modelId,
+        timestamp: new Date(item.atMs).toISOString(),
+        ...(item.notice === "retrying"
+          ? {
+              attempt: item.attempt,
+              nextAttempt: (item.attempt ?? 0) + 1,
+              delayMs: item.delayMs,
+              message: item.message,
+            }
+          : {}),
+        requestHeaders: {},
+        responseHeaders: {},
+      },
+    } as SessionEvent;
+  }
   const querySource = item.source;
   return {
     id: item.requestId,
@@ -116,11 +170,11 @@ const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 
 interface Main {
   name: string;
-  calls: Call[];
+  calls: Step[];
 }
 interface Children {
   name: string;
-  children: { sessionId: string; calls: Call[] }[];
+  children: { sessionId: string; calls: Step[] }[];
 }
 
 const mains: Main[] = [
@@ -187,6 +241,28 @@ const mains: Main[] = [
     ],
   },
   {
+    name: "retry and stall notices between requests are entries with the request's identity",
+    calls: [
+      call("req_1"),
+      notice({
+        notice: "retrying",
+        attempt: 1,
+        delayMs: 2_000,
+        message: "rate limited: slow down",
+      }),
+      notice({ notice: "stalled" }),
+      notice({
+        notice: "retrying",
+        attempt: 2,
+        delayMs: 4_000,
+        message: `network error: ${"x".repeat(2_100)}`,
+        traceId: "turn_2",
+        queryId: "command_2",
+      }),
+      call("req_2", { traceId: "turn_2", queryId: "command_2" }),
+    ],
+  },
+  {
     name: "205 main requests trim to 200 rounds and 100 entries",
     calls: Array.from({ length: 205 }, (_, index) =>
       call(`req_${index + 1}`, {
@@ -223,6 +299,34 @@ const children: Children[] = [
     ],
   },
   {
+    name: "a child's retry and stall notices are entries",
+    children: [
+      {
+        sessionId: "child_notices",
+        calls: [
+          notice({
+            notice: "retrying",
+            attempt: 1,
+            delayMs: 1_000,
+            message: "server error 503: overloaded",
+            traceId: "turn_c",
+            queryId: null,
+            providerId: "child-provider",
+            modelId: "child-model",
+          }),
+          notice({
+            notice: "stalled",
+            traceId: "turn_c",
+            queryId: null,
+            providerId: "child-provider",
+            modelId: "child-model",
+          }),
+          call("child_notice_req", { source: "subagent", queryId: null, traceId: "turn_c" }),
+        ],
+      },
+    ],
+  },
+  {
     name: "a 17th new child evicts the oldest; an observed child keeps its place",
     children: [
       ...Array.from({ length: 17 }, (_, index) => ({
@@ -245,7 +349,12 @@ const children: Children[] = [
 const mainResults = mains.map((scenario) => {
   const sessionId = "session_main";
   const record = { app: { sessionId } };
-  for (const item of scenario.calls) observeSessionDebug(record, eventOf(sessionId, item));
+  let notices = 0;
+  for (const item of scenario.calls)
+    observeSessionDebug(
+      record,
+      eventOf(sessionId, item, "notice" in item ? `notice-${++notices}` : "", false),
+    );
   return {
     name: scenario.name,
     sessionId,
@@ -255,9 +364,23 @@ const mainResults = mains.map((scenario) => {
 });
 
 const childResults = children.map((scenario) => {
+  // Rust numbers a record's notices from 1, per record.
+  const counts = new Map<string, number>();
+  const nextNotice = (id: string): number => {
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+    return counts.get(id)!;
+  };
   for (const child of scenario.children)
     for (const item of child.calls)
-      observeDetachedChildSessionDebug(child.sessionId, eventOf(child.sessionId, item));
+      observeDetachedChildSessionDebug(
+        child.sessionId,
+        eventOf(
+          child.sessionId,
+          item,
+          "notice" in item ? `notice-${nextNotice(child.sessionId)}` : "",
+          true,
+        ),
+      );
   return {
     name: scenario.name,
     children: scenario.children.map((child) => {

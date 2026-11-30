@@ -4,11 +4,11 @@
 use rust_cli_kernel_api::ids::MessageId;
 use rust_cli_kernel_api::message::Usage;
 use rust_cli_kernel_api::metering::{CallStatus, ModelCall};
-use rust_cli_kernel_api::model::{ModelSelection, QuerySource};
+use rust_cli_kernel_api::model::{ModelError, ModelNotice, ModelSelection, QuerySource};
 use rust_cli_kernel_api::side_request::SideSource;
 use serde_json::{Value, json};
 
-use super::{ChildDebug, Moment, SessionDebug};
+use super::{ChildDebug, Identity, Moment, SessionDebug};
 
 const GOLDEN: &str = include_str!("../tests/golden/session-debug.json");
 
@@ -59,20 +59,61 @@ fn call_of(item: &Value) -> ModelCall {
     call
 }
 
+/// The notice a golden step reads as (a retry message is the error's `Display`).
+fn notice_of(kind: &str, item: &Value) -> ModelNotice {
+    match kind {
+        "retrying" => {
+            let message = item["message"].as_str().unwrap();
+            let error = message.strip_prefix("server error 503: ").map_or_else(
+                || ModelError::Network {
+                    message: message.to_owned(),
+                },
+                |text| ModelError::Server {
+                    status: 503,
+                    message: text.to_owned(),
+                },
+            );
+            ModelNotice::Retrying {
+                attempt: u32::try_from(item["attempt"].as_u64().unwrap()).unwrap(),
+                max_retries: 5,
+                delay_ms: item["delayMs"].as_u64().unwrap(),
+                error,
+            }
+        }
+        "stalled" => ModelNotice::Stalled { retry_in_ms: 3_000 },
+        other => panic!("golden notice {other}"),
+    }
+}
+
 /// The children of each golden scenario, observed in order and read at the end: Node's FIFO of 16 forgets the oldest
 /// new child, and a child observed again keeps its place.
 #[test]
 fn the_children_are_the_ones_node_keeps() {
     let golden: Value = serde_json::from_str(GOLDEN).unwrap();
     let scenarios = golden["children"].as_array().unwrap();
-    assert!(scenarios.len() >= 2);
+    assert!(scenarios.len() >= 3);
     for scenario in scenarios {
         let children = ChildDebug::default();
         let entries = scenario["children"].as_array().unwrap();
         for child in entries {
             let id = child["sessionId"].as_str().unwrap();
             for item in child["calls"].as_array().unwrap() {
-                children.observe(id, &call_of(item), item["traceId"].as_str().unwrap());
+                let trace = item["traceId"].as_str().unwrap();
+                match item["notice"].as_str() {
+                    Some(kind) => children.notice(
+                        id,
+                        &notice_of(kind, item),
+                        &Identity {
+                            trace_id: trace,
+                            query_id: None,
+                            provider: item["providerId"].as_str().unwrap(),
+                            model: item["modelId"].as_str().unwrap(),
+                            source: "subagent",
+                            now_ms: item["atMs"].as_u64().unwrap(),
+                        },
+                    ),
+                    None => children.observe(id, &call_of(item), trace),
+                }
             }
         }
         for child in entries {
@@ -207,4 +248,27 @@ fn a_request_id_is_recorded_once_and_the_key_set_is_bounded() {
     main.observe(&call("a", QuerySource::Compact), &moment());
     assert_eq!(main.network.len(), 100);
     assert_eq!(main.network.back().unwrap()["requestId"], "a");
+}
+
+/// The notices that are not entries: the transport's `Resumed` and `FirstContent` change nothing.
+#[test]
+fn only_a_retry_and_a_stall_are_entries() {
+    let mut main = SessionDebug::new("main");
+    let who = Identity {
+        trace_id: "turn_1",
+        query_id: None,
+        provider: "p",
+        model: "m",
+        source: "main_turn",
+        now_ms: 7,
+    };
+    main.notice(&ModelNotice::Resumed, &who);
+    main.notice(&ModelNotice::FirstContent, &who);
+    assert!(!main.has_records());
+    main.notice(&ModelNotice::Stalled { retry_in_ms: 1 }, &who);
+    assert_eq!(
+        main.snapshot()["networkEntries"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(main.snapshot()["cache"], Value::Null);
 }

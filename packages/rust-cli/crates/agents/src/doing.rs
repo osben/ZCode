@@ -60,7 +60,7 @@ impl Doing {
                 ModelNotice::Stalled { retry_in_ms } => Some(Self::Stalled {
                     retry_in_ms: *retry_in_ms,
                 }),
-                ModelNotice::Resumed => None,
+                ModelNotice::Resumed | ModelNotice::FirstContent => None,
             },
         })
     }

@@ -1114,6 +1114,212 @@
       }
     },
     {
+      "name": "retry and stall notices between requests are entries with the request's identity",
+      "sessionId": "session_main",
+      "calls": [
+        {
+          "requestId": "req_1",
+          "source": "main_turn",
+          "startedAtMs": 1000,
+          "firstContentAtMs": 3000,
+          "completedAtMs": 6000,
+          "retries": 0,
+          "usage": {
+            "input": 200,
+            "output": 120,
+            "cacheRead": 800,
+            "cacheWrite": 0
+          },
+          "providerId": "provider",
+          "modelId": "model",
+          "traceId": "turn_1",
+          "queryId": "command_1"
+        },
+        {
+          "traceId": "turn_1",
+          "queryId": "command_1",
+          "providerId": "fixture",
+          "modelId": "scripted",
+          "atMs": 5,
+          "notice": "retrying",
+          "attempt": 1,
+          "delayMs": 2000,
+          "message": "rate limited: slow down"
+        },
+        {
+          "traceId": "turn_1",
+          "queryId": "command_1",
+          "providerId": "fixture",
+          "modelId": "scripted",
+          "atMs": 5,
+          "notice": "stalled"
+        },
+        {
+          "traceId": "turn_2",
+          "queryId": "command_2",
+          "providerId": "fixture",
+          "modelId": "scripted",
+          "atMs": 5,
+          "notice": "retrying",
+          "attempt": 2,
+          "delayMs": 4000,
+          "message": "network error: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        {
+          "requestId": "req_2",
+          "source": "main_turn",
+          "startedAtMs": 1000,
+          "firstContentAtMs": 3000,
+          "completedAtMs": 6000,
+          "retries": 0,
+          "usage": {
+            "input": 200,
+            "output": 120,
+            "cacheRead": 800,
+            "cacheWrite": 0
+          },
+          "providerId": "provider",
+          "modelId": "model",
+          "traceId": "turn_2",
+          "queryId": "command_2"
+        }
+      ],
+      "snapshot": {
+        "sessionId": "session_main",
+        "rounds": [
+          {
+            "eventKey": "req_1",
+            "requestId": "req_1",
+            "requestIndex": 1,
+            "recordedAt": 6000,
+            "usage": {
+              "inputTokens": 1000,
+              "outputTokens": 120,
+              "totalTokens": 1120,
+              "cachedInputTokens": 800,
+              "cachedWriteInputTokens": 0
+            },
+            "hitRate": 0.8,
+            "generationDurationMs": 3000,
+            "tokensPerSecond": 40
+          },
+          {
+            "eventKey": "req_2",
+            "requestId": "req_2",
+            "requestIndex": 2,
+            "recordedAt": 6000,
+            "usage": {
+              "inputTokens": 1000,
+              "outputTokens": 120,
+              "totalTokens": 1120,
+              "cachedInputTokens": 800,
+              "cachedWriteInputTokens": 0
+            },
+            "hitRate": 0.8,
+            "generationDurationMs": 3000,
+            "tokensPerSecond": 40
+          }
+        ],
+        "networkEntries": [
+          {
+            "eventKey": "req_1",
+            "traceId": "turn_1",
+            "recordedAt": 6000,
+            "statusType": "model_request_completed",
+            "requestId": "req_1",
+            "providerId": "provider",
+            "modelId": "model",
+            "querySource": "main_turn",
+            "queryId": "command_1",
+            "timestamp": "1970-01-01T00:00:06.000Z",
+            "attempt": 1,
+            "durationMs": 5000,
+            "requestHeaders": {},
+            "responseHeaders": {},
+            "requestHeaderCount": 0,
+            "responseHeaderCount": 0
+          },
+          {
+            "eventKey": "notice-1",
+            "traceId": "turn_1",
+            "recordedAt": 5,
+            "statusType": "model_retry_scheduled",
+            "providerId": "fixture",
+            "modelId": "scripted",
+            "querySource": "main_turn",
+            "queryId": "command_1",
+            "timestamp": "1970-01-01T00:00:00.005Z",
+            "attempt": 1,
+            "nextAttempt": 2,
+            "delayMs": 2000,
+            "message": "rate limited: slow down",
+            "requestHeaders": {},
+            "responseHeaders": {},
+            "requestHeaderCount": 0,
+            "responseHeaderCount": 0
+          },
+          {
+            "eventKey": "notice-2",
+            "traceId": "turn_1",
+            "recordedAt": 5,
+            "statusType": "model_stream_stalled",
+            "providerId": "fixture",
+            "modelId": "scripted",
+            "querySource": "main_turn",
+            "queryId": "command_1",
+            "timestamp": "1970-01-01T00:00:00.005Z",
+            "requestHeaders": {},
+            "responseHeaders": {},
+            "requestHeaderCount": 0,
+            "responseHeaderCount": 0
+          },
+          {
+            "eventKey": "notice-3",
+            "traceId": "turn_2",
+            "recordedAt": 5,
+            "statusType": "model_retry_scheduled",
+            "providerId": "fixture",
+            "modelId": "scripted",
+            "querySource": "main_turn",
+            "queryId": "command_2",
+            "timestamp": "1970-01-01T00:00:00.005Z",
+            "attempt": 2,
+            "nextAttempt": 3,
+            "delayMs": 4000,
+            "message": "network error: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "requestHeaders": {},
+            "responseHeaders": {},
+            "requestHeaderCount": 0,
+            "responseHeaderCount": 0
+          },
+          {
+            "eventKey": "req_2",
+            "traceId": "turn_2",
+            "recordedAt": 6000,
+            "statusType": "model_request_completed",
+            "requestId": "req_2",
+            "providerId": "provider",
+            "modelId": "model",
+            "querySource": "main_turn",
+            "queryId": "command_2",
+            "timestamp": "1970-01-01T00:00:06.000Z",
+            "attempt": 1,
+            "durationMs": 5000,
+            "requestHeaders": {},
+            "responseHeaders": {},
+            "requestHeaderCount": 0,
+            "responseHeaderCount": 0
+          }
+        ],
+        "cache": {
+          "hitRateRequestCount": 2,
+          "totalInputTokens": 2000,
+          "totalCacheReadTokens": 1600,
+          "hitRate": 0.8
+        }
+      }
+    },
+    {
       "name": "205 main requests trim to 200 rounds and 100 entries",
       "sessionId": "session_main",
       "calls": [
@@ -9942,6 +10148,109 @@
                 "recordedAt": 6000,
                 "statusType": "model_request_completed",
                 "requestId": "child_req_2",
+                "providerId": "provider",
+                "modelId": "model",
+                "querySource": "subagent",
+                "timestamp": "1970-01-01T00:00:06.000Z",
+                "attempt": 1,
+                "durationMs": 5000,
+                "requestHeaders": {},
+                "responseHeaders": {},
+                "requestHeaderCount": 0,
+                "responseHeaderCount": 0
+              }
+            ],
+            "cache": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a child's retry and stall notices are entries",
+      "children": [
+        {
+          "sessionId": "child_notices",
+          "calls": [
+            {
+              "traceId": "turn_c",
+              "queryId": null,
+              "providerId": "child-provider",
+              "modelId": "child-model",
+              "atMs": 5,
+              "notice": "retrying",
+              "attempt": 1,
+              "delayMs": 1000,
+              "message": "server error 503: overloaded"
+            },
+            {
+              "traceId": "turn_c",
+              "queryId": null,
+              "providerId": "child-provider",
+              "modelId": "child-model",
+              "atMs": 5,
+              "notice": "stalled"
+            },
+            {
+              "requestId": "child_notice_req",
+              "source": "subagent",
+              "startedAtMs": 1000,
+              "firstContentAtMs": 3000,
+              "completedAtMs": 6000,
+              "retries": 0,
+              "usage": {
+                "input": 200,
+                "output": 120,
+                "cacheRead": 800,
+                "cacheWrite": 0
+              },
+              "providerId": "provider",
+              "modelId": "model",
+              "traceId": "turn_c",
+              "queryId": null
+            }
+          ],
+          "snapshot": {
+            "sessionId": "child_notices",
+            "rounds": [],
+            "networkEntries": [
+              {
+                "eventKey": "notice-1",
+                "traceId": "turn_c",
+                "recordedAt": 5,
+                "statusType": "model_retry_scheduled",
+                "providerId": "child-provider",
+                "modelId": "child-model",
+                "querySource": "subagent",
+                "timestamp": "1970-01-01T00:00:00.005Z",
+                "attempt": 1,
+                "nextAttempt": 2,
+                "delayMs": 1000,
+                "message": "server error 503: overloaded",
+                "requestHeaders": {},
+                "responseHeaders": {},
+                "requestHeaderCount": 0,
+                "responseHeaderCount": 0
+              },
+              {
+                "eventKey": "notice-2",
+                "traceId": "turn_c",
+                "recordedAt": 5,
+                "statusType": "model_stream_stalled",
+                "providerId": "child-provider",
+                "modelId": "child-model",
+                "querySource": "subagent",
+                "timestamp": "1970-01-01T00:00:00.005Z",
+                "requestHeaders": {},
+                "responseHeaders": {},
+                "requestHeaderCount": 0,
+                "responseHeaderCount": 0
+              },
+              {
+                "eventKey": "child_notice_req",
+                "traceId": "turn_c",
+                "recordedAt": 6000,
+                "statusType": "model_request_completed",
+                "requestId": "child_notice_req",
                 "providerId": "provider",
                 "modelId": "model",
                 "querySource": "subagent",

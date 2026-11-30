@@ -272,3 +272,58 @@ async fn adapter_retries_are_counted_in_the_same_call() {
     assert_eq!(calls[0].1.retries, 2);
     assert_eq!(calls[0].1.status, CallStatus::Completed);
 }
+
+/// A model port whose transport noticed the first content frame when it arrived (before the events were released).
+struct Noticing(ScriptedModel);
+
+impl ModelPort for Noticing {
+    fn stream(
+        &self,
+        request: ModelRequest,
+        cancel: CancellationToken,
+    ) -> BoxStream<'static, Result<ModelEvent, ModelError>> {
+        self.0.stream(request, cancel)
+    }
+
+    fn stream_with_notices(
+        &self,
+        request: ModelRequest,
+        cancel: CancellationToken,
+    ) -> BoxStream<'static, Result<ModelStreamItem, ModelError>> {
+        let notice = stream::iter([Ok(ModelStreamItem::Notice(ModelNotice::FirstContent))]);
+        notice
+            .chain(
+                self.0
+                    .stream(request, cancel)
+                    .map(|item| item.map(ModelStreamItem::Event)),
+            )
+            .boxed()
+    }
+}
+
+/// Fork (specs/fork-rust-session-debug.md): the first content is the clock at the transport's notice, the moment the
+/// frame arrived, read once; the held events that follow do not read it again, and the notice is not shown to the UI.
+/// (The transport's own timing of the notice is tested in `model/src/transport/read_tests.rs`.)
+#[tokio::test]
+async fn the_first_content_is_stamped_at_the_transports_notice() {
+    let model = Arc::new(Noticing(ScriptedModel::new(vec![
+        tool_use_response("toolu_1", "Echo", &json!({"text": "hi"})),
+        text_response(&["done"]),
+    ])));
+    let tool: Arc<dyn rust_cli_kernel_api::tool::Tool> =
+        Arc::new(FakeTool::new("Echo", true, "ok"));
+    let (stop, sink) = run(model, vec![tool]).await;
+    stop.unwrap();
+    let calls = models(&sink);
+    // Read once before the request (10), once at the notice (20): the events after it read nothing for the stamp.
+    assert_eq!(
+        (calls[0].1.started_at_ms, calls[0].1.first_content_at_ms),
+        (10, Some(20))
+    );
+    assert!(
+        !sink
+            .events()
+            .iter()
+            .any(|event| format!("{event:?}").contains("FirstContent"))
+    );
+}

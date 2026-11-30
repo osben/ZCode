@@ -89,6 +89,9 @@ pub(crate) struct Read {
     /// Fork (specs/fork-rust-session-debug.md): the completed request of the item, with the run's turn id, for the
     /// child's `session/debug` record (`ChildDebug`). Live only, like the metrics.
     pub debug: Option<(Box<ModelCall>, String)>,
+    /// Fork: a retry or stall notice of the child's run, for its debug record: the notice, the run's turn id and the
+    /// model of the run.
+    pub debug_notice: Option<(rust_cli_kernel_api::model::ModelNotice, String, Provider)>,
     /// The watch closed with a run still being read (the feed fell behind): open a new one.
     pub reopen: bool,
 }
@@ -253,6 +256,13 @@ impl ChildRuns {
         let Some(reading) = record.reading.as_mut() else {
             return read;
         };
+        if let KernelEvent::ModelNotice { notice } = &event {
+            read.debug_notice = Some((
+                notice.clone(),
+                reading.turn.as_str().to_owned(),
+                reading.provider.clone(),
+            ));
+        }
         reading.seq += 1;
         read.facts = record.telemetry.observe(
             &event,
