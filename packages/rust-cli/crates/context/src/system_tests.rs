@@ -330,7 +330,10 @@ fn the_static_block_is_global_and_there_is_no_desktop_section() {
 fn the_node_communication_replaces_communication_pronouns_and_caution() {
     let tools = names(&["Skill"]);
     let mut facts = facts(&tools, Surface::Interactive);
-    facts.communication = Communication::Node { text: None };
+    facts.communication = Communication::Node {
+        text: None,
+        keys: KeyOverrides::default(),
+    };
     let counted = sections(&facts);
     let listed: Vec<&str> = counted.iter().map(|section| section.name).collect();
     assert_eq!(
@@ -360,6 +363,7 @@ fn the_node_communication_replaces_communication_pronouns_and_caution() {
 
     facts.communication = Communication::Node {
         text: Some("Speak plainly."),
+        keys: KeyOverrides::default(),
     };
     let counted = sections(&facts);
     assert_eq!(counted[1].text, "Speak plainly.");
@@ -368,6 +372,8 @@ fn the_node_communication_replaces_communication_pronouns_and_caution() {
     assert!(!session.contains(texts::communication_confirmation()));
 }
 
+/// Without `harness` the Communication section is gone, and the confirm-first paragraph is the last paragraph of the
+/// identity (static) block, once, as in Node (specs/fork-rust-system-prompt-keys.md K5). There is no `Caution` section.
 #[test]
 fn the_node_communication_leaves_with_harness_and_the_floor_stays() {
     use rust_cli_kernel_api::incognito::IncognitoProfile;
@@ -375,18 +381,32 @@ fn the_node_communication_leaves_with_harness_and_the_floor_stays() {
     let mut facts = facts(&tools, Surface::Interactive);
     facts.communication = Communication::Node {
         text: Some("Speak plainly."),
+        keys: KeyOverrides::default(),
     };
     facts.incognito = Some(IncognitoProfile::LOCKDOWN);
     let counted = sections(&facts);
     let listed: Vec<&str> = counted.iter().map(|section| section.name).collect();
     assert!(!listed.contains(&"Communication"), "{listed:?}");
-    assert!(listed.contains(&"Caution"), "{listed:?}");
-    let session = &system_blocks(&facts)[1].text;
+    assert!(!listed.contains(&"Caution"), "{listed:?}");
+    let blocks = system_blocks(&facts);
+    // Identity is off too: no first block, so the static block comes first.
+    assert_eq!(blocks.len(), 2);
+    let session = &blocks[1].text;
     assert!(!session.contains("Speak plainly."));
+    assert!(!session.contains(texts::communication_confirmation()));
+    assert!(!session.contains(texts::action_caution()));
     // The floor is Node's confirm-first paragraph, not zcode-rs's older wording.
+    assert!(
+        blocks[0]
+            .text
+            .ends_with(&format!("\n\n{}", texts::communication_confirmation()))
+    );
     assert_eq!(
-        session.matches(texts::communication_confirmation()).count(),
+        blocks[0]
+            .text
+            .matches(texts::communication_confirmation())
+            .count(),
         1
     );
-    assert!(!session.contains(texts::action_caution()));
+    assert!(!blocks[0].text.contains(texts::action_caution()));
 }

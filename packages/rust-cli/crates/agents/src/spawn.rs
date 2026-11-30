@@ -481,6 +481,7 @@ async fn run_loop(
                         &definition.prompt,
                         core.ports.incognito.get(&agent.child).as_ref(),
                         agent.execution_worktree.as_ref(),
+                        core.node_desktop,
                     )
                 },
                 inject_agents_md: agent.definition.inject_agents_md,

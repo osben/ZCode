@@ -13,7 +13,7 @@ use rust_cli_kernel_api::message::{ContentBlock, Message, UserMessage, UserOrigi
 use rust_cli_kernel_api::model::{ModelSelection, QuerySource};
 use rust_cli_kernel_api::orchestration::ContextRequest;
 use rust_cli_kernel_api::permission::PermissionMode;
-use rust_cli_kernel_api::prompt_overrides::PromptOverrides;
+use rust_cli_kernel_api::prompt_overrides::{PromptOverrides, SystemPromptOverrides};
 use rust_cli_kernel_api::testing::{FixedClock, MemoryEnvironment, SequentialIds};
 use serde_json::Value;
 
@@ -43,15 +43,22 @@ fn facts() -> EnvFacts {
 }
 
 /// A fixed override answer, counting the asks.
-struct Overrides {
-    text: Mutex<Option<String>>,
-    asked: AtomicUsize,
+pub(crate) struct Overrides {
+    answer: Mutex<SystemPromptOverrides>,
+    pub(crate) asked: AtomicUsize,
 }
 
 impl Overrides {
     fn new(text: Option<&str>) -> Arc<Self> {
+        Self::with(SystemPromptOverrides {
+            communication: text.map(str::to_owned),
+            ..SystemPromptOverrides::default()
+        })
+    }
+
+    pub(crate) fn with(answer: SystemPromptOverrides) -> Arc<Self> {
         Arc::new(Self {
-            text: Mutex::new(text.map(str::to_owned)),
+            answer: Mutex::new(answer),
             asked: AtomicUsize::new(0),
         })
     }
@@ -59,9 +66,9 @@ impl Overrides {
 
 #[async_trait]
 impl PromptOverrides for Overrides {
-    async fn communication(&self, _session: &SessionId) -> Option<String> {
+    async fn overrides(&self, _session: &SessionId) -> SystemPromptOverrides {
         self.asked.fetch_add(1, Ordering::SeqCst);
-        self.text.lock().unwrap().clone()
+        self.answer.lock().unwrap().clone()
     }
 }
 
@@ -70,9 +77,17 @@ fn assembler(
     overrides: Option<Arc<Overrides>>,
     incognito: Option<IncognitoProfile>,
 ) -> PromptAssembler {
-    let env = Arc::new(MemoryEnvironment::new(facts()));
     let mut config = ContextConfig::new(Surface::Print);
     config.communication = prompt;
+    assembler_with(config, overrides, incognito)
+}
+
+pub(crate) fn assembler_with(
+    config: ContextConfig,
+    overrides: Option<Arc<Overrides>>,
+    incognito: Option<IncognitoProfile>,
+) -> PromptAssembler {
+    let env = Arc::new(MemoryEnvironment::new(facts()));
     let profiles = IncognitoProfiles::default();
     profiles.record(&SessionId::new("s"), incognito);
     let mut context = PromptAssembler::new(
@@ -94,7 +109,7 @@ fn assembler(
     context
 }
 
-fn request(source: QuerySource) -> ContextRequest {
+pub(crate) fn request(source: QuerySource) -> ContextRequest {
     ContextRequest {
         tool_names: vec!["Read".to_owned()],
         ..ContextRequest::new(
@@ -110,7 +125,7 @@ fn request(source: QuerySource) -> ContextRequest {
     }
 }
 
-fn human() -> Message {
+pub(crate) fn human() -> Message {
     Message::User(UserMessage {
         stall_execution: None,
         workflow_meta: None,
@@ -298,7 +313,7 @@ async fn incognito_without_overrides_gets_the_default_text() {
     assert!(main_block(&context).await.starts_with("Speak plainly."));
 }
 
-/// Without `harness` the section is gone; the confirm-first paragraph stays once, as the floor.
+/// Without `harness` the section is gone; the confirm-first paragraph stays once, as the floor, in the static block.
 #[tokio::test]
 async fn incognito_without_harness_keeps_only_the_confirm_first_paragraph() {
     let context = assembler(
@@ -309,9 +324,17 @@ async fn incognito_without_harness_keeps_only_the_confirm_first_paragraph() {
     let session = main_block(&context).await;
     assert!(!session.contains("# Communicating with the user"));
     assert!(!session.contains("Speak plainly."));
-    assert_eq!(session.matches(CONFIRM).count(), 1, "{session}");
-    assert!(session.contains(&golden()["confirmation"].as_str().unwrap().to_owned()));
     assert!(!session.contains(PRONOUNS));
+    // The floor is the last paragraph of the identity (static) block, as Node's identity section has it, and no longer a
+    // session section (specs/fork-rust-system-prompt-keys.md K5).
+    assert!(!session.contains(CONFIRM), "{session}");
+    let built = context
+        .step(request(QuerySource::MainThread), &[human()])
+        .await
+        .unwrap();
+    let stable = &built.system[0].text;
+    assert_eq!(stable.matches(CONFIRM).count(), 1, "{stable}");
+    assert!(stable.ends_with(golden()["confirmation"].as_str().unwrap()));
 }
 
 #[tokio::test]
@@ -320,8 +343,8 @@ async fn a_closed_session_drops_what_the_port_froze() {
     struct Forgets(Mutex<Vec<String>>);
     #[async_trait]
     impl PromptOverrides for Forgets {
-        async fn communication(&self, _session: &SessionId) -> Option<String> {
-            None
+        async fn overrides(&self, _session: &SessionId) -> SystemPromptOverrides {
+            SystemPromptOverrides::default()
         }
         fn forget(&self, session: &SessionId) {
             self.0.lock().unwrap().push(session.as_str().to_owned());

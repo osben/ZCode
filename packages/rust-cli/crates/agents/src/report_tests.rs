@@ -83,12 +83,12 @@ fn an_incognito_child_drops_identity_and_keeps_the_confirmation_floor() {
     use rust_cli_kernel_api::incognito::IncognitoProfile;
     use rust_cli_prompts::agents as texts;
     use rust_cli_prompts::texts as context_texts;
-    let normal = super::system("PROMPT", None, None);
+    let normal = super::system("PROMPT", None, None, false);
     assert_eq!(normal.len(), 2);
     assert_eq!(normal[0].text, context_texts::identity());
     assert!(normal[1].text.contains(texts::notes()));
 
-    let locked = super::system("PROMPT", Some(&IncognitoProfile::LOCKDOWN), None);
+    let locked = super::system("PROMPT", Some(&IncognitoProfile::LOCKDOWN), None, false);
     assert_eq!(locked.len(), 1);
     let body = &locked[0].text;
     assert!(body.starts_with("PROMPT"));
@@ -105,8 +105,30 @@ fn an_incognito_child_drops_identity_and_keeps_the_confirmation_floor() {
             ..IncognitoProfile::LOCKDOWN
         }),
         None,
+        false,
     );
     assert_eq!(kept, normal);
+}
+
+/// The desktop child sends Node's default cli prefix (no final period); the lean sentence stays for the TUI and `-p`.
+/// An incognito child without `identity` sends neither.
+#[test]
+fn the_desktop_child_sends_nodes_cli_prefix() {
+    use rust_cli_kernel_api::incognito::IncognitoProfile;
+    use rust_cli_prompts::texts as context_texts;
+    let desktop = super::system("PROMPT", None, None, true);
+    let lean = super::system("PROMPT", None, None, false);
+    assert_eq!(
+        desktop[0].text,
+        "You are ZCode, an interactive coding agent"
+    );
+    assert_eq!(lean[0].text, "You are ZCode, an interactive coding agent.");
+    assert_eq!(desktop[0].text, context_texts::cli_prefix());
+    assert_eq!(desktop[0].cache_control, lean[0].cache_control);
+    assert_eq!(desktop[1..], lean[1..]);
+    let locked = super::system("PROMPT", Some(&IncognitoProfile::LOCKDOWN), None, true);
+    assert_eq!(locked.len(), 1);
+    assert!(!locked[0].text.contains(context_texts::cli_prefix()));
 }
 
 /// Node `buildSubagentExecutionWorktreeContext`: a subagent of a worktree session ends its system text with the notice
@@ -121,12 +143,17 @@ fn a_child_of_a_worktree_session_ends_with_the_env_block() {
         missing: false,
     };
     let block = "<env>\nExecution worktree: this session runs in a linked git worktree of /w (branch a); file changes stay in the worktree until they are merged.\n</env>";
-    let plain = super::system("PROMPT", None, None);
-    let with = super::system("PROMPT", None, Some(&fact));
+    let plain = super::system("PROMPT", None, None, false);
+    let with = super::system("PROMPT", None, Some(&fact), false);
     assert_eq!(with.len(), plain.len());
     assert_eq!(with[0], plain[0]);
     assert_eq!(with[1].text, format!("{}\n\n{block}", plain[1].text));
-    let locked = super::system("PROMPT", Some(&IncognitoProfile::LOCKDOWN), Some(&fact));
+    let locked = super::system(
+        "PROMPT",
+        Some(&IncognitoProfile::LOCKDOWN),
+        Some(&fact),
+        false,
+    );
     assert!(
         locked
             .last()

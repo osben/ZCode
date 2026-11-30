@@ -53,6 +53,9 @@ mod session_context;
 mod silent;
 mod subagent;
 mod system;
+mod system_keys;
+#[cfg(test)]
+mod system_keys_flow_tests;
 mod task_reminder;
 #[cfg(test)]
 mod worktree_tests;
@@ -170,7 +173,7 @@ pub struct PromptAssembler {
     read_seed: Option<Arc<dyn rust_cli_kernel_api::project_memory::ReadSeed>>,
     /// Fork: the open answers of `memory_roots`, by session.
     projects: Projects,
-    /// Fork (specs/fork-rust-communication-prompt.md): the desktop app-server's `communication` override, frozen per session.
+    /// Fork (specs/fork-rust-communication-prompt.md): the desktop app-server's system prompt overrides, frozen per session.
     prompt_overrides: Option<Arc<dyn rust_cli_kernel_api::prompt_overrides::PromptOverrides>>,
     /// Fork (specs/fork-rust-reply-language.md): the Host's reply language, read on every collection of the main thread's
     /// input attachments; only the desktop app-server has one.
@@ -733,7 +736,7 @@ impl ContextBuilder for PromptAssembler {
             .await?;
         let worktree = crate::worktree_section(&request);
         let memory = self.memory(&request).await;
-        let communication_override = self.communication_override(&request).await;
+        let key_overrides = self.prompt_key_overrides(&request).await;
         let facts = PromptFacts {
             surface: self.config.surface,
             system_turns: crate::system::facts_system_turns(&request),
@@ -745,10 +748,7 @@ impl ContextBuilder for PromptAssembler {
                 .and_then(MemoryView::project)
                 .map(project_memory::ProjectView::facts),
             node_tail: self.node_tail(&request),
-            communication: system::Communication::of(
-                self.config.communication,
-                communication_override.as_deref(),
-            ),
+            communication: system::Communication::of(self.config.communication, &key_overrides),
             output_style: self.output_style(&request),
             custom: self.prompt_overrides(&request).0,
             append: self.prompt_overrides(&request).1,
