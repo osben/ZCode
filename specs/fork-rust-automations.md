@@ -426,9 +426,18 @@ turn has none and the summary goes on the user's model. Title generation, side r
 carry an off-peak execution here: Node's title sidecar uses the run's selection with a binding, which zcode-rs does not
 do (a known difference, below).
 
-Divergences kept: the turn's context prefix is not rebuilt for the new model (Node rebuilds the harness reminder text when
-the selection changed); `ticket_released` for the main turn comes when the turn ends, not at the switch; the title sidecar of an off-peak turn
-is not bound to the run's ticket.
+Context prefix after a takeover (Node `refreshOffPeakTurnAfterTakeover` calls `rebuildContextPrefix`): zcode-rs keeps no
+stored prefix to rebuild. Node caches the harness text in the turn's request entries, so it rebuilds them when the model
+changes. Here the system blocks are built again on every request round: `query::request::prepare` asks
+`ContextBuilder::build` with the round's `inputs.selection`, and `PromptAssembler::build` derives `system_turns` from it
+(`facts_system_turns`, the model's mid-conversation system capability) for the `# Harness` sentence. The takeover switch in
+`query/src/run.rs` replaces `inputs.selection` before the next `prepare`, so the next request already carries the sentence
+for the user's model. The model identity attachment (`announce::model`) compares the selection with the last announcement
+in the history, so it is announced at the same round. Nothing is cached between rounds, and no code was added. The test
+`a_takeover_rebuilds_the_harness_text_and_the_model_identity_for_the_new_model` (query `run_off_peak_tests.rs`) pins both.
+
+Divergences kept: `ticket_released` for the main turn comes when the turn ends, not at the switch; the title sidecar of an
+off-peak turn is not bound to the run's ticket.
 
 Divergences kept (earlier layers): the renewal is also shown to the model transport as a `Retrying` notice.
 
@@ -474,10 +483,76 @@ keeps the run open. An unreadable busy answer counts as busy, never as idle.
 The renewal's wait state is `waiting_ticket`, sent before `ticket_needed` (`an_expired_ticket_puts_the_run_in_waiting_ticket_until_the_host_answers`).
 The transport's `Retrying` notice for a renewal is an extra, not a replacement.
 
-Divergences kept: background shell commands of the run are not part of the work (the agents table knows the execution of
-a subagent, the shell ledger does not know the run), and `pendingInputs` is only what `busy` covers. A notification turn
-that a finished agent causes after the run's own turn runs on the session's model, not on the run's ticket (Node keeps
-the run's selection on the session until the run completes).
+**Background shell commands in the work (as built).** Node tags every runtime task registered while the run is open with
+the run's execution (`setOffPeakExecutionId`). Here the shell ledger (the executor, `ShellState.background`) keeps owning
+liveness and ack, and the session actor owns one more fact: which of those commands belong to a run
+(`off_peak_shells` in `session/src/off_peak_shells.rs`, task id to execution). The tag is written from the ledger itself, so
+no tool, executor or wire type changes:
+
+- A turn whose limits carry an execution (the run's own turn, or a notification turn bound to the run, below) reads the
+  ledger when it launches: those ids are the baseline, commands that existed before and are not the run's.
+- Any id in the ledger that is not in the baseline is the run's. The actor adopts such ids when a notice arrives, when the
+  turn ends, and whenever the run's work is read, always before it answers. Adoption is the only writer of a tag, and a tag
+  is dropped once the ledger no longer lists the command.
+- `SessionHandle::off_peak_work` adds the shells to the agents' answer: a tagged command that is still running is
+  `running`, one that ended and whose notice is not acked is `notifying` (`Background::background_command` answers `Some`
+  with the status exactly while the notice is pending). A ledger or status read that fails counts as running: unknown is
+  never idle. The read goes after the agents' and before `busy`, as before.
+- Triggers. Besides the turn edges and the subagent table, a `BackgroundWork` event of the session and a stop of a command by
+  TaskStop (which sends no notice) mark the run dirty, so a command stopped while the session is idle ends the wait.
+
+Cancel (`offPeakControl` with `cancel`): after the lifecycle accepted it, the Host side calls
+`SessionHandle::off_peak_cancel(execution)`. The actor adopts, stops each tagged command without a notice
+(`notify_stop: false`, Node's `offPeakCancelled`), removes the run's queued notices from the lane and acks them (an unacked
+notice would be redelivered when the session opens again), and remembers the execution as cancelled, so a notice that
+arrives later for one of its commands is acked and dropped (Node `enqueueRuntimeCommand` returns for a cancelled source).
+
+**Notification turns after the run's own turn (as built).** Node stamps a queued `task-notification` or `subagent-message`
+with the source task's `offPeakExecutionId`, merges only commands with an equal stamp into one turn, and
+`prepareOffPeakTurn` treats such a turn as the run's own (`ownsTurn`) unless the run is terminal or the user's. The session
+selection is switched to the run's model for the whole run in Node. Here the session's selection is never written for a
+run (one write path); a turn takes the run's model from its limits, so every turn that is not the run's already runs on the
+ordinary model, which is what Node's `executionSelection: ordinarySelection` gives its other turns.
+
+- The stamp. A `Waiting` notice gets its execution when it is queued: an agent notice and a subagent message from the
+  sending `LiveAgent.off_peak_execution` (`AgentNotice.off_peak_execution`, `AgentSignal::SubagentMessage`), a shell notice
+  from the actor's tag. A stall reminder, a peer message, a workflow or dream notice and a monitor event carry none.
+- The batch. `Inbox::next_active_input` takes the leading notices that have the same stamp as the first one.
+  A merge at a tool boundary into a running turn is unchanged: that turn already is what it is.
+- The binding. For a batch with a stamp the actor asks `OffPeakPort::bind_notice_turn(session, turn, execution)` before
+  it appends `TurnStarted`. `OffPeakRuns::bind_notice_turn` runs in one step under the run's lock: if the run is open and not
+  the user's it holds a model round (`retain_idle_model_round`), sets `run.turn = turn` and answers the run's selection and a
+  ticket source for the run. Otherwise it answers None and the turn is ordinary (Node: terminal or user-owned).
+- The turn then runs as the run's own turn does: `TurnLimits::with_off_peak_run(execution, selection)` for its model,
+  `QueryRequest.off_peak_ticket` for its ticket (resolved in the same step as the selection, so a takeover cannot land
+  between the model and the ticket), `RunScope::user_took_over` for a later takeover. `turn_finished` sees `run.turn`, ends
+  the main side with the turn's outcome and releases the round, exactly as for the first turn.
+
+```mermaid
+sequenceDiagram
+  participant T as Run's own turn
+  participant A as Agents (LiveAgent.off_peak_execution)
+  participant S as Session actor (lane, tags)
+  participant R as OffPeakRuns (run, lifecycle)
+  participant Q as Notification turn (query loop)
+  T->>R: turn_finished: main_ended, round released, run still counted by work
+  A-->>S: agent notice with off_peak_execution = E
+  S->>S: lane stamps the notice, batch = equal stamps
+  S->>R: bind_notice_turn(session, turn, E)
+  R->>R: run open and not the user's: retain round, run.turn = turn
+  R-->>S: run's selection and ticket source
+  S->>Q: request with the run's model and ticket, TurnStarted
+  Q->>R: model requests on the ticket
+  Q-->>R: turn_finished: main_ended(outcome), round released
+  S->>R: apply_work(...) completes the run when nothing is left
+```
+
+Divergences kept: `pendingInputs` is only what `busy` covers. A command counts for a run when the turn that started it
+has the run's limits (the run's own turn, or a notification turn bound to it) and the command is in the session's own
+ledger on the primary machine: a command a subagent started lives in the child session's ledger, a command on a remote
+machine in that machine's ledger, and neither is read here (Node counts the child through its task, which the agents
+table already counts). A command started by a later turn that the run does not own (for example after a takeover) is not
+tagged, where Node tags every task registered while the run is open.
 
 **Scoped renewal, event order (2026-11-27).** The run owns the ticket and its credentials (`OffPeakRuns`); the Host owns the
 account token. Each send of a scoped ticket asks the Host first, so a rotated token is never resent.
