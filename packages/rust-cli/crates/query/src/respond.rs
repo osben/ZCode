@@ -509,9 +509,9 @@ async fn on_notice(scope: &RunScope, timing: &mut Timing, notice: ModelNotice) {
     // of a tool call are held until their block ends, so reading the clock at the event would be late. Node stamps the
     // wire frame. Not forwarded: it is the timing's, not the UI's.
     if matches!(notice, ModelNotice::FirstContent) {
-        if timing.first_content.is_none() {
-            timing.first_content = Some(scope.parts.clock.now_ms());
-        }
+        // Each attempt that decodes content sends one: a resent attempt (a retry, a silent idle resend, a failover)
+        // replaces the stamp of the attempt it replaces, as Node resolves its timing per attempt.
+        timing.first_content = Some(scope.parts.clock.now_ms());
         return;
     }
     if let ModelNotice::Retrying {

@@ -208,10 +208,13 @@ impl SessionDebug {
         let (status, retry) = match notice {
             ModelNotice::Retrying {
                 attempt,
+                max_retries,
                 delay_ms,
                 error,
-                ..
-            } => ("model_retry_scheduled", Some((*attempt, *delay_ms, error))),
+            } => (
+                "model_retry_scheduled",
+                Some((*attempt, *max_retries, *delay_ms, error)),
+            ),
             ModelNotice::Stalled { .. } => ("model_stream_stalled", None),
             ModelNotice::Resumed | ModelNotice::FirstContent => return,
         };
@@ -228,8 +231,11 @@ impl SessionDebug {
             entry.insert("queryId".into(), json!(query));
         }
         entry.insert("timestamp".into(), json!(iso(who.now_ms)));
-        if let Some((attempt, delay_ms, error)) = retry {
+        if let Some((attempt, max_retries, delay_ms, error)) = retry {
             entry.insert("attempt".into(), json!(attempt));
+            // Attempts run 1..=max_retries + 1 (`Retry::backoff` stops when the attempt exceeds `max_retries`), which
+            // is what Node's `maxAttempts` counts.
+            entry.insert("maxAttempts".into(), json!(u64::from(max_retries) + 1));
             entry.insert("nextAttempt".into(), json!(u64::from(attempt) + 1));
             entry.insert("delayMs".into(), json!(delay_ms));
             let message: String = error.to_string().chars().take(MESSAGE_LIMIT).collect();

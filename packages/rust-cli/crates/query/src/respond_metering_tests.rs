@@ -179,11 +179,29 @@ fn the_first_content_is_text_reasoning_or_tool_input() {
     assert!(content_starts(&delta(BlockDelta::InputJson("{".into()))));
     assert!(!content_starts(&delta(BlockDelta::Text(String::new()))));
     assert!(!content_starts(&delta(BlockDelta::Signature("s".into()))));
+    assert!(!content_starts(&delta(
+        BlockDelta::InputJson(String::new())
+    )));
     let block = |block| ModelEvent::BlockStart { index: 0, block };
-    assert!(content_starts(&block(ContentBlock::ToolUse {
+    let tool = |input| ContentBlock::ToolUse {
         id: rust_cli_kernel_api::ids::ToolUseId::new("toolu_1"),
         name: "Echo".into(),
-        input: json!({}),
+        input,
+    };
+    // Node counts a tool call at its first non-empty argument, or a start that already holds an input object.
+    assert!(!content_starts(&block(tool(json!({})))));
+    assert!(content_starts(&block(tool(json!({"a": 1})))));
+    assert!(content_starts(&block(ContentBlock::ServerToolUse {
+        id: "srvtoolu_1".into(),
+        name: "web_search".into(),
+        input: json!({"query": "q"}),
+    })));
+    assert!(content_starts(&block(ContentBlock::Text {
+        text: "a".into()
+    })));
+    assert!(content_starts(&block(ContentBlock::Thinking {
+        thinking: "b".into(),
+        signature: None,
     })));
     assert!(!content_starts(&block(ContentBlock::Text {
         text: String::new()
@@ -274,7 +292,7 @@ async fn adapter_retries_are_counted_in_the_same_call() {
 }
 
 /// A model port whose transport noticed the first content frame when it arrived (before the events were released).
-struct Noticing(ScriptedModel);
+struct Noticing(ScriptedModel, Vec<ModelNotice>);
 
 impl ModelPort for Noticing {
     fn stream(
@@ -290,7 +308,12 @@ impl ModelPort for Noticing {
         request: ModelRequest,
         cancel: CancellationToken,
     ) -> BoxStream<'static, Result<ModelStreamItem, ModelError>> {
-        let notice = stream::iter([Ok(ModelStreamItem::Notice(ModelNotice::FirstContent))]);
+        let notice = stream::iter(
+            self.1
+                .clone()
+                .into_iter()
+                .map(|notice| Ok(ModelStreamItem::Notice(notice))),
+        );
         notice
             .chain(
                 self.0
@@ -306,10 +329,13 @@ impl ModelPort for Noticing {
 /// (The transport's own timing of the notice is tested in `model/src/transport/read_tests.rs`.)
 #[tokio::test]
 async fn the_first_content_is_stamped_at_the_transports_notice() {
-    let model = Arc::new(Noticing(ScriptedModel::new(vec![
-        tool_use_response("toolu_1", "Echo", &json!({"text": "hi"})),
-        text_response(&["done"]),
-    ])));
+    let model = Arc::new(Noticing(
+        ScriptedModel::new(vec![
+            tool_use_response("toolu_1", "Echo", &json!({"text": "hi"})),
+            text_response(&["done"]),
+        ]),
+        vec![ModelNotice::FirstContent],
+    ));
     let tool: Arc<dyn rust_cli_kernel_api::tool::Tool> =
         Arc::new(FakeTool::new("Echo", true, "ok"));
     let (stop, sink) = run(model, vec![tool]).await;
@@ -325,5 +351,40 @@ async fn the_first_content_is_stamped_at_the_transports_notice() {
             .events()
             .iter()
             .any(|event| format!("{event:?}").contains("FirstContent"))
+    );
+}
+
+/// Fork (review round 2): the stamp belongs to the attempt that produced the response. Attempt 1 decoded a tool start
+/// (its notice read the clock) and then failed; the resent attempt 2 notices its own first content later. Node re-resolves
+/// the timing per attempt, so the later notice wins.
+#[tokio::test]
+async fn a_resent_attempt_stamps_its_own_first_content() {
+    let model = Arc::new(Noticing(
+        ScriptedModel::new(vec![text_response(&["done"])]),
+        vec![
+            ModelNotice::FirstContent,
+            ModelNotice::Retrying {
+                attempt: 1,
+                max_retries: 3,
+                delay_ms: 10,
+                error: ModelError::Network {
+                    message: "reset".to_owned(),
+                },
+            },
+            ModelNotice::Resumed,
+            ModelNotice::FirstContent,
+        ],
+    ));
+    let (stop, sink) = run(model, Vec::new()).await;
+    stop.unwrap();
+    let calls = models(&sink);
+    // Reads: the request start (10), the first attempt's notice (20), the second attempt's notice (30).
+    assert_eq!(
+        (
+            calls[0].1.started_at_ms,
+            calls[0].1.first_content_at_ms,
+            calls[0].1.retries
+        ),
+        (10, Some(30), 1)
     );
 }

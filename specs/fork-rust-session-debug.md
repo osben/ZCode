@@ -121,9 +121,21 @@ D4a. **First content time.** `timeToFirstContentMs` of the metrics notification 
 first content frame the wire delivered, as Node stamps it (`streamTiming.firstContentAt` in `model-execution.ts`, "before any
 content buffering"), not at the moment the transport releases the event. The transport holds a tool call's start and
 argument deltas until the block ends (the retry boundary, provider-errors.md section 3.2), so a tool call that starts at 2 s
-and ends at 5 s used to be stamped at 5 s. The transport now sends `ModelNotice::FirstContent` when the frame is decoded,
-once per response; the main loop reads the clock on it and does not forward it. The old stamp at the event stays as the
-fallback for a model port that sends no such notice (ACP, test doubles).
+and ends at 5 s used to be stamped at 5 s. The transport sends `ModelNotice::FirstContent` when the frame is decoded, once
+per response; the main loop reads the clock on it and does not forward it.
+
+- The stamp belongs to the attempt that produced the response: a notice replaces the stamp, so a resent attempt (a retry, a
+  silent idle resend, a failover) stamps its own first content, as Node resolves its timing per attempt.
+- What counts is Node's `providerSseFrameHasContent`, as far as the decoded event shows it (`ModelEvent::starts_content`):
+  a non-empty text, reasoning or tool argument delta (Anthropic `partial_json`, chat `function.arguments`); a block start
+  that already holds non-empty text or reasoning, or a tool call with a non-empty input object. A tool call's start with
+  an empty input and an empty first argument delta are not content (a tool call counts at its first non-empty argument).
+- Not matched (the decoders hide the frame): (a) the OpenAI Responses decoder takes a call's arguments from
+  `response.output_item.done` and emits no event for `function_call_arguments.delta`, so a Responses tool call is noticed
+  when the call is done, not at its first argument delta; text and reasoning deltas are streamed and match. (b) The
+  Anthropic decoder starts text, reasoning and tool blocks empty and drops any content the start frame carries, so such a
+  start frame (real streams send them empty) is not seen. The old stamp at the event stays as the fallback for a model port
+  that sends no notice (ACP, test doubles).
 
 D5. **No credentials, no bodies.** The record is built from numbers, ids and names only. There is no request or response
 data in `ModelCall`, so no header or body can reach the snapshot; the header maps are always empty. A future source of
@@ -139,15 +151,15 @@ cold resume starts with empty records, as Node (its records are in memory).
 
 K1. Entries only for completed requests, retries and stalls. The kernel announces nothing when a request starts or fails, so
 there are no `model_request_started` or `model_request_failed` entries, and no `statusCode`, `reason` or `retryable`.
-A retry notice has no request id (`requestId` absent), no `maxAttempts` (Rust's `max_retries` is not known to count
-attempts as Node's does), no `statusCode` and no retry reason; its `message` is the error text cut to 2048 characters. A
+A retry entry has `maxAttempts` = `max_retries` + 1: attempts run from 1 and `Retry::backoff` stops when the attempt exceeds `max_retries`,
+so that is the total Node's field counts (Rust has no unbounded budget, so Node's 0 sentinel never occurs). A retry notice has no request id (`requestId` absent), no `statusCode` and no retry reason; its `message` is the error text cut to 2048 characters. A
 stall notice has no `attempt`, `idleMs`, `timeoutMs` or `message`: its `retry_in_ms` is the time left before the watchdog
 aborts, which is neither. A notice carries the identity of the request in flight: the session's model, `main_turn` (a
 main session) or `subagent` (a child), and the turn's trace and command. A main session labels every notice `main_turn`,
 because the notice does not say which request it came from. Rounds are not affected.
 
 K2. No headers. Rust keeps no request or response headers, so the header lists are empty and their counts 0 (the pane
-shows its "no headers" label). `baseURL`, `providerKind`, `transport` and `maxAttempts` are absent: the call does not carry
+shows its "no headers" label). `baseURL`, `providerKind`, `transport` are absent, and `maxAttempts` on a completed request: the call does not carry
 them, and the UI shows `-` for the attempt ratio, which needs `maxAttempts`.
 
 K3. The cache read cannot be told from "not reported". Node marks the totals unknown when a provider omits the cache
@@ -175,8 +187,9 @@ no round), a request without usage then one with usage, no first content, first 
 rounds and 105 entries (the trims, `requestIndex` past 200), a child's requests (entries, no round), a 17th child evicting
 the first, a child observed again keeping its place, retry and stall notices of a session and of a child (message cut at 2048).
 Snapshots are equal.
-A6. A tool call whose arguments start at 2 s and whose block ends at 5 s is noticed at 2 s by the transport (a real
-transport read on a paused clock), and the main loop stamps the first content at that notice.
+A6. A tool call whose first non-empty argument arrives at 2 s and whose block ends at 5 s is noticed at 2 s by the transport (a
+real read on a paused clock) on the Anthropic and chat wires, not at its start or an empty first delta; the main loop
+stamps the first content at that notice, and a resent attempt stamps its own.
 A3. `session/debug` on an unopened id is `-32004`; with an extra key `-32602`; on an open session without records an empty
 snapshot; on an open child pane session with a FIFO record, that record.
 A4. A replayed child request does not make a round. A closed session's record is gone when the session opens again.

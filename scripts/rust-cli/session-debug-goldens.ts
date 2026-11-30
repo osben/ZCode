@@ -63,6 +63,8 @@ interface NoticeStep {
   atMs: number;
   /** retrying: the failed attempt, the wait before the next one, and the error text. */
   attempt?: number;
+  /** retrying: Rust's `max_retries`, the retries after the first attempt; Node's `maxAttempts` is that plus one. */
+  maxRetries?: number;
   delayMs?: number;
   message?: string;
 }
@@ -75,6 +77,7 @@ const notice = (overrides: Partial<NoticeStep> & Pick<NoticeStep, "notice">): No
   providerId: "fixture",
   modelId: "scripted",
   atMs: 5,
+  maxRetries: 5,
   ...overrides,
 });
 
@@ -119,6 +122,7 @@ function eventOf(sessionId: string, item: Step, noticeId: string, child: boolean
           ? {
               attempt: item.attempt,
               nextAttempt: (item.attempt ?? 0) + 1,
+              maxAttempts: (item.maxRetries ?? 0) + 1,
               delayMs: item.delayMs,
               message: item.message,
             }

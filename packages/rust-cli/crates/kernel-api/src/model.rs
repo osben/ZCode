@@ -389,23 +389,29 @@ pub enum ModelEvent {
 }
 
 impl ModelEvent {
-    /// Fork (F105, specs/fork-rust-session-debug.md): the event is the first content of a response: a non-empty text or
-    /// reasoning delta, a tool argument delta, or the start of a tool_use block (the frames Node's
-    /// `providerSseFrameHasContent` counts).
+    /// Fork (F105, specs/fork-rust-session-debug.md): the event carries content, in the set of Node's
+    /// `providerSseFrameHasContent`, as far as the decoded event shows it: a non-empty text, reasoning or tool argument
+    /// delta; a block start that already holds non-empty text or reasoning, or a tool call with a non-empty input object.
+    /// A tool call's start with no input is not content (the OpenAI and Anthropic decoders start a tool call empty; its
+    /// arguments arrive as deltas). Not matched: an Anthropic start frame whose text, reasoning or tool input the decoder
+    /// starts empty (the specification, "First content time").
     pub fn starts_content(&self) -> bool {
+        let filled =
+            |input: &serde_json::Value| input.as_object().is_some_and(|input| !input.is_empty());
         match self {
             Self::BlockDelta {
-                delta: BlockDelta::Text(text) | BlockDelta::Thinking(text),
+                delta:
+                    BlockDelta::Text(text) | BlockDelta::Thinking(text) | BlockDelta::InputJson(text),
                 ..
             } => !text.is_empty(),
-            Self::BlockDelta {
-                delta: BlockDelta::InputJson(_),
-                ..
-            }
-            | Self::BlockStart {
-                block: ContentBlock::ToolUse { .. },
-                ..
-            } => true,
+            Self::BlockStart { block, .. } => match block {
+                ContentBlock::Text { text } => !text.is_empty(),
+                ContentBlock::Thinking { thinking, .. } => !thinking.is_empty(),
+                ContentBlock::ToolUse { input, .. } | ContentBlock::ServerToolUse { input, .. } => {
+                    filled(input)
+                }
+                _ => false,
+            },
             _ => false,
         }
     }
