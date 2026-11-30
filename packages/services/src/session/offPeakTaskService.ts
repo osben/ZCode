@@ -36,7 +36,11 @@ const SYNC_FAILURE_BASE_MS = 10_000;
 
 export interface OffPeakTaskServiceDeps {
   repo: OffPeakTaskRepo;
-  prepareProjectExecution?: (projectId: string) => Promise<ProjectExecutionSnapshot>;
+  /**
+   * Required: the Automations form always creates from a project, and a missing resolver makes every
+   * form creation fail as client_validation. Keeping it mandatory makes an omission a type error.
+   */
+  prepareProjectExecution: (projectId: string) => Promise<ProjectExecutionSnapshot>;
   client: OffPeakServerClient;
   /** 与 ticket/runtime 共用 resolver 后的脱敏结果，供 renderer 创建门控。 */
   resolveCodingPlanSupport: () => Promise<OffPeakCodingPlanSupport>;

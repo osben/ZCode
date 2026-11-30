@@ -5149,6 +5149,16 @@ function resolveMochaTimeout(specs: string[]): number {
           ms: 40 * 60_000,
         },
         {
+          // Both specs wait up to 180 s for the off-peak scheduler to reach the mock gateway and declare a
+          // 240-300 s test budget; this.timeout inside the case cannot lift the 120 s outer timer.
+          matched: specs.some(
+            (spec) =>
+              spec.endsWith(OFFPEAK_SUBAGENT_MODEL_INHERITANCE_SPEC) ||
+              spec.endsWith("conversation-session-off-peak-team-plan.test.ts"),
+          ),
+          ms: 5 * 60_000,
+        },
+        {
           matched:
             pluginNoGitGitHubArchiveE2E ||
             workspacePluginRemoteExplicitSyncE2E ||
