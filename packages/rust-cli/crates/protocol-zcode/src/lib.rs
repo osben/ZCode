@@ -37,6 +37,8 @@ mod preparation;
 mod presence_gate;
 mod projection;
 mod reservations;
+// Fork: specs/fork-rust-reply-language.md.
+mod reply_language;
 mod server;
 mod subagent_config;
 mod subscribe;
@@ -98,6 +100,7 @@ pub use fork::{
 pub use headers::HostHeaders;
 pub use network_capture::{NetworkCapture, with_network_capture};
 pub use off_peak_port::HostOffPeak;
+pub use reply_language::HostReplyLanguage;
 pub use server::Defaults;
 pub use subagent_config::{
     HostPreferences, HostProjectMemorySource, HostSubagentConfig, HostToolSearchSource,

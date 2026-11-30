@@ -80,6 +80,15 @@ pub(crate) fn communication_prompt(node_desktop: bool) -> rust_cli_runtime::Comm
     }
 }
 
+/// Fork: the Host's reply language reader is installed on the desktop app-server only; the TUI and `-p` have no Host to ask,
+/// so they read nothing and announce nothing (specs/fork-rust-reply-language.md, L11).
+pub(crate) fn reply_language(
+    node_desktop: bool,
+    reader: Option<Arc<dyn rust_cli_kernel_api::reply_language::ReplyLanguageSource>>,
+) -> Option<Arc<dyn rust_cli_kernel_api::reply_language::ReplyLanguageSource>> {
+    reader.filter(|_| node_desktop)
+}
+
 /// 自动记忆目录：建好后返回给提示词的展示文本（末尾带分隔符）；关闭或建不了时为 None。项目根经主 env 的文件端口
 /// 找，目录的位置与建法由 `layout` 决定（deployment.md §19.1）。
 pub(crate) async fn memory_dir(

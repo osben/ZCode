@@ -312,6 +312,8 @@ pub(crate) struct ContextDesktopPorts {
     pub(crate) memory_updates: Option<Arc<rust_cli_kernel_api::dream::MemoryUpdates>>,
     pub(crate) prompt_overrides:
         Option<Arc<dyn rust_cli_kernel_api::prompt_overrides::PromptOverrides>>,
+    pub(crate) reply_language:
+        Option<Arc<dyn rust_cli_kernel_api::reply_language::ReplyLanguageSource>>,
 }
 
 /// 上下文组装（context.md）：agent 清单由 agents 给出（L7），延迟工具由 ToolCatalog 给出（L11a），skill 清单与 MCP
@@ -329,6 +331,7 @@ pub(crate) fn context(
         memory_roots,
         memory_updates,
         prompt_overrides,
+        reply_language,
     } = desktop;
     let machine = ports.environments.primary_machine();
     let assembler = PromptAssembler::new(
@@ -368,6 +371,10 @@ pub(crate) fn context(
     };
     let assembler = match prompt_overrides {
         Some(overrides) => assembler.with_prompt_overrides(overrides),
+        None => assembler,
+    };
+    let assembler = match reply_language {
+        Some(source) => assembler.with_reply_language(source),
         None => assembler,
     };
     Arc::new(assembler)

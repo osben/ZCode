@@ -16,7 +16,7 @@ use rust_cli_memory::entrypoint::ENTRYPOINT;
 
 use crate::project_memory::MemoryView;
 use crate::system::AGENT_TOOL;
-use crate::{PromptAssembler, announce, environment, invoked, listings, mcp};
+use crate::{PromptAssembler, announce, environment, invoked, language, listings, mcp};
 
 impl PromptAssembler {
     /// 压缩附件；`history` 是压缩前的全部历史（调用过的 skill 从它取），没有时不带 skill。
@@ -60,7 +60,13 @@ impl PromptAssembler {
         // F10：环境段与模型身份以前由压缩后下一步的上下文宣布；当步 attachment 改在输入与工具轮之后产生后，
         // 放进压缩附件，排在清单之后。
         // Fork: incognito without `environment` announces neither the environment nor the model here either.
+        // Fork (specs/fork-rust-reply-language.md): the reply language is restated after the model identity, outside the
+        // environment gate (Node `restateLatestAnnouncements`); it asks the Host for nothing.
+        let language = history
+            .and_then(|pre| language::restate(pre, kept))
+            .map(|found| self.attachment(rust_cli_kernel_api::reply_language::SOURCE, found));
         if self.excludes(&request, IncognitoKey::Environment) {
+            out.extend(language);
             return Ok(out);
         }
         let facts = self.facts(&request).await;
@@ -82,6 +88,7 @@ impl PromptAssembler {
             announce::model(kept, &request.selection)
                 .map(|found| self.attachment(announce::MODEL, found)),
         );
+        out.extend(language);
         Ok(out)
     }
 }

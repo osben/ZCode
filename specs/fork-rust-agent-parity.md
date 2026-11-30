@@ -1935,6 +1935,10 @@ Box result of the first change (2026-11-29, OrbStack box): the instruction file 
 
 Status: user decision 2026-11-29. The desktop app-server sends Node's `DEFAULT_COMMUNICATION_PROMPT` in one `Communication` section (the Pronouns and Caution sections are inside it) and honours the `communication` override file; the TUI and `-p` keep the short Rust text. Rules, acceptance cases and the known differences (the other override keys, the leading separator of the dynamic block, `/context` names) are in [fork-rust-communication-prompt.md](fork-rust-communication-prompt.md).
 
+## Reply language on the desktop app-server
+
+Status: user decision 2026-11-29. The desktop app-server asks the Host for the agent reply language (`session/readReplyLanguage`) on every collection of the main thread's input attachments and announces it as Node does: the `# Language` reminder when the value changes, the clear reminder when it is removed, the restated reminder after a compaction, and the session and goal summary titles asked for in that language. A failed read skips the announcement and never counts as "not set". The TUI and `-p` read nothing and announce nothing. Rules, the event order from the Host to the session, acceptance cases and the known differences are in [fork-rust-reply-language.md](fork-rust-reply-language.md). The goldens are written by Node's own code (`scripts/rust-cli/reply-language-goldens.ts`).
+
 ## Known differences kept on purpose
 
 - **Tool search `auto` on coding-plan providers (user decision 2026-11-28).** Node resolves the Host `toolSearchMode` `auto` to native tool search on the z.ai and bigmodel coding plans. Rust has no native tool search, so `auto` resolves to local there (`HostToolSearchMode::setting`). Everything else follows Node ([fork-rust-tool-search-mode.md](fork-rust-tool-search-mode.md)).

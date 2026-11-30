@@ -44,6 +44,8 @@ const REMINDER_SOURCES: &[&str] = &[
     "max_turns_reached",
     "read_truncation_notice",
     "diagnostics",
+    // Fork (specs/fork-rust-reply-language.md): the desktop app-server's reply language reminder.
+    "language",
 ];
 /// The instruction files (AGENTS.md and the memory index) are `meta_user_context`, not reminders.
 const INSTRUCTION_SOURCE: &str = "instructions";

@@ -393,6 +393,24 @@ fn only_the_desktop_app_server_uses_the_node_instruction_lookup() {
 }
 
 #[test]
+fn only_the_desktop_app_server_reads_the_reply_language() {
+    use rust_cli_kernel_api::ids::SessionId;
+    use rust_cli_kernel_api::reply_language::ReplyLanguageSource;
+
+    struct Unset;
+    #[async_trait::async_trait]
+    impl ReplyLanguageSource for Unset {
+        async fn read(&self, _session: &SessionId) -> Result<Option<String>, String> {
+            Ok(None)
+        }
+    }
+    let reader = || Some(Arc::new(Unset) as Arc<dyn ReplyLanguageSource>);
+    assert!(reply_language(true, reader()).is_some());
+    assert!(reply_language(false, reader()).is_none());
+    assert!(reply_language(true, None).is_none());
+}
+
+#[test]
 fn only_the_desktop_app_server_sends_nodes_communication_prompt() {
     use rust_cli_runtime::CommunicationPrompt;
     assert_eq!(communication_prompt(true), CommunicationPrompt::Node);

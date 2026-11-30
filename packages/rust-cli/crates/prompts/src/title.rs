@@ -19,6 +19,26 @@ pub fn node_system() -> &'static str {
     trim(include_lf!("../../../prompts/title/node-system.txt"))
 }
 
+/// Node's `DEFAULT_TITLE_LANGUAGE_RULE`: the one line of the title prompt a reply language replaces.
+const NODE_LANGUAGE_RULE: &str = "- Use the user's primary language.";
+
+/// Fork (specs/fork-rust-reply-language.md, L10): Node's `buildTitleMessages` system text. With a language (the latest
+/// announced one, already escaped as the reminder holds it) the language rule becomes
+/// `- Write the title in <Language>. Keep technical terms and code identifiers in their original form.`; without one the
+/// text is [`node_system`]. The language goes in literally (Node replaces with a function, so `$&` is not a pattern).
+pub fn node_system_in(language: Option<&str>) -> std::borrow::Cow<'static, str> {
+    match language.filter(|language| !language.is_empty()) {
+        None => std::borrow::Cow::Borrowed(node_system()),
+        Some(language) => std::borrow::Cow::Owned(node_system().replacen(
+            NODE_LANGUAGE_RULE,
+            &format!(
+                "- Write the title in {language}. Keep technical terms and code identifiers in their original form."
+            ),
+            1,
+        )),
+    }
+}
+
 /// user 提示的模板：`{{content}}` 与 `{{language}}`。
 pub fn user() -> &'static str {
     trim(include_lf!("../../../prompts/title/user.txt"))

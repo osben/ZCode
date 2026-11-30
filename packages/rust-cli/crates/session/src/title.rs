@@ -375,6 +375,9 @@ impl Actor {
         // 用量事实的时钟与逻辑请求 ID（工作线 F73）。
         let clock = self.deps.clock.clone();
         let request = self.deps.ids.message();
+        // Fork (specs/fork-rust-reply-language.md, L10): the latest announced reply language, read from the history here
+        // (the title never asks the Host); None unless the desktop app-server announced one.
+        let language = rust_cli_kernel_api::reply_language::latest(&self.messages);
         let task = self.deps.spawner.spawn("session-title", async move {
             titles
                 .generate(
@@ -383,7 +386,7 @@ impl Actor {
                     &text,
                     (clock.as_ref(), request),
                     CancellationToken::new(),
-                    source,
+                    (source, language.as_deref()),
                 )
                 .await
         });

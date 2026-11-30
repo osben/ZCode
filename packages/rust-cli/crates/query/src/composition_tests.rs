@@ -242,6 +242,23 @@ fn reminder_attachments_are_reminders_and_instructions_are_meta_user_context() {
     assert_eq!(messages_category.items[0].name, "file");
 }
 
+/// Fork (specs/fork-rust-reply-language.md, L12): Node counts the reply language reminder with the known system reminder sources.
+#[test]
+fn the_reply_language_reminder_is_a_reminder() {
+    let messages = [attachment(
+        "a1",
+        "language",
+        "# Language\nAlways respond in English.",
+    )];
+    let breakdown = classify_parts(&[], &messages, &[]);
+    let names: Vec<&str> = category(&breakdown, CategoryId::Reminders)
+        .items
+        .iter()
+        .map(|i| i.name.as_str())
+        .collect();
+    assert_eq!(names, ["language"]);
+}
+
 /// The skill listing (Node's `skills` category: the announced skills) is `skills`; an invoked skill's body is conversation
 /// content, not the listing, so it stays a message.
 #[test]
