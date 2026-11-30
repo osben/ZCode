@@ -544,7 +544,8 @@ impl PromptAssembler {
         if thread == Thread::Main {
             let reading = self.read_reply_language(request).await;
             out.extend(
-                language::announce(history, &reading).map(|found| {
+                // The whole log: the segment a compaction kept sits before the boundary and is part of what the model sees.
+                language::announce(session, &reading).map(|found| {
                     self.attachment(rust_cli_kernel_api::reply_language::SOURCE, found)
                 }),
             );

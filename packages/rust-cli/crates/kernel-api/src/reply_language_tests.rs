@@ -5,7 +5,9 @@ use serde_json::Value;
 
 use super::*;
 use crate::ids::MessageId;
-use crate::message::{AttachmentMessage, CompactBoundary, CompactTrigger, SystemMessage};
+use crate::message::{
+    AttachmentMessage, CompactBoundary, CompactTrigger, PreservedSegment, SystemMessage,
+};
 
 fn golden() -> Value {
     serde_json::from_str(include_str!(
@@ -14,24 +16,36 @@ fn golden() -> Value {
     .unwrap()
 }
 
-fn attachment(source: &str, body: &str) -> Message {
+fn attachment_with(id: &str, source: &str, body: &str) -> Message {
     Message::Attachment(AttachmentMessage {
-        id: MessageId::new("msg_1"),
+        id: MessageId::new(id),
         source: source.to_owned(),
         text: rust_cli_base::reminder::wrap(body),
         data: Value::Null,
     })
 }
 
-fn boundary() -> Message {
+fn attachment(source: &str, body: &str) -> Message {
+    attachment_with("msg_1", source, body)
+}
+
+fn boundary_keeping(preserved: Option<(&str, &str)>) -> Message {
     Message::System(SystemMessage::CompactBoundary(CompactBoundary {
         id: MessageId::new("msg_b"),
         trigger: CompactTrigger::Manual,
         pre_tokens: 0,
         summary: MessageId::new("msg_s"),
-        preserved: None,
+        preserved: preserved.map(|(head, tail)| PreservedSegment {
+            head: MessageId::new(head),
+            anchor: MessageId::new("msg_s"),
+            tail: MessageId::new(tail),
+        }),
         discovered_tools: Vec::new(),
     }))
+}
+
+fn boundary() -> Message {
+    boundary_keeping(None)
 }
 
 #[test]
@@ -103,6 +117,31 @@ fn only_the_history_after_the_last_boundary_counts() {
         latest(&[boundary(), language, other]).as_deref(),
         Some("日本語")
     );
+}
+
+/// A compaction keeps a tail: the boundary names it, and the kept messages stay where they are, before the boundary in the
+/// log. What the model sees (the active history) holds them, so a language announced in the kept tail is still announced.
+#[test]
+fn a_language_in_the_preserved_segment_counts() {
+    let kept = attachment_with("kept", SOURCE, &body("Deutsch"));
+    let before = attachment_with("old", SOURCE, &body("English"));
+    let log = [
+        before,
+        kept,
+        boundary_keeping(Some(("kept", "kept"))),
+        attachment_with("restated", "model", "later"),
+    ];
+    assert_eq!(latest(&log).as_deref(), Some("Deutsch"));
+    assert_eq!(
+        last_text(&log).as_deref(),
+        Some(body("Deutsch").as_str()),
+        "the text the next announcement compares with"
+    );
+    // The same log with nothing kept: nothing before the boundary is visible.
+    let mut dropped = log.to_vec();
+    dropped[2] = boundary();
+    assert_eq!(latest(&dropped), None);
+    assert_eq!(last_text(&dropped), None);
 }
 
 #[test]

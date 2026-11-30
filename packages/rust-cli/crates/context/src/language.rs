@@ -7,15 +7,14 @@
 
 use std::sync::Arc;
 
-use rust_cli_base::reminder::unwrap;
 use rust_cli_kernel_api::message::Message;
 use rust_cli_kernel_api::model::QuerySource;
 use rust_cli_kernel_api::orchestration::ContextRequest;
-use rust_cli_kernel_api::reply_language::{CLEARED, ReplyLanguageSource, SOURCE, body};
+use rust_cli_kernel_api::reply_language::{CLEARED, ReplyLanguageSource, SOURCE, body, last_text};
 use serde_json::Value;
 
 use crate::PromptAssembler;
-use crate::render::{attachments, since_boundary};
+use crate::render::attachments;
 
 /// What one read of the Host's setting gave.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,33 +27,27 @@ pub(crate) enum Reading {
     Set(String),
 }
 
-/// The text of the last `language` attachment of `history`, unwrapped (Node compares the content, not the metadata).
-fn last_announced(history: &[Message]) -> Option<&str> {
-    attachments(history, SOURCE)
-        .next_back()
-        .map(|attachment| unwrap(&attachment.text))
-}
-
-/// Node `buildRuntimeContextAnnouncements`, the language part: the reminder this reading adds to `history` (the part after
-/// the last compaction boundary). A language is announced when it differs from the last announcement; no setting announces
-/// the clear text once, and only after some announcement; an unknown reading changes nothing (a failed read is temporary,
-/// so it is not a clear, or the next good read of the same value would announce it again).
-pub(crate) fn announce(history: &[Message], reading: &Reading) -> Option<(String, Value)> {
-    let previous = last_announced(history);
+/// Node `buildRuntimeContextAnnouncements`, the language part: the reminder this reading adds to `log` (the whole log; what
+/// counts is the active history, which holds the segment a compaction kept, see [`last_text`]). A language is announced
+/// when it differs from the last announcement; no setting announces the clear text once, and only after some announcement;
+/// an unknown reading changes nothing (a failed read is temporary, so it is not a clear, or the next good read of the same
+/// value would announce it again).
+pub(crate) fn announce(log: &[Message], reading: &Reading) -> Option<(String, Value)> {
+    let previous = last_text(log);
     let text = match reading {
         Reading::Set(language) => body(language),
         Reading::Unset if previous.is_some() => CLEARED.to_owned(),
         Reading::Unset | Reading::Unknown => return None,
     };
-    (previous != Some(text.as_str())).then_some((text, Value::Null))
+    (previous.as_deref() != Some(text.as_str())).then_some((text, Value::Null))
 }
 
-/// Node `restateContextAfterCompact`, the language part: the latest announcement of `pre_compact`, unless the kept segment
-/// has one (whatever it says) or the latest is the clear text.
+/// Node `restateContextAfterCompact`, the language part: the latest announcement of the pre-compact history (the whole log
+/// before the compaction), unless the kept segment has one (whatever it says) or the latest is the clear text.
 pub(crate) fn restate(pre_compact: &[Message], kept: &[Message]) -> Option<(String, Value)> {
-    let latest = last_announced(since_boundary(pre_compact))?;
+    let latest = last_text(pre_compact)?;
     (attachments(kept, SOURCE).next().is_none() && latest != CLEARED)
-        .then(|| (latest.to_owned(), Value::Null))
+        .then_some((latest, Value::Null))
 }
 
 impl PromptAssembler {

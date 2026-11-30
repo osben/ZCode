@@ -62,8 +62,10 @@ a missing key) is an invalid answer. Every failure is a skip: a timeout, a disco
 never read as "unset". The next collection asks again. The failure is logged at debug (`reply_language.read_skipped`), as
 in Node, because it happens as often as the message flow.
 
-L6. **Announcing.** `previous` is the body of the last `language` attachment in the history since the last compaction
-boundary (unwrapped, compared by text, so a record written by Node dedupes too). Then:
+L6. **Announcing.** `previous` is the body of the last `language` attachment in the active history (`history::active`: the
+last compaction boundary and the segment it preserved, unwrapped, compared by text, so a record written by Node dedupes
+too). The preserved segment stays before the boundary in the log, so a scan from the boundary alone would announce again a
+language the kept tail already holds (E2E RL05 counts exactly one reminder). Then:
 
 - the Host gave a language `L`: announce the body for `L` when it differs from `previous`;
 - the Host gave `null` (unset): announce the clear text when `previous` exists and differs from the clear text; with no
@@ -100,8 +102,8 @@ latest that is the clear text is not restated. The restate does not read the Hos
 L10. **Title.** The session title and the goal summary title (both Node `generateTitleCandidate`) replace the rule
 `- Use the user's primary language.` of the title system prompt with
 `- Write the title in <Language>. Keep technical terms and code identifiers in their original form.` when the history holds
-a language announcement. `<Language>` is recovered from the body of the latest `language` attachment since the last
-boundary the way Node does (`languageOfReminderBody`: the length gives the language, the body is rebuilt and must equal
+a language announcement. `<Language>` is recovered from the body of the latest `language` attachment of the active history
+the way Node does (`languageOfReminderBody`: the length gives the language, the body is rebuilt and must equal
 the original byte for byte), so it is the escaped value. A clear text as the latest, a body that does not round trip, or
 no attachment keeps the rule. The title does not ask the Host. The language is taken when the title request is queued (Node
 takes it when the request is built, a few microseconds later, with no await between).
@@ -134,7 +136,7 @@ zcode-rs, one collection of the main thread's input attachments
       │                      parse: trim, 1..=256 code points, strict keys
       │                               │ Ok(Some / None)        Err(any failure)
       │                               ▼                        ▼
-      │                 language::announce(history, reading)   skip (debug log)
+      │                 language::announce(log, reading)       skip (debug log)
       │                               │
       │                               ▼
       │              AttachmentMessage { source: "language", text: <system-reminder>body</...> }
@@ -142,7 +144,7 @@ zcode-rs, one collection of the main thread's input attachments
       └── persisted with the other attachments, sent in the request after `model`
 
 compaction: engine ──► PostCompactContext::post_compact_with_history ──► language::restate(pre, kept)  (no Host read)
-title:      session actor start_title ──► reply_language::latest(messages since the boundary) ──► TitleModel::generate
+title:      session actor start_title ──► reply_language::latest(log, active history) ──► TitleModel::generate
 ```
 
 The text functions (`body`, `of_body`, `latest`, the clear text) live in `kernel-api/src/reply_language.rs`, because
@@ -155,12 +157,15 @@ the kernel through `Extensions::reply_language` only on the desktop app-server (
 ## 4. Acceptance cases
 
 Golden: `crates/context/tests/golden/reply-language.json`, written by `scripts/rust-cli/reply-language-goldens.ts` from
-Node's real functions. Rust replays it (`crates/context/src/language_golden_tests.rs`,
+Node's real functions. To write it again, from the repository root: `pnpm --filter "@zcode/core^..." build` once (Node's core
+imports the built packages; the output is git-ignored), then
+`TSX_TSCONFIG_PATH=$PWD/scripts/rust-cli/tsconfig.nested-goldens.json pnpm exec tsx scripts/rust-cli/reply-language-goldens.ts`. Rust replays it (`crates/context/src/language_golden_tests.rs`,
 `crates/kernel-api/src/reply_language_tests.rs`, `crates/protocol-zcode/src/reply_language_tests.rs`).
 
 1. `bodies`: for every input (quotes, newlines, control characters, U+2028 and U+2029, astral, `$&`, an existing `&lt;`) the
    body equals Node's, and `of_body` gives Node's language back; the tampered bodies give nothing.
-2. `flows`: for each scenario the announced reminders of every step and the language history after it equal Node's:
+2. `flows`: for each scenario the announced reminders of every step and the language history the model sees after it (the
+   active history, with the kept tail before the boundary as in the real log) equal Node's:
    unset from the start; set and the same again; changed; cleared, cleared again, set again; failed reads between;
    compaction with and without a kept language, after a clear, with nothing announced, twice in a row; no `env_info`; no
    context result; a fork; a subagent child, a workflow child and a nested workflow child.

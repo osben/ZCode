@@ -8,9 +8,9 @@ use rust_cli_kernel_api::orchestration::ContextBuilder;
 use serde_json::Value;
 
 use crate::language_tests::{
-    Scripted, assembler, boundary, human, language_attachment, language_texts, request,
+    Scripted, assembler, boundary_keeping, human, language_attachment_with, language_texts,
+    request, visible,
 };
-use crate::render::since_boundary;
 
 fn golden() -> Value {
     serde_json::from_str(include_str!("../tests/golden/reply-language.json")).unwrap()
@@ -51,12 +51,18 @@ async fn every_main_thread_flow_announces_and_restates_what_node_does() {
         for (index, step) in flow["steps"].as_array().unwrap().iter().enumerate() {
             let at = format!("{name}, step {index}");
             if let Some(compact) = step.get("compact") {
+                // The real layout: the kept tail is part of the log before the compaction and stays there, the boundary
+                // names it, and what is restated follows the boundary. The model sees the active history, which is
+                // Node's `[...kept, ...restated]`.
+                let kept_id = format!("kept-{index}");
                 let kept: Vec<Message> = match compact["keptLanguage"].as_str() {
-                    Some(language) => vec![language_attachment(
+                    Some(language) => vec![language_attachment_with(
+                        &kept_id,
                         &rust_cli_kernel_api::reply_language::body(language),
                     )],
                     None => Vec::new(),
                 };
+                history.extend(kept.iter().cloned());
                 let restated: Vec<Message> = context
                     .post_compact_with_history(request(QuerySource::MainThread), &history, &kept)
                     .await
@@ -66,9 +72,9 @@ async fn every_main_thread_flow_announces_and_restates_what_node_does() {
                     .map(Message::Attachment)
                     .collect();
                 assert_eq!(language_texts(&restated), texts(&step["restated"]), "{at}");
-                // The window after the compaction: the kept tail, then what was restated (Node's `[...kept, ...restated]`).
-                history = vec![boundary(), human()];
-                history.extend(kept);
+                history.push(boundary_keeping(
+                    (!kept.is_empty()).then_some((kept_id.as_str(), kept_id.as_str())),
+                ));
                 history.extend(restated);
             } else {
                 match &step["read"] {
@@ -92,9 +98,9 @@ async fn every_main_thread_flow_announces_and_restates_what_node_does() {
                 history.extend(found);
             }
             assert_eq!(
-                language_texts(since_boundary(&history)),
+                language_texts(&visible(&history)),
                 texts(&step["history"]),
-                "{at}: the history after the step"
+                "{at}: what the model sees after the step"
             );
         }
         replayed += 1;

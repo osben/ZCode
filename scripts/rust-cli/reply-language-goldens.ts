@@ -13,7 +13,9 @@
  * It writes packages/rust-cli/crates/context/tests/golden/reply-language.json. Rust replays every scenario
  * (crates/context/src/language_golden_tests.rs, crates/protocol-zcode/src/reply_language_tests.rs).
  *
- * Run from the repository root:
+ * Run from the repository root. Importing Node's core pulls in the built packages it depends on, so a fresh checkout
+ * builds them once first (the output is git-ignored):
+ *   pnpm --filter "@zcode/core^..." build
  *   TSX_TSCONFIG_PATH=$PWD/scripts/rust-cli/tsconfig.nested-goldens.json \
  *     pnpm exec tsx scripts/rust-cli/reply-language-goldens.ts
  */

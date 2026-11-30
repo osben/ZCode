@@ -11,7 +11,7 @@ use rust_cli_kernel_api::ids::{EnvironmentId, MessageId, SessionId};
 use rust_cli_kernel_api::incognito::{IncognitoProfile, IncognitoProfiles};
 use rust_cli_kernel_api::message::{
     AttachmentMessage, AttachmentRole, CompactBoundary, CompactTrigger, ContentBlock, Message,
-    SystemMessage, UserMessage, UserOrigin,
+    PreservedSegment, SystemMessage, UserMessage, UserOrigin,
 };
 use rust_cli_kernel_api::model::{ModelSelection, QuerySource};
 use rust_cli_kernel_api::orchestration::{ContextBuilder, ContextRequest};
@@ -125,24 +125,45 @@ pub(crate) fn human() -> Message {
 }
 
 pub(crate) fn boundary() -> Message {
+    boundary_keeping(None)
+}
+
+/// A compaction boundary that keeps the messages `head` to `tail`: they stay where they are in the log, before the boundary.
+pub(crate) fn boundary_keeping(preserved: Option<(&str, &str)>) -> Message {
     Message::System(SystemMessage::CompactBoundary(CompactBoundary {
         id: MessageId::new("boundary"),
         trigger: CompactTrigger::Manual,
         pre_tokens: 0,
         summary: MessageId::new("summary"),
-        preserved: None,
+        preserved: preserved.map(|(head, tail)| PreservedSegment {
+            head: MessageId::new(head),
+            anchor: MessageId::new("summary"),
+            tail: MessageId::new(tail),
+        }),
         discovered_tools: Vec::new(),
     }))
 }
 
 /// A `language` attachment as the store hands it back: the wrapped text, no data (what Node wrote).
 pub(crate) fn language_attachment(body: &str) -> Message {
+    language_attachment_with("language", body)
+}
+
+pub(crate) fn language_attachment_with(id: &str, body: &str) -> Message {
     Message::Attachment(AttachmentMessage {
-        id: MessageId::new("language"),
+        id: MessageId::new(id),
         source: reply_language::SOURCE.to_owned(),
         text: rust_cli_base::reminder::wrap(body),
         data: Value::Null,
     })
+}
+
+/// What the model sees of the log: the active history (the last boundary, and the segment it kept).
+pub(crate) fn visible(log: &[Message]) -> Vec<Message> {
+    rust_cli_kernel_api::history::active(log)
+        .into_iter()
+        .map(std::borrow::Cow::into_owned)
+        .collect()
 }
 
 /// The unwrapped texts of the `language` attachments in `messages`, in order.
@@ -350,6 +371,53 @@ async fn a_collection_that_is_not_due_does_not_read() {
         .unwrap();
     assert!(found.is_empty());
     assert_eq!(source.asks(), 0);
+}
+
+/// The segment a compaction keeps stays before the boundary in the log, and the model sees it: a language announced in it
+/// is the last announcement, so the same value is not announced again (E2E RL05 counts exactly one reminder).
+#[tokio::test]
+async fn a_language_in_the_kept_segment_dedupes_the_next_collection() {
+    let source = Scripted::new();
+    source.answer(Ok(Some("Deutsch".to_owned())));
+    source.answer(Ok(Some("English".to_owned())));
+    let context = assembler(Some(source), None);
+    let log = vec![
+        human(),
+        language_attachment_with("kept", &reply_language::body("Deutsch")),
+        boundary_keeping(Some(("kept", "kept"))),
+    ];
+    let same = context
+        .turn_attachments(request(QuerySource::MainThread), &log)
+        .await
+        .unwrap();
+    assert!(
+        same.iter().all(|a| a.source != reply_language::SOURCE),
+        "the kept announcement is the last one"
+    );
+    let changed = context
+        .turn_attachments(request(QuerySource::MainThread), &log)
+        .await
+        .unwrap();
+    assert_eq!(
+        changed
+            .iter()
+            .filter(|a| a.source == reply_language::SOURCE)
+            .count(),
+        1
+    );
+    // The kept announcement is also why the compaction restates nothing.
+    let restated = context
+        .post_compact_with_history(
+            request(QuerySource::MainThread),
+            &log[..2],
+            &[language_attachment_with(
+                "kept",
+                &reply_language::body("Deutsch"),
+            )],
+        )
+        .await
+        .unwrap();
+    assert!(restated.iter().all(|a| a.source != reply_language::SOURCE));
 }
 
 #[tokio::test]

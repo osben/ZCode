@@ -8,7 +8,7 @@
 use async_trait::async_trait;
 
 use crate::ids::SessionId;
-use crate::message::{Message, SystemMessage};
+use crate::message::Message;
 
 /// The attachment source (Node `systemReminderAttachmentEntry("language", ...)`).
 pub const SOURCE: &str = "language";
@@ -76,19 +76,26 @@ pub fn of_body(body: &str) -> Option<String> {
     (template(&language) == body).then_some(language)
 }
 
-/// Node `latestAnnouncedLanguage`: the language of the latest `language` attachment since the last compaction boundary,
-/// None when there is none or the latest is the clear text (or does not round trip).
-pub fn latest(history: &[Message]) -> Option<String> {
-    for message in history.iter().rev() {
-        match message {
-            Message::System(SystemMessage::CompactBoundary(_)) => return None,
+/// The unwrapped text of the latest `language` attachment the model can see (Node `lastAnnouncedAttachments(entries)`):
+/// the active history, which is the part from the last compaction boundary plus the segment that boundary preserved. The
+/// preserved segment sits before the boundary in the log, so a plain scan from the boundary would miss it and announce a
+/// language again that the kept tail already holds. `log` is the whole log.
+pub fn last_text(log: &[Message]) -> Option<String> {
+    crate::history::active(log)
+        .iter()
+        .rev()
+        .find_map(|message| match message.as_ref() {
             Message::Attachment(attachment) if attachment.source == SOURCE => {
-                return of_body(rust_cli_base::reminder::unwrap(&attachment.text));
+                Some(rust_cli_base::reminder::unwrap(&attachment.text).to_owned())
             }
-            _ => {}
-        }
-    }
-    None
+            _ => None,
+        })
+}
+
+/// Node `latestAnnouncedLanguage`: the language of the latest `language` attachment in the active history, None when there
+/// is none or the latest is the clear text (or does not round trip).
+pub fn latest(log: &[Message]) -> Option<String> {
+    last_text(log).and_then(|text| of_body(&text))
 }
 
 #[cfg(test)]
