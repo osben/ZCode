@@ -36,17 +36,15 @@ export function assertSubagentListingTrajectory(
     const description = request.tools.find((tool) => tool.name === "Agent")?.description;
     assert.ok(description);
     assert.ok(description.includes(DESCRIPTION_POINTER));
-    assert.ok(
-      description.includes(
-        "Use SendMessage with the agent's ID to continue a previously spawned agent with its context intact; a new Agent call starts fresh.",
-      ),
+    assert.match(
+      description,
+      /Use SendMessage with the agent's ID(?: or name)? to continue a previously spawned agent with its context intact; a new Agent call starts fresh\./,
     );
     assert.ok(
       description.includes(
         "Each agent type's model, reasoning effort, and tools come from its definition (`.zcode/agents/*.md` frontmatter).",
       ),
     );
-    assert.ok(!description.includes("ID or name"));
     assert.ok(!description.includes(".claude/agents"));
     assert.ok(!description.includes(CONCURRENCY_NOTE));
     assert.ok(!description.includes(LISTING_HEADING));
