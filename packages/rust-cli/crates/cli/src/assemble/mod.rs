@@ -484,7 +484,13 @@ pub(crate) async fn open(
         &facts.process,
         (env.clone(), routed),
         loopback,
-        executor_source.clone(),
+        (
+            executor_source.clone(),
+            // Fork (specs/fork-rust-official-auth-plugins.md, E1): the helper's command endpoint env.
+            spec.node_helper
+                .clone()
+                .map(|helper| helper as Arc<dyn rust_cli_kernel_api::machine::SessionCommandEnv>),
+        ),
     )
     .await?;
     // 额外机器（R3，remote-exec.md §20.2）：主 env 的注册表外面包一层，连上的机器放进来、断开时拿走。

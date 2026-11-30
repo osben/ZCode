@@ -60,6 +60,12 @@ pub(crate) struct Loopback {
     pub find_and_grep: bool,
 }
 
+/// The executor artifact source, and the per-session command env source (specs/fork-rust-official-auth-plugins.md, E1).
+pub(crate) type ExtraSources = (
+    Option<Arc<dyn ArtifactSource>>,
+    Option<Arc<dyn rust_cli_kernel_api::machine::SessionCommandEnv>>,
+);
+
 /// 执行环境的注册表：主 env 是本进程里的 env-local（`controller` 本身）、经 SSH 连到的执行器，或测试用的子进程执行器。
 /// controller 的服务（取网页）总是本机的 `controller`。
 pub(crate) async fn registry(
@@ -67,7 +73,7 @@ pub(crate) async fn registry(
     process: &ProcessFacts,
     (controller, mcp): (Arc<LocalEnvironment>, Arc<dyn McpTransport>),
     loopback: Option<Loopback>,
-    source: Option<Arc<dyn ArtifactSource>>,
+    (source, session_env): ExtraSources,
 ) -> Result<Arc<dyn EnvironmentRegistry>> {
     Ok(match (&deployment.primary_env, loopback) {
         (PrimaryEnv::Ssh(ssh), _) => {
@@ -76,7 +82,7 @@ pub(crate) async fn registry(
         (PrimaryEnv::Local, Some(test)) => {
             loopback::environments(process, controller, mcp, test.find_and_grep).await?
         }
-        (PrimaryEnv::Local, None) => setup::environments(controller, mcp),
+        (PrimaryEnv::Local, None) => setup::environments(controller, mcp, session_env),
     })
 }
 

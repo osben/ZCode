@@ -190,6 +190,7 @@ impl NodeHelper {
         events: mpsc::UnboundedSender<McpTransportEvent>,
         on_closed: Option<CloseReport>,
     ) -> Result<String, McpError> {
+        self.remember_workspace(workspace);
         let (generation, peer) = self
             .acquire_link()
             .await

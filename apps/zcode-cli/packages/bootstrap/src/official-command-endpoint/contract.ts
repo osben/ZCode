@@ -52,6 +52,8 @@ export interface OfficialCommandEndpoint {
     workspace: OfficialCommandWorkspace,
     observer?: OfficialCommandSessionObserver,
   ): Promise<Record<string, string>>;
+  /** 作废一个 session 的 token 和记录（session 关闭时）；之后同一 session 再取 env 会得到新 token。 */
+  release(sessionId: string): void;
   /** 作废全部 token、断开连接并删除 socket 目录；可重复调用。 */
   close(): Promise<void>;
 }

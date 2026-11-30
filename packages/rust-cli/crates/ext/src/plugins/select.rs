@@ -82,8 +82,8 @@ pub struct PluginSources {
     /// Fork: the App's inline view host is there (the app-server started with `--surface desktop`), so `visualize`
     /// loads, like Node's protocol entry (`filterVisualizeSkillRoots(roots, true)`). False everywhere else.
     pub view_host: bool,
-    /// Fork: the Host configured a Node helper (specs/fork-rust-node-helper.md F3). The PluginHost official plugins then
-    /// load, and the MCP servers of helper-hosted plugins are served by the helper ([`McpTransportConfig::NodeHelper`]).
+    /// Fork: the Host configured a Node helper (specs/fork-rust-node-helper.md F3). The PluginHost and OfficialAuth official
+    /// plugins then load (specs/fork-rust-official-auth-plugins.md), and the MCP servers of helper-hosted plugins are served by the helper ([`McpTransportConfig::NodeHelper`]).
     pub node_helper: bool,
     /// Fork: the entry-captured process environment the plugin MCP servers' `${NAME}` references resolve against
     /// (Node `adapters/src/plugins/template.ts` `resolveTemplate`; the empty default keeps unknown names literal).
@@ -289,25 +289,17 @@ impl Admission<'_> {
             return reject(SkipReason::DuplicateName);
         }
         let tables = self.reader.mcp_tables(dir, &manifest).await;
-        let dependency = match node_dependency(
+        let dependency = node_dependency(
             &name,
             &candidate.marketplace,
             &tables,
             self.sources.view_host,
-        ) {
-            // With a helper the plugin host is served, so what keeps the plugin out is its auth server.
-            Some(NodeDependency::PluginHost)
-                if self.sources.node_helper && needs_official_auth(&tables) =>
-            {
-                Some(NodeDependency::OfficialAuth)
-            }
-            other => other,
-        };
+        );
         // One of the two helper-hosting triggers (F3); the other, an MCP App entry point, is in `load_all`.
         // Fork (F4a): node_repl users are served by the helper too, except the host plugin itself.
         let served = self.sources.node_helper
             && match dependency {
-                Some(NodeDependency::PluginHost) => true,
+                Some(NodeDependency::PluginHost | NodeDependency::OfficialAuth) => true,
                 Some(NodeDependency::NodeRepl) => name != NODE_REPL_HOST,
                 _ => false,
             };
@@ -327,16 +319,6 @@ impl Admission<'_> {
             plugin
         })
     }
-}
-
-/// A server of the official auth kind keeps a PluginHost plugin skipped even with a helper (F3: OfficialAuth stays
-/// skipped).
-fn needs_official_auth(tables: &[Value]) -> bool {
-    tables
-        .iter()
-        .filter_map(Value::as_object)
-        .flat_map(|table| table.values())
-        .any(|server| server.get("auth").is_some())
 }
 
 /// Whether the manifest declares an MCP App entry point (F3): a non-empty `ui.surfaces`, or a `composer.mention` slot
@@ -436,7 +418,7 @@ pub async fn load_all(
         }
     }
     // The other helper-hosting trigger (F3): an MCP App entry point, for every loaded plugin, session ones included
-    // (they bypass `admit`). A plugin `admit` skipped for a Node dependency (official auth among them) never gets here.
+    // (they bypass `admit`). A plugin `admit` skipped for a Node dependency never gets here.
     if sources.node_helper {
         plugins = plugins
             .into_iter()

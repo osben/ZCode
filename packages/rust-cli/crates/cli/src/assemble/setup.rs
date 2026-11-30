@@ -149,14 +149,22 @@ pub(crate) async fn account(command: login::Command) -> Result<u8> {
 
 /// 主 env 就在本进程里的注册表（remote-exec.md §15.8.1；deployment.md §19.1）：`LocalEnvironment` 实现一台机器的 9 个
 /// 端口与 controller 的取网页，MCP 传输是同一台机器的 `McpTransport` 端口。
+///
+/// Fork (specs/fork-rust-official-auth-plugins.md, E1): with a `session_env` source (the Node helper's command
+/// endpoint), the machine's commands add that source's per-session variables to the env of a session's commands.
 pub(crate) fn environments(
     env: Arc<LocalEnvironment>,
     mcp: Arc<dyn McpTransport>,
+    session_env: Option<Arc<dyn rust_cli_kernel_api::machine::SessionCommandEnv>>,
 ) -> Arc<dyn EnvironmentRegistry> {
-    Arc::new(PrimaryRegistry::new(
-        MachineEnv::new(env.clone(), mcp),
-        ControllerServices::new(env),
-    ))
+    let machine = MachineEnv::new(env.clone(), mcp);
+    let machine = match session_env {
+        Some(source) => machine.with_decorated_commands(Arc::new(
+            rust_cli_env_local::SessionEnvCommands::new(env.clone(), source),
+        )),
+        None => machine,
+    };
+    Arc::new(PrimaryRegistry::new(machine, ControllerServices::new(env)))
 }
 
 /// 模型端口的入口级选项（TUI / `-p` 与 app-server 共用）：流空闲看门狗的上限（stall-visibility.md §2.2）、`IS_SANDBOX`

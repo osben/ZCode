@@ -346,6 +346,7 @@ impl NodeHelper {
         let Some(workspace) = answers.session_workspace(session).await else {
             return Err(unavailable("the session's workspace is unknown"));
         };
+        self.remember_workspace(&workspace);
         // The catalog resolves through the store row's workspace: the row exists for a store-resumable
         // session too, while the in-memory record appears only at the kernel's open.
         let workspace_path = workspace["workspacePath"].as_str().unwrap_or_default();

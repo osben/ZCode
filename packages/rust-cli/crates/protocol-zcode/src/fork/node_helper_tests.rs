@@ -2401,6 +2401,9 @@ mod app_tools;
 #[path = "node_helper_requests_tests.rs"]
 mod requests;
 
+#[path = "node_helper_endpoint_tests.rs"]
+mod endpoint;
+
 #[path = "node_helper_panels_tests.rs"]
 mod panels;
 

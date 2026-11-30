@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 use super::*;
 use crate::fork::node_helper::HelperRequests;
 use crate::fork::node_helper::requests::{
-    AUTHORIZE_APP_TOOL, BROWSER_EXECUTE, BROWSER_LIST, ELICITATION, SAMPLE_MODEL,
+    AUTHORIZE_APP_TOOL, BROWSER_EXECUTE, BROWSER_LIST, ELICITATION, OFFICIAL_AUTH, SAMPLE_MODEL,
 };
 
 /// Answers with its params; a request whose input says `wait` waits for its cancel and then fails.
@@ -60,6 +60,14 @@ impl HelperRequests for Answers {
             std::future::pending::<()>().await;
         }
         Ok(params)
+    }
+
+    async fn official_auth(&self, params: Value) -> Result<Value, RpcError> {
+        // Only the helper's cancel ends a waiting request (the test below), so it never answers here.
+        if params["requestId"] == json!("hang") {
+            std::future::pending::<()>().await;
+        }
+        Ok(json!({"ok": false, "reason": "official_auth_unavailable", "seen": params}))
     }
 
     async fn session_workspace(&self, _session: &str) -> Option<Value> {
@@ -127,6 +135,74 @@ async fn a_browser_request_is_answered_and_a_cancel_abandons_it() {
             .message
             .starts_with("the browser request was abandoned")
     );
+}
+
+/// Official-auth plugins: the identity request reaches the relay with its params (the relay removes `requestKey`), and
+/// a helper cancel abandons one that waits for the Host.
+#[tokio::test]
+async fn an_official_auth_request_is_relayed_and_a_cancel_abandons_it() {
+    let (rig, _answers) = helper().await;
+    let answer = rig
+        .helper
+        .helper_request(
+            1,
+            OFFICIAL_AUTH,
+            json!({"requestKey": "a1", "requestId": "r1"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(answer["seen"]["requestKey"], json!("a1"));
+    assert!(rig.helper.requests.lock().unwrap().live.is_empty());
+    // A request with no key cannot be cancelled and is refused, as every other helper request.
+    assert!(
+        rig.helper
+            .helper_request(1, OFFICIAL_AUTH, json!({"requestId": "r1"}))
+            .await
+            .is_err()
+    );
+    let running = {
+        let helper = rig.helper.clone();
+        tokio::spawn(async move {
+            helper
+                .helper_request(
+                    1,
+                    OFFICIAL_AUTH,
+                    json!({"requestKey": "a2", "requestId": "hang"}),
+                )
+                .await
+        })
+    };
+    while rig.helper.requests.lock().unwrap().live.is_empty() {
+        tokio::task::yield_now().await;
+    }
+    rig.helper.cancel_request(&json!({"requestKey": "a2"}));
+    assert!(
+        running
+            .await
+            .unwrap()
+            .unwrap_err()
+            .message
+            .starts_with("the relayed request was abandoned")
+    );
+}
+
+/// An answerer without the relay refuses the request, and another `interaction/*` method of the helper is refused
+/// before any answerer sees it.
+#[tokio::test]
+async fn only_the_known_helper_requests_are_answered() {
+    let (rig, _answers) = helper().await;
+    for method in [
+        "interaction/requestProviderRuntimeHeaders",
+        "interaction/requestCredentialCipher",
+        "session/requestRuntimePreferences",
+    ] {
+        let error = rig
+            .helper
+            .helper_request(1, method, json!({"requestKey": "x"}))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, -32601, "{method}");
+    }
 }
 
 #[tokio::test]

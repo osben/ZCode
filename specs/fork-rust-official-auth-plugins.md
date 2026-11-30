@@ -1,13 +1,17 @@
 # zcode-rs: plugins that need ZCode official auth (image-search, zcode-site)
 
-Status: phase 1, findings and design only. No product code. Applies to the desktop app-server (`spec.node_desktop`)
-with a Node helper. The TUI and `-p` have no Host to ask and stay as they are (these plugins stay skipped there).
+Status: user decision 2026-11-29: option B (helper hosts, Rust relays) with the command endpoint in the helper (E1), in
+one PR. Sections 1 to 11 are the phase 1 findings; section 12 records the decisions and section 13 what was built.
+Applies to the desktop app-server (`spec.node_desktop`) with a Node helper. The TUI and `-p` have no Host to ask and
+stay as they are: these plugins stay skipped there and no notice is added (Node has none).
 
 Parent: `specs/fork-rust-node-helper.md` (F3, "OfficialAuth plugins stay skipped"), `specs/fork-node-agent-removal.md`
 (row "Official-auth plugins"). The Node helper stays as a process; only the Node agent is being removed.
 
-Rule for the whole feature: tokens and identity headers are never logged, never written to disk, never put in an
-environment variable, never cached across requests. Tests use fake values only.
+Rule for the whole feature: the identity headers (the JWT and the headers built from it) are never logged, never written
+to disk, never put in an environment variable, never cached across requests. The one value that does reach a command's
+env is the command endpoint's per-session bearer token, which opens only the allowed `/api/v1/sites` routes and never
+holds the JWT. Tests use fake values only.
 
 ## 1. Problem
 
@@ -447,16 +451,109 @@ New E2E needed: AO-20 to AO-26, built on the fixture above (a controlled zcode-s
 requests carried an identity header, a fake credential source in the Host test service, and the Rust agent with the
 helper). Run in the Linux box runner, targeted specs first (project rules).
 
-## 12. Open questions for the user
+## 12. Decisions (2026-11-29)
 
-1. Option B (helper hosts, Rust relays) for both plugins, with no Rust-hosted variant for image-search. Confirm.
-2. Command endpoint: ship with the first slices (E1) or MCP first and commands as a follow-up? Without it `/site-*`
-   commands and `site-deploy` say signed-out under Rust.
-3. Origin: the Host trusts the Settings override `zcodeEndpointOrigin`, the Node agent resolves the target origin from
-   its env only (`resolveRuntimeZCodeEndpointOrigin(env)`). Does the Host push the override into the env of agents (and so
-   of the helper) at spawn? Not verified. If not, a user with an override already fails under Node and the same must be
-   decided for Rust.
-4. `ZCODE_WORKSPACE_IDENTITY` for remote workspaces: Node has the same gap (key falls back to path). Accept the same for
-   the helper, or pass the identity from the Rust session? Proposed: pass it from the session since Rust has it.
-5. Without a helper command in the TUI: keep these plugins skipped (proposed), or show a one-line notice in the plugin
-   list that they need the desktop app?
+1. Option B for both plugins, with the command endpoint in the helper (E1), in one PR. No Rust-hosted variant.
+2. The target origin (Q3). The Host resolves the origin it trusts with `resolveRuntimeZCodeEndpointOrigin(process.env,
+{overrideOrigin: settings.zcodeEndpointOrigin})` (`packages/services/src/node.ts:1484-1487`). At every agent spawn it
+   injects that resolved value as `ZCODE_BASE_URL` into the agent's env (`buildAgentEndpointOriginEnv`,
+   `node.ts:2754`, `runtime-tools/agentProxyEnv.ts:87-112`); `ZCODE_BASE_URL` is the highest-priority env key of
+   `resolveRuntimeZCodeEndpointOrigin`, so the agent computes the same origin from env alone. The Rust agent is spawned
+   with the same env and the helper is its child, started on top of the inherited env, so the helper calls the same
+   function over `process.env` and gets the Host's value. Nothing extra is needed. The helper uses exactly Node's
+   expression for both the trust registry and the stdio origin. Like Node, a Settings change takes effect at the next
+   agent start; until then a mismatch only fails closed. Pinned by the helper test that sets `ZCODE_BASE_URL` and
+   checks the `targetOrigin` the Host receives.
+3. Workspace identity (Q4). Rust sends `workspaceIdentity` end to end: the helper gets it in `helper/mcp/connect` and
+   `helper/session/open` (from the session's store row), remembers it under the workspace key, and the Host request
+   carries it with the key `workspaceIdentity?.trim() || workspacePath`. The helper never derives an identity from the
+   path. Known difference: Node's agent has no identity source at the pool level and falls back to the path in the
+   audit context (`official-mcp-auth-port.ts:34-47`); under Rust the identity is present when the session has one.
+4. TUI and `-p` keep these plugins skipped, with no notice (Q5).
+
+## 13. What was built
+
+### 13.1 Owners and event order
+
+```mermaid
+sequenceDiagram
+  participant T as Turn / Bash (Rust)
+  participant R as Rust agent
+  participant H as Node helper
+  participant D as Desktop Host
+  participant S as zcode-server
+  Note over R,H: Rust names a workspace to the helper at connect / session open (remembered by key)
+  T->>R: tools/call (image_search or sites)
+  R->>H: helper/mcp/send
+  H->>H: Node adapter: origin and trust check
+  H->>R: interaction/requestOfficialMcpAuthHeaders (requestKey, workspace with identity, pluginId, mcpKey, targetOrigin)
+  R->>R: strict schema check, workspace key known?
+  R->>D: same params without requestKey (bounded, after the attach acknowledgement)
+  D->>D: route by workspace key, origin second check, resolve (no cache)
+  D-->>R: {ok, headers} or {ok:false, reason}
+  R->>R: rebuild answer from known fields
+  R-->>H: answer (a failure is official_auth_unavailable)
+  H->>S: http: headers on the request; stdio: _meta on the message
+  S-->>H: response
+  H-->>R: helper/mcp/message
+  R-->>T: tool result
+  Note over T,H: Commands: Bash asks the helper once per session for the endpoint env, runs with it; the script calls the endpoint, which asks the Host the same way with consumer plugin-command
+```
+
+Owner of the credential: the Desktop Host. Owner of a header in transit: the helper for one request. Owner of the
+endpoint token: the helper's endpoint (issuer), Rust (per-session cache, released on session close).
+
+### 13.2 Before and after
+
+| Case                                          | Before                                               | After                                                        |
+| --------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------ |
+| `image-search` and `zcode-site` with a helper | skipped (`OfficialAuth`)                             | loaded, helper-hosted, identity per request                  |
+| helper pool                                   | no `officialMcpAuth`: official servers failed closed | `officialMcpAuth` from env, Host client through Rust         |
+| helper Host client                            | browser pair only                                    | browser pair and `interaction/requestOfficialMcpAuthHeaders` |
+| `/site-*` commands and `site-deploy`          | no endpoint env under Rust                           | env pair per session, endpoint in the helper                 |
+| plugin-host plugin with an official server    | skipped                                              | loaded with all servers helper-hosted                        |
+| no helper (TUI, `-p`)                         | skipped                                              | skipped (unchanged)                                          |
+
+### 13.3 Changes by process
+
+- Rust `ext` (`plugins/select.rs`): an `OfficialAuth` or `PluginHost` dependency is served when a helper exists;
+  `needs_official_auth` is gone.
+- Rust `protocol-zcode`:
+  - `fork/helper_official_auth.rs`: the relay (strict params, workspace known, rebuilt answer, every failure is
+    `official_auth_unavailable`, 30 s bound, log lines carry ids only).
+  - `fork/node_helper_requests.rs`: dispatches the helper request with the cancel path.
+  - `fork/helper_answers.rs`: the Server answers it through `ask_host`.
+  - `fork/node_helper.rs`, `node_helper_mcp.rs`, `node_helper_sessions.rs`: the set of workspace keys Rust named to the
+    helper.
+  - `fork/node_helper_endpoint.rs`: `official_endpoint_env` (cache per session and helper generation, only the two
+    endpoint variable names accepted), `official_endpoint_release`, the gate `official_endpoint_wanted` (a session
+    with a `plugin:zcode-site:*` helper-hosted server), and `SessionCommandEnv` for `NodeHelper`.
+- Rust `kernel-api`: the `SessionCommandEnv` trait and `MachineEnv::with_decorated_commands`.
+- Rust `env-local`: `SessionEnvCommands`, the local `Commands` with the per-session overlay for foreground and
+  background commands of a session (not hooks, sockets or session-less commands).
+- Rust `cli` assembly: with a helper and a local primary env, the machine's commands are decorated.
+- Node helper (`bootstrap/src/fork-rust-helper`): `official-auth.ts` (pool option, Host client allowlist, endpoint),
+  `runtime.ts`, `server.ts`, `mcp-host.ts`, `f3-protocol.ts`; `official-command-endpoint` gets `release(sessionId)`.
+- Host: none.
+
+### 13.4 Known differences from Node
+
+- The endpoint has no session observer, so the `site_deploy` session feature header is not set under Rust (Rust has
+  no session features header). The deployment itself is unaffected.
+- Workspace identity is sent when the session has one (see 12.3).
+- The identity request has one more hop (helper, Rust, Host).
+- Official-auth plugins load only on the desktop app-server with a helper; Node loads them without one. Rust has no
+  Host to ask elsewhere.
+- A plugin that is not in the official marketplace and declares `auth` is not helper-hosted (Node parses `auth` for any
+  plugin). Not part of this change.
+
+### 13.5 Test map
+
+- Rust `select_tests.rs`: AO-01, AO-02.
+- Rust `helper_official_auth_tests.rs`: AO-03 to AO-05 and AO-07 (log capture over every outcome).
+- Rust `node_helper_requests_tests.rs`: AO-06 (only the known helper requests are answered), cancel of a relayed request.
+- Rust `node_helper_endpoint_tests.rs` and `env-local/src/session_env_tests.rs`: the endpoint env, release, gate, only two
+  names accepted, foreground, background, user, hook and session-less commands.
+- Node `tests/fork-rust-helper/official-auth.test.ts` (fork manifest): AO-10 to AO-15 and the env cases, and a scan of
+  the helper's log directory and storage for the fake token.
+- Not run here: the desktop E2E AO-20 to AO-26 (section 11).
