@@ -31,7 +31,7 @@ fn run_model() -> ModelSelection {
 }
 
 /// An input that opens run `execution`: its limits carry the execution and the run's model.
-fn submit_run(id: &str, execution: &str) -> CommandEnvelope {
+pub(super) fn submit_run(id: &str, execution: &str) -> CommandEnvelope {
     envelope(
         id,
         Command::SubmitWith {
@@ -56,7 +56,7 @@ fn submit_run(id: &str, execution: &str) -> CommandEnvelope {
 }
 
 /// The scripted model whose first request waits for the gate, so the test can act while the turn runs.
-struct FirstGated {
+pub(super) struct FirstGated {
     inner: Arc<ScriptedModel>,
     gate: Arc<Notify>,
     first: std::sync::atomic::AtomicBool,
@@ -71,25 +71,31 @@ impl rust_cli_kernel_api::model::ModelPort for FirstGated {
         'static,
         Result<rust_cli_kernel_api::model::ModelEvent, rust_cli_kernel_api::model::ModelError>,
     > {
+        let aborted = cancel.clone();
         let inner = self.inner.stream(request, cancel);
         if !self.first.swap(false, std::sync::atomic::Ordering::SeqCst) {
             return inner;
         }
         let gate = self.gate.clone();
-        futures_util::stream::once(async move { gate.notified().await })
-            .filter_map(|()| async { None })
-            .chain(inner)
-            .boxed()
+        futures_util::stream::once(async move {
+            tokio::select! {
+                () = gate.notified() => {}
+                () = aborted.cancelled() => {}
+            }
+        })
+        .filter_map(|()| async { None })
+        .chain(inner)
+        .boxed()
     }
 }
 
-struct Gated {
-    model: Arc<ScriptedModel>,
-    gate: Arc<Notify>,
-    gated: Arc<FirstGated>,
+pub(super) struct Gated {
+    pub(super) model: Arc<ScriptedModel>,
+    pub(super) gate: Arc<Notify>,
+    pub(super) gated: Arc<FirstGated>,
 }
 
-fn gated(turns: usize) -> Gated {
+pub(super) fn gated(turns: usize) -> Gated {
     let model = Arc::new(ScriptedModel::new(
         (0..turns).map(|_| text_response(&["done"])).collect(),
     ));
@@ -116,7 +122,7 @@ async fn until_background(events: &mut BoxStream<'static, SequencedEvent>, count
     }
 }
 
-async fn until_started(events: &mut BoxStream<'static, SequencedEvent>) {
+pub(super) async fn until_started(events: &mut BoxStream<'static, SequencedEvent>) {
     loop {
         let event = tokio::time::timeout(Duration::from_secs(5), events.next())
             .await
@@ -137,7 +143,7 @@ fn operation() -> OperationContext {
     )
 }
 
-async fn is_listed(env: &NoticeEnvironment, task: &str) -> bool {
+pub(super) async fn is_listed(env: &NoticeEnvironment, task: &str) -> bool {
     env.background_command(BackgroundTask {
         session: SessionId::new("sess_1"),
         task: ShellTaskId::new(task),

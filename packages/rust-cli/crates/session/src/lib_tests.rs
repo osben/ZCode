@@ -497,3 +497,6 @@ mod turn_limits_tests;
 
 #[path = "off_peak_tests.rs"]
 mod off_peak_tests;
+
+#[path = "off_peak_shells_tests.rs"]
+mod off_peak_shells_tests;

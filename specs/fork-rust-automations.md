@@ -491,10 +491,13 @@ The transport's `Retrying` notice for a renewal is an extra, not a replacement.
 the run's execution (`setOffPeakExecutionId`). Here the shell ledger (the executor, `ShellState.background`) keeps owning
 liveness and ack, and the session actor owns one more fact: which of those commands belong to a run
 (`off_peak_shells` in `session/src/off_peak_shells.rs`, task id to execution). The tag is written from the ledger itself, so
-no tool, executor or wire type changes:
+no tool, executor or wire type changes. When the turn ends and its last adoption fails, the baseline stays and the next
+trigger adopts, then drops it:
 
 - A turn whose limits carry an execution (the run's own turn, or a notification turn bound to the run, below) reads the
-  ledger when it launches: those ids are the baseline, commands that existed before and are not the run's.
+  ledger when it launches: those ids are the baseline, commands that existed before and are not the run's. A failed read
+  leaves the baseline unknown, never empty: nothing is adopted until a read works, and that read becomes the baseline (a
+  command the run started in between is missed, the user's commands are never tagged).
 - Any id in the ledger that is not in the baseline is the run's. The actor adopts such ids when a notice arrives, when the
   turn ends, and whenever the run's work is read, always before it answers. Adoption is the only writer of a tag, and a tag
   is dropped once the ledger no longer lists the command.
@@ -559,8 +562,13 @@ sequenceDiagram
   Note over R: Live (the Host's pump) applies the work read after each turn edge and completes the run when nothing is left
 ```
 
-Divergences kept: `pendingInputs` is only what `busy` covers. A cancel does not stop the run's running foreground turn
-(Node calls `stopActiveForegroundExecution`): that turn fails at its next ticket acquire with `off_peak_cancelled`. A monitor's
+Cancel also interrupts the run's running foreground turn (Node `stopActiveForegroundExecution`): the actor aborts the
+running turn when its limits carry the cancelled execution and the loop has not moved to the user's model
+(`Running.taken_over`). A command the run still starts before that abort ends is adopted and stopped at once, because an
+adopted command of a cancelled run is stopped (`notify_stop: false`).
+
+Divergences kept: `pendingInputs` is only what `busy` covers. A takeover that the loop has not applied yet (it applies it at
+a request round) does not protect the turn from a cancel that lands in between. A monitor's
 events (`Waiting::MonitorEvent`) carry no stamp, so a turn they open is ordinary; a command stopped by a path other than
 TaskStop (the Monitor tool's own stop) sends no read trigger. A command counts for a run when the turn that started it
 has the run's limits (the run's own turn, or a notification turn bound to it) and the command is in the session's own

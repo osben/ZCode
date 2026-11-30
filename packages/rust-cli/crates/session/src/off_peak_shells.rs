@@ -22,9 +22,17 @@ pub(crate) struct OffPeakShells {
     /// The run each tagged command belongs to. An entry goes once the ledger no longer lists the command.
     tagged: BTreeMap<ShellTaskId, String>,
     /// While a turn that carries a run's execution runs: that execution and the ledger's ids when the turn launched.
-    baseline: Option<(String, BTreeSet<ShellTaskId>)>,
+    /// `None` ids: the launch read failed, so nothing is adopted until a read works (that read then becomes the baseline).
+    baseline: Option<Baseline>,
     /// Runs the Host cancelled: a notice that arrives for their work is acked and dropped (Node `offPeakCancelled`).
     cancelled: BTreeSet<String>,
+}
+
+struct Baseline {
+    execution: String,
+    existing: Option<BTreeSet<ShellTaskId>>,
+    /// The turn ended but its last adoption failed: the next successful adoption tags what is left, then drops this.
+    ended: bool,
 }
 
 impl OffPeakShells {
@@ -56,35 +64,88 @@ impl Actor {
             .ok()
     }
 
-    /// A turn that carries run `execution` is about to launch: the commands that exist now are not the run's.
+    /// A turn that carries run `execution` is about to launch: the commands that exist now are not the run's. A failed read
+    /// leaves the baseline unknown, never empty (an empty one would make the user's own commands the run's).
     pub(crate) async fn open_off_peak_baseline(&mut self, execution: &str) {
-        let existing = self.ledger().await.unwrap_or_default();
-        self.off_peak_shells.baseline =
-            Some((execution.to_owned(), existing.into_iter().collect()));
+        let existing = self.ledger().await.map(|ids| ids.into_iter().collect());
+        self.off_peak_shells.baseline = Some(Baseline {
+            execution: execution.to_owned(),
+            existing,
+            ended: false,
+        });
     }
 
-    /// The turn ended: what it started is tagged, and nothing is adopted after it by this turn.
+    /// The turn ended: what it started is tagged. When the last adoption fails the baseline stays, so a later trigger
+    /// can still tag it.
     pub(crate) async fn close_off_peak_baseline(&mut self) {
-        if self.off_peak_shells.baseline.is_some() {
+        if let Some(baseline) = &mut self.off_peak_shells.baseline {
+            baseline.ended = true;
             self.adopt_off_peak_shells().await;
-            self.off_peak_shells.baseline = None;
         }
     }
 
-    /// Tags every command in the ledger that is not in the baseline of the running turn. The only writer of a tag.
+    /// Tags every command in the ledger that is not in the baseline of the running turn. The only writer of a tag. With an
+    /// unknown baseline the first successful read becomes the baseline (commands the run started in between are missed, never
+    /// the user's tagged). A run that was cancelled stops what it adopts at once.
     async fn adopt_off_peak_shells(&mut self) -> Option<Vec<ShellTaskId>> {
         let ledger = self.ledger().await?;
-        if let Some((execution, baseline)) = &self.off_peak_shells.baseline {
-            for task in &ledger {
-                if !baseline.contains(task) {
-                    self.off_peak_shells
-                        .tagged
-                        .entry(task.clone())
-                        .or_insert_with(|| execution.clone());
+        let mut adopted = Vec::new();
+        let mut finished = false;
+        if let Some(baseline) = &mut self.off_peak_shells.baseline {
+            match &baseline.existing {
+                None => baseline.existing = Some(ledger.iter().cloned().collect()),
+                Some(existing) => {
+                    for task in &ledger {
+                        if !existing.contains(task)
+                            && !self.off_peak_shells.tagged.contains_key(task)
+                        {
+                            adopted.push((task.clone(), baseline.execution.clone()));
+                        }
+                    }
                 }
             }
+            finished = baseline.ended;
         }
+        let mut stop = Vec::new();
+        for (task, execution) in adopted {
+            if self.off_peak_shells.is_cancelled(&execution) {
+                stop.push(task.clone());
+            }
+            self.off_peak_shells.tagged.insert(task, execution);
+        }
+        if finished {
+            self.off_peak_shells.baseline = None;
+        }
+        self.stop_off_peak_tasks(&stop).await;
         Some(ledger)
+    }
+
+    /// Stops commands of a run without a notice (`notify_stop: false`).
+    async fn stop_off_peak_tasks(&self, tasks: &[ShellTaskId]) {
+        if tasks.is_empty() {
+            return;
+        }
+        let context = self.deps.operations.next(
+            self.meta.workspace.environment.clone(),
+            Origin::User {
+                session: Some(self.meta.id.clone()),
+            },
+        );
+        let machine = self.deps.machines.primary_machine();
+        let background = machine.background();
+        for task in tasks {
+            let request = BackgroundTask {
+                session: self.meta.id.clone(),
+                task: task.clone(),
+                notify_stop: false,
+            };
+            if let Err(error) = background
+                .stop_background_command(context.clone(), request)
+                .await
+            {
+                tracing::warn!(%error, task = %task, "an off-peak command was not stopped");
+            }
+        }
     }
 
     /// The run a notice's source belongs to (Node stamps the queued command with the source task's `offPeakExecutionId`): an
@@ -148,28 +209,20 @@ impl Actor {
     /// notice that arrives later for its work is dropped (`enqueue_notice`).
     pub(crate) async fn off_peak_cancel(&mut self, execution: &str) {
         self.off_peak_shells.cancelled.insert(execution.to_owned());
-        self.adopt_off_peak_shells().await;
-        let context = self.deps.operations.next(
-            self.meta.workspace.environment.clone(),
-            Origin::User {
-                session: Some(self.meta.id.clone()),
-            },
-        );
-        let machine = self.deps.machines.primary_machine();
-        let background = machine.background();
-        for task in self.off_peak_shells.of(execution) {
-            let request = BackgroundTask {
-                session: self.meta.id.clone(),
-                task: task.clone(),
-                notify_stop: false,
-            };
-            if let Err(error) = background
-                .stop_background_command(context.clone(), request)
-                .await
-            {
-                tracing::warn!(%error, task = %task, "an off-peak command was not stopped");
-            }
+        // Node `cancel` stops the foreground turn when it is the run's. A turn the user took over (the loop already moved
+        // to their model) is theirs and stays.
+        if let Some(running) = &self.running
+            && running.limits.off_peak_execution() == Some(execution)
+            && running.taken_over.get().is_none()
+        {
+            running
+                .abort
+                .abort(rust_cli_kernel_api::abort::AbortReason::User);
+            self.cancel_turn_asks();
         }
+        self.adopt_off_peak_shells().await;
+        let tasks = self.off_peak_shells.of(execution);
+        self.stop_off_peak_tasks(&tasks).await;
         for dropped in self.inbox.drop_off_peak(execution) {
             self.ack_notice(&dropped).await;
         }
