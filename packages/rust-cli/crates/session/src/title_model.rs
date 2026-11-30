@@ -84,6 +84,9 @@ impl TitleModel {
         auxiliary_selection(self.directory.as_deref(), selection).await
     }
 
+    /// `language` is the latest announced reply language (specs/fork-rust-reply-language.md, L10): under the Node prompt it
+    /// replaces the title language rule; the CLI's own prompt ignores it.
+    ///
     /// 请求候选标题；失败、超时或解析为空时标题为 None（只记日志）。`main` 是会话当前的主模型；`run` 是提交这条输入的
     /// 回合（工作线 F64：每请求头的 `x-query-id` 与回合共用，model.md §2.4）；`clock` 与 `request` 是用量事实的计时与
     /// 逻辑请求 ID（工作线 F73）。
@@ -94,12 +97,12 @@ impl TitleModel {
         input: &str,
         (clock, request_id): (&dyn Clock, MessageId),
         cancel: CancellationToken,
-        source: SideSource,
+        (source, language): (SideSource, Option<&str>),
     ) -> Generated {
         let (selection, max_tokens) = self.auxiliary(small_fast_model(main)).await;
         let content = request_input(input);
         let (system, user) = if self.node_prompt {
-            (title::node_system(), content)
+            (title::node_system_in(language), content)
         } else {
             let user = render(
                 title::user(),
@@ -108,7 +111,7 @@ impl TitleModel {
                     ("language", title::language_default()),
                 ],
             );
-            (title::system(), user)
+            (std::borrow::Cow::Borrowed(title::system()), user)
         };
         let side = source;
         let source = QuerySource::Side(side);
@@ -116,7 +119,7 @@ impl TitleModel {
             selection.clone(),
             side,
             vec![SystemBlock {
-                text: system.to_owned(),
+                text: system.into_owned(),
                 cache_control: None,
             }],
             vec![ApiMessage::user_text(user)],

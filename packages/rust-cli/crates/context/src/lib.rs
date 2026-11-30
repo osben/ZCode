@@ -27,6 +27,11 @@ mod environment_desktop_tests;
 mod input_reminders;
 mod instructions;
 mod invoked;
+mod language;
+#[cfg(test)]
+mod language_golden_tests;
+#[cfg(test)]
+mod language_tests;
 mod listings;
 mod machines;
 mod mcp;
@@ -167,6 +172,9 @@ pub struct PromptAssembler {
     projects: Projects,
     /// Fork (specs/fork-rust-communication-prompt.md): the desktop app-server's `communication` override, frozen per session.
     prompt_overrides: Option<Arc<dyn rust_cli_kernel_api::prompt_overrides::PromptOverrides>>,
+    /// Fork (specs/fork-rust-reply-language.md): the Host's reply language, read on every collection of the main thread's
+    /// input attachments; only the desktop app-server has one.
+    reply_language: Option<Arc<dyn rust_cli_kernel_api::reply_language::ReplyLanguageSource>>,
 }
 
 /// 当步 attachment 属于哪个循环（docs/specs/rust-cli/agents.md §4.3）。
@@ -230,6 +238,7 @@ impl PromptAssembler {
             read_seed: None,
             projects: Projects::default(),
             prompt_overrides: None,
+            reply_language: None,
         }
     }
 
@@ -529,6 +538,18 @@ impl PromptAssembler {
                 .filter(|_| environment)
                 .map(|found| self.attachment(announce::MODEL, found)),
         );
+        // Fork (specs/fork-rust-reply-language.md): the Host's reply language, read on every collection of the main thread;
+        // right after the model identity (Node: environment, model, output style, language). Not behind the environment
+        // gate: Node's reader and announcement sit in the `main_turn` block.
+        if thread == Thread::Main {
+            let reading = self.read_reply_language(request).await;
+            out.extend(
+                // The whole log: the segment a compaction kept sits before the boundary and is part of what the model sees.
+                language::announce(session, &reading).map(|found| {
+                    self.attachment(rust_cli_kernel_api::reply_language::SOURCE, found)
+                }),
+            );
+        }
         // `ultrathink`（工作线 F82）：生产者顺序在模型身份之后、延迟工具清单之前。
         out.extend(
             input

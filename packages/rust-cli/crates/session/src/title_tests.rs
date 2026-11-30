@@ -431,6 +431,66 @@ async fn node_desktop_titles_wait_for_the_turn_to_complete() {
     assert_eq!(title_model.requests().len(), 1);
 }
 
+/// Fork (specs/fork-rust-reply-language.md, L10): the title request of the first turn is asked in the latest announced reply
+/// language; a clear text as the latest, or no announcement, keeps Node's rule. The history seeds what the Host's
+/// announcements left there.
+#[tokio::test]
+async fn node_desktop_titles_follow_the_announced_reply_language() {
+    use rust_cli_kernel_api::message::{AttachmentMessage, Message};
+    use rust_cli_kernel_api::reply_language;
+    let announce = |text: &str| {
+        Message::Attachment(AttachmentMessage {
+            id: rust_cli_kernel_api::ids::MessageId::new("msg_language"),
+            source: reply_language::SOURCE.to_owned(),
+            text: rust_cli_base::reminder::wrap(text),
+            data: serde_json::Value::Null,
+        })
+    };
+    let rule = "- Use the user's primary language.";
+    let cases = [
+        (
+            "announced",
+            vec![announce(&reply_language::body("日本語"))],
+            Some(
+                "- Write the title in 日本語. Keep technical terms and code identifiers in their original form.",
+            ),
+        ),
+        (
+            "cleared",
+            vec![
+                announce(&reply_language::body("日本語")),
+                announce(reply_language::CLEARED),
+            ],
+            None,
+        ),
+        ("never announced", Vec::new(), None),
+    ];
+    for (name, history, expected) in cases {
+        let main = Arc::new(ScriptedModel::new(vec![text_response(&["Sure."])]));
+        let title_model = Arc::new(ScriptedModel::new(vec![text_response(&[
+            "{\"title\":\"Hook trust digest\"}",
+        ])]));
+        let mut setup = Setup::new(main);
+        setup.titles = node_titles(title_model.clone());
+        setup.messages = history;
+        let built = setup.build().await;
+        let mut events = built.session.subscribe(None);
+        built
+            .session
+            .send(submit("c1", "Explain the hook trust digest"))
+            .await;
+        until(&mut events, |event| titled(event, "Hook trust digest")).await;
+        let system = title_model.requests()[0].system[0].text.clone();
+        match expected {
+            Some(line) => {
+                assert!(system.contains(line), "{name}: {system}");
+                assert!(!system.contains(rule), "{name}");
+            }
+            None => assert!(system.contains(rule), "{name}: {system}"),
+        }
+    }
+}
+
 /// Fork (Node desktop titles): a turn that does not complete starts no title.
 #[tokio::test]
 async fn node_desktop_titles_skip_a_failed_turn() {

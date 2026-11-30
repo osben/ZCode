@@ -20,7 +20,7 @@ use rust_cli_node_store::LOCAL_ENVIRONMENT;
 use rust_cli_protocol_core::connection::{self, Options};
 use rust_cli_protocol_zcode::{
     Context, Defaults, HOST_ATTACH_ACK_ENV, HostAutomations, HostCredentialCipher, HostHeaders,
-    HostOffPeak, HostPreferences, HostProjectMemorySource, HostSubagentConfig,
+    HostOffPeak, HostPreferences, HostProjectMemorySource, HostReplyLanguage, HostSubagentConfig,
     HostToolSearchSource, HostTopicResources, NetworkCapture, Startup,
 };
 
@@ -182,6 +182,9 @@ async fn serve(
         ),
         desktop_context,
     );
+    // Fork (specs/fork-rust-reply-language.md): the Host's agent reply language, asked on every collection of a main
+    // session's input attachments (never cached, so it is not part of the preferences answer above).
+    spec.reply_language = Some(Arc::new(HostReplyLanguage::new(context.clone())));
     // Fork (F7 PR 3, specs/fork-rust-node-helper.md): the app-provided tools of the panels of Rust-run servers and of the
     // Node helper's servers, composed by name. The Rust side binds when the protocol server is built.
     let app_tools = rust_cli_protocol_zcode::AppToolRouter::new(

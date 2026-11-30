@@ -80,6 +80,9 @@ pub struct Extensions {
     /// Fork (specs/fork-rust-communication-prompt.md): the persisted `communication` prompt override of the main sessions,
     /// frozen per session; only the desktop app-server gives it. None: no override is read.
     pub prompt_overrides: Option<Arc<dyn rust_cli_kernel_api::prompt_overrides::PromptOverrides>>,
+    /// Fork (specs/fork-rust-reply-language.md): the Host's agent reply language, read on every collection of a main
+    /// session's input attachments; only the desktop app-server gives it. None: no read, no `language` reminder.
+    pub reply_language: Option<Arc<dyn rust_cli_kernel_api::reply_language::ReplyLanguageSource>>,
     /// Fork (slice 5): what the manual `/dream` needs: the directory of the model-io files and the table of its reminders. With
     /// `memory_files` it makes the session actors answer `/dream`; None answers it as disabled.
     pub dream: Option<DreamExtension>,
@@ -136,6 +139,7 @@ impl Extensions {
             memory_roots: None,
             memory_overrides_home: None,
             prompt_overrides: None,
+            reply_language: None,
             dream: None,
             models: None,
             hook_transcripts: None,

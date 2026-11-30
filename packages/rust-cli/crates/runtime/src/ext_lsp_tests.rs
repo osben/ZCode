@@ -113,6 +113,7 @@ async fn the_code_intelligence_sees_the_session_profiles() {
             memory_roots: None,
             memory_overrides_home: None,
             prompt_overrides: None,
+            reply_language: None,
             dream: None,
             models: None,
         },

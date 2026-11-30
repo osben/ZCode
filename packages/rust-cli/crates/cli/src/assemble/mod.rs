@@ -166,6 +166,10 @@ pub(crate) struct Controller {
     /// Fork: the Host's per-session memory switch (specs/fork-rust-project-memory.md, slice 1); None (the TUI and
     /// `-p`) has no Host switch.
     pub(crate) project_memory: Option<Arc<rust_cli_kernel_api::project_memory::ProjectMemoryGates>>,
+    /// Fork: the Host's agent reply language (specs/fork-rust-reply-language.md); only the app-server sets it, after
+    /// [`Controller::app`] (the TUI and `-p` have no Host).
+    pub(crate) reply_language:
+        Option<Arc<dyn rust_cli_kernel_api::reply_language::ReplyLanguageSource>>,
     pub(crate) root_bypass: RootBypass,
     /// 组装时等不等缺省模型定下（工作线 F140，performance.md §12.3）：交互界面不等（第一帧不等模型目录），`-p` 与
     /// app-server 当场等。
@@ -213,6 +217,7 @@ impl Controller {
             subagent_config: None,
             tool_search_modes: None,
             project_memory: None,
+            reply_language: None,
             root_bypass: RootBypass::Refuse,
             wait_model: false,
             token_budget: true,
@@ -248,6 +253,7 @@ impl Controller {
             subagent_config: None,
             tool_search_modes: None,
             project_memory: None,
+            reply_language: None,
             root_bypass: RootBypass::Refuse,
             wait_model: true,
             token_budget: true,
@@ -292,6 +298,7 @@ impl Controller {
             subagent_config: Some(subagent_config),
             tool_search_modes: Some(tool_search_modes),
             project_memory: Some(project_memory),
+            reply_language: None,
             root_bypass: RootBypass::Allow,
             wait_model: true,
             token_budget: true,
@@ -764,6 +771,9 @@ pub(crate) async fn kernel(
     extensions.subagent_config = spec.subagent_config.clone();
     extensions.tool_search_modes = spec.tool_search_modes.clone();
     extensions.project_memory = spec.project_memory.clone();
+    // Fork (specs/fork-rust-reply-language.md): the Host's reply language, on the desktop app-server only.
+    extensions.reply_language =
+        options::reply_language(spec.node_desktop, spec.reply_language.clone());
     // Fork (specs/fork-rust-communication-prompt.md): Node's `communication` override file, per session; it works with memory
     // off, so it is not part of the project memory profile below.
     if spec.node_desktop {

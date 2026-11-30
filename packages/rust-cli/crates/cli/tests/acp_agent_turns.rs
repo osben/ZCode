@@ -169,6 +169,13 @@ impl Server {
                 writeln!(self.stdin, "{reply}").unwrap();
                 self.stdin.flush().unwrap();
             }
+            // No reply language is set (specs/fork-rust-reply-language.md); without an answer each collection waits 2 s.
+            if frame["method"] == "session/readReplyLanguage" && frame.get("id").is_some() {
+                let reply =
+                    json!({"jsonrpc": "2.0", "id": frame["id"], "result": {"language": null}});
+                writeln!(self.stdin, "{reply}").unwrap();
+                self.stdin.flush().unwrap();
+            }
             if matches(&frame) {
                 return frame;
             }

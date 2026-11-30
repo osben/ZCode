@@ -47,7 +47,7 @@ Sizes: S is under a day, M is a few days, L is a week or more. Sources are the p
 | Done (#659, #663): `AutomationCreateLimitError` recovery and Host `toolSearchMode` (`auto` is local where Node picks native)                                                              | L    |
 | Done (#660): compact summary replayed once without streaming after a failed stream                                                                                                        | S    |
 | `session/debug` diagnostics for Developer Tools                                                                                                                                           | M    |
-| Reply language: the `# Language` reminder and `session/readReplyLanguage`                                                                                                                 | L    |
+| Done (#677): reply language, the `# Language` reminder, `session/readReplyLanguage` and the title rule ([fork-rust-reply-language.md](fork-rust-reply-language.md))                       | L    |
 | Done: no zcode-rs auto-memory on the desktop app-server, as in Node (user decision 2026-11-28)                                                                                            | S    |
 | LSP runtime in TUI and `-p`                                                                                                                                                               | M    |
 | Official-auth plugins (image-search, zcode-site): skipped even with the helper                                                                                                            | M    |

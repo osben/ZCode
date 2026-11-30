@@ -99,6 +99,13 @@ fn run(mut host: Value) -> Run {
                 writeln!(stdin, "{reply}").unwrap();
                 stdin.flush().unwrap();
             }
+            // No reply language is set (specs/fork-rust-reply-language.md); without an answer each collection waits 2 s.
+            if frame["method"] == "session/readReplyLanguage" && frame.get("id").is_some() {
+                let reply =
+                    json!({"jsonrpc": "2.0", "id": frame["id"], "result": {"language": null}});
+                writeln!(stdin, "{reply}").unwrap();
+                stdin.flush().unwrap();
+            }
             if done(&frame) {
                 return frame;
             }
@@ -135,6 +142,12 @@ fn run(mut host: Value) -> Run {
             let frame: Value = serde_json::from_str(&line).unwrap();
             if frame["method"] == "session/requestRuntimePreferences" && frame.get("id").is_some() {
                 let reply = json!({"jsonrpc": "2.0", "id": frame["id"], "result": host});
+                writeln!(stdin, "{reply}").unwrap();
+                stdin.flush().unwrap();
+            }
+            if frame["method"] == "session/readReplyLanguage" && frame.get("id").is_some() {
+                let reply =
+                    json!({"jsonrpc": "2.0", "id": frame["id"], "result": {"language": null}});
                 writeln!(stdin, "{reply}").unwrap();
                 stdin.flush().unwrap();
             }

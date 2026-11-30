@@ -1,0 +1,918 @@
+{
+  "cleared": "The language preference was cleared. Match the user's language.",
+  "bodies": [
+    {
+      "input": "English",
+      "body": "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+      "language": "English"
+    },
+    {
+      "input": "简体中文",
+      "body": "# Language\nAlways respond in 简体中文. Use 简体中文 for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for 简体中文, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+      "language": "简体中文"
+    },
+    {
+      "input": "Português (Brasil)",
+      "body": "# Language\nAlways respond in Português (Brasil). Use Português (Brasil) for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for Português (Brasil), including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+      "language": "Português (Brasil)"
+    },
+    {
+      "input": "a & b",
+      "body": "# Language\nAlways respond in a &amp; b. Use a &amp; b for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for a &amp; b, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+      "language": "a &amp; b"
+    },
+    {
+      "input": "&lt;",
+      "body": "# Language\nAlways respond in &amp;lt;. Use &amp;lt; for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for &amp;lt;, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+      "language": "&amp;lt;"
+    },
+    {
+      "input": "<b>&</b>",
+      "body": "# Language\nAlways respond in &lt;b&gt;&amp;&lt;/b&gt;. Use &lt;b&gt;&amp;&lt;/b&gt; for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for &lt;b&gt;&amp;&lt;/b&gt;, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+      "language": "&lt;b&gt;&amp;&lt;/b&gt;"
+    },
+    {
+      "input": "x > y < z",
+      "body": "# Language\nAlways respond in x &gt; y &lt; z. Use x &gt; y &lt; z for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for x &gt; y &lt; z, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+      "language": "x &gt; y &lt; z"
+    },
+    {
+      "input": "say \"hi\" and 'bye'",
+      "body": "# Language\nAlways respond in say \"hi\" and 'bye'. Use say \"hi\" and 'bye' for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for say \"hi\" and 'bye', including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+      "language": "say \"hi\" and 'bye'"
+    },
+    {
+      "input": "line one\nline two",
+      "body": "# Language\nAlways respond in line one&#10;line two. Use line one&#10;line two for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for line one&#10;line two, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+      "language": "line one&#10;line two"
+    },
+    {
+      "input": "tab\there",
+      "body": "# Language\nAlways respond in tab&#9;here. Use tab&#9;here for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for tab&#9;here, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+      "language": "tab&#9;here"
+    },
+    {
+      "input": "\u0000\u001f",
+      "body": "# Language\nAlways respond in &#0;&#31;&#127;&#128;&#159;. Use &#0;&#31;&#127;&#128;&#159; for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for &#0;&#31;&#127;&#128;&#159;, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+      "language": "&#0;&#31;&#127;&#128;&#159;"
+    },
+    {
+      "input": "  and  ",
+      "body": "# Language\nAlways respond in &#8232; and &#8233;. Use &#8232; and &#8233; for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for &#8232; and &#8233;, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+      "language": "&#8232; and &#8233;"
+    },
+    {
+      "input": "emoji 😀 and 🇺🇦",
+      "body": "# Language\nAlways respond in emoji 😀 and 🇺🇦. Use emoji 😀 and 🇺🇦 for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for emoji 😀 and 🇺🇦, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+      "language": "emoji 😀 and 🇺🇦"
+    },
+    {
+      "input": "$& $' $` $1",
+      "body": "# Language\nAlways respond in $&amp; $' $` $1. Use $&amp; $' $` $1 for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for $&amp; $' $` $1, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+      "language": "$&amp; $' $` $1"
+    }
+  ],
+  "tampered": [
+    {
+      "body": "# Language\nAlways respond in 日本語. Use 日本語 for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for 日本語, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\"). extra",
+      "language": null
+    },
+    {
+      "body": "# Language\nalways respond in 日本語. Use 日本語 for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for 日本語, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+      "language": null
+    },
+    {
+      "body": "",
+      "language": null
+    },
+    {
+      "body": "The language preference was cleared. Match the user's language.",
+      "language": null
+    }
+  ],
+  "flows": [
+    {
+      "name": "unset from the start, twice",
+      "taskType": "interactive",
+      "contextResult": "none",
+      "steps": [
+        {
+          "read": "unset",
+          "announced": [],
+          "history": []
+        },
+        {
+          "read": "unset",
+          "announced": [],
+          "history": []
+        }
+      ]
+    },
+    {
+      "name": "set, then the same value again",
+      "taskType": "interactive",
+      "contextResult": "none",
+      "steps": [
+        {
+          "read": {
+            "set": "简体中文"
+          },
+          "announced": [
+            "# Language\nAlways respond in 简体中文. Use 简体中文 for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for 简体中文, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in 简体中文. Use 简体中文 for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for 简体中文, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "read": {
+            "set": "简体中文"
+          },
+          "announced": [],
+          "history": [
+            "# Language\nAlways respond in 简体中文. Use 简体中文 for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for 简体中文, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "read": {
+            "set": "简体中文"
+          },
+          "announced": [],
+          "history": [
+            "# Language\nAlways respond in 简体中文. Use 简体中文 for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for 简体中文, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set, changed, the same again",
+      "taskType": "interactive",
+      "contextResult": "none",
+      "steps": [
+        {
+          "read": {
+            "set": "English"
+          },
+          "announced": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "read": {
+            "set": "日本語"
+          },
+          "announced": [
+            "# Language\nAlways respond in 日本語. Use 日本語 for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for 日本語, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+            "# Language\nAlways respond in 日本語. Use 日本語 for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for 日本語, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "read": {
+            "set": "日本語"
+          },
+          "announced": [],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+            "# Language\nAlways respond in 日本語. Use 日本語 for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for 日本語, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "set, cleared, cleared again, set to the same value",
+      "taskType": "interactive",
+      "contextResult": "none",
+      "steps": [
+        {
+          "read": {
+            "set": "Русский"
+          },
+          "announced": [
+            "# Language\nAlways respond in Русский. Use Русский for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for Русский, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in Русский. Use Русский for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for Русский, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "read": "unset",
+          "announced": [
+            "The language preference was cleared. Match the user's language."
+          ],
+          "history": [
+            "# Language\nAlways respond in Русский. Use Русский for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for Русский, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+            "The language preference was cleared. Match the user's language."
+          ]
+        },
+        {
+          "read": "unset",
+          "announced": [],
+          "history": [
+            "# Language\nAlways respond in Русский. Use Русский for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for Русский, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+            "The language preference was cleared. Match the user's language."
+          ]
+        },
+        {
+          "read": {
+            "set": "Русский"
+          },
+          "announced": [
+            "# Language\nAlways respond in Русский. Use Русский for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for Русский, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in Русский. Use Русский for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for Русский, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+            "The language preference was cleared. Match the user's language.",
+            "# Language\nAlways respond in Русский. Use Русский for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for Русский, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a failed read changes nothing",
+      "taskType": "interactive",
+      "contextResult": "none",
+      "steps": [
+        {
+          "read": "failed",
+          "announced": [],
+          "history": []
+        },
+        {
+          "read": {
+            "set": "English"
+          },
+          "announced": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "read": "failed",
+          "announced": [],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "read": {
+            "set": "English"
+          },
+          "announced": [],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "read": "failed",
+          "announced": [],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "read": "unset",
+          "announced": [
+            "The language preference was cleared. Match the user's language."
+          ],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+            "The language preference was cleared. Match the user's language."
+          ]
+        },
+        {
+          "read": "failed",
+          "announced": [],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+            "The language preference was cleared. Match the user's language."
+          ]
+        },
+        {
+          "read": "unset",
+          "announced": [],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+            "The language preference was cleared. Match the user's language."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a failed read first, unset next",
+      "taskType": "interactive",
+      "contextResult": "none",
+      "steps": [
+        {
+          "read": "failed",
+          "announced": [],
+          "history": []
+        },
+        {
+          "read": "unset",
+          "announced": [],
+          "history": []
+        },
+        {
+          "read": {
+            "set": "Українська"
+          },
+          "announced": [
+            "# Language\nAlways respond in Українська. Use Українська for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for Українська, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in Українська. Use Українська for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for Українська, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "after a compaction the latest language is restated once",
+      "taskType": "interactive",
+      "contextResult": "none",
+      "steps": [
+        {
+          "read": {
+            "set": "English"
+          },
+          "announced": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "read": {
+            "set": "Deutsch"
+          },
+          "announced": [
+            "# Language\nAlways respond in Deutsch. Use Deutsch for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for Deutsch, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+            "# Language\nAlways respond in Deutsch. Use Deutsch for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for Deutsch, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "compact": {
+            "keptLanguage": null
+          },
+          "restated": [
+            "# Language\nAlways respond in Deutsch. Use Deutsch for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for Deutsch, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in Deutsch. Use Deutsch for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for Deutsch, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "read": {
+            "set": "Deutsch"
+          },
+          "announced": [],
+          "history": [
+            "# Language\nAlways respond in Deutsch. Use Deutsch for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for Deutsch, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "read": {
+            "set": "English"
+          },
+          "announced": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in Deutsch. Use Deutsch for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for Deutsch, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a compaction whose kept tail has a language restates nothing",
+      "taskType": "interactive",
+      "contextResult": "none",
+      "steps": [
+        {
+          "read": {
+            "set": "English"
+          },
+          "announced": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "compact": {
+            "keptLanguage": "Deutsch"
+          },
+          "restated": [],
+          "history": [
+            "# Language\nAlways respond in Deutsch. Use Deutsch for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for Deutsch, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "read": {
+            "set": "Deutsch"
+          },
+          "announced": [],
+          "history": [
+            "# Language\nAlways respond in Deutsch. Use Deutsch for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for Deutsch, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "read": "unset",
+          "announced": [
+            "The language preference was cleared. Match the user's language."
+          ],
+          "history": [
+            "# Language\nAlways respond in Deutsch. Use Deutsch for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for Deutsch, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+            "The language preference was cleared. Match the user's language."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a compaction after a clear restates nothing",
+      "taskType": "interactive",
+      "contextResult": "none",
+      "steps": [
+        {
+          "read": {
+            "set": "English"
+          },
+          "announced": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "read": "unset",
+          "announced": [
+            "The language preference was cleared. Match the user's language."
+          ],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+            "The language preference was cleared. Match the user's language."
+          ]
+        },
+        {
+          "compact": {
+            "keptLanguage": null
+          },
+          "restated": [],
+          "history": []
+        },
+        {
+          "read": "unset",
+          "announced": [],
+          "history": []
+        },
+        {
+          "read": {
+            "set": "English"
+          },
+          "announced": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a compaction with no language in the history restates nothing",
+      "taskType": "interactive",
+      "contextResult": "none",
+      "steps": [
+        {
+          "read": "unset",
+          "announced": [],
+          "history": []
+        },
+        {
+          "compact": {
+            "keptLanguage": null
+          },
+          "restated": [],
+          "history": []
+        },
+        {
+          "read": "unset",
+          "announced": [],
+          "history": []
+        }
+      ]
+    },
+    {
+      "name": "two compactions in a row",
+      "taskType": "interactive",
+      "contextResult": "none",
+      "steps": [
+        {
+          "read": {
+            "set": "English"
+          },
+          "announced": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "compact": {
+            "keptLanguage": null
+          },
+          "restated": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "compact": {
+            "keptLanguage": null
+          },
+          "restated": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "read": {
+            "set": "English"
+          },
+          "announced": [],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "announced without any environment section (no env_info)",
+      "taskType": "interactive",
+      "contextResult": "no_env_info",
+      "steps": [
+        {
+          "read": {
+            "set": "English"
+          },
+          "announced": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        },
+        {
+          "read": "unset",
+          "announced": [
+            "The language preference was cleared. Match the user's language."
+          ],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+            "The language preference was cleared. Match the user's language."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "announced with no context result at all",
+      "taskType": "interactive",
+      "contextResult": "none",
+      "steps": [
+        {
+          "read": {
+            "set": "English"
+          },
+          "announced": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a fork is a main thread",
+      "taskType": "fork",
+      "contextResult": "none",
+      "steps": [
+        {
+          "read": {
+            "set": "English"
+          },
+          "announced": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a subagent child gets none",
+      "taskType": "subagent_child",
+      "contextResult": "none",
+      "steps": [
+        {
+          "read": {
+            "set": "English"
+          },
+          "announced": [],
+          "history": []
+        }
+      ]
+    },
+    {
+      "name": "a workflow child gets none",
+      "taskType": "workflow_child",
+      "contextResult": "none",
+      "steps": [
+        {
+          "read": {
+            "set": "English"
+          },
+          "announced": [],
+          "history": []
+        }
+      ]
+    },
+    {
+      "name": "a nested workflow child gets none",
+      "taskType": "nested_workflow_child",
+      "contextResult": "none",
+      "steps": [
+        {
+          "read": {
+            "set": "English"
+          },
+          "announced": [],
+          "history": []
+        }
+      ]
+    },
+    {
+      "name": "escaping before the template",
+      "taskType": "interactive",
+      "contextResult": "none",
+      "steps": [
+        {
+          "read": {
+            "set": "a & <b> \"c\" 'd'\nline\u0000\u001f   😀 é"
+          },
+          "announced": [
+            "# Language\nAlways respond in a &amp; &lt;b&gt; \"c\" 'd'&#10;line&#0;&#31;&#127;&#133;&#8232;&#8233; 😀 é. Use a &amp; &lt;b&gt; \"c\" 'd'&#10;line&#0;&#31;&#127;&#133;&#8232;&#8233; 😀 é for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for a &amp; &lt;b&gt; \"c\" 'd'&#10;line&#0;&#31;&#127;&#133;&#8232;&#8233; 😀 é, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ],
+          "history": [
+            "# Language\nAlways respond in a &amp; &lt;b&gt; \"c\" 'd'&#10;line&#0;&#31;&#127;&#133;&#8232;&#8233; 😀 é. Use a &amp; &lt;b&gt; \"c\" 'd'&#10;line&#0;&#31;&#127;&#133;&#8232;&#8233; 😀 é for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for a &amp; &lt;b&gt; \"c\" 'd'&#10;line&#0;&#31;&#127;&#133;&#8232;&#8233; 😀 é, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+          ]
+        }
+      ]
+    }
+  ],
+  "titles": [
+    {
+      "name": "no history",
+      "history": [],
+      "latest": null
+    },
+    {
+      "name": "one language",
+      "history": [
+        "# Language\nAlways respond in 日本語. Use 日本語 for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for 日本語, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+      ],
+      "latest": "日本語"
+    },
+    {
+      "name": "the latest of two",
+      "history": [
+        "# Language\nAlways respond in 日本語. Use 日本語 for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for 日本語, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+        "# Language\nAlways respond in English. Use English for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for English, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+      ],
+      "latest": "English"
+    },
+    {
+      "name": "cleared last",
+      "history": [
+        "# Language\nAlways respond in 日本語. Use 日本語 for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for 日本語, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\").",
+        "The language preference was cleared. Match the user's language."
+      ],
+      "latest": null
+    },
+    {
+      "name": "cleared first",
+      "history": [
+        "The language preference was cleared. Match the user's language.",
+        "# Language\nAlways respond in A &amp; &lt;B&gt; $&amp; é. Use A &amp; &lt;B&gt; $&amp; é for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for A &amp; &lt;B&gt; $&amp; é, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+      ],
+      "latest": "A &amp; &lt;B&gt; $&amp; é"
+    },
+    {
+      "name": "tampered",
+      "history": [
+        "# Language\nAlways respond in 日本語. Use 日本語 for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for 日本語, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\"). extra"
+      ],
+      "latest": null
+    },
+    {
+      "name": "escaped value",
+      "history": [
+        "# Language\nAlways respond in A &amp; &lt;B&gt; $&amp; é. Use A &amp; &lt;B&gt; $&amp; é for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.\nMaintain full orthographic correctness for A &amp; &lt;B&gt; $&amp; é, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+      ],
+      "latest": "A &amp; &lt;B&gt; $&amp; é"
+    }
+  ],
+  "replies": [
+    {
+      "name": "unset",
+      "reply": {
+        "language": null
+      },
+      "valid": true,
+      "language": null
+    },
+    {
+      "name": "a language",
+      "reply": {
+        "language": "English"
+      },
+      "valid": true,
+      "language": "English"
+    },
+    {
+      "name": "padded",
+      "reply": {
+        "language": "  English \n"
+      },
+      "valid": true,
+      "language": "English"
+    },
+    {
+      "name": "padded with no-break space and BOM",
+      "reply": {
+        "language": " ﻿English "
+      },
+      "valid": true,
+      "language": "English"
+    },
+    {
+      "name": "blank",
+      "reply": {
+        "language": "   "
+      },
+      "valid": false,
+      "language": null
+    },
+    {
+      "name": "empty",
+      "reply": {
+        "language": ""
+      },
+      "valid": false,
+      "language": null
+    },
+    {
+      "name": "256 characters",
+      "reply": {
+        "language": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "valid": true,
+      "language": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "name": "257 characters",
+      "reply": {
+        "language": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "valid": false,
+      "language": null
+    },
+    {
+      "name": "256 characters and padding",
+      "reply": {
+        "language": " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "
+      },
+      "valid": true,
+      "language": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "name": "128 astral characters",
+      "reply": {
+        "language": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "valid": true,
+      "language": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+    },
+    {
+      "name": "129 astral characters",
+      "reply": {
+        "language": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "valid": true,
+      "language": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+    },
+    {
+      "name": "256 astral characters",
+      "reply": {
+        "language": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "valid": true,
+      "language": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+    },
+    {
+      "name": "257 astral characters",
+      "reply": {
+        "language": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "valid": false,
+      "language": null
+    },
+    {
+      "name": "255 ascii and one astral",
+      "reply": {
+        "language": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀"
+      },
+      "valid": true,
+      "language": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀"
+    },
+    {
+      "name": "256 ascii and one astral",
+      "reply": {
+        "language": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀"
+      },
+      "valid": false,
+      "language": null
+    },
+    {
+      "name": "combining marks count each",
+      "reply": {
+        "language": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      },
+      "valid": true,
+      "language": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+    },
+    {
+      "name": "combining marks over",
+      "reply": {
+        "language": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      },
+      "valid": false,
+      "language": null
+    },
+    {
+      "name": "extra key",
+      "reply": {
+        "language": "English",
+        "extra": 1
+      },
+      "valid": false,
+      "language": null
+    },
+    {
+      "name": "missing key",
+      "reply": {},
+      "valid": false,
+      "language": null
+    },
+    {
+      "name": "not a string",
+      "reply": {
+        "language": 5
+      },
+      "valid": false,
+      "language": null
+    },
+    {
+      "name": "not an object",
+      "reply": "English",
+      "valid": false,
+      "language": null
+    },
+    {
+      "name": "null result",
+      "reply": null,
+      "valid": false,
+      "language": null
+    }
+  ]
+}

@@ -56,7 +56,7 @@ async fn the_request_uses_the_title_prompt_and_node_auxiliary_options() {
             "  read the   Node config files  ",
             (&FixedClock(7_000), MessageId::new("msg_title")),
             CancellationToken::new(),
-            super::SOURCE,
+            (super::SOURCE, None),
         )
         .await;
     assert_eq!(generated.title.as_deref(), Some("Config files"));
@@ -112,7 +112,7 @@ async fn without_a_directory_the_output_cap_is_5000() {
             "trust the project hooks",
             (&FixedClock(0), MessageId::new("msg_title")),
             CancellationToken::new(),
-            super::SOURCE,
+            (super::SOURCE, None),
         )
         .await;
     assert_eq!(generated.title.as_deref(), Some("Hook trust"));
@@ -143,7 +143,7 @@ async fn a_catalog_cap_above_5000_hands_5000_to_the_provider_patch() {
             "trust the project hooks",
             (&FixedClock(0), MessageId::new("msg_title")),
             CancellationToken::new(),
-            super::SOURCE,
+            (super::SOURCE, None),
         )
         .await;
     let request = &model.requests()[0];
@@ -174,7 +174,7 @@ async fn title_usage(started: Usage, reported: Usage) -> Option<Usage> {
             "trust the project hooks",
             (&FixedClock(0), MessageId::new("msg_title")),
             CancellationToken::new(),
-            super::SOURCE,
+            (super::SOURCE, None),
         )
         .await
         .call
@@ -232,7 +232,7 @@ async fn the_node_prompt_sends_the_input_as_the_user_message() {
             "  trust   the [hooks.json](./.zcode/hooks.json) project hooks ",
             (&FixedClock(0), MessageId::new("msg_title")),
             CancellationToken::new(),
-            super::SOURCE,
+            (super::SOURCE, None),
         )
         .await;
     assert_eq!(generated.title.as_deref(), Some("Hook trust"));
@@ -248,6 +248,61 @@ async fn the_node_prompt_sends_the_input_as_the_user_message() {
             text: "trust the hooks.json project hooks".to_owned()
         }
     );
+}
+
+/// Fork (specs/fork-rust-reply-language.md, L10): the title system text with and without a reply language, as Node's
+/// `buildTitleMessages` builds it. Only the language rule changes; the CLI's own prompt ignores the language.
+#[tokio::test]
+async fn a_reply_language_replaces_only_the_node_language_rule() {
+    let model = Arc::new(ScriptedModel::new(vec![
+        text_response(&["{\"title\":\"A\"}"]),
+        text_response(&["{\"title\":\"B\"}"]),
+        text_response(&["Plain"]),
+    ]));
+    let node = TitleModel {
+        model: model.clone(),
+        directory: None,
+        node_prompt: true,
+    };
+    let plain = TitleModel {
+        model: model.clone(),
+        directory: None,
+        node_prompt: false,
+    };
+    let ask = |titles: &TitleModel, language: Option<&'static str>| {
+        let titles = titles.clone();
+        async move {
+            titles
+                .generate(
+                    &selection(),
+                    (&SessionId::new("sess_title"), None),
+                    "trust the project hooks",
+                    (&FixedClock(0), MessageId::new("msg_title")),
+                    CancellationToken::new(),
+                    (super::SOURCE, language),
+                )
+                .await
+        }
+    };
+    ask(&node, Some("日本語")).await;
+    ask(&node, Some("A &amp; &lt;B&gt; $&amp; é")).await;
+    ask(&plain, Some("日本語")).await;
+    let requests = model.requests();
+    let rule = "- Use the user's primary language.";
+    assert!(title::node_system().contains(rule));
+    assert_eq!(
+        requests[0].system[0].text,
+        title::node_system().replace(
+            rule,
+            "- Write the title in 日本語. Keep technical terms and code identifiers in their original form."
+        )
+    );
+    // The language is escaped already and goes in literally: `$&` is not a replacement pattern.
+    assert!(requests[1].system[0].text.contains(
+        "- Write the title in A &amp; &lt;B&gt; $&amp; é. Keep technical terms and code identifiers in their original form.\n"
+    ));
+    assert!(!requests[1].system[0].text.contains(rule));
+    assert_eq!(requests[2].system[0].text, title::system());
 }
 
 /// Node checks the length on the seeded input: a lone file mention is as short as its label.

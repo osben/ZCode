@@ -141,6 +141,7 @@ pub mod memory_files;
 pub mod project_memory;
 pub mod prompt_overrides;
 pub mod remote_identity;
+pub mod reply_language;
 pub mod run_ledger;
 pub mod sampling;
 pub mod session_api;

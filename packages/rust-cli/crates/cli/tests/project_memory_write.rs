@@ -96,6 +96,12 @@ fn run(mut host: Value, name: &str) -> Outcome {
             writeln!(stdin, "{reply}").unwrap();
             stdin.flush().unwrap();
         }
+        // No reply language is set (specs/fork-rust-reply-language.md); without an answer each collection waits 2 s.
+        if frame["method"] == "session/readReplyLanguage" && frame.get("id").is_some() {
+            let reply = json!({"jsonrpc": "2.0", "id": frame["id"], "result": {"language": null}});
+            writeln!(stdin, "{reply}").unwrap();
+            stdin.flush().unwrap();
+        }
     };
     let pump = |stdin: &mut std::process::ChildStdin, done: &dyn Fn(&Value) -> bool| -> Value {
         let deadline = Instant::now() + WAIT;

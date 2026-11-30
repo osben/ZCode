@@ -34,6 +34,34 @@ const LIMIT: Duration = Duration::from_secs(15);
 /// compatibility fallback).
 const NOT_OFFERED: [i64; 2] = [-32601, -32020];
 
+/// One reverse request to the Host, bounded by `limit` in all: the wait for the attach acknowledgement and the answer
+/// together. `Ok(Err((code, message)))` is the Host's JSON-RPC error. A Host that promised the attach acknowledgement drops
+/// reverse requests sent before it, so the wait for it is part of the same bound (as the credential cipher's); `ready`
+/// records inside the bound that the wait ended, so the timeout names the right step. The one channel of every Host
+/// preference read (this file and `reply_language.rs`).
+pub(crate) async fn ask_host(
+    context: &Context,
+    limit: Duration,
+    method: &str,
+    params: &Value,
+) -> Result<Result<Value, (i64, String)>, String> {
+    let ready = AtomicBool::new(false);
+    let answer = tokio::time::timeout(limit, async {
+        context.host_ready().await;
+        ready.store(true, Ordering::SeqCst);
+        context.peer.request(method, params).await
+    })
+    .await;
+    match answer {
+        Err(_) if !ready.load(Ordering::SeqCst) => Err(format!(
+            "the host did not acknowledge the attach in time before {method}"
+        )),
+        Err(_) => Err(format!("{method} did not reply in time")),
+        Ok(Err(error)) => Ok(Err((error.code, error.message))),
+        Ok(Ok(result)) => Ok(Ok(result)),
+    }
+}
+
 /// What a root session's preferences answer holds. A Host without the feature answers the defaults (Node's fallback:
 /// subagent config off, tool search off, memory off).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -72,21 +100,7 @@ impl HostPreferences {
         method: &str,
         params: &Value,
     ) -> Result<Result<Value, (i64, String)>, String> {
-        let ready = AtomicBool::new(false);
-        let answer = tokio::time::timeout(self.limit, async {
-            self.context.host_ready().await;
-            ready.store(true, Ordering::SeqCst);
-            self.context.peer.request(method, params).await
-        })
-        .await;
-        match answer {
-            Err(_) if !ready.load(Ordering::SeqCst) => Err(format!(
-                "the host did not acknowledge the attach in time before {method}"
-            )),
-            Err(_) => Err(format!("{method} did not reply in time")),
-            Ok(Err(error)) => Ok(Err((error.code, error.message))),
-            Ok(Ok(result)) => Ok(Ok(result)),
-        }
+        ask_host(&self.context, self.limit, method, params).await
     }
 
     /// The session's answer. One request is in flight per session generation, shared by every reader (the subagent gate,

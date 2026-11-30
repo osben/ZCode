@@ -392,6 +392,7 @@ impl LocalKernel {
                 memory_roots: extensions.memory_roots.clone(),
                 memory_updates: extensions.dream.as_ref().map(|dream| dream.updates.clone()),
                 prompt_overrides: extensions.prompt_overrides.clone(),
+                reply_language: extensions.reply_language.clone(),
             },
         );
         let sessions = OpenSessions::default();
