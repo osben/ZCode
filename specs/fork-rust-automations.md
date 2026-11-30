@@ -440,6 +440,18 @@ the same incognito gate) and commits the attachment before the next request. Tes
 `a_takeover_announces_the_new_model_before_its_first_request` (query, `run_off_peak_prefix_tests.rs`) and
 `the_model_announcement_follows_the_request_model_against_the_history` (context, `lib_tests.rs`).
 
+Provider resolution of a run (state owner: the platform registry; the Host only issues tickets). A run's selection names
+the hidden off-peak provider (`account:<family>-offpeak-idle-plan`, `access.mode = "off-peak"`), and `Platform::endpoint`
+resolves it from the registry snapshot before it asks the ticket for credentials. The off-peak provider has no plan of its
+own (Node `isCodingPlanDerivedMode`), so the account overlay (`platform/src/account.rs`) decides it after the plans, in
+one pass: it is entitled when an individual or team Coding Plan of the same family is. Before this it was always
+`entitled: false`, the snapshot had no such provider, and the run's first request failed with "model
+account:bigmodel-offpeak-idle-plan/GLM-5.2 is not available" (the E2E `conversation-session-offpeak-create-existing-session`,
+the first spec that lets a created task run to the end). Divergence kept: Node narrows the entitlement to the plan kind
+the App selected (`settings.selections`, `providerFamilyDomain`); the Rust agent reads no App selection (F49), so any
+entitled plan of the family counts. Highspeed, the other derived mode, is not changed. Test:
+`the_off_peak_provider_follows_a_coding_plan_of_its_family` (platform, `account_tests.rs`).
+
 Divergences kept: `ticket_released` for the main turn comes when the turn ends, not at the switch; the title sidecar of an
 off-peak turn is not bound to the run's ticket.
 
