@@ -151,10 +151,13 @@ describe("System Prompt Settings E2E", () => {
     expect(await defaultStyleRow.$("button*=Edit").isExisting()).toBe(false);
     expect(await defaultStyleRow.$("button*=Delete").isExisting()).toBe(false);
     await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON);
+    await $(sel(TID_SETTINGS_PAGE)).waitForDisplayed({
+      reverse: true,
+      timeout: 10_000,
+      timeoutMsg: "Settings did not close after returning to the workspace",
+    });
   });
 
-  // Not run in this round: the desktop E2E harness needs a built app. Written against the
-  // inline-editor flow in specs/system-prompt-settings.md (SP-02 to SP-04).
   async function openCliPrefixEditor(): Promise<void> {
     await clickTestIdByDom(TID_TASK_SETTINGS_BUTTON, {
       timeout: 15_000,
@@ -164,6 +167,10 @@ describe("System Prompt Settings E2E", () => {
     await clickTestIdByDom(testId(TID_SETTINGS_SECTION_NAV, "systemPrompt"), {
       timeout: 15_000,
       timeoutMsg: "System Prompts section did not appear in Settings navigation",
+    });
+    await $(sel(testId(TID_SETTINGS_SYSTEM_PROMPT_ROW, "cli-prefix"))).waitForDisplayed({
+      timeout: 15_000,
+      timeoutMsg: "System Prompt sections did not load",
     });
     await clickTestIdByDom(testId(TID_SETTINGS_SYSTEM_PROMPT_EDIT, "cli-prefix"));
     await $(sel(testId(TID_SETTINGS_SYSTEM_PROMPT_EDITOR, "cli-prefix"))).waitForDisplayed({
@@ -186,6 +193,11 @@ describe("System Prompt Settings E2E", () => {
       { timeout: 15_000, timeoutMsg: "Restore default did not delete the override file" },
     );
     await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON);
+    await $(sel(TID_SETTINGS_PAGE)).waitForDisplayed({
+      reverse: true,
+      timeout: 10_000,
+      timeoutMsg: "Settings did not close after returning to the workspace",
+    });
   }
 
   it("SP-02: the editor opens inline, Ctrl+S saves, Esc asks before discarding, and other rows stay blocked while dirty", async function () {
@@ -229,8 +241,14 @@ describe("System Prompt Settings E2E", () => {
       timeoutMsg: "Esc on a dirty draft did not ask before discarding",
     });
     await browser.keys(["Escape"]);
+    await $(sel(TID_CONFIRM_DIALOG_CONFIRM)).waitForExist({
+      reverse: true,
+      timeout: 10_000,
+      timeoutMsg: "Discard confirmation did not close after Esc",
+    });
     expect(await editor.getValue()).toBe("Another draft");
 
+    await editor.click();
     await browser.keys(["Escape"]);
     await clickTestIdByDom(TID_CONFIRM_DIALOG_CONFIRM, {
       timeout: 10_000,
