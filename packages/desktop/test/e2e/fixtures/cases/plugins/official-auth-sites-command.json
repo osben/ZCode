@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "caseName": "official-auth-sites-command",
+  "spec": "./test/e2e/plugins/official-auth/official-auth-sites-command.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/plugin-management/official-auth-sites-command.json"
+  ],
+  "fileFixtures": [],
+  "requests": [
+    {
+      "id": "official-auth-sites-command-call-1",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "Hand-written turns: a Bash tool call, then a final text. The real agent, command endpoint and Host identity chain are exercised by the spec."
+    },
+    {
+      "id": "official-auth-sites-command-final-1",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "Hand-written turns: a Bash tool call, then a final text. The real agent, command endpoint and Host identity chain are exercised by the spec."
+    },
+    {
+      "id": "official-auth-sites-command-call-2",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "Hand-written turns: a Bash tool call, then a final text. The real agent, command endpoint and Host identity chain are exercised by the spec."
+    },
+    {
+      "id": "official-auth-sites-command-final-2",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "Hand-written turns: a Bash tool call, then a final text. The real agent, command endpoint and Host identity chain are exercised by the spec."
+    },
+    {
+      "id": "official-auth-sites-command-call-3",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "Hand-written turns: a Bash tool call, then a final text. The real agent, command endpoint and Host identity chain are exercised by the spec."
+    },
+    {
+      "id": "official-auth-sites-command-final-3",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "Hand-written turns: a Bash tool call, then a final text. The real agent, command endpoint and Host identity chain are exercised by the spec."
+    },
+    {
+      "id": "official-auth-sites-command-title",
+      "kind": "common",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "Fixed helper title so the case does not depend on a shared fixture pool."
+    }
+  ]
+}

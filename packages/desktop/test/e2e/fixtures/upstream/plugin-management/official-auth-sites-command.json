@@ -1,0 +1,196 @@
+{
+  "version": 1,
+  "caseName": "official-auth-sites-command",
+  "spec": "./test/e2e/plugins/official-auth/official-auth-sites-command.test.ts",
+  "fixtures": [
+    {
+      "id": "official-auth-sites-command-call-1",
+      "description": "Turn 1: the model runs the endpoint probe.",
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_OFFICIAL_AUTH_SITES_COMMAND_OK"],
+        "bodyIncludes": ["E2E_OFFICIAL_AUTH_SITES_COMMAND_OK"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "replay": {
+        "consumeOnce": true
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "id": "toolu_e2e_official_auth_site_1",
+          "name": "Bash",
+          "input": {
+            "command": "node -e \"const h=require('http');const r=h.request({socketPath:process.env.ZCODE_OFFICIAL_ENDPOINT,path:'/api/v1/sites',headers:{Authorization:'Bearer '+process.env.ZCODE_OFFICIAL_ENDPOINT_TOKEN}},res=>{let b='';res.on('data',c=>b+=c);res.on('end',()=>console.log('E2E_ENDPOINT_RESULT status='+res.statusCode+' error='+(res.headers['x-zcode-official-endpoint-error']||'none')+' body='+b))});r.on('error',e=>console.log('E2E_ENDPOINT_RESULT request-error '+e.message));r.end()\"",
+            "description": "E2E endpoint probe"
+          }
+        }
+      },
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "Hand-written turns: a Bash tool call, then a final text. The real agent, command endpoint and Host identity chain are exercised by the spec."
+      }
+    },
+    {
+      "id": "official-auth-sites-command-final-1",
+      "description": "Turn 1: final text after the tool result.",
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_OFFICIAL_AUTH_SITES_COMMAND_OK", "toolu_e2e_official_auth_site_1"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "replay": {
+        "consumeOnce": true
+      },
+      "response": {
+        "statusCode": 200,
+        "text": "E2E_OFFICIAL_AUTH_SITES_COMMAND_OK_DONE"
+      },
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "Hand-written turns: a Bash tool call, then a final text. The real agent, command endpoint and Host identity chain are exercised by the spec."
+      }
+    },
+    {
+      "id": "official-auth-sites-command-call-2",
+      "description": "Turn 2: the model runs the endpoint probe.",
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_OFFICIAL_AUTH_SITES_COMMAND_BOGUS_TOKEN"],
+        "bodyIncludes": ["E2E_OFFICIAL_AUTH_SITES_COMMAND_BOGUS_TOKEN"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "replay": {
+        "consumeOnce": true
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "id": "toolu_e2e_official_auth_site_2",
+          "name": "Bash",
+          "input": {
+            "command": "node -e \"const h=require('http');const r=h.request({socketPath:process.env.ZCODE_OFFICIAL_ENDPOINT,path:'/api/v1/sites',headers:{Authorization:'Bearer '+'e2e-token-from-another-session'}},res=>{let b='';res.on('data',c=>b+=c);res.on('end',()=>console.log('E2E_ENDPOINT_RESULT status='+res.statusCode+' error='+(res.headers['x-zcode-official-endpoint-error']||'none')+' body='+b))});r.on('error',e=>console.log('E2E_ENDPOINT_RESULT request-error '+e.message));r.end()\"",
+            "description": "E2E endpoint probe"
+          }
+        }
+      },
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "Hand-written turns: a Bash tool call, then a final text. The real agent, command endpoint and Host identity chain are exercised by the spec."
+      }
+    },
+    {
+      "id": "official-auth-sites-command-final-2",
+      "description": "Turn 2: final text after the tool result.",
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": [
+          "E2E_OFFICIAL_AUTH_SITES_COMMAND_BOGUS_TOKEN",
+          "toolu_e2e_official_auth_site_2"
+        ],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "replay": {
+        "consumeOnce": true
+      },
+      "response": {
+        "statusCode": 200,
+        "text": "E2E_OFFICIAL_AUTH_SITES_COMMAND_BOGUS_TOKEN_DONE"
+      },
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "Hand-written turns: a Bash tool call, then a final text. The real agent, command endpoint and Host identity chain are exercised by the spec."
+      }
+    },
+    {
+      "id": "official-auth-sites-command-call-3",
+      "description": "Turn 3: the model runs the endpoint probe.",
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_OFFICIAL_AUTH_SITES_COMMAND_SIGNED_OUT"],
+        "bodyIncludes": ["E2E_OFFICIAL_AUTH_SITES_COMMAND_SIGNED_OUT"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "replay": {
+        "consumeOnce": true
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "id": "toolu_e2e_official_auth_site_3",
+          "name": "Bash",
+          "input": {
+            "command": "node -e \"const h=require('http');const r=h.request({socketPath:process.env.ZCODE_OFFICIAL_ENDPOINT,path:'/api/v1/sites',headers:{Authorization:'Bearer '+process.env.ZCODE_OFFICIAL_ENDPOINT_TOKEN}},res=>{let b='';res.on('data',c=>b+=c);res.on('end',()=>console.log('E2E_ENDPOINT_RESULT status='+res.statusCode+' error='+(res.headers['x-zcode-official-endpoint-error']||'none')+' body='+b))});r.on('error',e=>console.log('E2E_ENDPOINT_RESULT request-error '+e.message));r.end()\"",
+            "description": "E2E endpoint probe"
+          }
+        }
+      },
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "Hand-written turns: a Bash tool call, then a final text. The real agent, command endpoint and Host identity chain are exercised by the spec."
+      }
+    },
+    {
+      "id": "official-auth-sites-command-final-3",
+      "description": "Turn 3: final text after the tool result.",
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": [
+          "E2E_OFFICIAL_AUTH_SITES_COMMAND_SIGNED_OUT",
+          "toolu_e2e_official_auth_site_3"
+        ],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "replay": {
+        "consumeOnce": true
+      },
+      "response": {
+        "statusCode": 200,
+        "text": "E2E_OFFICIAL_AUTH_SITES_COMMAND_SIGNED_OUT_DONE"
+      },
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "Hand-written turns: a Bash tool call, then a final text. The real agent, command endpoint and Host identity chain are exercised by the spec."
+      }
+    },
+    {
+      "id": "official-auth-sites-command-title",
+      "metadata": {
+        "kind": "common",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "Fixed helper title so the case does not depend on a shared fixture pool."
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["Generate a concise title", "E2E_OFFICIAL_AUTH_SITES_COMMAND"]
+      },
+      "response": {
+        "statusCode": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"id\":\"msg_upstream_e2e_text\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"deepseek-v4-flash\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"title\\\":\\\"Sites command\\\"}\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":128,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":12,\"service_tier\":\"standard\"}}"
+      }
+    }
+  ]
+}
