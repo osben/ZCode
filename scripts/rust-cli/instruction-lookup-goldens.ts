@@ -11,8 +11,8 @@
  *
  * A second golden, instruction-sources.json, holds what Node announces from those files: the content of each source
  * (core `buildRequestUserContextSection`, which keeps the raw bytes of the first 100 KiB and `@include` lines as text),
- * the delta text (`renderInstructionDelta`) and the nested AGENTS.md discovery (`discoverNestedInstructions` over the
- * real Node file system adapter).
+ * and the delta text (`renderInstructionDelta`). The nested AGENTS.md discovery has its own goldens
+ * (`nested-agents-md-goldens.ts`).
  *
  * All paths are relative to the scenario's temporary root. `git` lists the directories that hold a `.git` directory;
  * `home` is the directory used as HOME. Scenarios are the source of truth; edit them here and regenerate.
@@ -28,7 +28,6 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createNodeContextSourceAdapter } from "../../apps/zcode-cli/packages/adapters/src/context/index.ts";
-import { createNodeFileSystemAdapter } from "../../apps/zcode-cli/packages/adapters/src/fs/index.ts";
 import { buildRequestUserContextSection } from "../../apps/zcode-cli/packages/core/src/context/sections/request-user-context.ts";
 import {
   createInstructionFile,
@@ -36,13 +35,7 @@ import {
   INSTRUCTION_TYPE_USER,
   renderInstructionDelta,
 } from "../../apps/zcode-cli/packages/core/src/context/sections/instruction-files.ts";
-import { discoverNestedInstructions } from "../../apps/zcode-cli/packages/core/src/context/nested-instructions/discover.ts";
-import { NestedInstructionTracker } from "../../apps/zcode-cli/packages/core/src/context/nested-instructions/tracker.ts";
-import {
-  sourceScenarios,
-  nestedScenarios,
-  type FileSpec,
-} from "./instruction-sources-scenarios.ts";
+import { sourceScenarios, type FileSpec } from "./instruction-sources-scenarios.ts";
 
 interface Scenario {
   name: string;
@@ -202,7 +195,7 @@ for (const scenario of scenarios) {
 writeFileSync(out, `${JSON.stringify({ cases }, null, 2)}\n`);
 console.log(`wrote ${cases.length} cases to ${out}`);
 
-// ---- Sources, delta and nested discovery -------------------------------------------------------------------------
+// ---- Sources and delta -----------------------------------------------------------------------------------------
 
 function fileBytes(spec: FileSpec): Buffer {
   if (typeof spec === "string") return Buffer.from(spec, "utf8");
@@ -259,45 +252,6 @@ for (const scenario of sourceScenarios) {
   }
 }
 
-const nestedCases = [];
-for (const scenario of nestedScenarios) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "instruction-nested-")));
-  try {
-    build(root, scenario.files, [], [scenario.workspace]);
-    const workspaceRoot = join(root, scenario.workspace);
-    const lines = await discoverNestedInstructions({
-      priorityFiles: ["AGENTS.md"],
-      rootSourcePaths: [],
-      readHistory: () => ({ delivered: new Set<string>(), bytesDelivered: 0 }),
-      tracker: new NestedInstructionTracker(),
-      locations: [{ path: join(root, scenario.touched), kind: "file" }],
-      touchedFiles: [join(root, scenario.touched)],
-      workspaceRoot,
-      maxReminderBytes: 1 << 20,
-      measureReminderBytes: (reminder) => Buffer.byteLength(reminder.join("\n")),
-      platform: "linux",
-      fileSystem: createNodeFileSystemAdapter(),
-      now: 0,
-    });
-    // Lines are: the marker lines, the intro, then per file `Instructions from: <relative>`, the content and, when cut,
-    // the truncation notice. The Rust side compares the files with the content and the notice joined by a newline.
-    const files: { path: string; lines: string[] }[] = [];
-    for (const line of lines ?? []) {
-      if (line.startsWith("Instructions from: ")) {
-        files.push({ path: line.slice("Instructions from: ".length), lines: [] });
-      } else {
-        files[files.length - 1]?.lines.push(line);
-      }
-    }
-    nestedCases.push({
-      ...scenario,
-      delivered: files.map(({ path, lines: body }) => ({ path, text: body.join("\n") })),
-    });
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-}
-
 const deltaFiles = [
   createInstructionFile("/t/a/AGENTS.md", INSTRUCTION_TYPE_PROJECT, "  first body\n"),
   createInstructionFile("/home/u/.zcode/AGENTS.md", INSTRUCTION_TYPE_USER, "second body"),
@@ -324,12 +278,9 @@ const sourcesOut = join(
   "../../packages/rust-cli/crates/context/tests/golden/instruction-sources.json",
 );
 // Non-ASCII characters (the BOM, an em dash in Node's delta text) are written as escapes, so that the file is plain ASCII.
-const sourcesJson = JSON.stringify(
-  { sources: sourceCases, nested: nestedCases, deltas },
-  null,
-  2,
-).replace(/[\u0080-￿]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
-writeFileSync(sourcesOut, `${sourcesJson}\n`);
-console.log(
-  `wrote ${sourceCases.length} source, ${nestedCases.length} nested and ${deltas.length} delta cases to ${sourcesOut}`,
+const sourcesJson = JSON.stringify({ sources: sourceCases, deltas }, null, 2).replace(
+  /[\u0080-￿]/g,
+  (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
 );
+writeFileSync(sourcesOut, `${sourcesJson}\n`);
+console.log(`wrote ${sourceCases.length} source and ${deltas.length} delta cases to ${sourcesOut}`);

@@ -1,6 +1,7 @@
 //! The instruction sources of the desktop app-server (specs/fork-rust-agent-parity.md, "Project instruction file lookup on
 //! the desktop app-server", section "Sources"). Under the Node profile the desktop loads what Node loads: the user file,
-//! the one project `AGENTS.md` (raw bytes, first 100 KiB) and, per touched folder, one nested `AGENTS.md` (first 16 KiB).
+//! the one project `AGENTS.md` (raw bytes, first 100 KiB). A nested `AGENTS.md` is delivered with the tool result that
+//! touched its folder (`nested_node`, `nested_node_golden_tests.rs`).
 //! The goldens `tests/golden/instruction-sources.json` are written by Node's own code
 //! (`scripts/rust-cli/instruction-lookup-goldens.ts`); the TUI and print profile keep every source.
 use std::sync::Arc;
@@ -88,7 +89,12 @@ async fn every_golden_scenario_announces_what_node_announces() {
         let files = scope(&env, &ws, &home, InstructionLookup::Node)
             .startup("linux")
             .await;
-        let announced = instructions::announce(&[], &files, Reason::SessionStart);
+        // The desktop trims the announced body as JavaScript `trim()` does.
+        let node = instructions::Layout {
+            js_trim: true,
+            ..instructions::Layout::default()
+        };
+        let announced = instructions::announce_with(&[], &files, Reason::SessionStart, node);
         let expected_bytes = case["announcementBytes"].as_u64().unwrap() as usize;
         let Some((text, _)) = announced else {
             assert_eq!(expected_bytes, 0, "{name}: nothing announced");
@@ -205,50 +211,6 @@ async fn the_tui_keeps_skipping_a_file_over_4_mib() {
             .content
             .ends_with("\n\n[File truncated: AGENTS.md]")
     );
-}
-
-#[tokio::test]
-async fn every_golden_nested_scenario_delivers_what_node_delivers() {
-    let golden = golden();
-    let cases = golden["nested"].as_array().unwrap();
-    assert!(
-        cases.len() >= 11,
-        "the golden file has {} cases",
-        cases.len()
-    );
-    for case in cases {
-        let name = case["name"].as_str().unwrap();
-        let workspace_root = format!("/t/{}", case["workspace"].as_str().unwrap());
-        let env = environment(case, &workspace_root, "/t/home");
-        let ws = workspace(&workspace_root);
-        let target = format!("/t/{}", case["touched"].as_str().unwrap());
-        let found = scope(&env, &ws, "/t/home", InstructionLookup::Node)
-            .nested("linux", &target, None)
-            .await;
-        let found: Vec<(String, String)> = found
-            .iter()
-            .map(|file| {
-                let relative = file
-                    .path
-                    .strip_prefix(&format!("{workspace_root}/"))
-                    .unwrap_or(&file.path)
-                    .to_owned();
-                (relative, file.content.clone())
-            })
-            .collect();
-        let expected: Vec<(String, String)> = case["delivered"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|file| {
-                (
-                    file["path"].as_str().unwrap().to_owned(),
-                    file["text"].as_str().unwrap().to_owned(),
-                )
-            })
-            .collect();
-        assert_eq!(found, expected, "{name}");
-    }
 }
 
 #[tokio::test]
@@ -511,17 +473,16 @@ async fn every_consumer_sees_the_same_two_files_on_the_desktop() {
         );
     }
 
-    // A read in a subfolder brings that folder's AGENTS.md only.
+    // A read in a subfolder brings no `nested_memory` attachment: the folder's AGENTS.md rides the tool result that
+    // touched it (`nested_node`, specs/fork-rust-nested-agents-md.md).
     let mut nested_history = vec![human()];
     step(&context, &mut nested_history).await;
     nested_history.extend(read_of_src());
     let nested = step(&context, &mut nested_history).await;
-    let texts: Vec<String> = nested
-        .iter()
-        .filter(|(source, _)| source == "nested_memory")
-        .map(|(_, data)| data["path"].as_str().unwrap().to_owned())
-        .collect();
-    assert_eq!(texts, ["/Users/dev/w/src/AGENTS.md"]);
+    assert!(
+        nested.iter().all(|(source, _)| source != "nested_memory"),
+        "{nested:?}"
+    );
 }
 
 #[tokio::test]

@@ -28,6 +28,10 @@ mod listings;
 mod machines;
 mod mcp;
 mod nested;
+mod nested_node;
+mod nested_node_history;
+mod nested_node_paths;
+mod nested_node_read;
 mod plan_mode;
 mod post_compact;
 mod project_memory;
@@ -67,6 +71,7 @@ use rust_cli_kernel_api::machine::Git;
 use rust_cli_kernel_api::machine::{EnvInfo, Files, Shell};
 use rust_cli_kernel_api::message::{AttachmentMessage, Message, SystemMessage};
 use rust_cli_kernel_api::model::QuerySource;
+use rust_cli_kernel_api::nested_instructions::{NestedCall, NestedReservation};
 use rust_cli_kernel_api::orchestration::{
     BuiltContext, ContextBuilder, ContextRequest, OrchestrationError,
 };
@@ -131,6 +136,8 @@ pub struct PromptAssembler {
     rules: Memo,
     /// nested memory 去重的增量计算（context.md §11.6，修复线 F6）。
     nested: nested::Seen,
+    /// Fork: the stat misses of Node's nested AGENTS.md discovery, by session (specs/fork-rust-nested-agents-md.md).
+    nested_misses: nested_node::Misses,
     /// 读过的文件在磁盘上被改动（tools-files.md §4.1）：readFileState 的 owner 给出；没有时不查。
     changed: Option<Arc<dyn ChangedFiles>>,
     /// Fork: the language-server runtime's post-edit diagnostics (specs/fork-rust-lsp.md); the app-server gives it.
@@ -190,6 +197,7 @@ impl PromptAssembler {
         self.rules.forget(session);
         self.projects.forget(session);
         self.nested.forget(session);
+        self.nested_misses.forget(session);
         if let Some(code) = &self.code {
             code.session_closed(session);
         }
@@ -201,6 +209,7 @@ impl PromptAssembler {
             config,
             rules: Memo::default(),
             nested: nested::Seen::default(),
+            nested_misses: nested_node::Misses::default(),
             changed: None,
             code: None,
             tasks: Late::new(),
@@ -541,9 +550,11 @@ impl PromptAssembler {
                 out.push(self.attachment(changed::SOURCE, changed::render(&change)));
             }
         }
-        // Fork: nested rules are project instructions too.
-        let nested =
-            request.inject_agents_md && !self.excludes(request, IncognitoKey::ProjectInstructions);
+        // Fork: nested rules are project instructions too. Under the Node profile they ride the tool result that touched the
+        // folder (`tool_result_reminder`), not an attachment.
+        let nested = request.inject_agents_md
+            && !self.excludes(request, IncognitoKey::ProjectInstructions)
+            && self.config.instruction_lookup != InstructionLookup::Node;
         if let Some(facts) = facts.as_ref().filter(|_| nested) {
             let (files, _) = self.rule_files(request, facts, boundary).await;
             let scope = self.scope(request, facts);
@@ -643,6 +654,7 @@ impl PromptAssembler {
                     .await
                     .and_then(|memory| memory.project().map(|project| project.index_as_context))
                     .unwrap_or(false),
+                js_trim: self.config.instruction_lookup == InstructionLookup::Node,
             };
             out.extend(
                 instructions::announce_with(history, &files, reason, layout)
@@ -777,6 +789,61 @@ impl ContextBuilder for PromptAssembler {
         }
     }
 
+    /// Fork (specs/fork-rust-nested-agents-md.md): the nested AGENTS.md reminder of a call, as Node appends it to the
+    /// tool result. Only under the Node instruction profile (the desktop app-server); the other surfaces get
+    /// `nested_memory` attachments.
+    async fn tool_result_reminder(
+        &self,
+        call: NestedCall<'_>,
+        history: &[Message],
+        reservation: &mut NestedReservation,
+    ) -> Option<String> {
+        // No I/O at all for a call that cannot trigger discovery (an MCP, Agent or WebFetch call): Node resolves the
+        // touched paths first and stops when there are none.
+        if self.config.instruction_lookup != InstructionLookup::Node
+            || !nested_node::triggers(call.tool)
+            || self
+                .incognito
+                .excludes(call.session, IncognitoKey::ProjectInstructions)
+        {
+            return None;
+        }
+        let facts = match self.ports.info.facts(call.workspace).await {
+            Ok(facts) => facts,
+            Err(error) => {
+                tracing::debug!(event = "instructions.nested.skipped", %error, "environment facts unavailable");
+                return None;
+            }
+        };
+        let live = rust_cli_kernel_api::env_shell::current_dir(
+            self.ports.shell.as_ref(),
+            call.workspace,
+            call.session,
+        )
+        .await;
+        // The startup sources the model was told, which discovery never delivers again (Node `rootSourcePaths`). A
+        // session that was never announced the instruction files (a subagent without `injectAgentsMd`) has none.
+        let sources: Vec<String> = self
+            .rules
+            .current(call.session)
+            .map(|files| files.iter().map(|file| file.path.clone()).collect())
+            .unwrap_or_default();
+        let env = nested_node::Env {
+            files: self.ports.files.as_ref(),
+            workspace: call.workspace,
+            session: call.session,
+            paths: nested_node_paths::Paths::new(&facts.platform),
+            live_cwd: live.as_str(),
+            root_sources: &sources,
+            misses: &self.nested_misses,
+            now_ms: self.ports.clock.now_ms(),
+        };
+        // What the model sees, not only the window after the boundary: the boundary's preserved segment comes back.
+        let active = rust_cli_kernel_api::history::active(history);
+        let visible: Vec<&Message> = active.iter().map(AsRef::as_ref).collect();
+        env.reminder(&call, &visible, reservation).await
+    }
+
     async fn start_attachments(
         &self,
         request: ContextRequest,
@@ -847,3 +914,11 @@ mod auxiliary_tests;
 #[cfg(test)]
 #[path = "post_compact_tests.rs"]
 mod post_compact_tests;
+
+#[cfg(test)]
+#[path = "nested_node_assembler_tests.rs"]
+mod nested_node_assembler_tests;
+
+#[cfg(test)]
+#[path = "instructions_trim_tests.rs"]
+mod instructions_trim_tests;

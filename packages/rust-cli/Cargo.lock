@@ -1990,6 +1990,7 @@ dependencies = [
 name = "rust-cli-base"
 version = "0.1.0"
 dependencies = [
+ "encoding_rs 0.8.42",
  "futures-util",
  "regex",
  "serde",

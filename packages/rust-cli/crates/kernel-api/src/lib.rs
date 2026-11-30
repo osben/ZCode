@@ -116,8 +116,10 @@ pub mod message_mark;
 pub mod metering;
 pub mod model;
 pub mod model_name;
+// Fork: specs/fork-rust-nested-agents-md.md.
 pub mod monitor;
 pub mod monitor_watch;
+pub mod nested_instructions;
 pub mod off_peak;
 pub mod off_peak_ticket;
 pub mod orchestration;

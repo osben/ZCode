@@ -3,6 +3,7 @@
 //! 加载结果按会话缓存（[`Memo`]）：规则文件在会话里缓存，压缩后重读。缓存只是
 //! 读取缓存；“宣布过什么”的唯一来源是历史里已落库的 `instructions`。
 
+use rust_cli_base::js::string::trim as js_trim;
 use rust_cli_base::sync::LockUnpoisoned;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -61,12 +62,23 @@ struct Data {
 
 /// 当前要宣布的文件：启动时加载的无条件规则。
 pub(crate) fn current(files: &[RuleFile]) -> Vec<Announced> {
+    current_with(files, false)
+}
+
+/// [`current`]. Fork: `js_trim` trims the body as JavaScript `trim()` does, which is what Node announces (U+0085 stays,
+/// U+FEFF goes; specs/fork-rust-nested-agents-md.md N5). The Node profile asks for it; the TUI keeps `str::trim`.
+pub(crate) fn current_with(files: &[RuleFile], js: bool) -> Vec<Announced> {
     files
         .iter()
         .map(|file| Announced {
             path: file.path.clone(),
             kind: file.kind.name().to_owned(),
-            content: file.content.trim().to_owned(),
+            content: if js {
+                js_trim(&file.content)
+            } else {
+                file.content.trim()
+            }
+            .to_owned(),
         })
         .collect()
 }
@@ -110,19 +122,19 @@ pub(crate) fn entry(path: &str, label: &str, content: &str) -> String {
     )
 }
 
-/// 每个文件一段，空行分隔。
+/// 每个文件一段，空行分隔。内容在 [`current`] 里已经去过首尾空白。
 fn entries(files: &[Announced]) -> String {
     files
         .iter()
-        .map(|file| entry(&file.path, label(&file.kind), file.content.trim()))
+        .map(|file| entry(&file.path, label(&file.kind), &file.content))
         .collect::<Vec<_>>()
         .join("\n\n")
 }
 
 /// 一组规则文件按 `instructions` 的格式（说明加每个文件）；没有文件时为 None（`/cd`，tui-manage.md
 /// §7.1）。
-pub(crate) fn listed(files: &[RuleFile]) -> Option<String> {
-    let current = current(files);
+pub(crate) fn listed(files: &[RuleFile], js_trim: bool) -> Option<String> {
+    let current = current_with(files, js_trim);
     (!current.is_empty()).then(|| render(texts::instructions(), &[("files", &entries(&current))]))
 }
 
@@ -157,6 +169,8 @@ pub(crate) struct Layout<'a> {
     /// The Host's `memoryIndexAsContext`: the full announcement puts the index in its own block (Node
     /// `renderMemoryAsContextAnnouncement`). Deltas read the same either way.
     pub index_as_context: bool,
+    /// Fork: the Node profile trims the announced body as JavaScript `trim()` does.
+    pub js_trim: bool,
 }
 
 /// The full announcement text of a set of files.
@@ -198,7 +212,7 @@ pub(crate) fn announce_with(
     reason: Reason,
     layout: Layout<'_>,
 ) -> Option<(String, Value)> {
-    let current = current(files);
+    let current = current_with(files, layout.js_trim);
     let Some(known) = announced(history) else {
         if current.is_empty() {
             return None;

@@ -16,6 +16,7 @@ use rust_cli_kernel_api::listing::{ListingEntry, ListingSource, Listings};
 use rust_cli_kernel_api::machine::{EnvInfo, Files};
 use rust_cli_kernel_api::message::{AttachmentMessage, Message};
 use rust_cli_kernel_api::model::SystemBlock;
+use rust_cli_kernel_api::nested_instructions::{NestedCall, NestedReservation};
 use rust_cli_kernel_api::orchestration::{
     BuiltContext, ContextBuilder, ContextRequest, OrchestrationError,
 };
@@ -71,6 +72,19 @@ impl ContextBuilder for SubagentContext {
 
     fn attachments_unsaved(&self, session: &SessionId, attachments: &[AttachmentMessage]) {
         self.inner.attachments_unsaved(session, attachments);
+    }
+
+    /// Fork: a subagent's tool results carry nested AGENTS.md reminders on the desktop, from its own history. Not
+    /// forwarding would fall to the default (no reminder).
+    async fn tool_result_reminder(
+        &self,
+        call: NestedCall<'_>,
+        history: &[Message],
+        reservation: &mut NestedReservation,
+    ) -> Option<String> {
+        self.inner
+            .tool_result_reminder(call, history, reservation)
+            .await
     }
 
     /// 运行开始的一组同样交给主线程的实现（子代理开头的那几项，agents.md §4.3，修复线 F16）。

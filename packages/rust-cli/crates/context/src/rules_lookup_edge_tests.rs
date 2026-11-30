@@ -120,17 +120,18 @@ async fn a_dot_git_of_any_kind_marks_the_git_root_on_the_desktop() {
 }
 
 #[tokio::test]
-async fn the_nested_walk_reads_only_agents_md_as_the_project_file_on_the_desktop() {
+async fn the_nested_walk_is_not_a_walk_of_rule_files_on_the_desktop() {
     let env = MemoryEnvironment::new(facts("/w", "/Users/dev"))
         .with_file("/w/src/AGENTS.md", "src")
         .with_file("/w/src/.zcode/AGENTS.md", "src dot zcode")
         .with_file("/w/src/ui/.zcode/AGENTS.md", "ui dot zcode");
     let ws = workspace("/w");
     let target = "/w/src/ui/button.tsx";
+    // The desktop delivers a nested AGENTS.md with the tool result that touched the folder (`nested_node`).
     let desktop = scope(&env, &ws, "/Users/dev", InstructionLookup::Node)
         .nested("linux", target, None)
         .await;
-    assert_eq!(summary(&desktop), [("/w/src/AGENTS.md", Kind::Project)]);
+    assert!(desktop.is_empty(), "{:?}", summary(&desktop));
     let tui = scope(&env, &ws, "/Users/dev", InstructionLookup::AllAncestors)
         .nested("linux", target, None)
         .await;

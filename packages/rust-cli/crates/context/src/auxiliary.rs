@@ -39,6 +39,8 @@ impl PromptAssembler {
                         .as_ref()
                         .and_then(MemoryView::project)
                         .is_some_and(|project| project.index_as_context),
+                    js_trim: self.config.instruction_lookup
+                        == crate::config::InstructionLookup::Node,
                 };
                 out.extend(
                     instructions::announce_with(

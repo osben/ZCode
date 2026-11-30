@@ -166,6 +166,10 @@ pub(super) fn rows(projection: &mut Projection, view: &SessionView) {
                         is_error,
                     } = block
                     {
+                        // Fork: a nested AGENTS.md reminder rides the stored result for the model; the row is the
+                        // tool's own output (specs/fork-rust-nested-agents-md.md, N11).
+                        let content =
+                            rust_cli_kernel_api::nested_instructions::strip_content(content);
                         let output = rust_cli_kernel_api::tool::ToolOutput {
                             content: content.clone(),
                             is_error: *is_error,
@@ -176,7 +180,7 @@ pub(super) fn rows(projection: &mut Projection, view: &SessionView) {
                                 .get(tool_use_id)
                                 .filter(|_| !*is_error)
                                 .cloned()
-                                .unwrap_or_else(|| cold_display(&super::text_of_result(content))),
+                                .unwrap_or_else(|| cold_display(&super::text_of_result(&content))),
                         };
                         let event = SequencedEvent {
                             seq: 0,

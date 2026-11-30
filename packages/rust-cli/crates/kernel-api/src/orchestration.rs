@@ -627,6 +627,19 @@ pub trait ContextBuilder: Send + Sync {
     /// What the context took for the batch and keeps once (a finished dream's `memory_update`) is given back for the next
     /// request. Default: nothing is held.
     fn attachments_unsaved(&self, _session: &SessionId, _attachments: &[AttachmentMessage]) {}
+
+    /// Fork (specs/fork-rust-nested-agents-md.md): the nested AGENTS.md reminder for a call whose result has arrived,
+    /// the whole `<system-reminder>` block that Node appends to the tool result, or None. `history` is the run's
+    /// messages so far; `reservation` is the files this model response delivered already. Default: none (the TUI and
+    /// `-p` deliver nested rules as `nested_memory` attachments).
+    async fn tool_result_reminder(
+        &self,
+        _call: crate::nested_instructions::NestedCall<'_>,
+        _history: &[Message],
+        _reservation: &mut crate::nested_instructions::NestedReservation,
+    ) -> Option<String> {
+        None
+    }
 }
 
 /// 新工作目录里还没宣布过的规则文件（`/cd` 给模型的说明的后半，docs/specs/rust-cli/tui-manage.md §7.1）。
@@ -732,6 +745,11 @@ pub struct ToolExecution {
     /// under its `hook_rows` switch.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hook_invocations: Vec<crate::hooks::HookInvocation>,
+    /// Fork: the tool's call returned a result (an error-shaped output of a returned call counts, a failed, refused or
+    /// denied call does not). Node appends its nested AGENTS.md reminder after the handler returned
+    /// (specs/fork-rust-nested-agents-md.md, N2). Only the tool pipeline sets it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub returned: bool,
 }
 
 impl ToolExecution {
@@ -743,6 +761,7 @@ impl ToolExecution {
             prevent_continuation: false,
             automation_limit: false,
             hook_invocations: Vec::new(),
+            returned: false,
         }
     }
 }

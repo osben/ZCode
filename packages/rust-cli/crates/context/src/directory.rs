@@ -77,7 +77,10 @@ impl PromptAssembler {
             .into_iter()
             .filter(|file| !known.contains(&file.path) && !file.content.trim().is_empty())
             .collect();
-        instructions::listed(&files)
+        instructions::listed(
+            &files,
+            self.config.instruction_lookup == crate::config::InstructionLookup::Node,
+        )
     }
 }
 
