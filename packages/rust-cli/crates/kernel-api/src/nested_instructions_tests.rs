@@ -88,10 +88,18 @@ fn a_reservation_refuses_a_duplicate_and_counts_pending_bytes_once() {
 
 #[test]
 fn strip_cuts_only_the_appended_part_of_an_output_that_has_a_reminder_of_its_own() {
-    // The tool's own output begins with a reminder block, and ours is appended after it.
-    let own = "<system-reminder>\n[nested-agents-md path=\"/w/x/AGENTS.md\" bytes=1]\nown\n</system-reminder>";
+    // The tool's own output begins with a reminder block and goes on; ours is appended after it.
+    let own = "<system-reminder>\n[nested-agents-md path=\"/w/x/AGENTS.md\" bytes=1]\nown\n</system-reminder>\n\nmore output";
     let mut content = vec![text(own)];
     assert_eq!(strip_content(&content), content, "nothing was appended");
     append(&mut content, BLOCK);
     assert_eq!(strip_content(&content), vec![text(own)]);
+}
+
+#[test]
+fn an_empty_result_gets_a_lone_reminder_block_and_loses_it_again() {
+    let mut content: Vec<ToolResultContent> = Vec::new();
+    append(&mut content, BLOCK);
+    assert_eq!(content, vec![text(BLOCK)]);
+    assert_eq!(strip_content(&content), Vec::<ToolResultContent>::new());
 }

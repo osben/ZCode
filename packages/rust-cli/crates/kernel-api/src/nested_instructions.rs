@@ -147,12 +147,11 @@ pub fn strip(text: &str) -> &str {
 /// reminder (the shape [`append`] gives a result of several blocks).
 pub fn strip_content(content: &[ToolResultContent]) -> Vec<ToolResultContent> {
     let mut out = content.to_vec();
-    let several = out.len() > 1;
     let Some(ToolResultContent::Text { text }) = out.last_mut() else {
         return out;
     };
-    // The block of its own that [`append`] gives a result of several blocks.
-    if several && text.starts_with(BLOCK_HEAD) && text.ends_with(BLOCK_TAIL) {
+    // The block of its own that [`append`] gives a result of several blocks or of none (an empty notebook).
+    if text.ends_with(BLOCK_TAIL) && text.rfind(BLOCK_HEAD) == Some(0) {
         out.pop();
         return out;
     }
