@@ -26,6 +26,8 @@ pub struct Context {
     sessions: Mutex<HashMap<String, String>>,
     /// Fork: the off-peak runs of this agent (specs/fork-rust-automations.md, slice 3).
     pub(crate) off_peak: std::sync::Arc<crate::off_peak_control::OffPeakRuns>,
+    /// Fork: the debug records of subagent children (`session/debug`, specs/fork-rust-session-debug.md).
+    pub(crate) child_debug: crate::session_debug::ChildDebug,
     /// 本进程的随机前缀（代际标识与订阅 ID 用）。
     prefix: String,
     /// Fork: the model directory the projection reads reasoning levels from (Node `listThoughtLevels`).
@@ -402,6 +404,7 @@ impl Context {
             counter: Mutex::new(0),
             sessions: Mutex::new(HashMap::new()),
             off_peak: Default::default(),
+            child_debug: Default::default(),
             prefix,
             models: std::sync::OnceLock::new(),
             storage_root: std::sync::OnceLock::new(),

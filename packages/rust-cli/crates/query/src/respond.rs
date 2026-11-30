@@ -126,17 +126,7 @@ fn token_starts(event: &ModelEvent) -> bool {
 /// 首个内容：首字之外，工具参数的增量与 tool_use 块的开始也算（修复线 F105，用户决定 2026-10-27）。以前只认首字，只有
 /// 工具调用的响应没有 TPS。
 pub(crate) fn content_starts(event: &ModelEvent) -> bool {
-    token_starts(event)
-        || matches!(
-            event,
-            ModelEvent::BlockDelta {
-                delta: BlockDelta::InputJson(_),
-                ..
-            } | ModelEvent::BlockStart {
-                block: ContentBlock::ToolUse { .. },
-                ..
-            }
-        )
+    event.starts_content()
 }
 
 impl Timing {
@@ -515,6 +505,15 @@ async fn stream(
 
 /// 模型端口的通知：重试算进这次调用并记日志；同一份通知交给界面。
 async fn on_notice(scope: &RunScope, timing: &mut Timing, notice: ModelNotice) {
+    // Fork (specs/fork-rust-session-debug.md): the transport noticed the first content frame when it arrived; the events
+    // of a tool call are held until their block ends, so reading the clock at the event would be late. Node stamps the
+    // wire frame. Not forwarded: it is the timing's, not the UI's.
+    if matches!(notice, ModelNotice::FirstContent) {
+        // Each attempt that decodes content sends one: a resent attempt (a retry, a silent idle resend, a failover)
+        // replaces the stamp of the attempt it replaces, as Node resolves its timing per attempt.
+        timing.first_content = Some(scope.parts.clock.now_ms());
+        return;
+    }
     if let ModelNotice::Retrying {
         attempt,
         max_retries,

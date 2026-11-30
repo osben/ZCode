@@ -388,6 +388,35 @@ pub enum ModelEvent {
     MessageStop,
 }
 
+impl ModelEvent {
+    /// Fork (F105, specs/fork-rust-session-debug.md): the event carries content, in the set of Node's
+    /// `providerSseFrameHasContent`, as far as the decoded event shows it: a non-empty text, reasoning or tool argument
+    /// delta; a block start that already holds non-empty text or reasoning, or a tool call with a non-empty input object.
+    /// A tool call's start with no input is not content (the OpenAI and Anthropic decoders start a tool call empty; its
+    /// arguments arrive as deltas). Not matched: an Anthropic start frame whose text, reasoning or tool input the decoder
+    /// starts empty (the specification, "First content time").
+    pub fn starts_content(&self) -> bool {
+        let filled =
+            |input: &serde_json::Value| input.as_object().is_some_and(|input| !input.is_empty());
+        match self {
+            Self::BlockDelta {
+                delta:
+                    BlockDelta::Text(text) | BlockDelta::Thinking(text) | BlockDelta::InputJson(text),
+                ..
+            } => !text.is_empty(),
+            Self::BlockStart { block, .. } => match block {
+                ContentBlock::Text { text } => !text.is_empty(),
+                ContentBlock::Thinking { thinking, .. } => !thinking.is_empty(),
+                ContentBlock::ToolUse { input, .. } | ContentBlock::ServerToolUse { input, .. } => {
+                    filled(input)
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+}
+
 /// 模型请求失败。主循环按类型决定重试、压缩或回退，不解析错误文本。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -597,6 +626,11 @@ pub enum ModelNotice {
     Stalled { retry_in_ms: u64 },
     /// 前面的重试或停顿通知不再成立：重发的请求拿到了响应头，或停顿之后又收到了事件（清掉重试状态）。
     Resumed,
+    /// Fork (specs/fork-rust-session-debug.md): the first content frame of the response reached the client. The transport
+    /// holds a tool call's start and argument deltas until its block ends (retry boundary), so the events cannot tell
+    /// when the content arrived; this notice is sent when the frame is decoded, once per response. Node stamps the same
+    /// moment (`streamTiming.firstContentAt`). The main loop reads the clock on it and does not forward it.
+    FirstContent,
 }
 
 /// [`ModelPort::stream_with_notices`] 的元素。

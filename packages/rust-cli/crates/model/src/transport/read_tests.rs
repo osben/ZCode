@@ -151,6 +151,7 @@ async fn events_after_a_stall_resume_the_stream() {
         [
             "stalled(950)",
             "Resumed",
+            "FirstContent",
             "event",
             "event",
             "event",
@@ -251,6 +252,8 @@ async fn events_before_the_boundary_wait_for_the_first_text() {
     ];
     let mut read = events(start, chunks, limits(10_000));
     let cancel = CancellationToken::new();
+    // Fork: the first content frame is noticed when it is decoded, ahead of the held events.
+    assert_eq!(shape(read.next(&cancel).await), "FirstContent");
     assert_eq!(shape(read.next(&cancel).await), "event");
     // 第一项在非空增量到达（40 ms）时才交出。
     assert_eq!(start.elapsed(), Duration::from_millis(40));
@@ -293,6 +296,7 @@ async fn a_failure_after_the_boundary_goes_to_the_caller() {
     assert_eq!(
         shapes,
         [
+            "FirstContent",
             "event",
             "event",
             "event",
@@ -350,4 +354,205 @@ async fn a_whole_json_message_is_read_as_the_stream() {
     // A body that is not a message stays a truncated stream.
     let mut other = finite(vec![r#"{"unexpected":true}"#.to_owned()]);
     assert_eq!(drain(&mut other).await, ["early(Truncated)"]);
+}
+
+/// Fork (specs/fork-rust-session-debug.md): Node stamps the first content at the first non-empty wire frame, before any
+/// buffering (`providerSseFrameHasContent` in `model-execution.ts`). A tool call's start and argument deltas are held
+/// until the block ends, so the stamp is its own notice, delivered when the frame arrives: args start at 2 s, the
+/// block ends at 5 s.
+#[tokio::test(start_paused = true)]
+async fn the_first_content_of_a_tool_call_is_noticed_when_it_arrives_not_when_it_is_released() {
+    let start = Instant::now();
+    let tool_start = sse(
+        "content_block_start",
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"Read","input":{}}}"#,
+    );
+    let tool_delta = sse(
+        "content_block_delta",
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"a\":1}"}}"#,
+    );
+    let tool_stop = sse(
+        "content_block_stop",
+        r#"{"type":"content_block_stop","index":0}"#,
+    );
+    let chunks = vec![
+        (0, message_start()),
+        (2_000, tool_start),
+        (2_100, tool_delta),
+        (5_000, tool_stop),
+    ];
+    // A stall notice only after 8 s of silence, so the seconds-long gaps of the script are not stalls.
+    let quiet = StreamIdle {
+        events: Some(Duration::from_secs(30)),
+        bytes: Some(ByteIdle::Fixed(Duration::from_secs(30))),
+        stall_notice: Duration::from_secs(8),
+    }
+    .limits(Duration::from_secs(300));
+    let mut read = events(start, chunks, quiet);
+    let cancel = CancellationToken::new();
+    // The tool start (2 s) has no input, so it is not content; the first argument delta (2.1 s) is.
+    assert_eq!(shape(read.next(&cancel).await), "FirstContent");
+    assert_eq!(start.elapsed(), Duration::from_millis(2_100));
+    // The held events are released with the block's end.
+    assert_eq!(shape(read.next(&cancel).await), "event");
+    assert_eq!(start.elapsed(), Duration::from_millis(5_000));
+}
+
+/// An empty text delta is not content, and only the first content frame is noticed.
+#[tokio::test(start_paused = true)]
+async fn an_empty_delta_is_not_content_and_the_notice_is_sent_once() {
+    let start = Instant::now();
+    let chunks = vec![
+        (0, message_start()),
+        (10, text_start()),
+        (20, text_delta("")),
+        (40, text_delta("Hi")),
+        (50, text_delta("there")),
+    ];
+    let mut read = events(start, chunks, limits(10_000));
+    let cancel = CancellationToken::new();
+    assert_eq!(shape(read.next(&cancel).await), "FirstContent");
+    assert_eq!(start.elapsed(), Duration::from_millis(40));
+    let mut notices = 0;
+    for _ in 0..5 {
+        if shape(read.next(&cancel).await) == "FirstContent" {
+            notices += 1;
+        }
+    }
+    assert_eq!(notices, 0);
+}
+
+fn events_for(wire: WireProtocol, start: Instant, chunks: Vec<(u64, String)>) -> Events<Scripted> {
+    let decoder = protocol::for_wire(wire).decoder(Vendor::Generic);
+    let quiet = StreamIdle {
+        events: Some(Duration::from_secs(30)),
+        bytes: Some(ByteIdle::Fixed(Duration::from_secs(30))),
+        stall_notice: Duration::from_secs(8),
+    }
+    .limits(Duration::from_secs(300));
+    Events::new(Scripted::new(start, chunks), decoder, quiet, false)
+}
+
+/// The first `FirstContent` of a scripted response, as the elapsed virtual time since its start.
+async fn first_content_at(mut read: Events<Scripted>, start: Instant) -> Option<Duration> {
+    let cancel = CancellationToken::new();
+    loop {
+        let next = shape(read.next(&cancel).await);
+        if next == "FirstContent" {
+            return Some(start.elapsed());
+        }
+        if next == "end" || next.starts_with("early") || next.starts_with("error") {
+            return None;
+        }
+    }
+}
+
+/// Node counts a tool call at its first non-empty argument (`providerSseFrameHasContent`), not at its start: Anthropic
+/// `input_json_delta.partial_json`, chat `function.arguments`, Responses `function_call_arguments.delta`. A tool start and
+/// an empty first delta are not content.
+#[tokio::test(start_paused = true)]
+async fn a_tool_call_counts_at_its_first_non_empty_argument_on_every_wire() {
+    let start = Instant::now();
+    let anthropic = vec![
+        (0, message_start()),
+        (
+            1_000,
+            sse(
+                "content_block_start",
+                r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"Read","input":{}}}"#,
+            ),
+        ),
+        (
+            1_500,
+            sse(
+                "content_block_delta",
+                r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":""}}"#,
+            ),
+        ),
+        (
+            2_000,
+            sse(
+                "content_block_delta",
+                r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"a\":1}"}}"#,
+            ),
+        ),
+        (
+            5_000,
+            sse(
+                "content_block_stop",
+                r#"{"type":"content_block_stop","index":0}"#,
+            ),
+        ),
+    ];
+    let read = events_for(WireProtocol::AnthropicMessages, start, anthropic);
+    assert_eq!(
+        first_content_at(read, start).await,
+        Some(Duration::from_millis(2_000))
+    );
+
+    let start = Instant::now();
+    let data = |text: &str| format!("data: {text}\n\n");
+    let chat = vec![
+        (
+            1_000,
+            data(
+                r#"{"id":"c1","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"Read","arguments":""}}]}}]}"#,
+            ),
+        ),
+        (
+            2_000,
+            data(
+                r#"{"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"a\":1}"}}]}}]}"#,
+            ),
+        ),
+        (
+            5_000,
+            data(r#"{"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#),
+        ),
+    ];
+    let read = events_for(WireProtocol::OpenAiChatCompletions, start, chat);
+    assert_eq!(
+        first_content_at(read, start).await,
+        Some(Duration::from_millis(2_000))
+    );
+
+    let start = Instant::now();
+    let responses = vec![
+        (
+            500,
+            sse(
+                "response.created",
+                r#"{"type":"response.created","response":{"id":"resp_1","status":"in_progress","output":[]}}"#,
+            ),
+        ),
+        (
+            1_000,
+            sse(
+                "response.output_item.added",
+                r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"Read","arguments":""}}"#,
+            ),
+        ),
+        (
+            2_000,
+            sse(
+                "response.function_call_arguments.delta",
+                r#"{"type":"response.function_call_arguments.delta","output_index":0,"item_id":"fc_1","delta":"{\"a\":1}"}"#,
+            ),
+        ),
+        (
+            5_000,
+            sse(
+                "response.output_item.done",
+                r#"{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"Read","arguments":"{\"a\":1}"}}"#,
+            ),
+        ),
+    ];
+    let read = events_for(WireProtocol::OpenAiResponses, start, responses);
+    // Known difference (specs/fork-rust-session-debug.md, "First content time"): the Responses decoder takes a call's
+    // arguments from `output_item.done` and emits no event for the argument deltas, so Rust cannot see the 2 s frame
+    // that Node stamps. The notice comes with the done event.
+    assert_eq!(
+        first_content_at(read, start).await,
+        Some(Duration::from_millis(5_000))
+    );
 }

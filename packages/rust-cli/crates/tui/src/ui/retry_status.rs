@@ -35,7 +35,7 @@ pub fn tail_words(
     let (code, attempt, error) = match &notice.notice {
         ModelNotice::Retrying { attempt, error, .. } => (retry_code(error), *attempt, Some(error)),
         ModelNotice::Stalled { .. } => ("fault.network.sseStalled", 0, None),
-        ModelNotice::Resumed => return None,
+        ModelNotice::Resumed | ModelNotice::FirstContent => return None,
     };
     let sentence = if zh {
         match code {

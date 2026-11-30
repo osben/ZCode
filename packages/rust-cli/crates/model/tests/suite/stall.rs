@@ -57,12 +57,15 @@ async fn items(model: &ProviderModel) -> Vec<Result<ModelStreamItem, ModelError>
 fn shape(items: &[Result<ModelStreamItem, ModelError>]) -> Vec<String> {
     items
         .iter()
+        // The first-content notice is the timing's, not part of the stall and retry flow these tests read.
+        .filter(|item| !matches!(item, Ok(ModelStreamItem::Notice(ModelNotice::FirstContent))))
         .map(|item| match item {
             Ok(ModelStreamItem::Notice(ModelNotice::Retrying {
                 error, delay_ms, ..
             })) => format!("retrying({error}, {delay_ms})"),
             Ok(ModelStreamItem::Notice(ModelNotice::Stalled { .. })) => "stalled".to_owned(),
             Ok(ModelStreamItem::Notice(ModelNotice::Resumed)) => "resumed".to_owned(),
+            Ok(ModelStreamItem::Notice(ModelNotice::FirstContent)) => unreachable!(),
             Ok(ModelStreamItem::Event(_)) => "event".to_owned(),
             Err(error) => format!("error({error:?})"),
         })
@@ -200,6 +203,11 @@ async fn cancelling_while_stalled_ends_at_once() {
     let cancel = CancellationToken::new();
     let mut stream =
         model.stream_with_notices(request("hi", QuerySource::MainThread), cancel.clone());
+    // Fork: the first content frame is noticed ahead of the events it releases.
+    assert!(matches!(
+        stream.next().await,
+        Some(Ok(ModelStreamItem::Notice(ModelNotice::FirstContent)))
+    ));
     assert!(matches!(
         stream.next().await,
         Some(Ok(ModelStreamItem::Event(ModelEvent::MessageStart { .. })))

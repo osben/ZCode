@@ -84,6 +84,8 @@ struct State {
     /// Fork: the conversation telemetry facts (crate::telemetry); None for a subagent's child session, whose facts
     /// the parent reports from the child's live run.
     telemetry: Option<Telemetry>,
+    /// Fork: the session's `session/debug` record (crate::session_debug); it goes with the `Live`.
+    debug: crate::session_debug::SessionDebug,
     /// Fork: the subagent runs read for the telemetry facts (crate::child_runs) and their open watch tasks.
     child_runs: crate::child_runs::ChildRuns,
     watches: std::collections::HashMap<String, rust_cli_base::Task<()>>,
@@ -253,6 +255,7 @@ impl Live {
                 shells_dirty: false,
                 off_peak_dirty: false,
                 telemetry,
+                debug: crate::session_debug::SessionDebug::new(view.meta.id.as_str()),
                 child_runs: crate::child_runs::ChildRuns::default(),
                 watches: std::collections::HashMap::new(),
                 facts: Vec::new(),
@@ -378,6 +381,23 @@ impl Live {
                 });
             state.facts.extend(read.facts);
             state.metrics.extend(read.metrics);
+            if let Some((call, trace)) = &read.debug {
+                self.context.child_debug.observe(child, call, trace);
+            }
+            if let Some((notice, trace, provider)) = &read.debug_notice {
+                self.context.child_debug.notice(
+                    child,
+                    notice,
+                    &crate::session_debug::Identity {
+                        trace_id: trace,
+                        query_id: None,
+                        provider: &provider.provider,
+                        model: &provider.model,
+                        source: "subagent",
+                        now_ms: now,
+                    },
+                );
+            }
             // Facts and metrics drain together, as `collect` does: a metric buffered earlier in this batch is not held
             // back until the next write.
             (
@@ -476,6 +496,18 @@ impl Live {
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock_unpoisoned()
+    }
+
+    /// Fork: the session's `session/debug` snapshot, `None` while nothing was recorded (a child pane's `Live`, or a
+    /// session before its first completed request).
+    pub(crate) fn debug_snapshot(&self) -> Option<Value> {
+        let state = self.state();
+        state.debug.has_records().then(|| state.debug.snapshot())
+    }
+
+    /// Fork: the empty `session/debug` snapshot of this session.
+    pub(crate) fn empty_debug_snapshot(&self) -> Value {
+        crate::session_debug::SessionDebug::new(&self.session).snapshot()
     }
 
     /// The current snapshot, for tests.
@@ -1578,6 +1610,37 @@ impl SessionSink for Live {
                 }
                 _ => None,
             };
+            // `session/debug`: the same completed request, and the retry and stall notices of the request in flight,
+            // recorded in the same step (one writer). The turn and command are the telemetry's.
+            let trace = telemetry.turn_id().unwrap_or_default().to_owned();
+            let command = telemetry.command_id().map(str::to_owned);
+            let query = match &event.event {
+                KernelEvent::ModelRequestCompleted { call } => {
+                    telemetry.query_id(call).map(str::to_owned)
+                }
+                _ => None,
+            };
+            match &event.event {
+                KernelEvent::ModelRequestCompleted { call } => state.debug.observe(
+                    call,
+                    &crate::session_debug::Moment {
+                        trace_id: &trace,
+                        query_id: query.as_deref(),
+                    },
+                ),
+                KernelEvent::ModelNotice { notice } => state.debug.notice(
+                    notice,
+                    &crate::session_debug::Identity {
+                        trace_id: &trace,
+                        query_id: command.as_deref(),
+                        provider: &provider.provider,
+                        model: &provider.model,
+                        source: "main_turn",
+                        now_ms: now,
+                    },
+                ),
+                _ => {}
+            }
             state.facts.extend(facts);
             state.metrics.extend(metric);
         }

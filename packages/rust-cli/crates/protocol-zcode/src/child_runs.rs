@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use rust_cli_kernel_api::agents::ChildLive;
 use rust_cli_kernel_api::ids::TurnId;
+use rust_cli_kernel_api::metering::ModelCall;
 use rust_cli_kernel_api::model::ModelSelection;
 use rust_cli_kernel_api::panels::{SubagentEntry, SubagentStatus};
 use rust_cli_kernel_api::session_api::KernelEvent;
@@ -85,6 +86,12 @@ pub(crate) struct Read {
     pub facts: Vec<Value>,
     /// The `v4/telemetry/model-request-metrics` notifications of the item (a completed request of the run).
     pub metrics: Vec<Value>,
+    /// Fork (specs/fork-rust-session-debug.md): the completed request of the item, with the run's turn id, for the
+    /// child's `session/debug` record (`ChildDebug`). Live only, like the metrics.
+    pub debug: Option<(Box<ModelCall>, String)>,
+    /// Fork: a retry or stall notice of the child's run, for its debug record: the notice, the run's turn id and the
+    /// model of the run.
+    pub debug_notice: Option<(rust_cli_kernel_api::model::ModelNotice, String, Provider)>,
     /// The watch closed with a run still being read (the feed fell behind): open a new one.
     pub reopen: bool,
 }
@@ -166,6 +173,7 @@ impl ChildRuns {
                 };
                 read.metrics
                     .push(record.telemetry.model_request_metrics(&call, &at));
+                read.debug = Some((call, reading.turn.as_str().to_owned()));
                 return read;
             }
             Some(ChildLive::Started { run, selection }) => {
@@ -248,6 +256,13 @@ impl ChildRuns {
         let Some(reading) = record.reading.as_mut() else {
             return read;
         };
+        if let KernelEvent::ModelNotice { notice } = &event {
+            read.debug_notice = Some((
+                notice.clone(),
+                reading.turn.as_str().to_owned(),
+                reading.provider.clone(),
+            ));
+        }
         reading.seq += 1;
         read.facts = record.telemetry.observe(
             &event,

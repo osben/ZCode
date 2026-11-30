@@ -120,6 +120,29 @@ impl Telemetry {
         }
     }
 
+    /// Fork: the turn the session is in (the debug record's trace id).
+    pub fn turn_id(&self) -> Option<&str> {
+        self.turn.as_ref().map(|turn| turn.id.as_str())
+    }
+
+    /// Fork: the command of the turn in a main session, for the notices of its main thread requests.
+    pub fn command_id(&self) -> Option<&str> {
+        self.turn
+            .as_ref()
+            .filter(|_| self.role == Role::Main)
+            .map(|turn| turn.command.as_str())
+    }
+
+    /// Fork: the command of the turn, for a main thread request of a main session (the `queryId` of its metrics and
+    /// debug entry).
+    pub fn query_id(&self, call: &ModelCall) -> Option<&str> {
+        let main_turn = call.source == QuerySource::MainThread && self.role == Role::Main;
+        self.turn
+            .as_ref()
+            .filter(|_| main_turn)
+            .map(|turn| turn.command.as_str())
+    }
+
     /// The facts of one kernel event.
     pub fn observe(&mut self, event: &KernelEvent, at: &Observed<'_>) -> Vec<Value> {
         let mut out = Vec::new();

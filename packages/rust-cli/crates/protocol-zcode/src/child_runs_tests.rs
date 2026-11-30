@@ -435,6 +435,10 @@ fn a_child_completed_request_is_reported_live_and_not_on_replay() {
         &resolve,
     );
     assert_eq!(live.metrics.len(), 1);
+    // Fork (specs/fork-rust-session-debug.md): the same live request feeds the child's debug record, under the run's turn.
+    let (debug_call, trace) = live.debug.as_ref().expect("debug input");
+    assert_eq!(debug_call.message.as_str(), "msg_child_1");
+    assert!(trace.starts_with("turn_"));
     assert_eq!(live.metrics[0]["querySource"], "subagent");
     assert_eq!(live.metrics[0]["requestId"], "msg_child_1");
     assert_eq!(live.metrics[0]["modelId"], "child-model");
@@ -448,4 +452,38 @@ fn a_child_completed_request_is_reported_live_and_not_on_replay() {
         &resolve,
     );
     assert!(replayed.metrics.is_empty());
+    assert!(replayed.debug.is_none());
+}
+
+/// Fork (specs/fork-rust-session-debug.md): a retry or stall notice of the child's run reaches its debug record
+/// through the same item path as the telemetry facts, with the run's turn and model; a notice of a skipped run does not.
+#[test]
+fn a_child_notice_is_handed_to_the_debug_record_with_the_runs_identity() {
+    use rust_cli_kernel_api::model::{ModelError, ModelNotice};
+    use rust_cli_kernel_api::orchestration::QueryEvent;
+    let mut parent = Parent::new();
+    let id = parent.runs.open(CHILD).expect("watch");
+    parent.feed(CHILD, id, vec![], vec![Some(started(1))]);
+    let notice = ModelNotice::Retrying {
+        attempt: 1,
+        max_retries: 5,
+        delay_ms: 2_000,
+        error: ModelError::Network {
+            message: "reset".to_owned(),
+        },
+    };
+    let read = parent.runs.item(
+        CHILD,
+        id,
+        false,
+        Some(ChildLive::Event(QueryEvent::ModelNotice {
+            notice: notice.clone(),
+        })),
+        1_500,
+        &resolve,
+    );
+    let (seen, trace, provider) = read.debug_notice.expect("debug notice");
+    assert_eq!(seen, notice);
+    assert!(trace.starts_with("turn_"));
+    assert!(!provider.model.is_empty());
 }

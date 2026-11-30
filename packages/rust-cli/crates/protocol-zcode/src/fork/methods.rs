@@ -55,7 +55,7 @@ pub(crate) async fn dispatch(
         // Fork: permanent session-tree erase and its counts (Node `zcode-protocol/session-tree.ts`).
         "session/treeCounts" => super::session_tree::tree_counts(server, &params).await,
         "session/eraseTree" => super::session_tree::erase_tree(server, &params).await,
-        "session/debug" => session_debug(&params),
+        "session/debug" => super::session_debug::debug(server, &params).await,
         // Fork: the legacy session methods behind the Host's automation runs (specs/fork-rust-automations.md).
         "session/create" => {
             let reply = super::legacy_session::create(server, &params).await;
@@ -153,11 +153,4 @@ async fn plans(server: &Server, params: &Value) -> Result<Value, RpcError> {
         .await
         .map_err(|error| kernel_error(&error))?;
     Ok(live.sink.plans())
-}
-
-/// `sessionDebugSnapshotSchema` without rounds: zcode-rs keeps no per-request debug records, so the panel shows an
-/// empty history instead of an error.
-fn session_debug(params: &Value) -> Result<Value, RpcError> {
-    let session = session_id(params)?;
-    Ok(json!({"sessionId": session.as_str(), "rounds": [], "networkEntries": [], "cache": null}))
 }

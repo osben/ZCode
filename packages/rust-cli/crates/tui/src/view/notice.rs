@@ -16,7 +16,7 @@ impl Notice {
     /// 折叠一条通知：`Resumed` 清掉前面的通知，其余替换它。
     pub(crate) fn fold(slot: &mut Option<Self>, notice: ModelNotice, now_ms: u64) {
         *slot = match notice {
-            ModelNotice::Resumed => None,
+            ModelNotice::Resumed | ModelNotice::FirstContent => None,
             notice => Some(Self {
                 notice,
                 at_ms: now_ms,
@@ -29,7 +29,7 @@ impl Notice {
         let total = match &self.notice {
             ModelNotice::Retrying { delay_ms, .. } => *delay_ms,
             ModelNotice::Stalled { retry_in_ms } => *retry_in_ms,
-            ModelNotice::Resumed => 0,
+            ModelNotice::Resumed | ModelNotice::FirstContent => 0,
         };
         total.saturating_sub(now_ms.saturating_sub(self.at_ms))
     }
