@@ -1611,7 +1611,6 @@ impl SessionSink for Live {
                     &crate::session_debug::Moment {
                         trace_id: &trace,
                         query_id: query.as_deref(),
-                        child: false,
                     },
                 );
             }

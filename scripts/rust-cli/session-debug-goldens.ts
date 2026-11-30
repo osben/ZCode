@@ -68,9 +68,13 @@ const call = (requestId: string, overrides: Partial<Call> = {}): Call => ({
   ...overrides,
 });
 
-/** The event Node sees for `item`. A child's own turn is `main_turn` in the child session (Node's comment). */
-function eventOf(sessionId: string, item: Call, child: boolean): SessionEvent {
-  const querySource = child && item.source === "subagent" ? "main_turn" : item.source;
+/**
+ * The event Node sees for `item`. The query source is the one Node's runtime stamps: a subagent child's own requests
+ * carry `subagent` (`querySourceForTask`, core `runtime/methods/turn-model-step-usage.ts`), so Node's child record has
+ * entries and no rounds.
+ */
+function eventOf(sessionId: string, item: Call): SessionEvent {
+  const querySource = item.source;
   return {
     id: item.requestId,
     sessionId,
@@ -200,7 +204,7 @@ const mains: Main[] = [
 
 const children: Children[] = [
   {
-    name: "a child's own turn is a round, its compaction an entry",
+    name: "a child's requests are entries and make no round (their query source is subagent)",
     children: [
       {
         sessionId: "child_basic",
@@ -241,7 +245,7 @@ const children: Children[] = [
 const mainResults = mains.map((scenario) => {
   const sessionId = "session_main";
   const record = { app: { sessionId } };
-  for (const item of scenario.calls) observeSessionDebug(record, eventOf(sessionId, item, false));
+  for (const item of scenario.calls) observeSessionDebug(record, eventOf(sessionId, item));
   return {
     name: scenario.name,
     sessionId,
@@ -253,7 +257,7 @@ const mainResults = mains.map((scenario) => {
 const childResults = children.map((scenario) => {
   for (const child of scenario.children)
     for (const item of child.calls)
-      observeDetachedChildSessionDebug(child.sessionId, eventOf(child.sessionId, item, true));
+      observeDetachedChildSessionDebug(child.sessionId, eventOf(child.sessionId, item));
   return {
     name: scenario.name,
     children: scenario.children.map((child) => {

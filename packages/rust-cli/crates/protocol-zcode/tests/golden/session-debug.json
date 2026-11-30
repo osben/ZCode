@@ -9825,7 +9825,7 @@
   ],
   "children": [
     {
-      "name": "a child's own turn is a round, its compaction an entry",
+      "name": "a child's requests are entries and make no round (their query source is subagent)",
       "children": [
         {
           "sessionId": "child_basic",
@@ -9900,34 +9900,7 @@
           ],
           "snapshot": {
             "sessionId": "child_basic",
-            "rounds": [
-              {
-                "eventKey": "child_req_1",
-                "requestId": "child_req_1",
-                "requestIndex": 1,
-                "recordedAt": 6000,
-                "usage": {
-                  "inputTokens": 1000,
-                  "outputTokens": 120,
-                  "totalTokens": 1120,
-                  "cachedInputTokens": 800,
-                  "cachedWriteInputTokens": 0
-                },
-                "hitRate": 0.8,
-                "generationDurationMs": 3000,
-                "tokensPerSecond": 40
-              },
-              {
-                "eventKey": "child_req_2",
-                "requestId": "child_req_2",
-                "requestIndex": 2,
-                "recordedAt": 6000,
-                "usage": {},
-                "hitRate": null,
-                "generationDurationMs": 3000,
-                "tokensPerSecond": null
-              }
-            ],
+            "rounds": [],
             "networkEntries": [
               {
                 "eventKey": "child_req_1",
@@ -9937,7 +9910,7 @@
                 "requestId": "child_req_1",
                 "providerId": "provider",
                 "modelId": "model",
-                "querySource": "main_turn",
+                "querySource": "subagent",
                 "timestamp": "1970-01-01T00:00:06.000Z",
                 "attempt": 1,
                 "durationMs": 5000,
@@ -9971,7 +9944,7 @@
                 "requestId": "child_req_2",
                 "providerId": "provider",
                 "modelId": "model",
-                "querySource": "main_turn",
+                "querySource": "subagent",
                 "timestamp": "1970-01-01T00:00:06.000Z",
                 "attempt": 1,
                 "durationMs": 5000,
@@ -9981,12 +9954,7 @@
                 "responseHeaderCount": 0
               }
             ],
-            "cache": {
-              "hitRateRequestCount": 2,
-              "totalInputTokens": 1000,
-              "totalCacheReadTokens": 800,
-              "hitRate": null
-            }
+            "cache": null
           }
         }
       ]
@@ -10066,24 +10034,7 @@
           ],
           "snapshot": {
             "sessionId": "child_fifo_3",
-            "rounds": [
-              {
-                "eventKey": "fifo_req_3",
-                "requestId": "fifo_req_3",
-                "requestIndex": 1,
-                "recordedAt": 6000,
-                "usage": {
-                  "inputTokens": 1000,
-                  "outputTokens": 120,
-                  "totalTokens": 1120,
-                  "cachedInputTokens": 800,
-                  "cachedWriteInputTokens": 0
-                },
-                "hitRate": 0.8,
-                "generationDurationMs": 3000,
-                "tokensPerSecond": 40
-              }
-            ],
+            "rounds": [],
             "networkEntries": [
               {
                 "eventKey": "fifo_req_3",
@@ -10093,7 +10044,7 @@
                 "requestId": "fifo_req_3",
                 "providerId": "provider",
                 "modelId": "model",
-                "querySource": "main_turn",
+                "querySource": "subagent",
                 "timestamp": "1970-01-01T00:00:06.000Z",
                 "attempt": 1,
                 "durationMs": 5000,
@@ -10103,12 +10054,7 @@
                 "responseHeaderCount": 0
               }
             ],
-            "cache": {
-              "hitRateRequestCount": 1,
-              "totalInputTokens": 1000,
-              "totalCacheReadTokens": 800,
-              "hitRate": 0.8
-            }
+            "cache": null
           }
         },
         {
@@ -10135,24 +10081,7 @@
           ],
           "snapshot": {
             "sessionId": "child_fifo_4",
-            "rounds": [
-              {
-                "eventKey": "fifo_req_4",
-                "requestId": "fifo_req_4",
-                "requestIndex": 1,
-                "recordedAt": 6000,
-                "usage": {
-                  "inputTokens": 1000,
-                  "outputTokens": 120,
-                  "totalTokens": 1120,
-                  "cachedInputTokens": 800,
-                  "cachedWriteInputTokens": 0
-                },
-                "hitRate": 0.8,
-                "generationDurationMs": 3000,
-                "tokensPerSecond": 40
-              }
-            ],
+            "rounds": [],
             "networkEntries": [
               {
                 "eventKey": "fifo_req_4",
@@ -10162,7 +10091,7 @@
                 "requestId": "fifo_req_4",
                 "providerId": "provider",
                 "modelId": "model",
-                "querySource": "main_turn",
+                "querySource": "subagent",
                 "timestamp": "1970-01-01T00:00:06.000Z",
                 "attempt": 1,
                 "durationMs": 5000,
@@ -10172,12 +10101,7 @@
                 "responseHeaderCount": 0
               }
             ],
-            "cache": {
-              "hitRateRequestCount": 1,
-              "totalInputTokens": 1000,
-              "totalCacheReadTokens": 800,
-              "hitRate": 0.8
-            }
+            "cache": null
           }
         },
         {
@@ -10204,24 +10128,7 @@
           ],
           "snapshot": {
             "sessionId": "child_fifo_5",
-            "rounds": [
-              {
-                "eventKey": "fifo_req_5",
-                "requestId": "fifo_req_5",
-                "requestIndex": 1,
-                "recordedAt": 6000,
-                "usage": {
-                  "inputTokens": 1000,
-                  "outputTokens": 120,
-                  "totalTokens": 1120,
-                  "cachedInputTokens": 800,
-                  "cachedWriteInputTokens": 0
-                },
-                "hitRate": 0.8,
-                "generationDurationMs": 3000,
-                "tokensPerSecond": 40
-              }
-            ],
+            "rounds": [],
             "networkEntries": [
               {
                 "eventKey": "fifo_req_5",
@@ -10231,7 +10138,7 @@
                 "requestId": "fifo_req_5",
                 "providerId": "provider",
                 "modelId": "model",
-                "querySource": "main_turn",
+                "querySource": "subagent",
                 "timestamp": "1970-01-01T00:00:06.000Z",
                 "attempt": 1,
                 "durationMs": 5000,
@@ -10241,12 +10148,7 @@
                 "responseHeaderCount": 0
               }
             ],
-            "cache": {
-              "hitRateRequestCount": 1,
-              "totalInputTokens": 1000,
-              "totalCacheReadTokens": 800,
-              "hitRate": 0.8
-            }
+            "cache": null
           }
         },
         {
@@ -10273,24 +10175,7 @@
           ],
           "snapshot": {
             "sessionId": "child_fifo_6",
-            "rounds": [
-              {
-                "eventKey": "fifo_req_6",
-                "requestId": "fifo_req_6",
-                "requestIndex": 1,
-                "recordedAt": 6000,
-                "usage": {
-                  "inputTokens": 1000,
-                  "outputTokens": 120,
-                  "totalTokens": 1120,
-                  "cachedInputTokens": 800,
-                  "cachedWriteInputTokens": 0
-                },
-                "hitRate": 0.8,
-                "generationDurationMs": 3000,
-                "tokensPerSecond": 40
-              }
-            ],
+            "rounds": [],
             "networkEntries": [
               {
                 "eventKey": "fifo_req_6",
@@ -10300,7 +10185,7 @@
                 "requestId": "fifo_req_6",
                 "providerId": "provider",
                 "modelId": "model",
-                "querySource": "main_turn",
+                "querySource": "subagent",
                 "timestamp": "1970-01-01T00:00:06.000Z",
                 "attempt": 1,
                 "durationMs": 5000,
@@ -10310,12 +10195,7 @@
                 "responseHeaderCount": 0
               }
             ],
-            "cache": {
-              "hitRateRequestCount": 1,
-              "totalInputTokens": 1000,
-              "totalCacheReadTokens": 800,
-              "hitRate": 0.8
-            }
+            "cache": null
           }
         },
         {
@@ -10342,24 +10222,7 @@
           ],
           "snapshot": {
             "sessionId": "child_fifo_7",
-            "rounds": [
-              {
-                "eventKey": "fifo_req_7",
-                "requestId": "fifo_req_7",
-                "requestIndex": 1,
-                "recordedAt": 6000,
-                "usage": {
-                  "inputTokens": 1000,
-                  "outputTokens": 120,
-                  "totalTokens": 1120,
-                  "cachedInputTokens": 800,
-                  "cachedWriteInputTokens": 0
-                },
-                "hitRate": 0.8,
-                "generationDurationMs": 3000,
-                "tokensPerSecond": 40
-              }
-            ],
+            "rounds": [],
             "networkEntries": [
               {
                 "eventKey": "fifo_req_7",
@@ -10369,7 +10232,7 @@
                 "requestId": "fifo_req_7",
                 "providerId": "provider",
                 "modelId": "model",
-                "querySource": "main_turn",
+                "querySource": "subagent",
                 "timestamp": "1970-01-01T00:00:06.000Z",
                 "attempt": 1,
                 "durationMs": 5000,
@@ -10379,12 +10242,7 @@
                 "responseHeaderCount": 0
               }
             ],
-            "cache": {
-              "hitRateRequestCount": 1,
-              "totalInputTokens": 1000,
-              "totalCacheReadTokens": 800,
-              "hitRate": 0.8
-            }
+            "cache": null
           }
         },
         {
@@ -10411,24 +10269,7 @@
           ],
           "snapshot": {
             "sessionId": "child_fifo_8",
-            "rounds": [
-              {
-                "eventKey": "fifo_req_8",
-                "requestId": "fifo_req_8",
-                "requestIndex": 1,
-                "recordedAt": 6000,
-                "usage": {
-                  "inputTokens": 1000,
-                  "outputTokens": 120,
-                  "totalTokens": 1120,
-                  "cachedInputTokens": 800,
-                  "cachedWriteInputTokens": 0
-                },
-                "hitRate": 0.8,
-                "generationDurationMs": 3000,
-                "tokensPerSecond": 40
-              }
-            ],
+            "rounds": [],
             "networkEntries": [
               {
                 "eventKey": "fifo_req_8",
@@ -10438,7 +10279,7 @@
                 "requestId": "fifo_req_8",
                 "providerId": "provider",
                 "modelId": "model",
-                "querySource": "main_turn",
+                "querySource": "subagent",
                 "timestamp": "1970-01-01T00:00:06.000Z",
                 "attempt": 1,
                 "durationMs": 5000,
@@ -10448,12 +10289,7 @@
                 "responseHeaderCount": 0
               }
             ],
-            "cache": {
-              "hitRateRequestCount": 1,
-              "totalInputTokens": 1000,
-              "totalCacheReadTokens": 800,
-              "hitRate": 0.8
-            }
+            "cache": null
           }
         },
         {
@@ -10480,24 +10316,7 @@
           ],
           "snapshot": {
             "sessionId": "child_fifo_9",
-            "rounds": [
-              {
-                "eventKey": "fifo_req_9",
-                "requestId": "fifo_req_9",
-                "requestIndex": 1,
-                "recordedAt": 6000,
-                "usage": {
-                  "inputTokens": 1000,
-                  "outputTokens": 120,
-                  "totalTokens": 1120,
-                  "cachedInputTokens": 800,
-                  "cachedWriteInputTokens": 0
-                },
-                "hitRate": 0.8,
-                "generationDurationMs": 3000,
-                "tokensPerSecond": 40
-              }
-            ],
+            "rounds": [],
             "networkEntries": [
               {
                 "eventKey": "fifo_req_9",
@@ -10507,7 +10326,7 @@
                 "requestId": "fifo_req_9",
                 "providerId": "provider",
                 "modelId": "model",
-                "querySource": "main_turn",
+                "querySource": "subagent",
                 "timestamp": "1970-01-01T00:00:06.000Z",
                 "attempt": 1,
                 "durationMs": 5000,
@@ -10517,12 +10336,7 @@
                 "responseHeaderCount": 0
               }
             ],
-            "cache": {
-              "hitRateRequestCount": 1,
-              "totalInputTokens": 1000,
-              "totalCacheReadTokens": 800,
-              "hitRate": 0.8
-            }
+            "cache": null
           }
         },
         {
@@ -10549,24 +10363,7 @@
           ],
           "snapshot": {
             "sessionId": "child_fifo_10",
-            "rounds": [
-              {
-                "eventKey": "fifo_req_10",
-                "requestId": "fifo_req_10",
-                "requestIndex": 1,
-                "recordedAt": 6000,
-                "usage": {
-                  "inputTokens": 1000,
-                  "outputTokens": 120,
-                  "totalTokens": 1120,
-                  "cachedInputTokens": 800,
-                  "cachedWriteInputTokens": 0
-                },
-                "hitRate": 0.8,
-                "generationDurationMs": 3000,
-                "tokensPerSecond": 40
-              }
-            ],
+            "rounds": [],
             "networkEntries": [
               {
                 "eventKey": "fifo_req_10",
@@ -10576,7 +10373,7 @@
                 "requestId": "fifo_req_10",
                 "providerId": "provider",
                 "modelId": "model",
-                "querySource": "main_turn",
+                "querySource": "subagent",
                 "timestamp": "1970-01-01T00:00:06.000Z",
                 "attempt": 1,
                 "durationMs": 5000,
@@ -10586,12 +10383,7 @@
                 "responseHeaderCount": 0
               }
             ],
-            "cache": {
-              "hitRateRequestCount": 1,
-              "totalInputTokens": 1000,
-              "totalCacheReadTokens": 800,
-              "hitRate": 0.8
-            }
+            "cache": null
           }
         },
         {
@@ -10618,24 +10410,7 @@
           ],
           "snapshot": {
             "sessionId": "child_fifo_11",
-            "rounds": [
-              {
-                "eventKey": "fifo_req_11",
-                "requestId": "fifo_req_11",
-                "requestIndex": 1,
-                "recordedAt": 6000,
-                "usage": {
-                  "inputTokens": 1000,
-                  "outputTokens": 120,
-                  "totalTokens": 1120,
-                  "cachedInputTokens": 800,
-                  "cachedWriteInputTokens": 0
-                },
-                "hitRate": 0.8,
-                "generationDurationMs": 3000,
-                "tokensPerSecond": 40
-              }
-            ],
+            "rounds": [],
             "networkEntries": [
               {
                 "eventKey": "fifo_req_11",
@@ -10645,7 +10420,7 @@
                 "requestId": "fifo_req_11",
                 "providerId": "provider",
                 "modelId": "model",
-                "querySource": "main_turn",
+                "querySource": "subagent",
                 "timestamp": "1970-01-01T00:00:06.000Z",
                 "attempt": 1,
                 "durationMs": 5000,
@@ -10655,12 +10430,7 @@
                 "responseHeaderCount": 0
               }
             ],
-            "cache": {
-              "hitRateRequestCount": 1,
-              "totalInputTokens": 1000,
-              "totalCacheReadTokens": 800,
-              "hitRate": 0.8
-            }
+            "cache": null
           }
         },
         {
@@ -10687,24 +10457,7 @@
           ],
           "snapshot": {
             "sessionId": "child_fifo_12",
-            "rounds": [
-              {
-                "eventKey": "fifo_req_12",
-                "requestId": "fifo_req_12",
-                "requestIndex": 1,
-                "recordedAt": 6000,
-                "usage": {
-                  "inputTokens": 1000,
-                  "outputTokens": 120,
-                  "totalTokens": 1120,
-                  "cachedInputTokens": 800,
-                  "cachedWriteInputTokens": 0
-                },
-                "hitRate": 0.8,
-                "generationDurationMs": 3000,
-                "tokensPerSecond": 40
-              }
-            ],
+            "rounds": [],
             "networkEntries": [
               {
                 "eventKey": "fifo_req_12",
@@ -10714,7 +10467,7 @@
                 "requestId": "fifo_req_12",
                 "providerId": "provider",
                 "modelId": "model",
-                "querySource": "main_turn",
+                "querySource": "subagent",
                 "timestamp": "1970-01-01T00:00:06.000Z",
                 "attempt": 1,
                 "durationMs": 5000,
@@ -10724,12 +10477,7 @@
                 "responseHeaderCount": 0
               }
             ],
-            "cache": {
-              "hitRateRequestCount": 1,
-              "totalInputTokens": 1000,
-              "totalCacheReadTokens": 800,
-              "hitRate": 0.8
-            }
+            "cache": null
           }
         },
         {
@@ -10756,24 +10504,7 @@
           ],
           "snapshot": {
             "sessionId": "child_fifo_13",
-            "rounds": [
-              {
-                "eventKey": "fifo_req_13",
-                "requestId": "fifo_req_13",
-                "requestIndex": 1,
-                "recordedAt": 6000,
-                "usage": {
-                  "inputTokens": 1000,
-                  "outputTokens": 120,
-                  "totalTokens": 1120,
-                  "cachedInputTokens": 800,
-                  "cachedWriteInputTokens": 0
-                },
-                "hitRate": 0.8,
-                "generationDurationMs": 3000,
-                "tokensPerSecond": 40
-              }
-            ],
+            "rounds": [],
             "networkEntries": [
               {
                 "eventKey": "fifo_req_13",
@@ -10783,7 +10514,7 @@
                 "requestId": "fifo_req_13",
                 "providerId": "provider",
                 "modelId": "model",
-                "querySource": "main_turn",
+                "querySource": "subagent",
                 "timestamp": "1970-01-01T00:00:06.000Z",
                 "attempt": 1,
                 "durationMs": 5000,
@@ -10793,12 +10524,7 @@
                 "responseHeaderCount": 0
               }
             ],
-            "cache": {
-              "hitRateRequestCount": 1,
-              "totalInputTokens": 1000,
-              "totalCacheReadTokens": 800,
-              "hitRate": 0.8
-            }
+            "cache": null
           }
         },
         {
@@ -10825,24 +10551,7 @@
           ],
           "snapshot": {
             "sessionId": "child_fifo_14",
-            "rounds": [
-              {
-                "eventKey": "fifo_req_14",
-                "requestId": "fifo_req_14",
-                "requestIndex": 1,
-                "recordedAt": 6000,
-                "usage": {
-                  "inputTokens": 1000,
-                  "outputTokens": 120,
-                  "totalTokens": 1120,
-                  "cachedInputTokens": 800,
-                  "cachedWriteInputTokens": 0
-                },
-                "hitRate": 0.8,
-                "generationDurationMs": 3000,
-                "tokensPerSecond": 40
-              }
-            ],
+            "rounds": [],
             "networkEntries": [
               {
                 "eventKey": "fifo_req_14",
@@ -10852,7 +10561,7 @@
                 "requestId": "fifo_req_14",
                 "providerId": "provider",
                 "modelId": "model",
-                "querySource": "main_turn",
+                "querySource": "subagent",
                 "timestamp": "1970-01-01T00:00:06.000Z",
                 "attempt": 1,
                 "durationMs": 5000,
@@ -10862,12 +10571,7 @@
                 "responseHeaderCount": 0
               }
             ],
-            "cache": {
-              "hitRateRequestCount": 1,
-              "totalInputTokens": 1000,
-              "totalCacheReadTokens": 800,
-              "hitRate": 0.8
-            }
+            "cache": null
           }
         },
         {
@@ -10894,24 +10598,7 @@
           ],
           "snapshot": {
             "sessionId": "child_fifo_15",
-            "rounds": [
-              {
-                "eventKey": "fifo_req_15",
-                "requestId": "fifo_req_15",
-                "requestIndex": 1,
-                "recordedAt": 6000,
-                "usage": {
-                  "inputTokens": 1000,
-                  "outputTokens": 120,
-                  "totalTokens": 1120,
-                  "cachedInputTokens": 800,
-                  "cachedWriteInputTokens": 0
-                },
-                "hitRate": 0.8,
-                "generationDurationMs": 3000,
-                "tokensPerSecond": 40
-              }
-            ],
+            "rounds": [],
             "networkEntries": [
               {
                 "eventKey": "fifo_req_15",
@@ -10921,7 +10608,7 @@
                 "requestId": "fifo_req_15",
                 "providerId": "provider",
                 "modelId": "model",
-                "querySource": "main_turn",
+                "querySource": "subagent",
                 "timestamp": "1970-01-01T00:00:06.000Z",
                 "attempt": 1,
                 "durationMs": 5000,
@@ -10931,12 +10618,7 @@
                 "responseHeaderCount": 0
               }
             ],
-            "cache": {
-              "hitRateRequestCount": 1,
-              "totalInputTokens": 1000,
-              "totalCacheReadTokens": 800,
-              "hitRate": 0.8
-            }
+            "cache": null
           }
         },
         {
@@ -10963,24 +10645,7 @@
           ],
           "snapshot": {
             "sessionId": "child_fifo_16",
-            "rounds": [
-              {
-                "eventKey": "fifo_req_16",
-                "requestId": "fifo_req_16",
-                "requestIndex": 1,
-                "recordedAt": 6000,
-                "usage": {
-                  "inputTokens": 1000,
-                  "outputTokens": 120,
-                  "totalTokens": 1120,
-                  "cachedInputTokens": 800,
-                  "cachedWriteInputTokens": 0
-                },
-                "hitRate": 0.8,
-                "generationDurationMs": 3000,
-                "tokensPerSecond": 40
-              }
-            ],
+            "rounds": [],
             "networkEntries": [
               {
                 "eventKey": "fifo_req_16",
@@ -10990,7 +10655,7 @@
                 "requestId": "fifo_req_16",
                 "providerId": "provider",
                 "modelId": "model",
-                "querySource": "main_turn",
+                "querySource": "subagent",
                 "timestamp": "1970-01-01T00:00:06.000Z",
                 "attempt": 1,
                 "durationMs": 5000,
@@ -11000,12 +10665,7 @@
                 "responseHeaderCount": 0
               }
             ],
-            "cache": {
-              "hitRateRequestCount": 1,
-              "totalInputTokens": 1000,
-              "totalCacheReadTokens": 800,
-              "hitRate": 0.8
-            }
+            "cache": null
           }
         },
         {
@@ -11032,24 +10692,7 @@
           ],
           "snapshot": {
             "sessionId": "child_fifo_17",
-            "rounds": [
-              {
-                "eventKey": "fifo_req_17",
-                "requestId": "fifo_req_17",
-                "requestIndex": 1,
-                "recordedAt": 6000,
-                "usage": {
-                  "inputTokens": 1000,
-                  "outputTokens": 120,
-                  "totalTokens": 1120,
-                  "cachedInputTokens": 800,
-                  "cachedWriteInputTokens": 0
-                },
-                "hitRate": 0.8,
-                "generationDurationMs": 3000,
-                "tokensPerSecond": 40
-              }
-            ],
+            "rounds": [],
             "networkEntries": [
               {
                 "eventKey": "fifo_req_17",
@@ -11059,7 +10702,7 @@
                 "requestId": "fifo_req_17",
                 "providerId": "provider",
                 "modelId": "model",
-                "querySource": "main_turn",
+                "querySource": "subagent",
                 "timestamp": "1970-01-01T00:00:06.000Z",
                 "attempt": 1,
                 "durationMs": 5000,
@@ -11069,12 +10712,7 @@
                 "responseHeaderCount": 0
               }
             ],
-            "cache": {
-              "hitRateRequestCount": 1,
-              "totalInputTokens": 1000,
-              "totalCacheReadTokens": 800,
-              "hitRate": 0.8
-            }
+            "cache": null
           }
         },
         {
@@ -11125,24 +10763,7 @@
           ],
           "snapshot": {
             "sessionId": "child_fifo_18",
-            "rounds": [
-              {
-                "eventKey": "fifo_req_18",
-                "requestId": "fifo_req_18",
-                "requestIndex": 1,
-                "recordedAt": 6000,
-                "usage": {
-                  "inputTokens": 1000,
-                  "outputTokens": 120,
-                  "totalTokens": 1120,
-                  "cachedInputTokens": 800,
-                  "cachedWriteInputTokens": 0
-                },
-                "hitRate": 0.8,
-                "generationDurationMs": 3000,
-                "tokensPerSecond": 40
-              }
-            ],
+            "rounds": [],
             "networkEntries": [
               {
                 "eventKey": "fifo_req_18",
@@ -11152,7 +10773,7 @@
                 "requestId": "fifo_req_18",
                 "providerId": "provider",
                 "modelId": "model",
-                "querySource": "main_turn",
+                "querySource": "subagent",
                 "timestamp": "1970-01-01T00:00:06.000Z",
                 "attempt": 1,
                 "durationMs": 5000,
@@ -11162,12 +10783,7 @@
                 "responseHeaderCount": 0
               }
             ],
-            "cache": {
-              "hitRateRequestCount": 1,
-              "totalInputTokens": 1000,
-              "totalCacheReadTokens": 800,
-              "hitRate": 0.8
-            }
+            "cache": null
           }
         }
       ]

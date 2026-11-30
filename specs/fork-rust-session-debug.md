@@ -5,7 +5,7 @@ and no Developer Tools pane, so they keep no debug records.
 
 Before, zcode-rs answered `session/debug` with an empty snapshot for every session id
 (`{sessionId, rounds: [], networkEntries: [], cache: null}`). The Developer Tools pane, the status panel's throughput
-cell and the Agents row of a running subagent showed nothing on the Rust agent.
+cell showed nothing on the Rust agent.
 
 After, zcode-rs keeps one debug record per open session and one per recent subagent child, fed from the completed model
 requests it already announces, and answers `session/debug` with the snapshot Node builds from the same requests. The
@@ -96,9 +96,11 @@ usage, retries). Per call:
   (`main_turn`, `subagent`, `compact`, a side name), `queryId` the command id of the turn for a main-thread call of a main
   session (as the metrics notification), `attempt` the retries plus one, `durationMs` completion minus start, headers
   `{}` with counts `0`. Nothing else: see known differences.
-- A round and the cache totals only when the call is a main turn request: `QuerySource::MainThread` in a main session;
-  `QuerySource::Subagent` in a child record (the child's own turn, which Node stamps `main_turn` in the child session; the
-  entry's `querySource` is then `main_turn` too).
+- A round and the cache totals only when the call is a main thread request (`QuerySource::MainThread`, Node's
+  `querySource === "main_turn"`). A subagent child's own requests carry `subagent` in Node (`querySourceForTask` in core
+  `runtime/methods/turn-model-step-usage.ts`, which becomes the status event's query source), so a child's record has
+  entries and never a round or cache totals, in Node and here. The Agents row therefore has no child tokens per second in
+  either agent; the code comment of `observeDetachedChildSessionDebug` says otherwise, the code decides.
 - Round arithmetic is Node's: `inputTokens` is the total input including the cache (`input + cache write + cache read`),
   `cachedInputTokens` the cache read, `cachedWriteInputTokens` the cache write, `totalTokens` input plus output,
   `reasoningTokens` absent (Rust keeps no reasoning count). `hitRate` is `cacheRead / input` when input is above 0,
@@ -140,6 +142,10 @@ id. Neither is shown by the pane (`requestId` is).
 
 K5. `reasoningTokens` is absent (Rust has no reasoning count); the pane shows `-`.
 
+K6. The Rust child record is written only from the parent's live feed of the child run. A child that ran before the parent
+`Live` opened, or whose run was replayed, has no record (Node's child record is written as the child's events happen, in
+the same process).
+
 ## 4. Acceptance
 
 A1. A completed main request on an open session: the snapshot has one round and one entry, `cache` holds its totals, the
@@ -149,7 +155,8 @@ A2. The same sequence as Node, replayed from `packages/rust-cli/crates/protocol-
 (written by `scripts/rust-cli/session-debug-goldens.ts` from Node's `observeSessionDebug`, `readSessionDebug`,
 `observeDetachedChildSessionDebug` and `readDetachedChildSessionDebug`): duplicate request id, a side request (entry,
 no round), a request without usage then one with usage, no first content, first content at the end, zero input, 205
-rounds and 105 entries (the trims, `requestIndex` past 200), a 17th child evicting the first. Snapshots are equal.
+rounds and 105 entries (the trims, `requestIndex` past 200), a child's requests (entries, no round), a 17th child evicting
+the first, a child observed again keeping its place. Snapshots are equal.
 A3. `session/debug` on an unopened id is `-32004`; with an extra key `-32602`; on an open session without records an empty
 snapshot; on an open child pane session with a FIFO record, that record.
 A4. A replayed child request does not make a round. A closed session's record is gone when the session opens again.

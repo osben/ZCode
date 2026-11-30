@@ -1945,6 +1945,7 @@ Status: user request 2026-11-29. `session/debug` answers the snapshot Node build
 
 ## Known differences kept on purpose
 
+- **`session/debug` (2026-11-29).** Only completed model requests are known: no started, failed, retry or stalled entries, no headers, status code, base URL or max attempts, no reasoning tokens, and a provider that reports no cache count reads as 0, not unknown. A child record is fed from the parent's live feed only. Details in [fork-rust-session-debug.md](fork-rust-session-debug.md) section 3.
 - **Tool search `auto` on coding-plan providers (user decision 2026-11-28).** Node resolves the Host `toolSearchMode` `auto` to native tool search on the z.ai and bigmodel coding plans. Rust has no native tool search, so `auto` resolves to local there (`HostToolSearchMode::setting`). Everything else follows Node ([fork-rust-tool-search-mode.md](fork-rust-tool-search-mode.md)).
 
 - **Microcompaction.** Node's `config.compact.microcompact.enabled` has no source in the shipped product, so Node never clears a tool result. Rust does the same and is not ported further ([fork-rust-microcompaction.md](fork-rust-microcompaction.md)).

@@ -380,7 +380,7 @@ async fn a_child_is_read_from_the_fifo_with_or_without_its_pane() {
         .child_debug
         .observe(CHILD, &call_of(&item), "turn_c");
     let without_pane = debug(&fixture, json!({"sessionId": CHILD})).await.unwrap();
-    assert_eq!(without_pane["rounds"][0]["requestId"], "child_req");
+    assert_eq!(without_pane["networkEntries"][0]["requestId"], "child_req");
     fixture.server.live(&SessionId::new(CHILD)).await.unwrap();
     let with_pane = debug(&fixture, json!({"sessionId": CHILD})).await.unwrap();
     assert_eq!(with_pane, without_pane);

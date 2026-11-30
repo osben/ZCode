@@ -102,45 +102,44 @@ fn call(id: &str, source: QuerySource) -> ModelCall {
     call
 }
 
-fn moment(child: bool) -> Moment<'static> {
+fn moment() -> Moment<'static> {
     Moment {
         trace_id: "turn_1",
         query_id: Some("command_1"),
-        child,
     }
 }
 
-/// A main session makes a round of its main thread requests only; a child makes one of its own turn
-/// (`QuerySource::Subagent`), which Node stamps `main_turn` in the child session.
+/// Only a main thread request makes a round (Node: `querySource === "main_turn"`). A subagent child's own requests carry
+/// `subagent`, so a child's record has entries and no rounds.
 #[test]
-fn only_the_records_own_turn_makes_a_round() {
+fn only_a_main_thread_request_makes_a_round() {
     let mut main = SessionDebug::new("main");
-    main.observe(&call("a", QuerySource::MainThread), &moment(false));
-    main.observe(
-        &call("b", QuerySource::Subagent("x".into())),
-        &moment(false),
-    );
-    main.observe(&call("c", QuerySource::Compact), &moment(false));
+    main.observe(&call("a", QuerySource::MainThread), &moment());
+    main.observe(&call("b", QuerySource::Subagent("x".into())), &moment());
+    main.observe(&call("c", QuerySource::Compact), &moment());
     let snapshot = main.snapshot();
     assert_eq!(snapshot["rounds"].as_array().unwrap().len(), 1);
     assert_eq!(snapshot["networkEntries"].as_array().unwrap().len(), 3);
     assert_eq!(snapshot["networkEntries"][1]["querySource"], "subagent");
 
-    let mut child = SessionDebug::new("child");
-    child.observe(&call("a", QuerySource::MainThread), &moment(true));
-    child.observe(&call("b", QuerySource::Subagent("x".into())), &moment(true));
-    let snapshot = child.snapshot();
-    assert_eq!(snapshot["rounds"].as_array().unwrap().len(), 1);
-    assert_eq!(snapshot["rounds"][0]["requestId"], "b");
-    assert_eq!(snapshot["networkEntries"][1]["querySource"], "main_turn");
+    let children = ChildDebug::default();
+    children.observe(
+        "child",
+        &call("b", QuerySource::Subagent("x".into())),
+        "turn_c",
+    );
+    let snapshot = children.snapshot("child").unwrap();
+    assert_eq!(snapshot["rounds"], json!([]));
+    assert_eq!(snapshot["cache"], Value::Null);
+    assert_eq!(snapshot["networkEntries"][0]["querySource"], "subagent");
 }
 
 /// The query id is the turn's command, for the main turn requests of a main session only.
 #[test]
 fn the_query_id_is_only_on_main_turn_entries() {
     let mut main = SessionDebug::new("main");
-    main.observe(&call("a", QuerySource::MainThread), &moment(false));
-    main.observe(&call("b", QuerySource::Compact), &moment(false));
+    main.observe(&call("a", QuerySource::MainThread), &moment());
+    main.observe(&call("b", QuerySource::Compact), &moment());
     let snapshot = main.snapshot();
     assert_eq!(snapshot["networkEntries"][0]["queryId"], "command_1");
     assert!(snapshot["networkEntries"][1].get("queryId").is_none());
@@ -150,7 +149,7 @@ fn the_query_id_is_only_on_main_turn_entries() {
 #[test]
 fn an_entry_holds_only_what_the_request_knows() {
     let mut main = SessionDebug::new("main");
-    main.observe(&call("a", QuerySource::MainThread), &moment(false));
+    main.observe(&call("a", QuerySource::MainThread), &moment());
     let snapshot = main.snapshot();
     let mut keys: Vec<&str> = snapshot["networkEntries"][0]
         .as_object()
@@ -198,17 +197,14 @@ fn the_timestamp_is_iso_8601_with_milliseconds() {
 #[test]
 fn a_request_id_is_recorded_once_and_the_key_set_is_bounded() {
     let mut main = SessionDebug::new("main");
-    main.observe(&call("a", QuerySource::MainThread), &moment(false));
-    main.observe(&call("a", QuerySource::MainThread), &moment(false));
+    main.observe(&call("a", QuerySource::MainThread), &moment());
+    main.observe(&call("a", QuerySource::MainThread), &moment());
     assert_eq!(main.snapshot()["rounds"].as_array().unwrap().len(), 1);
     for index in 0..2_000 {
-        main.observe(
-            &call(&format!("k{index}"), QuerySource::Compact),
-            &moment(false),
-        );
+        main.observe(&call(&format!("k{index}"), QuerySource::Compact), &moment());
     }
     // "a" was the oldest of 2001 keys: forgotten, so it is recorded again.
-    main.observe(&call("a", QuerySource::Compact), &moment(false));
+    main.observe(&call("a", QuerySource::Compact), &moment());
     assert_eq!(main.network.len(), 100);
     assert_eq!(main.network.back().unwrap()["requestId"], "a");
 }

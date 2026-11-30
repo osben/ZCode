@@ -33,9 +33,6 @@ pub(crate) struct Moment<'a> {
     pub trace_id: &'a str,
     /// The command of the turn, for a main thread request of a main session (the entry's `queryId`).
     pub query_id: Option<&'a str>,
-    /// The record is a subagent child's: its own turn is the `QuerySource::Subagent` request, which Node stamps
-    /// `main_turn` in the child session.
-    pub child: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -95,16 +92,10 @@ impl SessionDebug {
         if !self.remember(request) {
             return;
         }
-        let main_turn = match &call.source {
-            QuerySource::MainThread => !moment.child,
-            QuerySource::Subagent(_) => moment.child,
-            _ => false,
-        };
-        let source = if main_turn {
-            "main_turn"
-        } else {
-            call.source.request_name()
-        };
+        // Node counts a round only for `querySource === "main_turn"`. A subagent child's own requests carry
+        // `subagent` (`querySourceForTask`), so a child's record has entries and no rounds, as Node's.
+        let main_turn = call.source == QuerySource::MainThread;
+        let source = call.source.request_name();
         let duration = call.completed_at_ms.saturating_sub(call.started_at_ms);
         let first = call
             .first_content_at_ms
@@ -267,7 +258,6 @@ impl ChildDebug {
             &Moment {
                 trace_id,
                 query_id: None,
-                child: true,
             },
         );
     }
