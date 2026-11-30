@@ -1,6 +1,6 @@
 # zcode-rs: `session/debug` as Node answers it
 
-Status: user request 2026-11-29. Applies to the desktop app-server (`spec.node_desktop`). The TUI and `-p` have no Host
+Status: user request 2026-11-29, PR #678. Applies to the desktop app-server (`spec.node_desktop`). The TUI and `-p` have no Host
 and no Developer Tools pane, so they keep no debug records.
 
 Before, zcode-rs answered `session/debug` with an empty snapshot for every session id
