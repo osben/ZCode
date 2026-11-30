@@ -16,7 +16,7 @@ The methods are `lsp/preferences/get`, `lsp/preferences/set` and `lsp/status`.
 
 - **Params.** Each call is checked first against the strict App schema (`zcodeLsp*ParamsSchema`, generated into `inbound.json`). A failure answers `-32602`. This is the same order as Node, where `parseParams` runs before the host check.
 - **Host failure.** An error from the host (for example a sidecar that cannot be read on `set`) answers `-32603` with the error's message, as Node maps a thrown error.
-- **No host.** A Rust process without the LSP host answers `-32000` "Language server support is not available in this runtime", as Node does when `context.lsp` is absent. Only the TUI and `-p` have no host, and they serve no protocol, so in practice the app-server always has one.
+- **No host.** A Rust process without the LSP host answers `-32000` "Language server support is not available in this runtime", as Node does when `context.lsp` is absent. The app-server always has a host. The TUI and `-p` have one too when their primary env is local ("Plain CLI runs"), but they serve no protocol, so the answer only matters to a caller that has no host (a remote-primary TUI or `-p` run).
 - **`lsp/preferences/get`** re-reads the sidecar and answers `{enabled, diagnosticsAfterEdit}`, which is the stored record without `version`.
 - **`lsp/preferences/set`** merges `patch` onto the file as it is on disk and writes it. Then it applies the result to the runtime, which stage 1 does not have, so this step does nothing yet. It answers the new record.
 - **`lsp/status`**:
@@ -143,9 +143,9 @@ This is a port of adapters `lsp/*` (JSON-RPC, pool, lifecycle, server requests) 
 
 ### Where it runs
 
-- Only the app-server builds the runtime, as for stage 1. The TUI and `-p` have none (Node gives a plain CLI run a private hub; that stays a follow-up).
+- The app-server, the TUI and `-p` build the runtime. The last two build it only when the primary env is local ("Plain CLI runs").
 - Only the main thread of a session uses it. Node builds subagent runtimes without the LSP service, so a subagent's Read starts nothing, its Edit and Write publish nothing, and its requests carry no diagnostics.
-- Only sessions on the local environment use it (the app-server serves local workspaces only).
+- Only sessions on the local environment use it. A remote workspace identity gets no servers, as in Node.
 - An incognito session whose profile turns `plugins` off has no runtime: Node's plugin discovery returns nothing for it, so it has no LSP servers (`specs/incognito-session.md` "plugins"). The host reads the process's `IncognitoProfiles`, which the runtime hands it once (`CodeIntelligence::set_incognito`), when it would create the session's runtime, so such a session starts no server on Read, publishes nothing on Edit and Write, gets no edit diagnostics and is never offered the tool.
 
 ### Owners
@@ -241,6 +241,42 @@ The consume step runs under one tracker lock, so a mutation published meanwhile 
 
 - The spawn env is the Rust stdio-server projection (an allow-list), not Node's full environment minus ZCode's own variables. It is the projection Rust MCP stdio servers already get.
 - No Windows `.cmd` shim routing through `ComSpec` yet: the command is spawned directly. Node routes `.cmd`/`.bat` shims through `ComSpec`.
+
+### Plain CLI runs (TUI and `-p`)
+
+Node gives a plain CLI run a private hub (`app/lsp-session.ts`: an owned hub when the app is not handed a `lspRuntimeHub`; closing the app disposes it, stops every server gracefully and disposes the documents). Rust gives the TUI and `-p` the same runtime through the same `lsp::Host`.
+
+- **When.** The entry builds the host after the primary env is opened and before the ports, exactly when `deployment.primary_is_local()`. With a remote primary there is no host (the machine's files and processes are not the controller's), so no tool, no prewarm and no edit diagnostics. One helper builds the host for all three entries; it returns `None` for a remote primary.
+- **Wiring.** The host is also the sessions' `Extensions.code_intelligence` (the spec's `code_intelligence`), so Read's prewarm, diagnostics after Edit and Write, the `LSP` tool offer, incognito and "main thread only" apply unchanged. The view host flag is the desktop surface flag (false for the TUI and `-p`).
+- **Declarations match the sessions.** The host reads what a session reads: `--plugin-dir` entries (resolved against the primary workspace, as `ExtConfig.plugin_dirs`) are the session plugins `load_all` gets, and `--settings` is the flag layer of the config the plugin view reads. So a server declared by a `--plugin-dir` plugin, or by a plugin the `--settings` layer enables, is the one the session has. The app-server takes neither flag.
+- **Stop.** After the run (after the peers shut down, before the entry finishes) the entry awaits `Host::shutdown()`, which is `Pool::stop_all` (graceful: `shutdown`, `exit`, wait, then terminate, each server within its `shutdownTimeout`), under a 6 s cap (Node `cli/src/shutdown.ts`). One server can take up to twice its `shutdownTimeout`, so the cap may fire first: the stop is then dropped and the process-group kill when the runtime drops its tracked children ends what is left. The exit signals (SIGINT, SIGTERM, SIGHUP) cancel the frontend's stop token and the frontend returns normally, so a signal exit takes the same path. A kill the process cannot catch leaves the children to the process ledger's sweep, as for MCP stdio servers.
+- **Owners and event order.**
+
+```
+entry (tui | print)                 Host (one per process)                     Pool / servers
+  open ── primary_is_local? ─ no ─▶ no host
+        └─ yes ─▶ Host::new(inputs)  ─ spec.code_intelligence = host
+  ports, kernel, sessions ─ Read / Edit / Write / LSP tool ─▶ session runtime (lazy)
+                                                       └─ servers(root) resolved on first use ─▶ pool.acquire ─▶ spawn
+  run ends (turn done | /exit | signal)
+  peers.shutdown
+  timeout(6 s, host.shutdown()) ───────────────────────────▶ pool.stop_all ─▶ shutdown, exit, wait, terminate
+  ControllerRun::finish
+```
+
+### Difference from Node, kept on purpose (user decision)
+
+Node builds one hub per app and reads the preferences sidecar again for each new session. Rust builds ONE host per process for the TUI and `-p`: the servers survive `/resume` and `/new` inside the TUI, and the preferences sidecar is read once per process (the first use), the way the app-server's host reads it. A preference changed in another process during a TUI run is not seen until the next run. The app-server's preference writes (`lsp/preferences/set`) are not served by a plain CLI run, so nothing in the process changes the sidecar.
+
+One more consequence: the plugin view of the host uses the `--settings` layer for every workspace a resumed session may move to, where the session's workspace layer loader uses no flag layer for a workspace other than the first. A flag layer that changes plugin enablement only for the first workspace is the one case that differs.
+
+### Acceptance (plain CLI runs)
+
+1. The host built for a local primary declares a server from a `--plugin-dir` plugin and from a `--settings` layer; the same inputs without them declare none.
+2. A remote primary builds no host.
+3. `Host::shutdown` stops every running server (fake launcher); a second call is harmless.
+4. A process-level `-p` run with a plugin that declares a fake language server: a Read starts the server, the first model request lists the `LSP` tool, and after the process exits no server process is left.
+5. TUI workspace trust: "continue without grants" (`ConfigSnapshot::without_project_grants`) drops only the project-level allow rules from the permission rules. It never touches plugin enablement, so the host's plugin view (read once from the files, as the sessions' view is) is the same either way. The host is built before the dialog and resolves lazily; the dialog cannot change what it declares.
 
 ### Acceptance (D1)
 
@@ -344,7 +380,7 @@ session close ─▶ CodeIntelligence::session_closed ─▶ drop fact[session]
 - A host with a punycode label that does not decode (`file://xn--a.com/x`) is "Invalid URL" under the `url` crate's host parser; Node 26 accepts it and keeps it as written.
 - A cancelled call settles as the pipeline's generic cancellation, without Node's `userVisibleMessage` text.
 - A file the documents cannot read fails with the environment's error text, not Node's `FileSystemPort` text.
-- The TUI and `-p` still have no LSP runtime, so they have no `LSP` tool (D1).
+- The TUI and `-p` offer the `LSP` tool by the same rules as the app-server ("Plain CLI runs"), so a plain CLI run has it when code intelligence is on and a declared server is installed.
 - Rust's built-in Explore description does not list `LSP` (Node's static Explore tool list names it, though no subagent can use it). Explore's Rust description follows its own port and is not changed here.
 
 ### Acceptance (D2)

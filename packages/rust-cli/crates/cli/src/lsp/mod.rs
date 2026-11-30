@@ -56,6 +56,73 @@ pub(crate) struct HostInputs {
     pub(crate) launcher: Arc<dyn Launcher>,
     /// The session's workspace key (the pool identity); without it the workspace root is the identity.
     pub(crate) store: Option<Arc<dyn StoreQueries>>,
+    /// `--plugin-dir` entries of a plain CLI run, resolved on the primary env (the sessions' `ExtConfig.plugin_dirs`):
+    /// the session plugins `load_all` gets. Empty for the app-server.
+    pub(crate) session_dirs: Vec<EnvPath>,
+    /// The `--settings` layer of a plain CLI run (the sessions' config flag layer). `None` for the app-server.
+    pub(crate) flag: Option<Map<String, Value>>,
+}
+
+/// The process's language-server host for an entry that has opened its primary env (specs/fork-rust-lsp.md "Plain CLI
+/// runs" and "Owners"), or `None` for a remote primary. The sidecar's root follows the startup config's `storage.dir`,
+/// as Node's protocol entry resolves it once. `--plugin-dir` entries resolve the way the sessions' extensions resolve
+/// them (against the primary workspace on the primary env) and `--settings` is the one the config assembly read, so
+/// the host declares what a session loads. The caller sets the result as `spec.code_intelligence`.
+pub(crate) fn for_run(
+    spec: &crate::assemble::Controller,
+    opened: &crate::assemble::Opened,
+    facts: &crate::process::facts::Facts,
+    paths: &StoragePaths,
+) -> Option<Arc<Host>> {
+    let preferences = paths.lsp_preferences(
+        opened.config.storage.dir.as_deref(),
+        std::path::Path::new(opened.workspace.root.as_str()),
+    );
+    let ledger =
+        rust_cli_proc::ledger::Ledger::open(rust_cli_proc::private::user_dir(&facts.process.temp));
+    Host::for_primary(
+        opened.deployment.primary_is_local(),
+        HostInputs {
+            files: opened.primary.files().clone(),
+            environment: opened.workspace.environment.clone(),
+            paths: paths.clone(),
+            process_env: facts.process.env.clone(),
+            view_host: spec.desktop_context,
+            preferences: preferences.as_path().to_path_buf(),
+            launcher: Arc::new(LedgerLauncher::new(ledger)),
+            store: Some(opened.store.clone()),
+            session_dirs: spec
+                .cli
+                .plugin_dirs
+                .iter()
+                .map(|dir| opened.primary_paths.resolve(&opened.workspace, dir))
+                .collect(),
+            flag: opened.resolved.settings.clone(),
+        },
+    )
+}
+
+/// Node `cli/src/shutdown.ts`: the cap on the exit cleanup.
+const EXIT_CLEANUP_CAP: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// The TUI's and `-p`'s exit step (specs/fork-rust-lsp.md "Plain CLI runs"): stop every server gracefully, within the
+/// cleanup cap. One server may need up to twice its `shutdownTimeout` (the request, then the wait), so the cap can fire
+/// first; the stop future is then dropped, and the process-group kill of the ledger's `Tracked` drop at teardown ends
+/// what is left (the ledger's sweep after a hard kill).
+pub(crate) async fn stop_at_exit(host: Option<&Arc<Host>>) {
+    let Some(host) = host else {
+        return;
+    };
+    if tokio::time::timeout(EXIT_CLEANUP_CAP, host.shutdown())
+        .await
+        .is_err()
+    {
+        tracing::warn!(
+            event = "core.lsp.warn",
+            operation = "shutdown",
+            "stopping the language servers exceeded the exit cleanup cap"
+        );
+    }
 }
 
 /// A session's runtime, created on its first prewarm or mutation; `None` inside: no server is declared there.
@@ -133,6 +200,18 @@ impl Host {
             tool_generation: std::sync::atomic::AtomicU64::new(0),
             incognito: std::sync::OnceLock::new(),
         }
+    }
+
+    /// The host of a TUI or `-p` run (specs/fork-rust-lsp.md "Plain CLI runs"): only a local primary env has one, since
+    /// the machine's files and processes are the controller's only then.
+    pub(crate) fn for_primary(primary_is_local: bool, inputs: HostInputs) -> Option<Arc<Self>> {
+        primary_is_local.then(|| Arc::new(Self::new(inputs)))
+    }
+
+    /// Node `lsp-session.ts` close: every server stops gracefully (each within its own `shutdownTimeout`). The entry
+    /// bounds the wait; a second call finds nothing running.
+    pub(crate) async fn shutdown(&self) {
+        self.shared.pool.stop_all().await;
     }
 
     /// Node `isAvailable` for the session's runtime: enabled, and a declared server of the workspace is installed.
@@ -309,15 +388,20 @@ impl Host {
             workspace: &reference,
             paths: &self.inputs.paths,
             process_env: &self.inputs.process_env,
-            flag: None,
+            flag: self.inputs.flag.as_ref(),
             project_is_local: true,
         })
         .await;
         let mut sources = view.sources;
         sources.view_host = self.inputs.view_host;
-        let plugins = load_all(self.inputs.files.as_ref(), &reference, &[], &sources)
-            .await
-            .plugins;
+        let plugins = load_all(
+            self.inputs.files.as_ref(),
+            &reference,
+            &self.inputs.session_dirs,
+            &sources,
+        )
+        .await
+        .plugins;
         let empty = Map::new();
         let mut servers = Vec::new();
         for plugin in &plugins.0 {

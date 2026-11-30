@@ -258,27 +258,12 @@ async fn serve(
     context.set_storage_root(opened.paths.root().as_path().to_path_buf());
     // Fork: the Host's resource sampler reads the live stdio MCP servers (`process/childProcesses`).
     context.set_mcp_processes(opened.mcp.clone());
-    // Fork: one language-server host per process, shared by all workspaces (specs/fork-rust-lsp.md "Owners"). The
-    // sidecar's root follows the startup config's `storage.dir`, as Node's protocol entry resolves it once.
-    let preferences = paths.lsp_preferences(
-        opened.config.storage.dir.as_deref(),
-        std::path::Path::new(opened.workspace.root.as_str()),
-    );
-    let ledger =
-        rust_cli_proc::ledger::Ledger::open(rust_cli_proc::private::user_dir(&facts.process.temp));
-    let language_servers = Arc::new(crate::lsp::Host::new(crate::lsp::HostInputs {
-        files: opened.primary.files().clone(),
-        environment: opened.workspace.environment.clone(),
-        paths: paths.clone(),
-        process_env: facts.process.env.clone(),
-        view_host: desktop_context,
-        preferences: preferences.as_path().to_path_buf(),
-        launcher: Arc::new(crate::lsp::LedgerLauncher::new(ledger)),
-        store: Some(opened.store.clone()),
-    }));
-    context.set_language_servers(language_servers.clone());
-    // The same host is the sessions' code intelligence: Read prewarms, Write and Edit report mutations.
-    spec.code_intelligence = Some(language_servers);
+    // Fork: one language-server host per process, shared by all workspaces (specs/fork-rust-lsp.md "Owners"). It is
+    // also the sessions' code intelligence: Read prewarms, Write and Edit report mutations.
+    if let Some(host) = crate::lsp::for_run(&spec, &opened, facts, paths) {
+        context.set_language_servers(host.clone());
+        spec.code_intelligence = Some(host);
+    }
     let ported = assemble::ports(&spec, facts, opened, (clock, model_io)).await?;
     // Fork: workspace model calls (Git commit message, connectivity probe) go through the entry's model port.
     context.set_model_port(ported.ports.model.clone());

@@ -169,7 +169,7 @@ async fn interactive(
         )
         .into());
     }
-    let spec = Controller::tui(CliInputs::of(&invocation));
+    let mut spec = Controller::tui(CliInputs::of(&invocation));
     // TUI 的输入历史在 `<dataBaseDir>/.zcode/v2`，不随 `storage.*`。
     let history = rust_cli_platform::local::History::new(paths);
     let opened = assemble::open(&spec, facts, (paths, clock)).await?;
@@ -202,6 +202,12 @@ async fn interactive(
     {
         return Ok(code);
     }
+    // Fork (specs/fork-rust-lsp.md "Plain CLI runs"): one language-server host for the run, the sessions' code
+    // intelligence, stopped after the TUI returns. A remote primary has none.
+    let language_servers = crate::lsp::for_run(&spec, &opened, facts, paths);
+    spec.code_intelligence = language_servers
+        .clone()
+        .map(|host| host as Arc<dyn rust_cli_kernel_api::lsp::CodeIntelligence>);
     let mut ported = assemble::ports(&spec, facts, opened, (clock, model_io)).await?;
     // 工作区信任（docs/specs/rust-cli/workspace-trust.md §1）：在启动扩展、建会话之前问，拒绝就退出。
     {
@@ -297,6 +303,7 @@ async fn interactive(
     if let Some(peers) = built.peers {
         peers.shutdown().await;
     }
+    crate::lsp::stop_at_exit(language_servers.as_ref()).await;
     let exit = exit?;
     // 退出的顺序（session-lifecycle.md §3.5、§6.2）：终端已在 `run` 返回前恢复，先打印恢复提示，再跑 SessionEnd，hook 的
     // 提示写 stderr。缺陷修复（F14）：以前 SessionEnd 在恢复终端之前跑，恢复提示排在 hook 的提示之后。
