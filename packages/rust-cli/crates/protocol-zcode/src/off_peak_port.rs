@@ -111,6 +111,32 @@ impl OffPeakPort for HostOffPeak {
         })
     }
 
+    fn bind_title(
+        &self,
+        session: &SessionId,
+        execution: &str,
+    ) -> Option<rust_cli_kernel_api::off_peak::TitleBinding> {
+        let choice = self
+            .context
+            .off_peak
+            .bind_title(session.as_str(), execution)?;
+        let sink: Arc<dyn LifecycleSink> = Arc::new(PeerLifecycle {
+            context: self.context.clone(),
+        });
+        Some(rust_cli_kernel_api::off_peak::TitleBinding {
+            selection: choice.selection,
+            ticket: TicketSource(Arc::new(
+                RunTickets::new(
+                    self.context.off_peak.clone(),
+                    choice.session,
+                    choice.execution,
+                    sink,
+                )
+                .holding_a_round(),
+            )),
+        })
+    }
+
     fn overrides_child_selection(&self, session: &SessionId) -> bool {
         self.context
             .off_peak

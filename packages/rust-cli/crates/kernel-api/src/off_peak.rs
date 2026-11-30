@@ -49,6 +49,15 @@ pub struct NoticeTurnBinding {
     pub ticket: crate::off_peak_ticket::TicketSource,
 }
 
+/// What the session title request of an off-peak run's turn is sent with (Node `retainTitleModelContext` with
+/// `createBinding`): the run's model and a ticket source that holds a model round of the run until it is dropped.
+#[derive(Debug, Clone)]
+pub struct TitleBinding {
+    /// None when the run's input named no model: the title keeps the session's.
+    pub selection: Option<crate::model::ModelSelection>,
+    pub ticket: crate::off_peak_ticket::TicketSource,
+}
+
 #[async_trait]
 pub trait OffPeakPort: Send + Sync {
     /// Fork (slice 3 layer B, Node `prepareOffPeakTurn` with `ownsTurn`): a notification turn `turn` of `session` whose
@@ -72,6 +81,15 @@ pub trait OffPeakPort: Send + Sync {
         _session: &SessionId,
         _execution: &str,
     ) -> Option<crate::off_peak_ticket::TicketSource> {
+        None
+    }
+
+    /// Fork (Node `retainTitleModelContext`): the binding of the session title that the turn of run `execution` enqueues,
+    /// in one step under the run's lock. Some only while that run is open and not the user's: it holds a round of the run
+    /// (released when the source is dropped, so the run stays open until the title request ends) and hands out the run's
+    /// model and its ticket. None otherwise (no run, another run, an ended or taken over one): the title then goes on the
+    /// session's own model and no ticket. Called before the turn's own round is released.
+    fn bind_title(&self, _session: &SessionId, _execution: &str) -> Option<TitleBinding> {
         None
     }
 

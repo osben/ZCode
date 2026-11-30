@@ -683,6 +683,15 @@ fn a_child_bound_before_a_takeover_keeps_its_ticket_until_it_ends() {
     assert!(matches!(runs.poll_ticket("sess_1", "exe_1"), Poll::Ended));
 }
 
+/// Node `retainTitleModelContext`: a title of a run the user took over is an ordinary request (no ticket, no round).
+#[test]
+fn a_user_owned_run_binds_no_title() {
+    let runs = OffPeakRuns::default();
+    open_run(&runs);
+    let _ = runs.take_over("sess_1", rust_cli_kernel_api::testing::selection());
+    assert!(runs.bind_title("sess_1", "exe_1").is_none());
+}
+
 #[test]
 fn an_ended_run_binds_no_child() {
     let runs = OffPeakRuns::default();
