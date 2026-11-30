@@ -55,7 +55,7 @@ impl PromptAssembler {
         let listings = self.ports.listings.listings_for(request, window).await?;
         let worktree = crate::worktree_section(request);
         let memory = self.memory(request).await;
-        let communication_override = self.communication_override(request).await;
+        let key_overrides = self.prompt_key_overrides(request).await;
         let facts = PromptFacts {
             surface: self.config.surface,
             system_turns: crate::system::facts_system_turns(request),
@@ -69,7 +69,7 @@ impl PromptAssembler {
             node_tail: self.node_tail(request),
             communication: crate::system::Communication::of(
                 self.config.communication,
-                communication_override.as_deref(),
+                &key_overrides,
             ),
             output_style: self.output_style(request),
             custom: self.prompt_overrides(request).0,

@@ -34,14 +34,23 @@ fn ephemeral(text: String) -> SystemBlock {
 ///
 /// Fork: a child of a session that runs in an execution worktree ends the body with the `<env>` notice, as Node's child
 /// context builder does; no incognito toggle drops it (specs/fork-rust-execution-worktree-context.md).
+///
+/// Fork: with `node_desktop` the identity block is Node's default `cli-prefix` (no final period), never an override of it
+/// (specs/fork-rust-system-prompt-keys.md K4); the TUI and `-p` keep the lean sentence.
 pub(crate) fn system(
     prompt: &str,
     incognito: Option<&IncognitoProfile>,
     worktree: Option<&ExecutionWorktreeFact>,
+    node_desktop: bool,
 ) -> Vec<SystemBlock> {
+    let first = if node_desktop {
+        context_texts::cli_prefix()
+    } else {
+        context_texts::identity()
+    };
     let identity = incognito
         .is_none_or(|profile| profile.identity)
-        .then(|| ephemeral(context_texts::identity().to_owned()));
+        .then(|| ephemeral(first.to_owned()));
     identity_and_body(identity, prompt, incognito, worktree)
 }
 

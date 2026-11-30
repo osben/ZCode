@@ -2,10 +2,12 @@
 //!
 //! Node's loader (`bootstrap/src/system-prompt.ts`) reads `<home>/.zcode/system-prompt/<key>.md` for each of eight keys when a
 //! session's runtime is created: a present file with text left after `trim` replaces that section's built-in body. The three
-//! memory keys and `communication` are read here; the other four stay ignored on Rust until their own port
-//! (specs/fork-rust-communication-prompt.md, section 4.1).
+//! memory keys are read by [`load_memory_overrides`], the five system prompt keys of the desktop by
+//! [`load_system_prompt_overrides`] (specs/fork-rust-system-prompt-keys.md).
 
 use std::path::Path;
+
+use rust_cli_kernel_api::prompt_overrides::SystemPromptOverrides;
 
 use crate::js::trim_js;
 
@@ -38,10 +40,25 @@ pub async fn load_memory_overrides(home: &Path) -> MemoryOverrides {
     }
 }
 
-/// Fork (specs/fork-rust-communication-prompt.md): the `communication` override, read the same way as the memory keys. It has
-/// its own reader because it is not a memory prompt and must work with memory off.
-pub async fn load_communication_override(home: &Path) -> Option<String> {
-    read(&home.join(".zcode").join(DIRECTORY), "communication").await
+/// Fork (specs/fork-rust-communication-prompt.md, specs/fork-rust-system-prompt-keys.md): the five keys of the desktop's
+/// system prompt (`cli-prefix`, `identity-intro`, `harness`, `communication`, `context-management`), read the same way as the
+/// memory keys. They have their own reader because they are not memory prompts and must work with memory off.
+pub async fn load_system_prompt_overrides(home: &Path) -> SystemPromptOverrides {
+    let directory = home.join(".zcode").join(DIRECTORY);
+    let (cli_prefix, identity_intro, harness, communication, context_management) = tokio::join!(
+        read(&directory, "cli-prefix"),
+        read(&directory, "identity-intro"),
+        read(&directory, "harness"),
+        read(&directory, "communication"),
+        read(&directory, "context-management"),
+    );
+    SystemPromptOverrides {
+        cli_prefix,
+        identity_intro,
+        harness,
+        communication,
+        context_management,
+    }
 }
 
 async fn read(directory: &Path, key: &str) -> Option<String> {

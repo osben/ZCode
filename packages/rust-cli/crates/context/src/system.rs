@@ -17,6 +17,8 @@ use rust_cli_prompts::texts::{self, render};
 use crate::analysis::PromptSection;
 use crate::config::{CommunicationPrompt, OutputStyle, Surface};
 use crate::render::{Bullet, bullets};
+use crate::system_keys::{Identity, KeyOverrides, cli_prefix, usable};
+use rust_cli_kernel_api::prompt_overrides::SystemPromptOverrides;
 use rust_cli_kernel_api::tool_names;
 
 /// Fork: the worktree section's name in `/context` (Node `buildExecutionWorktreeSection`).
@@ -68,15 +70,50 @@ pub(crate) enum Communication<'a> {
     /// The three short sections `Communication`, `Pronouns` and `Caution`.
     Lean,
     /// Node's one section: the user's override, or Node's default text. Both paragraphs the short sections carry are inside
-    /// Node's text, so neither of them is sent again.
-    Node { text: Option<&'a str> },
+    /// Node's text, so neither of them is sent again. `keys` are the other four overrides of the desktop's system prompt
+    /// (specs/fork-rust-system-prompt-keys.md); the first block, the identity (static) block and context management are
+    /// Node's parts too.
+    Node {
+        text: Option<&'a str>,
+        keys: KeyOverrides<'a>,
+    },
 }
 
 impl<'a> Communication<'a> {
-    pub(crate) fn of(choice: CommunicationPrompt, text: Option<&'a str>) -> Self {
+    /// `overrides` are what this request may render (empty for a request that gets the defaults).
+    pub(crate) fn of(choice: CommunicationPrompt, overrides: &'a SystemPromptOverrides) -> Self {
         match choice {
             CommunicationPrompt::Lean => Self::Lean,
-            CommunicationPrompt::Node => Self::Node { text },
+            CommunicationPrompt::Node => Self::Node {
+                text: overrides.communication.as_deref(),
+                keys: KeyOverrides {
+                    cli_prefix: overrides.cli_prefix.as_deref(),
+                    identity_intro: overrides.identity_intro.as_deref(),
+                    harness: overrides.harness.as_deref(),
+                    context_management: overrides.context_management.as_deref(),
+                },
+            },
+        }
+    }
+
+    /// The first system block: the lean identity sentence, or Node's cli prefix with its override.
+    fn first_block(self) -> &'a str {
+        match self {
+            Self::Lean => texts::identity(),
+            Self::Node { keys, .. } => cli_prefix(&keys),
+        }
+    }
+
+    /// The desktop's static block, None for the lean text.
+    fn identity(self, facts: &PromptFacts<'_>) -> Option<Identity<'a>> {
+        match self {
+            Self::Lean => None,
+            Self::Node { keys, .. } => Some(Identity::new(
+                keys,
+                facts.output_style.is_some(),
+                facts.system_turns,
+                facts.incognito.as_ref(),
+            )),
         }
     }
 }
@@ -121,6 +158,10 @@ fn reminders(system_turns: bool) -> &'static str {
 
 /// 静态段：所有会话共用、可跨会话缓存（`scope: global`）。
 fn lean_body(facts: &PromptFacts<'_>) -> String {
+    // Fork: the desktop sends Node's identity section (specs/fork-rust-system-prompt-keys.md K7).
+    if let Some(identity) = facts.communication.identity(facts) {
+        return identity.render();
+    }
     let intro = if facts.output_style.is_some() {
         texts::intro_output_style()
     } else {
@@ -191,18 +232,14 @@ fn session_sections(facts: &PromptFacts<'_>) -> Vec<PromptSection> {
             }
             sections.push(section("Caution", texts::action_caution().to_owned()));
         }
-        // Node's text carries the pronoun and confirm-first paragraphs itself; a session without `harness` keeps the
-        // confirm-first paragraph alone, as Node's identity section does.
-        Communication::Node { text } => {
+        // Node's text carries the pronoun and confirm-first paragraphs itself. A session without `harness` has no section:
+        // the confirm-first paragraph is the last paragraph of the identity (static) block there, as in Node
+        // (specs/fork-rust-system-prompt-keys.md K5).
+        Communication::Node { text, .. } => {
             if harness {
                 sections.push(section(
                     "Communication",
                     text.unwrap_or_else(|| texts::communication()).to_owned(),
-                ));
-            } else {
-                sections.push(section(
-                    "Caution",
-                    texts::communication_confirmation().to_owned(),
                 ));
             }
         }
@@ -238,14 +275,25 @@ fn session_sections(facts: &PromptFacts<'_>) -> Vec<PromptSection> {
         );
     }
     // 没有环境段（修复线 F51，context.md §6）。`/context` 的计数用同一个列表。
-    sections.push(section(
-        "Context management",
-        texts::context_management().to_owned(),
-    ));
-    sections.push(section(
-        "Working style",
-        texts::act_dont_rederive().to_owned(),
-    ));
+    // Fork: a `context-management` override owns the whole body, the act-don't-rederive paragraph included
+    // (specs/fork-rust-system-prompt-keys.md K9).
+    let context_override = match facts.communication {
+        Communication::Node { keys, .. } => usable(keys.context_management),
+        Communication::Lean => None,
+    };
+    match context_override {
+        Some(text) => sections.push(section("Context management", text.to_owned())),
+        None => {
+            sections.push(section(
+                "Context management",
+                texts::context_management().to_owned(),
+            ));
+            sections.push(section(
+                "Working style",
+                texts::act_dont_rederive().to_owned(),
+            ));
+        }
+    }
     // Fork: Node's `# Finishing work` and `# Memory, notes and feedback` follow Context management for every main session
     // with the default prompt, with or without a memory directory (core `context/builder.ts`, `dynamic-sections.ts`).
     if facts.node_tail {
@@ -314,7 +362,7 @@ pub(crate) fn system_blocks(facts: &PromptFacts<'_>) -> Vec<SystemBlock> {
             .incognito
             .is_none_or(|profile| profile.identity)
             .then(|| SystemBlock {
-                text: texts::identity().to_owned(),
+                text: facts.communication.first_block().to_owned(),
                 cache_control: cache(None),
             });
         // Fork: Node sends the worktree notice as its own dynamic system message after the custom text.
@@ -341,7 +389,7 @@ pub(crate) fn system_blocks(facts: &PromptFacts<'_>) -> Vec<SystemBlock> {
     let mut blocks = Vec::with_capacity(3);
     if identity {
         blocks.push(SystemBlock {
-            text: texts::identity().to_owned(),
+            text: facts.communication.first_block().to_owned(),
             cache_control: None,
         });
     }
@@ -357,11 +405,17 @@ pub(crate) fn system_blocks(facts: &PromptFacts<'_>) -> Vec<SystemBlock> {
 
 /// The static block: the same for every session, so it is cacheable across sessions (`scope: global`). Fork: Node's
 /// ZCode Desktop Context is not part of it any more; it rides the environment announcement
-/// (specs/fork-rust-desktop-context-announcement.md).
+/// (specs/fork-rust-desktop-context-announcement.md). Fork: a desktop session whose block renders an `identity-intro` or
+/// `harness` override is specific to the session, so its block has no scope (Node never marks one;
+/// specs/fork-rust-system-prompt-keys.md K8).
 fn stable_block(facts: &PromptFacts<'_>) -> SystemBlock {
+    let per_session = facts
+        .communication
+        .identity(facts)
+        .is_some_and(|identity| identity.is_per_session());
     SystemBlock {
         text: lean_body(facts),
-        cache_control: cache(Some("global")),
+        cache_control: cache((!per_session).then_some("global")),
     }
 }
 

@@ -1934,7 +1934,11 @@ Box result of the first change (2026-11-29, OrbStack box): the instruction file 
 
 ## Communication section on the desktop app-server
 
-Status: user decision 2026-11-29. The desktop app-server sends Node's `DEFAULT_COMMUNICATION_PROMPT` in one `Communication` section (the Pronouns and Caution sections are inside it) and honours the `communication` override file; the TUI and `-p` keep the short Rust text. Rules, acceptance cases and the known differences (the other override keys, the leading separator of the dynamic block, `/context` names) are in [fork-rust-communication-prompt.md](fork-rust-communication-prompt.md).
+Status: user decision 2026-11-29. The desktop app-server sends Node's `DEFAULT_COMMUNICATION_PROMPT` in one `Communication` section (the Pronouns and Caution sections are inside it) and honours the `communication` override file; the TUI and `-p` keep the short Rust text. Rules, acceptance cases and the known differences (the leading separator of the dynamic block, `/context` names) are in [fork-rust-communication-prompt.md](fork-rust-communication-prompt.md).
+
+## System prompt keys on the desktop app-server
+
+Status: user decision 2026-11-30. The desktop app-server sends Node's first system block, identity (static) block and context management text, and honours the `cli-prefix`, `identity-intro`, `harness` and `context-management` override files (main requests only; the confirm-first floor of an incognito session without `harness` moves into the static block); a subagent child sends Node's default cli prefix. The TUI and `-p` keep the lean text and read no file. Rules, acceptance cases and the known differences are in [fork-rust-system-prompt-keys.md](fork-rust-system-prompt-keys.md).
 
 ## Reply language on the desktop app-server
 

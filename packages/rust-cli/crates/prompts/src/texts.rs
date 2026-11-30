@@ -50,6 +50,14 @@ texts! {
     workflow_actor_opening => "system/workflow_actor_opening",
     workflow_actor_contract => "system/workflow_actor_contract",
     workflow_actor_harness => "system/harness_block",
+    // Fork (specs/fork-rust-system-prompt-keys.md): Node's defaults of `cli-prefix`, `identity-intro` and the Output Style
+    // intro, and the `# Harness` block for a model without mid-conversation system turns, written by
+    // `scripts/rust-cli/system-prompt-keys-goldens.ts`. The desktop app-server sends them instead of the lean `identity`,
+    // `intro`, `intro_output_style` and `lean_body` texts; `workflow_actor_harness` is the block for a model with them.
+    cli_prefix => "system/cli_prefix",
+    identity_intro => "system/identity_intro",
+    identity_intro_output_style => "system/identity_intro_output_style",
+    harness_block_reminders => "system/harness_block_reminders",
     // Fork: Node's "ZCode Desktop Context" section (core `context/sections/desktop.ts`), byte for byte.
     desktop_context => "system/desktop_context",
     desktop_gen_ui => "system/desktop_gen_ui",

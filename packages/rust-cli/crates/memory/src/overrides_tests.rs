@@ -1,4 +1,4 @@
-//! Node `loadPersistedSystemPromptOverrides`, for the three memory keys.
+//! Node `loadPersistedSystemPromptOverrides`, for the three memory keys and the five system prompt keys.
 
 #![allow(
     clippy::disallowed_methods,
@@ -7,7 +7,9 @@
 
 use std::path::Path;
 
-use super::{MemoryOverrides, load_communication_override, load_memory_overrides};
+use rust_cli_kernel_api::prompt_overrides::SystemPromptOverrides;
+
+use super::{MemoryOverrides, load_memory_overrides, load_system_prompt_overrides};
 
 fn write(home: &Path, name: &str, text: &str) {
     let directory = home.join(".zcode").join("system-prompt");
@@ -87,30 +89,60 @@ async fn an_unreadable_file_is_ignored() {
     assert_eq!(loaded.dream.as_deref(), Some("dream"));
 }
 
-/// The `communication` key has its own reader, with the same trim and fallbacks as the memory keys.
+/// The five system prompt keys have their own reader, with the same trim and fallbacks as the memory keys.
 #[tokio::test]
-async fn the_communication_override_is_read_trimmed() {
+async fn the_system_prompt_overrides_are_read_trimmed() {
     let home = tempfile::tempdir().unwrap();
-    assert_eq!(load_communication_override(home.path()).await, None);
+    assert_eq!(
+        load_system_prompt_overrides(home.path()).await,
+        SystemPromptOverrides::default()
+    );
     write(
         home.path(),
         "communication.md",
         "\n\u{FEFF} Speak plainly. \n\n",
     );
+    write(home.path(), "cli-prefix.md", " Prefix\r\n");
+    write(home.path(), "identity-intro.md", "Intro");
+    write(home.path(), "harness.md", "# Harness\n- One.\n");
+    write(home.path(), "context-management.md", "\t# Context\n");
     assert_eq!(
-        load_communication_override(home.path()).await.as_deref(),
-        Some("Speak plainly.")
+        load_system_prompt_overrides(home.path()).await,
+        SystemPromptOverrides {
+            cli_prefix: Some("Prefix".to_owned()),
+            identity_intro: Some("Intro".to_owned()),
+            harness: Some("# Harness\n- One.".to_owned()),
+            communication: Some("Speak plainly.".to_owned()),
+            context_management: Some("# Context".to_owned()),
+        }
     );
     write(home.path(), "communication.md", " \n\t ");
-    assert_eq!(load_communication_override(home.path()).await, None);
-    write(home.path(), "communication.md", "");
-    assert_eq!(load_communication_override(home.path()).await, None);
+    write(home.path(), "harness.md", "");
+    let loaded = load_system_prompt_overrides(home.path()).await;
+    assert_eq!(loaded.communication, None);
+    assert_eq!(loaded.harness, None);
+}
+
+/// The memory keys are not part of the system prompt read.
+#[tokio::test]
+async fn the_memory_keys_are_not_read_with_the_system_prompt_keys() {
+    let home = tempfile::tempdir().unwrap();
+    for key in ["memory-guidance", "memory-extraction", "memory-dream"] {
+        write(home.path(), &format!("{key}.md"), "other");
+    }
+    assert_eq!(
+        load_system_prompt_overrides(home.path()).await,
+        SystemPromptOverrides::default()
+    );
 }
 
 #[tokio::test]
-async fn an_unreadable_communication_file_keeps_the_default() {
+async fn an_unreadable_system_prompt_file_keeps_the_default_of_that_key_only() {
     let home = tempfile::tempdir().unwrap();
     let directory = home.path().join(".zcode").join("system-prompt");
     std::fs::create_dir_all(directory.join("communication.md")).unwrap();
-    assert_eq!(load_communication_override(home.path()).await, None);
+    write(home.path(), "harness.md", "kept");
+    let loaded = load_system_prompt_overrides(home.path()).await;
+    assert_eq!(loaded.communication, None);
+    assert_eq!(loaded.harness.as_deref(), Some("kept"));
 }
