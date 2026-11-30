@@ -19,6 +19,10 @@ pub(crate) struct Read {
 /// `bytes` are the file (the port reads it whole), `size` the stat size. None: Node's "Unsupported or binary text
 /// encoding", the file is skipped.
 pub(crate) fn read(bytes: &[u8], size: u64) -> Option<Read> {
+    // The file can grow between the stat and the read: what was read decides, so the text is never longer than 16 KiB
+    // without its notice (Node decides from its own stat and would send the longer text whole).
+    let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    let size = size.max(len);
     let cut = size > FILE_BYTES;
     let limit = usize::try_from(FILE_BYTES).map_or(bytes.len(), |limit| limit.min(bytes.len()));
     let buffer = if cut {

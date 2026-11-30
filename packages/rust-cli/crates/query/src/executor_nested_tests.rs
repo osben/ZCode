@@ -316,3 +316,55 @@ async fn a_result_of_images_is_not_asked() {
     );
     assert!(context.asked.lock().unwrap().is_empty());
 }
+
+/// A context builder whose discovery stalls (a hung file system) after the user pressed Stop.
+struct Stalled {
+    abort: Abort,
+}
+
+#[async_trait]
+impl ContextBuilder for Stalled {
+    async fn build(
+        &self,
+        _request: ContextRequest,
+        _history: &[Message],
+    ) -> Result<BuiltContext, OrchestrationError> {
+        Ok(BuiltContext {
+            system: Vec::new(),
+            attachments: Vec::new(),
+        })
+    }
+
+    async fn tool_result_reminder(
+        &self,
+        _call: NestedCall<'_>,
+        _history: &[Message],
+        _reservation: &mut NestedReservation,
+    ) -> Option<String> {
+        self.abort.abort(AbortReason::User);
+        std::future::pending().await
+    }
+}
+
+#[tokio::test]
+async fn stop_skips_a_discovery_that_is_stalled() {
+    let model = Arc::new(ScriptedModel::new(vec![tool_uses(&[(
+        "t1",
+        "Read",
+        json!({ "file_path": "/w/pkg/a.ts" }),
+    )])]));
+    let abort = Abort::new();
+    let mut parts = parts(model, read_tool());
+    parts.context = Arc::new(Stalled {
+        abort: abort.clone(),
+    });
+    parts.executor = Arc::new(returning());
+    let request = request("go");
+    let (scope, _sink) = scope(parts, &request, abort);
+    let ended = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        crate::run::run(scope, request),
+    )
+    .await;
+    assert!(ended.is_ok(), "the loop must not wait for the file system");
+}

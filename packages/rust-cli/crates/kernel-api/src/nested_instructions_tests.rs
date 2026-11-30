@@ -85,3 +85,13 @@ fn a_reservation_refuses_a_duplicate_and_counts_pending_bytes_once() {
     assert_eq!(held.pending_bytes(&shown), 50);
     assert_eq!(held.pending_bytes(&none), 150);
 }
+
+#[test]
+fn strip_cuts_only_the_appended_part_of_an_output_that_has_a_reminder_of_its_own() {
+    // The tool's own output begins with a reminder block, and ours is appended after it.
+    let own = "<system-reminder>\n[nested-agents-md path=\"/w/x/AGENTS.md\" bytes=1]\nown\n</system-reminder>";
+    let mut content = vec![text(own)];
+    assert_eq!(strip_content(&content), content, "nothing was appended");
+    append(&mut content, BLOCK);
+    assert_eq!(strip_content(&content), vec![text(own)]);
+}

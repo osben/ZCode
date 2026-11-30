@@ -131,8 +131,8 @@ pub fn append(content: &mut Vec<ToolResultContent>, reminder: &str) {
     }
 }
 
-/// The text without a nested reminder block at its end. A block opens with a marker line, which the file's own text
-/// cannot put at the head of the last `<system-reminder>` of the result.
+/// The text without the nested reminder [`append`] added: the separator and the block at its end. A block that the output
+/// itself begins with, with no separator before it, is the output's and stays.
 pub fn strip(text: &str) -> &str {
     if !text.ends_with(BLOCK_TAIL) {
         return text;
@@ -140,18 +140,19 @@ pub fn strip(text: &str) -> &str {
     let Some(at) = text.rfind(BLOCK_HEAD) else {
         return text;
     };
-    let head = &text[..at];
-    head.strip_suffix(SEPARATOR).unwrap_or(head)
+    text[..at].strip_suffix(SEPARATOR).unwrap_or(text)
 }
 
 /// [`strip`] for the blocks of a result: the last text block with the reminder cut, or dropped when it was only the
 /// reminder (the shape [`append`] gives a result of several blocks).
 pub fn strip_content(content: &[ToolResultContent]) -> Vec<ToolResultContent> {
     let mut out = content.to_vec();
+    let several = out.len() > 1;
     let Some(ToolResultContent::Text { text }) = out.last_mut() else {
         return out;
     };
-    if text.starts_with(BLOCK_HEAD) && text.ends_with(BLOCK_TAIL) {
+    // The block of its own that [`append`] gives a result of several blocks.
+    if several && text.starts_with(BLOCK_HEAD) && text.ends_with(BLOCK_TAIL) {
         out.pop();
         return out;
     }

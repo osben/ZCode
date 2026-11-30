@@ -364,3 +364,46 @@ async fn an_unreadable_nested_file_is_skipped_without_failing_the_call() {
         assert_eq!(got, None, "{path}");
     }
 }
+
+/// The model's request is the active history: the compaction boundary's preserved segment comes back after the summary.
+/// A reminder in it is visible, so it counts (as `kernel_api::history::active` shows it).
+#[tokio::test]
+async fn a_reminder_in_the_preserved_segment_still_counts() {
+    use rust_cli_kernel_api::message::PreservedSegment;
+    let rig = rig(InstructionLookup::Node, environment());
+    let mut history = visible_reminder();
+    history.push(Message::System(SystemMessage::CompactBoundary(
+        CompactBoundary {
+            id: MessageId::new("boundary"),
+            trigger: CompactTrigger::Auto,
+            pre_tokens: 1,
+            summary: MessageId::new("summary"),
+            preserved: Some(PreservedSegment {
+                head: MessageId::new("a"),
+                anchor: MessageId::new("summary"),
+                tail: MessageId::new("u"),
+            }),
+            discovered_tools: Vec::new(),
+        },
+    )));
+    history.push(Message::User(UserMessage {
+        stall_execution: None,
+        workflow_meta: None,
+        epilogue_start: None,
+        intent: None,
+        id: MessageId::new("summary"),
+        content: vec![ContentBlock::Text {
+            text: "summary".to_owned(),
+        }],
+        origin: UserOrigin::CompactSummary,
+    }));
+    let got = remind(
+        &rig,
+        "s",
+        read_of("/w/pkg/a.ts"),
+        &history,
+        &mut NestedReservation::default(),
+    )
+    .await;
+    assert_eq!(got, None, "the preserved reminder is visible to the model");
+}

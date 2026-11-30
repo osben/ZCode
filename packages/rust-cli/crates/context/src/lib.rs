@@ -838,8 +838,10 @@ impl ContextBuilder for PromptAssembler {
             misses: &self.nested_misses,
             now_ms: self.ports.clock.now_ms(),
         };
-        env.reminder(&call, since_boundary(history), reservation)
-            .await
+        // What the model sees, not only the window after the boundary: the boundary's preserved segment comes back.
+        let active = rust_cli_kernel_api::history::active(history);
+        let visible: Vec<&Message> = active.iter().map(AsRef::as_ref).collect();
+        env.reminder(&call, &visible, reservation).await
     }
 
     async fn start_attachments(

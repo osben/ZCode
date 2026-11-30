@@ -351,3 +351,17 @@ fn the_targets_of_each_tool() {
         ["file /w/pkg/ a.ts"]
     );
 }
+
+#[test]
+fn a_file_that_grew_after_the_stat_is_cut_by_the_bytes_that_were_read() {
+    use crate::nested_node_read::read;
+    // The stat said 10 bytes; 20 000 were read.
+    let bytes = vec![b'a'; 20_000];
+    let got = read(&bytes, 10).expect("text");
+    assert!(got.truncated);
+    assert_eq!(got.bytes_read, 16_384);
+    assert_eq!(got.size, 20_000);
+    // A file of exactly the limit is whole.
+    let whole = read(&bytes[..16_384], 16_384).expect("text");
+    assert!(!whole.truncated);
+}

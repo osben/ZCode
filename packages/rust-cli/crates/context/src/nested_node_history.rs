@@ -32,9 +32,14 @@ pub(crate) fn marker(path: &str, bytes: usize) -> String {
     format!("{MARKER_PREFIX}path={encoded} bytes={bytes}]")
 }
 
-/// Node `readNestedInstructionHistory`. `window` is the history since the last compaction boundary, `cwd` the live cwd
+/// Node `readNestedInstructionHistory`. `window` is the history the model sees (`kernel_api::history::active`: since the
+/// last compaction boundary, with the boundary's preserved segment put back), `cwd` the live cwd
 /// a relative `file_path` of an earlier Read resolves against.
-pub(crate) fn probe(window: &[Message], paths: Paths, cwd: &str) -> History {
+pub(crate) fn probe<'a>(
+    window: impl IntoIterator<Item = &'a Message>,
+    paths: Paths,
+    cwd: &str,
+) -> History {
     let mut history = History::default();
     // Full Read calls whose results have not been seen yet, by tool use id.
     let mut pending: HashMap<&str, String> = HashMap::new();

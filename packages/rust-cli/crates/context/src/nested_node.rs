@@ -172,7 +172,7 @@ impl Env<'_> {
     pub(crate) async fn reminder(
         &self,
         call: &NestedCall<'_>,
-        window: &[Message],
+        window: &[&Message],
         reservation: &mut NestedReservation,
     ) -> Option<String> {
         let paths = self.paths;
@@ -207,7 +207,7 @@ impl Env<'_> {
         if found.is_empty() {
             return None;
         }
-        let seen = history::probe(window, paths, self.live_cwd);
+        let seen = history::probe(window.iter().copied(), paths, self.live_cwd);
         let mut selected = self
             .select(found, &seen, (room, &root), reservation)
             .await?;

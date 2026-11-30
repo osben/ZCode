@@ -197,6 +197,7 @@ async fn run(case: &Value) -> Vec<String> {
     } else {
         &env
     };
+    let visible: Vec<&Message> = window.iter().collect();
     let session = SessionId::new("golden");
     let misses = Misses::default();
     let env = Env {
@@ -222,7 +223,7 @@ async fn run(case: &Value) -> Vec<String> {
             input: &input,
             text: &text,
         };
-        let reminder = env.reminder(&nested, &window, &mut reservation).await;
+        let reminder = env.reminder(&nested, &visible, &mut reservation).await;
         // The result text ends as Node's does: the reminder after a blank line, or nothing.
         let mut content = vec![ToolResultContent::Text { text: text.clone() }];
         if let Some(reminder) = &reminder {

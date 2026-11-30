@@ -439,11 +439,30 @@ impl ToolBatch {
             input: &tracked.input,
             text: &text,
         };
-        self.scope
-            .parts
-            .context
-            .tool_result_reminder(call, history, &mut self.reservation)
-            .await
+        // Node skips discovery on the call's abort signal. A stalled file system must not hold the loop or Stop: a Stop
+        // or shutdown drops the discovery; a steering submit lets it finish (the call still runs to its end then).
+        let token = self.scope.abort.token().clone();
+        let discovery =
+            self.scope
+                .parts
+                .context
+                .tool_result_reminder(call, history, &mut self.reservation);
+        tokio::pin!(discovery);
+        let mut watching = true;
+        loop {
+            tokio::select! {
+                found = &mut discovery => return found,
+                () = token.cancelled(), if watching => {
+                    if matches!(
+                        self.scope.abort.reason(),
+                        Some(AbortReason::User | AbortReason::Shutdown)
+                    ) {
+                        return None;
+                    }
+                    watching = false;
+                }
+            }
+        }
     }
 
     /// 处理一个结束的调用（[`Self::next_done`] 的结果）。`history` is the run's messages so far.

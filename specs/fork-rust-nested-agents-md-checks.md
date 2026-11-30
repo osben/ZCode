@@ -79,6 +79,16 @@ false`) has an empty set, and no startup read is made for it.
 10. **Whole-file read.** The files port reads a file whole, where Node reads its first 16 KiB. The text is the same;
     a very large `AGENTS.md` costs a read of its full size.
 
+11. **File grown after the stat.** Node decides the cut from its own stat, so a file that grows between the stat and the
+    read is sent whole. Rust decides from the bytes it read (and counts them in the notice), so the text is never longer
+    than 16 KiB without its notice.
+12. **Stop.** Node skips discovery on the call's abort signal. Rust drops a stalled discovery on Stop or shutdown; a
+    steering submit lets it finish.
+13. **Cold strip.** For a result of several blocks the reminder is a block of its own, and the cold projection cannot tell
+    it from an output whose last block starts the same way. A single text result is cut only after its `\n\n` separator.
+14. **Visible history.** Discovery reads `kernel_api::history::active`, what the model sees, so the preserved segment of
+    a compaction boundary counts as Node's history does.
+
 ## Checked against Node, no difference
 
 - Result `isError`: Node writes `isError = !success || isToolOutputError(...)` into the history entry (`runtime/helpers/
