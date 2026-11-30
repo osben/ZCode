@@ -40,6 +40,7 @@ mod reservations;
 // Fork: specs/fork-rust-reply-language.md.
 mod reply_language;
 mod server;
+mod session_debug;
 mod subagent_config;
 mod subscribe;
 mod telemetry;

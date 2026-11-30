@@ -50,6 +50,8 @@ mod session_config;
 pub(crate) mod session_data;
 mod session_data_files;
 mod session_data_size;
+// Fork: `session/debug` (specs/fork-rust-session-debug.md).
+mod session_debug;
 mod session_delete;
 pub(crate) mod session_deletion;
 #[cfg(test)]

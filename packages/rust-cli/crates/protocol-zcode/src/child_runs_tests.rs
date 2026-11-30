@@ -435,6 +435,10 @@ fn a_child_completed_request_is_reported_live_and_not_on_replay() {
         &resolve,
     );
     assert_eq!(live.metrics.len(), 1);
+    // Fork (specs/fork-rust-session-debug.md): the same live request feeds the child's debug record, under the run's turn.
+    let (debug_call, trace) = live.debug.as_ref().expect("debug input");
+    assert_eq!(debug_call.message.as_str(), "msg_child_1");
+    assert!(trace.starts_with("turn_"));
     assert_eq!(live.metrics[0]["querySource"], "subagent");
     assert_eq!(live.metrics[0]["requestId"], "msg_child_1");
     assert_eq!(live.metrics[0]["modelId"], "child-model");
@@ -448,4 +452,5 @@ fn a_child_completed_request_is_reported_live_and_not_on_replay() {
         &resolve,
     );
     assert!(replayed.metrics.is_empty());
+    assert!(replayed.debug.is_none());
 }

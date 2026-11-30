@@ -1,0 +1,274 @@
+#!/usr/bin/env -S pnpm exec tsx
+/**
+ * Node side of the session/debug goldens (specs/fork-rust-session-debug.md).
+ *
+ * Drives Node's own code, no copy of it:
+ * - `observeSessionDebug` and `readSessionDebug` for a main session record;
+ * - `observeDetachedChildSessionDebug` and `readDetachedChildSessionDebug` for subagent children (the FIFO of 16);
+ * - `sessionDebugSnapshotSchema` (strict) validates every snapshot Node produces.
+ *
+ * A scenario is a list of completed model requests in the neutral shape Rust has (`ModelCall`): ids, times, usage
+ * without the cache folded in. This script turns each one into the `ModelNetworkStatus` event Node would see for the same
+ * request (what Rust cannot know is left out of the payload: headers, status code, base URL, max attempts), and records
+ * the snapshot Node builds. Rust replays the same requests and must produce the same snapshot
+ * (packages/rust-cli/crates/protocol-zcode/src/session_debug_tests.rs).
+ *
+ * It writes packages/rust-cli/crates/protocol-zcode/tests/golden/session-debug.json.
+ *
+ * Run from the repository root. Node's bootstrap module needs no build:
+ *   TSX_TSCONFIG_PATH=$PWD/scripts/rust-cli/tsconfig.nested-goldens.json \
+ *     pnpm exec tsx scripts/rust-cli/session-debug-goldens.ts
+ * (if a fresh checkout cannot resolve a workspace package, build once: pnpm --filter "@zcode/core^..." build)
+ */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { SessionEventType, type SessionEvent } from "@zcode/contracts";
+import { sessionDebugSnapshotSchema } from "../../packages/shared/src/session-debug.ts";
+import {
+  observeDetachedChildSessionDebug,
+  observeSessionDebug,
+  readDetachedChildSessionDebug,
+  readSessionDebug,
+} from "../../apps/zcode-cli/packages/bootstrap/src/zcode-protocol/session-debug.ts";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, "../..");
+const out = join(root, "packages/rust-cli/crates/protocol-zcode/tests/golden");
+mkdirSync(out, { recursive: true });
+
+interface Call {
+  requestId: string;
+  /** The Rust query source: `main_turn` (main thread), `subagent`, `compact` or `session_title` (a side request). */
+  source: "main_turn" | "subagent" | "compact" | "session_title";
+  startedAtMs: number;
+  firstContentAtMs: number | null;
+  completedAtMs: number;
+  retries: number;
+  /** Rust's usage: `input` excludes the cache. */
+  usage: { input: number; output: number; cacheRead: number; cacheWrite: number } | null;
+  providerId: string;
+  modelId: string;
+  traceId: string;
+  queryId: string | null;
+}
+
+const call = (requestId: string, overrides: Partial<Call> = {}): Call => ({
+  requestId,
+  source: "main_turn",
+  startedAtMs: 1_000,
+  firstContentAtMs: 3_000,
+  completedAtMs: 6_000,
+  retries: 0,
+  usage: { input: 200, output: 120, cacheRead: 800, cacheWrite: 0 },
+  providerId: "provider",
+  modelId: "model",
+  traceId: "turn_1",
+  queryId: "command_1",
+  ...overrides,
+});
+
+/** The event Node sees for `item`. A child's own turn is `main_turn` in the child session (Node's comment). */
+function eventOf(sessionId: string, item: Call, child: boolean): SessionEvent {
+  const querySource = child && item.source === "subagent" ? "main_turn" : item.source;
+  return {
+    id: item.requestId,
+    sessionId,
+    traceId: item.traceId,
+    turnId: "turn",
+    sequenceNumber: 1,
+    timestamp: new Date(item.completedAtMs),
+    type: SessionEventType.ModelNetworkStatus,
+    payload: {
+      type: "model_request_completed",
+      requestId: item.requestId,
+      querySource,
+      ...(item.queryId ? { queryId: item.queryId } : {}),
+      providerId: item.providerId,
+      modelId: item.modelId,
+      attempt: item.retries + 1,
+      timestamp: new Date(item.completedAtMs).toISOString(),
+      durationMs: item.completedAtMs - item.startedAtMs,
+      ...(item.firstContentAtMs === null
+        ? {}
+        : { timeToFirstContentMs: Math.max(0, item.firstContentAtMs - item.startedAtMs) }),
+      ...(item.usage
+        ? {
+            usage: {
+              inputTokens: item.usage.input + item.usage.cacheWrite + item.usage.cacheRead,
+              outputTokens: item.usage.output,
+              cacheReadTokens: item.usage.cacheRead,
+              cacheWriteTokens: item.usage.cacheWrite,
+            },
+          }
+        : {}),
+      requestHeaders: {},
+      responseHeaders: {},
+    },
+  } as SessionEvent;
+}
+
+const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
+
+interface Main {
+  name: string;
+  calls: Call[];
+}
+interface Children {
+  name: string;
+  children: { sessionId: string; calls: Call[] }[];
+}
+
+const mains: Main[] = [
+  {
+    name: "one main request (the DBG01 timing: first output at 2 s, end at 5 s, 120 tokens)",
+    calls: [
+      call("req_1", { startedAtMs: 10_000, firstContentAtMs: 12_000, completedAtMs: 15_000 }),
+    ],
+  },
+  {
+    name: "the same request twice is recorded once",
+    calls: [call("req_1"), call("req_1"), call("req_2")],
+  },
+  {
+    name: "a title and a compaction have entries and no round",
+    calls: [
+      call("req_1"),
+      call("req_title", { source: "session_title", queryId: null }),
+      call("req_compact", { source: "compact", queryId: null }),
+      call("req_2"),
+    ],
+  },
+  {
+    name: "a request without usage makes the cache hit rate unknown for good",
+    calls: [call("req_1"), call("req_2", { usage: null }), call("req_3")],
+  },
+  {
+    name: "no first content, first content at the end, and first content after the end",
+    calls: [
+      call("req_none", { firstContentAtMs: null }),
+      call("req_end", { firstContentAtMs: 6_000 }),
+      call("req_late", { firstContentAtMs: 9_000 }),
+      call("req_start", { firstContentAtMs: 1_000 }),
+    ],
+  },
+  {
+    name: "zero input and cache write",
+    calls: [
+      call("req_zero", { usage: { input: 0, output: 50, cacheRead: 0, cacheWrite: 0 } }),
+      call("req_write", { usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 90 } }),
+    ],
+  },
+  {
+    name: "a retried request and a fractional timestamp",
+    calls: [
+      call("req_retry", {
+        retries: 2,
+        completedAtMs: 1_700_000_000_123,
+        startedAtMs: 1_699_999_990_000,
+        firstContentAtMs: 1_699_999_992_500,
+      }),
+    ],
+  },
+  {
+    name: "a model that changes between requests",
+    calls: [
+      call("req_1"),
+      call("req_2", {
+        providerId: "other-provider",
+        modelId: "other-model",
+        traceId: "turn_2",
+        queryId: "command_2",
+      }),
+    ],
+  },
+  {
+    name: "205 main requests trim to 200 rounds and 100 entries",
+    calls: Array.from({ length: 205 }, (_, index) =>
+      call(`req_${index + 1}`, {
+        completedAtMs: 6_000 + index,
+        usage: {
+          input: 100 + index,
+          output: 10 + (index % 7),
+          cacheRead: index % 50,
+          cacheWrite: index % 3,
+        },
+      }),
+    ),
+  },
+];
+
+const children: Children[] = [
+  {
+    name: "a child's own turn is a round, its compaction an entry",
+    children: [
+      {
+        sessionId: "child_basic",
+        calls: [
+          call("child_req_1", { source: "subagent", queryId: null, traceId: "turn_c" }),
+          call("child_compact", { source: "compact", queryId: null, traceId: "turn_c" }),
+          call("child_req_1", { source: "subagent", queryId: null, traceId: "turn_c" }),
+          call("child_req_2", {
+            source: "subagent",
+            queryId: null,
+            traceId: "turn_c",
+            usage: null,
+          }),
+        ],
+      },
+    ],
+  },
+  {
+    name: "a 17th new child evicts the oldest; an observed child keeps its place",
+    children: [
+      ...Array.from({ length: 17 }, (_, index) => ({
+        sessionId: `child_fifo_${index + 1}`,
+        calls: [call(`fifo_req_${index + 1}`, { source: "subagent", queryId: null })],
+      })),
+      // Observed again: it stays second in line, so the 18th child evicts it.
+      {
+        sessionId: "child_fifo_2",
+        calls: [call("fifo_req_2_again", { source: "subagent", queryId: null })],
+      },
+      {
+        sessionId: "child_fifo_18",
+        calls: [call("fifo_req_18", { source: "subagent", queryId: null })],
+      },
+    ],
+  },
+];
+
+const mainResults = mains.map((scenario) => {
+  const sessionId = "session_main";
+  const record = { app: { sessionId } };
+  for (const item of scenario.calls) observeSessionDebug(record, eventOf(sessionId, item, false));
+  return {
+    name: scenario.name,
+    sessionId,
+    calls: scenario.calls,
+    snapshot: sessionDebugSnapshotSchema.parse(plain(readSessionDebug(record))),
+  };
+});
+
+const childResults = children.map((scenario) => {
+  for (const child of scenario.children)
+    for (const item of child.calls)
+      observeDetachedChildSessionDebug(child.sessionId, eventOf(child.sessionId, item, true));
+  return {
+    name: scenario.name,
+    children: scenario.children.map((child) => {
+      const snapshot = readDetachedChildSessionDebug(child.sessionId);
+      return {
+        sessionId: child.sessionId,
+        calls: child.calls,
+        snapshot: snapshot ? sessionDebugSnapshotSchema.parse(plain(snapshot)) : null,
+      };
+    }),
+  };
+});
+
+writeFileSync(
+  join(out, "session-debug.json"),
+  `${JSON.stringify({ main: mainResults, children: childResults }, null, 2)}\n`,
+);
+console.log(`wrote ${mainResults.length} main and ${childResults.length} child scenarios`);
