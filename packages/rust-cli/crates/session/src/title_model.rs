@@ -15,6 +15,7 @@ use rust_cli_kernel_api::model::{
     ApiMessage, ModelError, ModelNotice, ModelPort, ModelRequest, ModelSelection, ModelStreamItem,
     QuerySource, SystemBlock, small_fast_model,
 };
+use rust_cli_kernel_api::off_peak_ticket::TicketSource;
 use rust_cli_kernel_api::provider::{ModelDirectory, auxiliary_selection};
 use rust_cli_kernel_api::side_request::{Requester, SideReply, SideSource};
 use rust_cli_prompts::texts::render;
@@ -90,14 +91,30 @@ impl TitleModel {
     /// 请求候选标题；失败、超时或解析为空时标题为 None（只记日志）。`main` 是会话当前的主模型；`run` 是提交这条输入的
     /// 回合（工作线 F64：每请求头的 `x-query-id` 与回合共用，model.md §2.4）；`clock` 与 `request` 是用量事实的计时与
     /// 逻辑请求 ID（工作线 F73）。
+    #[cfg(test)]
     pub(crate) async fn generate(
+        &self,
+        main: &ModelSelection,
+        who: (&SessionId, Option<&RunId>),
+        input: &str,
+        timing: (&dyn Clock, MessageId),
+        cancel: CancellationToken,
+        (source, language): (SideSource, Option<&str>),
+    ) -> Generated {
+        self.generate_bound(main, who, input, timing, cancel, (source, language, None))
+            .await
+    }
+
+    /// Fork (specs/fork-rust-automations.md, "Session title of a run"): `ticket` is the off-peak ticket of the run the
+    /// title's turn belongs to; `main` is then the run's selection. None is an ordinary request.
+    pub(crate) async fn generate_bound(
         &self,
         main: &ModelSelection,
         (session, run): (&SessionId, Option<&RunId>),
         input: &str,
         (clock, request_id): (&dyn Clock, MessageId),
         cancel: CancellationToken,
-        (source, language): (SideSource, Option<&str>),
+        (source, language, ticket): (SideSource, Option<&str>, Option<TicketSource>),
     ) -> Generated {
         let (selection, max_tokens) = self.auxiliary(small_fast_model(main)).await;
         let content = request_input(input);
@@ -135,6 +152,7 @@ impl TitleModel {
         // `min(5000, 上限)` 在那里不生效（glm-5.3 发 128000）。Node 的补丁以请求自己的上限为输入，发 5000；这里把同一个
         // 上限交给补丁（同 WebSearch，F95）。显式覆盖的端点没有补丁，不看它。
         request.options.provider_max_output_tokens = Some(max_tokens);
+        request.options.off_peak_ticket = ticket;
         let mut reply = Reply::default();
         let started = clock.now_ms();
         let collect = async {

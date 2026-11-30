@@ -487,3 +487,122 @@ async fn a_cancel_drops_and_acks_the_runs_notices() {
     );
     assert!(port.bound.lock().unwrap().is_empty());
 }
+
+/// An off-peak port that binds the title of run `exe_1` and records every ask.
+#[derive(Default)]
+struct TitlePort {
+    asked: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl OffPeakPort for TitlePort {
+    fn bind_title(
+        &self,
+        _session: &SessionId,
+        execution: &str,
+    ) -> Option<rust_cli_kernel_api::off_peak::TitleBinding> {
+        self.asked.lock().unwrap().push(execution.to_owned());
+        (execution == "exe_1").then(|| rust_cli_kernel_api::off_peak::TitleBinding {
+            selection: Some(run_model()),
+            ticket: TicketSource(Arc::new(AnyTicket)),
+        })
+    }
+
+    async fn request(
+        &self,
+        _session: &SessionId,
+        _method: &str,
+        _params: serde_json::Value,
+    ) -> Result<serde_json::Value, OffPeakError> {
+        unreachable!("no host request in this test")
+    }
+}
+
+const TITLE_INPUT: &str = "Explain the hook trust digest";
+
+fn run_with_title_input(id: &str, execution: &str) -> CommandEnvelope {
+    let mut command = submit_run(id, execution);
+    if let Command::SubmitWith { text, .. } = &mut command.command {
+        *text = TITLE_INPUT.to_owned();
+    }
+    command
+}
+
+fn title_stack(port: Arc<TitlePort>) -> (Setup, Arc<ScriptedModel>) {
+    let main = Arc::new(ScriptedModel::new(vec![text_response(&["done"])]));
+    let title_model = Arc::new(ScriptedModel::new(vec![text_response(&[
+        "{\"title\":\"Hook trust digest\"}",
+    ])]));
+    let mut setup = Setup::new(main);
+    setup.titles = Some(crate::TitleModel {
+        model: title_model.clone(),
+        directory: None,
+        node_prompt: true,
+    });
+    setup.off_peak = Some(port);
+    (setup, title_model)
+}
+
+/// Node `retainTitleModelContext`: the title of a turn that belongs to an open run is asked on the run's model and
+/// ticket.
+#[tokio::test]
+async fn a_title_of_a_run_turn_is_bound_to_the_run() {
+    let port = Arc::new(TitlePort::default());
+    let (setup, title_model) = title_stack(port.clone());
+    let built = setup.build().await;
+    let mut events = built.session.subscribe(Some(0));
+    built
+        .session
+        .send(run_with_title_input("c1", "exe_1"))
+        .await;
+    until_finished(&mut events, 1).await;
+    eventually(|| title_model.requests().len() == 1).await;
+    let requests = title_model.requests();
+    assert_eq!(requests[0].selection, run_model());
+    assert!(requests[0].options.off_peak_ticket.is_some());
+    assert_eq!(*port.asked.lock().unwrap(), ["exe_1"]);
+}
+
+/// The existing behaviour of a title outside a run: the session's own model and no ticket, and the port is not asked.
+#[tokio::test]
+async fn a_title_without_a_run_keeps_the_session_model_and_no_ticket() {
+    let port = Arc::new(TitlePort::default());
+    let (setup, title_model) = title_stack(port.clone());
+    let built = setup.build().await;
+    let mut events = built.session.subscribe(Some(0));
+    built
+        .session
+        .send(crate::test_support::submit("c1", TITLE_INPUT))
+        .await;
+    until_finished(&mut events, 1).await;
+    eventually(|| title_model.requests().len() == 1).await;
+    let requests = title_model.requests();
+    assert_eq!(
+        requests[0].selection,
+        rust_cli_kernel_api::testing::selection()
+    );
+    assert!(requests[0].options.off_peak_ticket.is_none());
+    assert!(port.asked.lock().unwrap().is_empty());
+}
+
+/// A run the port does not bind (ended, the user's, another one) leaves the title ordinary.
+#[tokio::test]
+async fn a_run_the_port_does_not_bind_leaves_the_title_ordinary() {
+    let port = Arc::new(TitlePort::default());
+    let (setup, title_model) = title_stack(port.clone());
+    let built = setup.build().await;
+    let mut events = built.session.subscribe(Some(0));
+    built
+        .session
+        .send(run_with_title_input("c1", "exe_2"))
+        .await;
+    until_finished(&mut events, 1).await;
+    eventually(|| title_model.requests().len() == 1).await;
+    let requests = title_model.requests();
+    assert_eq!(
+        requests[0].selection,
+        rust_cli_kernel_api::testing::selection()
+    );
+    assert!(requests[0].options.off_peak_ticket.is_none());
+    assert_eq!(*port.asked.lock().unwrap(), ["exe_2"]);
+}

@@ -682,6 +682,11 @@ impl Actor {
             TurnOutcome::Success | TurnOutcome::HookStopped | TurnOutcome::StopHookPrevented
         );
         let failed = matches!(outcome, TurnOutcome::Failed { .. });
+        // Fork (specs/fork-rust-automations.md "Session title of a run"): the title this completed turn enqueues is bound
+        // to its off-peak run before `TurnFinished` below, where the Host releases the turn's own round.
+        if completed && let Some(execution) = running.limits.off_peak_execution() {
+            self.bind_title_to_run(execution);
+        }
         // Fork (project memory, slice 4): only a turn that ended in success feeds the extraction (Node schedules at the turn's
         // completion, not after an interrupt, a failure or a hook stop).
         // Node completes a turn whose Stop hook prevented continuation as a success and schedules after it; only a prompt a

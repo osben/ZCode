@@ -447,8 +447,24 @@ main turn that names its execution (the port resolves the ticket). `QueryLoop::r
 subagent. Compaction runs on the turn's model, so the main loop hands the summary request the turn's ticket
 (`CompactRequest.off_peak_ticket`, `RunScope::ticket_now`), as Node compacts on the turn's bound model; after a takeover the
 turn has none and the summary goes on the user's model. Title generation, side requests and the workflow engine do not
-carry an off-peak execution here: Node's title sidecar uses the run's selection with a binding, which zcode-rs does not
-do (a known difference, below).
+carry an off-peak execution here, except the session title (next paragraph).
+
+Session title of a run (Node `retainTitleModelContext`). Node's title sidecar of a turn that names an off-peak
+execution, while that run is open and not the user's, runs on the run's selection with a binding of its own
+(`createBinding`: a held idle round, the run's ticket and credentials). A run the user took over, or an ended one,
+gets the session's ordinary selection and no ticket. The binding is taken when the title is enqueued, inside the
+turn and before the run's own round is released, so a run with no other work stays open until the title request
+ends. zcode-rs does the same: the session actor starts the first-input title after the turn completed, and when that
+turn belongs to an open run it asks `OffPeakPort::bind_title(session, execution)` before it appends `TurnFinished`
+(which is where the Host releases the turn's round). The answer is the run's selection and a ticket source that holds
+a round of the run until it is dropped (the title task's end, a stale drop or a cancel). The title request is made on
+that selection (`small_fast_model` is the identity) with `RequestOptions.off_peak_ticket` set, so it posts to the
+off-peak URL with the ticket id and the first ticket's credentials, as the run's other requests. Only the session
+title of a completed turn is bound: a goal summary, a title of a turn that did not complete and a title with no run
+keep the session's selection and no ticket (the retry of a title, started by a later turn of the run, is bound by that
+turn). A taken-over, ended or other run is not bound (`a_user_owned_run_binds_no_title`, protocol-zcode). Tests: `a_title_of_a_run_turn_is_bound_to_the_run` and
+`a_title_without_a_run_keeps_the_session_model_and_no_ticket` (session, `off_peak_tests.rs`),
+`a_title_binding_holds_a_round_until_it_is_dropped` (protocol-zcode, `off_peak_port_tests.rs`).
 
 Context prefix after a takeover (Node `refreshOffPeakTurnAfterTakeover` calls `rebuildContextPrefix`): Node caches the
 harness text in the turn's request entries, so it rebuilds them when the model changes. zcode-rs keeps no stored prefix
@@ -495,8 +511,7 @@ summary of an off-peak turn ask the platform again with the same ticket, so they
 `an_off_peak_request_posts_without_the_beta_query` (platform, `lib_tests.rs`) and
 `the_messages_url_drops_the_beta_query_only_when_asked` (model, `endpoint.rs`).
 
-Divergences kept: `ticket_released` for the main turn comes when the turn ends, not at the switch; the title sidecar of an
-off-peak turn is not bound to the run's ticket.
+Divergences kept: `ticket_released` for the main turn comes when the turn ends, not at the switch.
 
 Divergences kept (earlier layers): the renewal is also shown to the model transport as a `Retrying` notice.
 

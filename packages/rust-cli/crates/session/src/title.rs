@@ -95,6 +95,9 @@ struct DeferredTitle {
     goal: Option<String>,
     /// The session title's request, or only a goal summary's (`SideSource::GoalSummaryTitle`).
     source: SideSource,
+    /// The off-peak run of the turn this title waits for: its model and a held ticket
+    /// ([`Actor::bind_title_to_run`]); dropped with the title, which releases the round.
+    binding: Option<rust_cli_kernel_api::off_peak::TitleBinding>,
 }
 
 impl TitleState {
@@ -275,6 +278,7 @@ impl Actor {
             run,
             goal,
             source: crate::title_model::SOURCE,
+            binding: None,
         };
         if deferred {
             self.titles.deferred = Some(title);
@@ -319,6 +323,21 @@ impl Actor {
         }
     }
 
+    /// Fork (Node `retainTitleModelContext`, specs/fork-rust-automations.md "Session title of a run"): the turn of run
+    /// `execution` is about to end and completed, so the deferred session title it enqueues is bound to the run now, before
+    /// the Host releases the turn's own round (`TurnFinished`). A goal summary and a title with no run stay unbound.
+    pub(crate) fn bind_title_to_run(&mut self, execution: &str) {
+        let Some(port) = self.deps.off_peak.clone() else {
+            return;
+        };
+        let Some(title) = self.titles.deferred.as_mut() else {
+            return;
+        };
+        if title.source == crate::title_model::SOURCE {
+            title.binding = port.bind_title(&self.meta.id, execution);
+        }
+    }
+
     /// Fork (Node desktop titles): the turn ended; a completed turn starts its deferred title, any other leaves the
     /// next input eligible (Node: no request was made and `turnNumber` stays 0).
     pub(crate) fn after_turn(&mut self, completed: bool) {
@@ -351,6 +370,7 @@ impl Actor {
             run,
             goal,
             source,
+            binding,
         } = title;
         if source == crate::title_model::SOURCE {
             // Node re-checks before the request (`resolveSessionTitleGenerationMode` after the turn,
@@ -369,8 +389,15 @@ impl Actor {
             }
             self.titles.attempts += 1;
         }
-        // 入队时冻结当前选择（Node `retainTitleModelContext`）；选择的 owner 是本 actor。
-        let selection = self.selection.clone();
+        // 入队时冻结当前选择（Node `retainTitleModelContext`）；选择的 owner 是本 actor。An open off-peak run's title goes
+        // on the run's model and its ticket (the binding was taken before the turn's round was released).
+        let (selection, ticket) = match binding {
+            Some(binding) => (
+                binding.selection.unwrap_or_else(|| self.selection.clone()),
+                Some(binding.ticket),
+            ),
+            None => (self.selection.clone(), None),
+        };
         let session = self.meta.id.clone();
         // 用量事实的时钟与逻辑请求 ID（工作线 F73）。
         let clock = self.deps.clock.clone();
@@ -380,13 +407,13 @@ impl Actor {
         let language = rust_cli_kernel_api::reply_language::latest(&self.messages);
         let task = self.deps.spawner.spawn("session-title", async move {
             titles
-                .generate(
+                .generate_bound(
                     &selection,
                     (&session, run.as_ref()),
                     &text,
                     (clock.as_ref(), request),
                     CancellationToken::new(),
-                    (source, language.as_deref()),
+                    (source, language.as_deref(), ticket),
                 )
                 .await
         });
@@ -462,6 +489,7 @@ impl Actor {
             run,
             goal: Some(target),
             source: SideSource::GoalSummaryTitle,
+            binding: None,
         });
     }
 

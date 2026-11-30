@@ -601,6 +601,25 @@ impl OffPeakRuns {
         })
     }
 
+    /// Node `retainTitleModelContext`: the title that the turn of `execution` enqueues. An open run of that execution that
+    /// is not the user's hands out its model and a ticket, and holds a round for the title request's life
+    /// ([`Self::release_child_round`]). Anything else binds nothing: the title is an ordinary request.
+    pub(crate) fn bind_title(&self, session: &str, execution: &str) -> Option<ChildChoice> {
+        let mut runs = self.lock();
+        let run = runs
+            .get_mut(session)
+            .filter(|run| run.execution_id == execution)?;
+        if !run.lifecycle.retain_idle_model_round() {
+            return None;
+        }
+        Some(ChildChoice {
+            session: run.session.clone(),
+            execution: run.execution_id.clone(),
+            selection: run.selection.clone(),
+            ticketed: true,
+        })
+    }
+
     /// Fork (slice 3 layer B, Node `prepareOffPeakTurn` with `ownsTurn`): notification turn `turn` of `session`, caused by work
     /// of run `execution` after the run's own turn, becomes the run's turn. In one step under the run's lock: an open run
     /// that is not the user's and holds a model round for the turn, records it in `run.turns` (its end is

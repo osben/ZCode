@@ -256,6 +256,61 @@ async fn a_create_from_a_session_running_an_off_peak_run_is_refused_before_any_r
     drop(asking);
 }
 
+/// Node `retainTitleModelContext`: the title of the run's turn is bound to the run's model and a ticket that holds a round
+/// until it is dropped, so the run stays open through the title request. Another execution, an unknown session, a
+/// user-owned run and an ended run bind nothing.
+#[tokio::test]
+async fn a_title_binding_holds_a_round_until_it_is_dropped() {
+    let (_scope, context, _lines, _host_out) = connected();
+    let port = HostOffPeak::new(context.clone());
+    let session = SessionId::new("sess_1");
+    assert!(port.bind_title(&session, "exe_1").is_none(), "no run");
+    let run_model = rust_cli_kernel_api::testing::selection();
+    context
+        .off_peak
+        .admit(
+            "sess_1",
+            "cmd_1",
+            crate::off_peak_control::PendingRun {
+                session: "sess_1".to_owned(),
+                execution_id: "exe_1".to_owned(),
+                off_peak_task_id: "oft_1".to_owned(),
+                ticket_id: "tkt_1".to_owned(),
+                provider_id: "prov".to_owned(),
+                provider_error_code: "3105".to_owned(),
+                selection: Some(run_model.clone()),
+                request_auth: None,
+            },
+        )
+        .unwrap();
+    context
+        .off_peak
+        .turn_started("sess_1", "turn_1", Some("cmd_1"));
+    assert!(port.bind_title(&session, "exe_2").is_none(), "another run");
+    assert!(
+        port.bind_title(&SessionId::new("sess_2"), "exe_1")
+            .is_none(),
+        "another session"
+    );
+    let binding = port.bind_title(&session, "exe_1").expect("an open run");
+    assert_eq!(binding.selection, Some(run_model));
+    // The turn ends and releases its own round; the title's round keeps the run open and the ticket valid.
+    let _ = context.off_peak.turn_finished(
+        "sess_1",
+        "turn_1",
+        &rust_cli_kernel_api::session_api::TurnOutcome::Success,
+    );
+    assert!(context.off_peak.has_open_run("sess_1"));
+    assert!(matches!(
+        context.off_peak.poll_ticket("sess_1", "exe_1"),
+        crate::off_peak_control::Poll::Ready(_)
+    ));
+    drop(binding);
+    // The round's release reads the work: none is left, so the run completes with the title.
+    assert!(!context.off_peak.has_open_run("sess_1"), "completed");
+    assert!(port.bind_title(&session, "exe_1").is_none(), "ended");
+}
+
 /// The port answers the probe from the run store: true only for an open run that holds a selection, and asking holds no
 /// round (the run still completes at its main turn's end).
 #[tokio::test]
