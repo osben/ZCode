@@ -679,3 +679,102 @@ async fn each_send_of_a_renewed_request_has_its_own_attempt_ordinal() {
         .collect();
     assert_eq!(sent, [1, 2, 3]);
 }
+
+/// A ticket source that treats only a provider business error with code 3106 as the run's expired-ticket refusal, as
+/// the Host's does (`refused_as_expired` reads `error.provider()`), and counts its renewals.
+struct ExpiredByCode {
+    tickets: Tickets,
+}
+
+#[async_trait]
+impl rust_cli_kernel_api::off_peak_ticket::OffPeakTicketSource for ExpiredByCode {
+    async fn acquire(&self) -> Result<rust_cli_kernel_api::off_peak_ticket::Ticket, ModelError> {
+        self.tickets.acquire().await
+    }
+
+    fn refused_as_expired(&self, _provider: &str, error: &ModelError) -> bool {
+        error
+            .provider()
+            .is_some_and(|failure| failure.code == "3106")
+    }
+
+    async fn expired(&self, ticket_id: &str) -> Result<(), ModelError> {
+        self.tickets.expired(ticket_id).await
+    }
+}
+
+fn expired_by_code() -> Arc<ExpiredByCode> {
+    Arc::new(ExpiredByCode {
+        tickets: Tickets {
+            issued: Mutex::new(0),
+            refusals: Mutex::new(0),
+            renewed: Mutex::new(Vec::new()),
+        },
+    })
+}
+
+/// The mock's refusal of a run whose active window ran out: HTTP 400, a flat body with the business code.
+fn window_expired() -> Reply {
+    Reply::new(400)
+        .header("content-type", "application/json")
+        .send(json!({"code": 3106, "msg": "off-peak active window expired"}).to_string())
+}
+
+/// A model on `server` (loopback, which no vendor rule maps to Zhipu) whose endpoints do or do not name the ticket.
+async fn ticketed_model(server: &Fixture, ticket_header: bool) -> ProviderModel {
+    let egress = Arc::new(Egress::new(NetworkPolicy::default()).await.unwrap());
+    ProviderModel::new(
+        egress,
+        Arc::new(TicketedEndpoints {
+            base_url: server.url(),
+            ticket_header,
+        }),
+        clock(),
+        RouteOptions {
+            retry: fast_retry(0),
+            ..RouteOptions::default()
+        },
+    )
+}
+
+/// Fork (specs/fork-rust-automations.md, "Who reads the expiry codes"; Node `isOffPeakTicketExpiredCode`): the
+/// ticket-expired code is read whatever the host. The fixture is on loopback, yet a request that names its ticket
+/// reaches the source's `expired` once and is resent on the renewed ticket.
+#[tokio::test]
+async fn an_expiry_code_on_a_non_zhipu_origin_renews_a_ticketed_request() {
+    let server = Fixture::start(vec![
+        window_expired(),
+        Reply::new(200).send(text_response(&["ok"])),
+    ])
+    .await;
+    let source = expired_by_code();
+    let model = ticketed_model(&server, true).await;
+    let mut ticketed = request("hi", QuerySource::MainThread);
+    ticketed.options.off_peak_ticket = Some(rust_cli_kernel_api::off_peak_ticket::TicketSource(
+        source.clone(),
+    ));
+    let events = collect(&model, ticketed).await;
+    assert!(events.iter().all(Result::is_ok), "{events:?}");
+    assert_eq!(server.requests().len(), 2);
+    assert_eq!(*source.tickets.renewed.lock().unwrap(), ["tkt_1"]);
+}
+
+/// The same body on a request that does not name a ticket is an ordinary invalid request: nothing is renewed and
+/// nothing is resent, so a generic request keeps its host-based classification.
+#[tokio::test]
+async fn an_expiry_code_without_a_ticket_is_an_ordinary_invalid_request() {
+    let server = Fixture::start(vec![window_expired()]).await;
+    let source = expired_by_code();
+    let model = ticketed_model(&server, false).await;
+    let mut ticketed = request("hi", QuerySource::MainThread);
+    ticketed.options.off_peak_ticket = Some(rust_cli_kernel_api::off_peak_ticket::TicketSource(
+        source.clone(),
+    ));
+    let events = collect(&model, ticketed).await;
+    assert!(
+        matches!(events.last(), Some(Err(ModelError::InvalidRequest { .. }))),
+        "{events:?}"
+    );
+    assert_eq!(server.requests().len(), 1);
+    assert!(source.tickets.renewed.lock().unwrap().is_empty());
+}
