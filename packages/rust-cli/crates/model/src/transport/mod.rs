@@ -136,15 +136,20 @@ impl Route {
     }
 
     /// 这个端点的错误码表（provider-errors.md §2.2）：只看端点。
-    ///
-    /// Fork (specs/fork-rust-automations.md, "Who reads the expiry codes"): a request that names an off-peak ticket is
-    /// read with the Zhipu codes whatever its host, as Node reads 3102/3106 from any provider business error; without
-    /// it a proxy or loopback origin would turn the ticket-expired refusal into a plain `InvalidRequest`.
     pub(crate) fn vendor(&self, endpoint: &ModelEndpoint) -> Vendor {
+        profiles::vendor(self.table_base_url(endpoint))
+    }
+
+    /// Fork (specs/fork-rust-automations.md, "Who reads the expiry codes"): the table a non-2xx response head is read
+    /// with. A request that names an off-peak ticket is read with the Zhipu codes whatever its host, as Node reads
+    /// 3102/3106 from any provider business error; without it a proxy or loopback origin would turn the
+    /// ticket-expired refusal into a plain `InvalidRequest`. Only the response head is affected: the stream decoder
+    /// keeps the host's vendor, and a renewal is only asked for on a refusal before the stream opened.
+    pub(crate) fn refusal_vendor(&self, endpoint: &ModelEndpoint) -> Vendor {
         if ticket_of(endpoint).is_some() {
             return Vendor::Zhipu;
         }
-        profiles::vendor(self.table_base_url(endpoint))
+        self.vendor(endpoint)
     }
 
     /// 记录方与时钟（没有记录方时 None）。
@@ -626,7 +631,7 @@ impl Connect {
                             tape.text(status, &headers, &body);
                         }
                         errors::classify_response(
-                            self.vendor,
+                            self.route.refusal_vendor(&self.endpoint),
                             self.endpoint.protocol,
                             (status, &headers),
                             &body,

@@ -1243,14 +1243,22 @@ async fn an_open_off_peak_run_skips_the_check_of_the_childs_own_selection() {
             Some(run_binding(Some(rust_cli_kernel_api::testing::selection())));
         let started = harness.call("sess_parent", "Agent", input).await;
         assert!(!started.is_error, "{}", text(&started));
-        assert_eq!(harness.started(1).await.len(), 1);
+        // The child runs on the run's model, not on its own incomplete one.
+        let seen = harness.started(1).await;
+        assert_eq!(seen.len(), 1);
+        assert_eq!(
+            seen[0].request.selection,
+            rust_cli_kernel_api::testing::selection(),
+            "background: {background}"
+        );
     }
 }
 
-/// Fork: a run that holds no selection (its input named no model), or none that is open, overrides nothing: the
-/// child's own selection is checked as before.
+/// Fork: a run that holds no selection (its input named no model), or no run for the session, overrides nothing: the
+/// child's own selection is checked as before. A finished run and a user-owned run are covered by the `OffPeakRuns`
+/// probe tests in protocol-zcode (the fake here only says whether a binding with a selection exists).
 #[tokio::test]
-async fn a_run_without_a_selection_or_a_finished_one_still_refuses_an_incomplete_selection() {
+async fn a_run_without_a_selection_or_no_run_still_refuses_an_incomplete_selection() {
     let harness = desktop_harness();
     harness.catalog.set_models(Arc::new(OneModel));
     harness
@@ -1259,7 +1267,7 @@ async fn a_run_without_a_selection_or_a_finished_one_still_refuses_an_incomplete
             reviewer_without_level(),
         ))));
     let input = json!({"description": "Review", "prompt": "Review.", "subagent_type": "reviewer"});
-    // An open run with no selection, then no run at all (a terminal run binds nothing).
+    // An open run with no selection, then no run at all.
     for binding in [Some(run_binding(None)), None] {
         *harness.off_peak.binding.lock().unwrap() = binding;
         let refused = harness.call("sess_parent", "Agent", input.clone()).await;
@@ -1271,29 +1279,6 @@ async fn a_run_without_a_selection_or_a_finished_one_still_refuses_an_incomplete
         );
     }
     assert!(harness.seen().is_empty());
-}
-
-/// Fork: a run the user took over hands out the user's selection, which overrides the child's own like the run's.
-#[tokio::test]
-async fn a_user_owned_run_with_the_users_selection_skips_the_check_too() {
-    let harness = desktop_harness();
-    harness.catalog.set_models(Arc::new(OneModel));
-    harness
-        .catalog
-        .set_host(Arc::new(ChangingHost(std::sync::Mutex::new(
-            reviewer_without_level(),
-        ))));
-    let mut user = rust_cli_kernel_api::testing::selection();
-    user.model = "user-model".to_owned();
-    *harness.off_peak.binding.lock().unwrap() = Some(run_binding(Some(user)));
-    let started = harness
-        .call(
-            "sess_parent",
-            "Agent",
-            json!({"description": "Review", "prompt": "Review.", "subagent_type": "reviewer"}),
-        )
-        .await;
-    assert!(!started.is_error, "{}", text(&started));
 }
 
 /// Fork: the SendMessage resume checks the current profile like the Agent call, and skips the check under an open run.
@@ -1335,4 +1320,53 @@ async fn a_resume_inside_an_open_off_peak_run_skips_the_check_of_the_childs_own_
     harness.catalog.forget(&SessionId::new("sess_parent"));
     let resumed = harness.call("sess_parent", "SendMessage", send).await;
     assert!(!resumed.is_error, "{}", text(&resumed));
+    // The resumed run is on the run's model, not on the profile's incomplete one.
+    let seen = harness.started(2).await;
+    assert_eq!(
+        seen[1].request.selection,
+        rust_cli_kernel_api::testing::selection()
+    );
+}
+
+/// Fork: a subagent that starts another one asks from its own child session; the run belongs to the root session, so
+/// the probe must be asked about the root (`live.root_of`). Asked about the child session it would see no run and the
+/// incomplete profile would be refused.
+#[tokio::test]
+async fn a_nested_subagent_inside_an_open_off_peak_run_skips_the_check_through_its_root() {
+    let harness = desktop_harness();
+    harness.catalog.set_models(Arc::new(OneModel));
+    harness
+        .catalog
+        .set_host(Arc::new(ChangingHost(std::sync::Mutex::new(
+            reviewer_without_level(),
+        ))));
+    let outer = harness
+        .call(
+            "sess_parent",
+            "Agent",
+            json!({"description": "Outer", "prompt": "Go.", "subagent_type": "general-purpose"}),
+        )
+        .await;
+    assert!(!outer.is_error, "{}", text(&outer));
+    let outer_id = text(&outer)
+        .split("agentId: ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .unwrap()
+        .to_owned();
+    harness.started(1).await;
+    let nested = format!("sess_subagent_{outer_id}");
+    let input = json!({"description": "Review", "prompt": "Review.", "subagent_type": "reviewer"});
+    let refused = harness.call(&nested, "Agent", input.clone()).await;
+    assert!(refused.is_error, "{}", text(&refused));
+
+    *harness.off_peak.binding.lock().unwrap() =
+        Some(run_binding(Some(rust_cli_kernel_api::testing::selection())));
+    let started = harness.call(&nested, "Agent", input).await;
+    assert!(!started.is_error, "{}", text(&started));
+    let seen = harness.started(2).await;
+    assert_eq!(
+        seen[1].request.selection,
+        rust_cli_kernel_api::testing::selection()
+    );
 }

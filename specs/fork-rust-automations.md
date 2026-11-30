@@ -354,9 +354,10 @@ with `off_peak_cancelled`. `refused_as_expired` matches the run's provider and i
 the host. Rust read them only from `ModelError::provider()`, which only the Zhipu classifier attaches, and the classifier
 was chosen by the base URL host. A run behind another origin (a proxy, a loopback mock) therefore saw a plain
 `InvalidRequest`, sent no `ticket_needed`, and the Host marked the run failed with no reason instead of
-`off-peak-ticket-expired`. Rule: `Route::vendor` answers `Zhipu` for any endpoint that carries the off-peak ticket header
-(`TICKET_HEADER`, name compared case-insensitively), whatever its host. Only such a request is affected; a request
-without the header keeps the host rule. Event order for a ticketed request on a non-Zhipu origin: the response
+`off-peak-ticket-expired`. Rule: `Route::refusal_vendor`, the table a non-2xx response head is read with, answers `Zhipu` for any
+endpoint that carries the off-peak ticket header (`TICKET_HEADER`, name compared case-insensitively), whatever its host.
+Only such a request is affected, and only its response head: the stream decoder keeps the host's vendor (a renewal is
+asked for only on a refusal before the stream opened). A request without the header keeps the host rule. Event order for a ticketed request on a non-Zhipu origin: the response
 (HTTP 400, body code 3106) is classified with the Zhipu rules, so the error carries provider code 3106;
 `refused_as_expired` accepts it, the attempt calls `expired(ticket)` once, the run sends `waiting_ticket` then exactly one
 `ticket_needed`, and the request resends on the renewed ticket without spending a retry.
