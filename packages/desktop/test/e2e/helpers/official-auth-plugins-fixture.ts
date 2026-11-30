@@ -1,6 +1,11 @@
 import { once } from "node:events";
 import { readFile, writeFile } from "node:fs/promises";
-import { createServer, type IncomingHttpHeaders } from "node:http";
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import { atomicWritePrivateTextFile, withFileLock } from "@zcode/shared/node";
 
 /*
@@ -89,10 +94,16 @@ export async function prepareOfficialAuthPluginsFixture(options: {
   credentialsFile: string;
 }): Promise<(() => Promise<void>) | null> {
   if (!options.specs.some((spec) => OFFICIAL_AUTH_PLUGINS_SPEC_PATTERN.test(spec))) return null;
+  // Written first: if it throws, nothing is listening and no env is patched yet.
+  // A fake signed-in ZCode account (same shape as the web-remote-control fixtures): the Host builds the identity
+  // headers from the login JWT in this store, one read per request.
+  await writeFile(options.credentialsFile, JSON.stringify(FAKE_ACCOUNT_CREDENTIALS), {
+    mode: 0o600,
+  });
   const requests: RecordedRequest[] = [];
   const mode: FixtureStatus["mode"] = { imageSearch: "ok" };
   let seq = 0;
-  const server = createServer(async (request, response) => {
+  const handle = async (request: IncomingMessage, response: ServerResponse) => {
     const url = new URL(request.url ?? "/", "http://fixture");
     const path = url.pathname;
     const body = await readBody(request);
@@ -219,6 +230,12 @@ export async function prepareOfficialAuthPluginsFixture(options: {
       msg: "",
       data: { configs: {}, builtinModels: [], config_version: "official-auth-plugins" },
     });
+  };
+  const server = createServer((request, response) => {
+    handle(request, response).catch(() => {
+      if (!response.headersSent) response.writeHead(500);
+      response.end();
+    });
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -234,11 +251,6 @@ export async function prepareOfficialAuthPluginsFixture(options: {
   };
   const previous = Object.fromEntries(Object.keys(envPatch).map((key) => [key, process.env[key]]));
   Object.assign(process.env, envPatch);
-  // A fake signed-in ZCode account (same shape as the web-remote-control fixtures): the Host builds the identity
-  // headers from the login JWT in this store, one read per request.
-  await writeFile(options.credentialsFile, JSON.stringify(FAKE_ACCOUNT_CREDENTIALS), {
-    mode: 0o600,
-  });
   return async () => {
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key];

@@ -10,7 +10,6 @@ import {
   waitForPluginControl,
 } from "#e2e/helpers/plugin-management-lifecycle";
 import {
-  FAKE_SITE_ID,
   readFixtureStatus,
   type RecordedRequest,
 } from "#e2e/helpers/official-auth-plugins-fixture";
@@ -77,6 +76,5 @@ describe("Official-auth plugin zcode-site Sites panel (AO-23)", () => {
     expect(listed.length).toBeGreaterThan(0);
     expect(listed.every((entry) => entry.authorization === "Bearer mock-token")).toBe(true);
     expect(listed.at(-1)?.headerNames).toContain("x-zcode-app-version");
-    expect(FAKE_SITE_ID).toBeTruthy();
   });
 });

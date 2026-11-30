@@ -95,6 +95,8 @@ describe("Official-auth plugin image-search (AO-20 to AO-22, AO-26)", () => {
     status = await readFixtureStatus();
     const expiredCalls = calls(status.requests, "tools/call").slice(callsBeforeExpiry);
     expect(expiredCalls.map((entry) => entry.responseStatus)).toEqual([401, 401]);
+    // The retry reuses the connection: no initialize between or after the two attempts.
+    expect(calls(status.requests, "initialize").length).toBe(initializesAfterSignedIn);
     // The agent maps the failure kind official_auth_rejected to this text. Rust adds an "MCP error -32603:" prefix
     // that the Node agent does not, so only the common part is pinned.
     expect(expired).toContain("official MCP rejected the current credential");
