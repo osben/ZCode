@@ -445,6 +445,13 @@ impl rust_cli_kernel_api::off_peak::OffPeakPort for FakeOffPeak {
         self.binding.lock_unpoisoned().clone()
     }
 
+    fn overrides_child_selection(&self, _session: &SessionId) -> bool {
+        self.binding
+            .lock_unpoisoned()
+            .as_ref()
+            .is_some_and(|binding| binding.selection.is_some())
+    }
+
     async fn request(
         &self,
         _session: &SessionId,

@@ -1191,3 +1191,148 @@ async fn a_desktop_main_session_has_no_listagents_tool() {
     let tui_send = tui.agents.registry().find("SendMessage").expect("stays");
     assert!(tui_send.description(&context).contains("ListAgents"));
 }
+
+/// The reviewer profile on `e2e-provider/old-model` with no reasoning level, though the model offers one (Node's
+/// `reasoning-level-missing`).
+fn reviewer_without_level() -> rust_cli_kernel_api::subagent_config::SubagentSnapshot {
+    let mut snapshot = reviewer_on("old-model", "low");
+    if let rust_cli_kernel_api::subagent_config::SubagentSnapshot::Ready { profiles, .. } =
+        &mut snapshot
+    {
+        profiles[0].selection.as_mut().unwrap().reasoning = None;
+    }
+    snapshot
+}
+
+/// An open run's binding that carries the run's own model (Node: the run's selection overrides the child's).
+fn run_binding(
+    selection: Option<rust_cli_kernel_api::model::ModelSelection>,
+) -> rust_cli_kernel_api::off_peak::ChildBinding {
+    rust_cli_kernel_api::off_peak::ChildBinding {
+        execution: "exe_1".to_owned(),
+        selection,
+        ticket: None,
+    }
+}
+
+const MISSING_LEVEL: &str = "Cannot start subagent: No reasoning level selected";
+
+/// Fork (specs/fork-rust-automations.md, "Who decides before the binding"): inside an open off-peak run the run's
+/// model replaces the child's own, so an incomplete profile model is not validated, in the foreground and in the
+/// background. Without that run the same definition is still refused.
+#[tokio::test]
+async fn an_open_off_peak_run_skips_the_check_of_the_childs_own_selection() {
+    for background in [false, true] {
+        let harness = desktop_harness();
+        harness.catalog.set_models(Arc::new(OneModel));
+        harness
+            .catalog
+            .set_host(Arc::new(ChangingHost(std::sync::Mutex::new(
+                reviewer_without_level(),
+            ))));
+        let input = json!({"description": "Review", "prompt": "Review.", "subagent_type": "reviewer", "run_in_background": background});
+        let refused = harness.call("sess_parent", "Agent", input.clone()).await;
+        assert!(refused.is_error, "background: {background}");
+        assert!(
+            text(&refused).starts_with(MISSING_LEVEL),
+            "{}",
+            text(&refused)
+        );
+
+        *harness.off_peak.binding.lock().unwrap() =
+            Some(run_binding(Some(rust_cli_kernel_api::testing::selection())));
+        let started = harness.call("sess_parent", "Agent", input).await;
+        assert!(!started.is_error, "{}", text(&started));
+        assert_eq!(harness.started(1).await.len(), 1);
+    }
+}
+
+/// Fork: a run that holds no selection (its input named no model), or none that is open, overrides nothing: the
+/// child's own selection is checked as before.
+#[tokio::test]
+async fn a_run_without_a_selection_or_a_finished_one_still_refuses_an_incomplete_selection() {
+    let harness = desktop_harness();
+    harness.catalog.set_models(Arc::new(OneModel));
+    harness
+        .catalog
+        .set_host(Arc::new(ChangingHost(std::sync::Mutex::new(
+            reviewer_without_level(),
+        ))));
+    let input = json!({"description": "Review", "prompt": "Review.", "subagent_type": "reviewer"});
+    // An open run with no selection, then no run at all (a terminal run binds nothing).
+    for binding in [Some(run_binding(None)), None] {
+        *harness.off_peak.binding.lock().unwrap() = binding;
+        let refused = harness.call("sess_parent", "Agent", input.clone()).await;
+        assert!(refused.is_error, "{}", text(&refused));
+        assert!(
+            text(&refused).starts_with(MISSING_LEVEL),
+            "{}",
+            text(&refused)
+        );
+    }
+    assert!(harness.seen().is_empty());
+}
+
+/// Fork: a run the user took over hands out the user's selection, which overrides the child's own like the run's.
+#[tokio::test]
+async fn a_user_owned_run_with_the_users_selection_skips_the_check_too() {
+    let harness = desktop_harness();
+    harness.catalog.set_models(Arc::new(OneModel));
+    harness
+        .catalog
+        .set_host(Arc::new(ChangingHost(std::sync::Mutex::new(
+            reviewer_without_level(),
+        ))));
+    let mut user = rust_cli_kernel_api::testing::selection();
+    user.model = "user-model".to_owned();
+    *harness.off_peak.binding.lock().unwrap() = Some(run_binding(Some(user)));
+    let started = harness
+        .call(
+            "sess_parent",
+            "Agent",
+            json!({"description": "Review", "prompt": "Review.", "subagent_type": "reviewer"}),
+        )
+        .await;
+    assert!(!started.is_error, "{}", text(&started));
+}
+
+/// Fork: the SendMessage resume checks the current profile like the Agent call, and skips the check under an open run.
+#[tokio::test]
+async fn a_resume_inside_an_open_off_peak_run_skips_the_check_of_the_childs_own_selection() {
+    use rust_cli_base::sync::LockUnpoisoned;
+    let harness = desktop_harness();
+    harness.catalog.set_models(Arc::new(OneModel));
+    let host = Arc::new(ChangingHost(std::sync::Mutex::new(reviewer_on(
+        "old-model",
+        "low",
+    ))));
+    harness.catalog.set_host(host.clone());
+    let spawned = harness
+        .call(
+            "sess_parent",
+            "Agent",
+            json!({"description": "Review", "prompt": "Review.", "subagent_type": "reviewer"}),
+        )
+        .await;
+    assert!(!spawned.is_error, "{}", text(&spawned));
+    harness.started(1).await;
+
+    *host.0.lock_unpoisoned() = reviewer_without_level();
+    harness.catalog.forget(&SessionId::new("sess_parent"));
+    let send = json!({"to": "agent_1", "message": "Go on."});
+    let refused = harness
+        .call("sess_parent", "SendMessage", send.clone())
+        .await;
+    assert!(refused.is_error, "{}", text(&refused));
+    assert!(
+        text(&refused).starts_with(MISSING_LEVEL),
+        "{}",
+        text(&refused)
+    );
+
+    *harness.off_peak.binding.lock().unwrap() =
+        Some(run_binding(Some(rust_cli_kernel_api::testing::selection())));
+    harness.catalog.forget(&SessionId::new("sess_parent"));
+    let resumed = harness.call("sess_parent", "SendMessage", send).await;
+    assert!(!resumed.is_error, "{}", text(&resumed));
+}

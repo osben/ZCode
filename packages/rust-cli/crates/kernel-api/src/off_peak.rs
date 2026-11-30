@@ -84,6 +84,15 @@ pub trait OffPeakPort: Send + Sync {
         None
     }
 
+    /// Fork (Node `resolveSubagentSelection` inside an open run): whether a subagent of top-level `session` would be
+    /// started on the run's selection (the user's once the run was taken over) instead of its own. Read-only: it
+    /// retains no round and sends nothing, unlike [`Self::child_binding`]. True when the session's run is not terminal
+    /// and holds that selection; the child's own selection is then never validated. The model the child runs on is
+    /// still decided only by `child_binding` at spawn.
+    fn overrides_child_selection(&self, _session: &SessionId) -> bool {
+        false
+    }
+
     /// Fork: whether the off-peak tools are offered to `session`: its own flag when it was created or resumed with
     /// one, the workspace policy otherwise (Node injects `offPeakPort` into a session's runtime only then, so the model
     /// sees OffPeakCreate and OffPeakList only in such a session).

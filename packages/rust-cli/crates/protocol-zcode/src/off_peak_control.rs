@@ -557,6 +557,21 @@ impl OffPeakRuns {
             .and_then(|run| run.user_selection.clone())
     }
 
+    /// Whether a subagent started now in `session` would run on the run's selection (the user's once the run was taken
+    /// over) instead of its own: the run is open and that selection exists (Node `runExploreAgent`:
+    /// `!lifecycle.terminal`, then `ownedByUser ? sessionSelection : offPeak.selection`, applied when present). A read
+    /// only: unlike [`Self::bind_child`] it holds no round, so asking changes nothing.
+    pub(crate) fn overrides_child_selection(&self, session: &str) -> bool {
+        self.lock().get(session).is_some_and(|run| {
+            !run.lifecycle.terminal()
+                && if run.lifecycle.owned_by_user() {
+                    run.user_selection.is_some()
+                } else {
+                    run.selection.is_some()
+                }
+        })
+    }
+
     /// Node `getOffPeakExecution(this)` with `createChildBinding` and the choice of the child's model, for the session's
     /// current run (a start or a resume alike), in one step under the run's lock, so a takeover
     /// cannot land between the two: a run that is not the user's hands out its model and a ticket (a round is held for

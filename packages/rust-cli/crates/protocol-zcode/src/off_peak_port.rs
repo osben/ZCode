@@ -111,6 +111,12 @@ impl OffPeakPort for HostOffPeak {
         })
     }
 
+    fn overrides_child_selection(&self, session: &SessionId) -> bool {
+        self.context
+            .off_peak
+            .overrides_child_selection(session.as_str())
+    }
+
     fn tools_enabled(&self, session: &SessionId) -> bool {
         self.context.off_peak.tools_enabled(session.as_str())
     }

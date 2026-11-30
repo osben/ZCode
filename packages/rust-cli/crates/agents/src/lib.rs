@@ -230,6 +230,23 @@ impl Core {
             .upgrade()
             .map(|registry| registry as Arc<dyn ToolRegistry>)
     }
+
+    /// Fork (specs/fork-rust-automations.md, "Who decides before the binding"): Node's `Cannot start subagent: ...` for
+    /// a definition's own selection, except inside an open off-peak run whose selection overrides the child's (the
+    /// child is then started on the run's model, and its own is never validated). `session` is the one that starts
+    /// or resumes the child; its root session owns the run.
+    pub(crate) async fn selection_refusal(
+        &self,
+        definition: &AgentDefinition,
+        session: &SessionId,
+    ) -> Option<String> {
+        if let Some(port) = &self.ports.off_peak
+            && port.overrides_child_selection(&self.live.root_of(session))
+        {
+            return None;
+        }
+        self.catalog.selection_refusal(definition).await
+    }
 }
 
 /// 主线程的工具：基础工具在前，本 crate 的工具在后。

@@ -255,3 +255,41 @@ async fn a_create_from_a_session_running_an_off_peak_run_is_refused_before_any_r
     assert_eq!(next(&mut lines).await["method"], "offPeak/create");
     drop(asking);
 }
+
+/// The port answers the probe from the run store: true only for an open run that holds a selection, and asking holds no
+/// round (the run still completes at its main turn's end).
+#[tokio::test]
+async fn the_port_probe_answers_from_the_open_run() {
+    let (_scope, context, _lines, _host_out) = connected();
+    let port = HostOffPeak::new(context.clone());
+    let session = SessionId::new("sess_1");
+    assert!(!port.overrides_child_selection(&session), "no run");
+    let run = |selection| crate::off_peak_control::PendingRun {
+        session: "sess_1".to_owned(),
+        execution_id: "exe_1".to_owned(),
+        off_peak_task_id: "oft_1".to_owned(),
+        ticket_id: "tkt_1".to_owned(),
+        provider_id: "prov".to_owned(),
+        provider_error_code: "3105".to_owned(),
+        selection,
+        request_auth: None,
+    };
+    context
+        .off_peak
+        .admit(
+            "sess_1",
+            "cmd_1",
+            run(Some(rust_cli_kernel_api::testing::selection())),
+        )
+        .unwrap();
+    context
+        .off_peak
+        .turn_started("sess_1", "turn_1", Some("cmd_1"));
+    assert!(port.overrides_child_selection(&session));
+    assert!(!port.overrides_child_selection(&SessionId::new("sess_2")));
+    context.off_peak.control(
+        "sess_1",
+        &json!({"sessionId": "sess_1", "executionId": "exe_1", "action": "cancel"}),
+    );
+    assert!(!port.overrides_child_selection(&session), "cancelled");
+}
