@@ -1,6 +1,8 @@
 //! `-p` 的入口（docs/specs/rust-cli/headless.md；cli-args.md §14.3）：读输入、组装（与交互界面共用 [`crate::assemble`]）、
 //! 跑 headless。夹在阶段之间的只有 `--session-id` 的检查；建好内核之后短等 MCP（ext.md §3.3.1）。
 
+use std::sync::Arc;
+
 use anyhow::Result;
 use rust_cli_base::names::env;
 use rust_cli_headless::{InputFormat, Output, PrintOptions, Stamps};
@@ -32,7 +34,7 @@ async fn print(invocation: Invocation, run: &ControllerRun) -> Result<u8> {
         model_io,
         ..
     } = run;
-    let spec = Controller::print(CliInputs::of(&invocation), &facts.hooks);
+    let mut spec = Controller::print(CliInputs::of(&invocation), &facts.hooks);
     let Invocation {
         prompt,
         target,
@@ -58,6 +60,12 @@ async fn print(invocation: Invocation, run: &ControllerRun) -> Result<u8> {
         Some(uuid) => Some(setup::fresh_session_id(opened.store.as_ref(), &uuid).await?),
         None => None,
     };
+    // Fork (specs/fork-rust-lsp.md "Plain CLI runs"): one language-server host for the run, the sessions' code
+    // intelligence, stopped before the entry finishes. A remote primary has none.
+    let language_servers = crate::lsp::for_run(&spec, &opened, facts, paths);
+    spec.code_intelligence = language_servers
+        .clone()
+        .map(|host| host as Arc<dyn rust_cli_kernel_api::lsp::CodeIntelligence>);
     let ported = assemble::ports(&spec, facts, opened, (clock, model_io)).await?;
     let built = assemble::kernel(&spec, facts, ported, clock).await?;
     // Fork (specs/fork-rust-workspace-plugins-mcp.md): a resumed session may live in another
@@ -135,6 +143,7 @@ async fn print(invocation: Invocation, run: &ControllerRun) -> Result<u8> {
     if let Some(peers) = built.peers {
         peers.shutdown().await;
     }
+    crate::lsp::stop_at_exit(language_servers.as_ref()).await;
     printed?;
     // 未信任的项目 hooks 被跳过：按 Node 写一段提示到 stderr（config.md §4.4）。
     if let Some(pending) = &built.opened.config.pending {

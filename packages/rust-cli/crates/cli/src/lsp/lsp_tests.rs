@@ -239,6 +239,22 @@ async fn fixture_config(
     user_dirs: bool,
     store: Option<Arc<dyn StoreQueries>>,
 ) -> Fixture {
+    fixture_cli(project_files, user_dirs, store, Cli::default()).await
+}
+
+/// What a plain CLI run adds to the host: `--plugin-dir` entries and the `--settings` layer.
+#[derive(Default)]
+struct Cli {
+    session_dirs: Vec<EnvPath>,
+    flag: Option<Map<String, Value>>,
+}
+
+async fn fixture_cli(
+    project_files: &[(&str, serde_json::Value)],
+    user_dirs: bool,
+    store: Option<Arc<dyn StoreQueries>>,
+    cli: Cli,
+) -> Fixture {
     let home = tempfile::tempdir().unwrap();
     let official = home
         .path()
@@ -293,6 +309,8 @@ async fn fixture_config(
         preferences: preferences.as_path().to_path_buf(),
         launcher,
         store,
+        session_dirs: cli.session_dirs,
+        flag: cli.flag,
     });
     Fixture {
         _home: home,
@@ -1137,4 +1155,137 @@ async fn a_workspace_in_another_environment_has_no_language_servers() {
         .await
         .unwrap_err();
     assert_eq!(error.code, "lsp_no_server_for_file");
+}
+
+/// specs/fork-rust-lsp.md "Plain CLI runs", acceptance 1: `--plugin-dir` entries are the session plugins the host
+/// loads, so a server a `--plugin-dir` plugin declares is declared for the run.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_plugin_dir_flag_declares_its_server() {
+    let without = fixture(&[]).await;
+    assert!(
+        !without
+            .host
+            .servers("/Users/dev/a")
+            .await
+            .iter()
+            .any(|server| server.id == "kit@inline/vue")
+    );
+    let with = fixture_cli(
+        &[],
+        false,
+        None,
+        Cli {
+            session_dirs: vec![EnvPath::new(KIT)],
+            ..Cli::default()
+        },
+    )
+    .await;
+    let servers = with.host.servers("/Users/dev/a").await;
+    let kit = servers
+        .iter()
+        .find(|server| server.id == "kit@inline/vue")
+        .unwrap_or_else(|| panic!("{servers:?}"));
+    // The option the user config gives the plugin reaches the template, as for a session.
+    assert_eq!(kit.args, ["--fast"]);
+}
+
+/// Acceptance 1: the `--settings` layer feeds the plugin view the host reads.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_settings_flag_declares_its_plugins() {
+    let flag = json!({"plugins": {"dirs": [KIT]}});
+    let with = fixture_cli(
+        &[],
+        false,
+        None,
+        Cli {
+            flag: flag.as_object().cloned(),
+            ..Cli::default()
+        },
+    )
+    .await;
+    assert!(
+        with.host
+            .servers("/Users/dev/a")
+            .await
+            .iter()
+            .any(|server| server.id == "kit@inline/vue")
+    );
+    let without = fixture(&[]).await;
+    assert!(
+        !without
+            .host
+            .servers("/Users/dev/a")
+            .await
+            .iter()
+            .any(|server| server.id == "kit@inline/vue")
+    );
+}
+
+fn inputs_for_build() -> HostInputs {
+    let (launcher, _launched) = fake_launcher();
+    let home = std::env::temp_dir();
+    HostInputs {
+        files: Arc::new(MemoryEnvironment::new(EnvFacts {
+            cwd: EnvPath::new("/w"),
+            platform: "darwin".to_owned(),
+            os_version: "Darwin".to_owned(),
+            shell: "zsh".to_owned(),
+            is_git_repo: false,
+            home: Some(EnvPath::new("/h")),
+            uid: None,
+        })),
+        environment: EnvironmentId::new("local"),
+        paths: StoragePaths::resolve(&Default::default(), &home, &home),
+        process_env: EnvSnapshot::from(Vec::new()),
+        view_host: false,
+        preferences: home.join("fork_lsp_preferences.json"),
+        launcher,
+        store: None,
+        session_dirs: Vec::new(),
+        flag: None,
+    }
+}
+
+/// Acceptance 2: only a local primary env gets a host.
+#[test]
+fn only_a_local_primary_builds_a_host() {
+    assert!(Host::for_primary(true, inputs_for_build()).is_some());
+    assert!(Host::for_primary(false, inputs_for_build()).is_none());
+}
+
+/// Acceptance 3: `shutdown` stops every running server gracefully, and a second call is harmless.
+#[cfg(unix)]
+#[tokio::test]
+async fn shutdown_stops_every_server_gracefully() {
+    let mut fixture = fixture(&[]).await;
+    install(&fixture.bin, "typescript-language-server");
+    let session = SessionId::new("s1");
+    let root = reference("/Users/dev/a");
+    let here = workspace("/Users/dev/a");
+    fixture
+        .host
+        .prewarm(&session, &root, "/Users/dev/a/x.ts")
+        .await;
+    let mut process = fixture.launched.recv().await.unwrap();
+    process.initialize(json!({})).await;
+    for _ in 0..500 {
+        if state_of(&fixture.host, &here).await.0 == "ready" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    }
+    assert_eq!(state_of(&fixture.host, &here).await.0, "ready");
+    let stop = fixture.host.shutdown();
+    let server = async {
+        let shutdown = process.expect("shutdown").await;
+        process.reply(&shutdown, serde_json::Value::Null).await;
+        process.expect("exit").await;
+        process.exit("exited (code 0, signal none)");
+    };
+    tokio::join!(stop, server);
+    assert_eq!(state_of(&fixture.host, &here).await.0, "stopped");
+    fixture.host.shutdown().await;
+    fixture.host.session_closed(&session);
 }
