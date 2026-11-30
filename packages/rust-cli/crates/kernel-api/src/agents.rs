@@ -67,6 +67,10 @@ pub struct AgentNotice {
     pub status: crate::env_shell::BackgroundStatus,
     /// 完整的通知文本（含 `<system-reminder>` 包装），作为 meta user 消息提交。
     pub text: String,
+    /// Fork (slice 3 layer B): the off-peak run the ended agent belongs to (Node stamps the queued command with the source
+    /// task's `offPeakExecutionId`). The session turns it into the notification turn's binding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub off_peak_execution: Option<String>,
 }
 
 /// Fork (node_desktop): one event of a subagent run in its own child session. The run writes the child session
@@ -130,6 +134,9 @@ pub enum AgentSignal {
     /// （Node 的 subagent-message 命令）。
     SubagentMessage {
         text: String,
+        /// Fork (slice 3 layer B): the off-peak run the sending subagent belongs to (see [`AgentNotice`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        off_peak_execution: Option<String>,
     },
     /// Fork (9.38, W7-7c): a workflow run's model-visible notice (an escalation, a stall, a blocked reminder). `text` is the
     /// complete notice (Node's `enqueueBackgroundTaskNotification` with no `<task-notification>` envelope). Not acked and not
@@ -174,6 +181,16 @@ pub trait AgentSignals: Send + Sync {
     /// snapshot. The default (no agents) has none.
     async fn off_peak_work(&self, _session: &SessionId, _execution: &str) -> OffPeakAgentWork {
         OffPeakAgentWork::default()
+    }
+
+    /// Fork (slice 3 layer B, Node `OffPeakRuntimeExecution.cancel`): stops the background subagents of off-peak run
+    /// `execution` in top-level `session`, as a user stop of each does. Default: none.
+    async fn off_peak_stop(
+        &self,
+        _session: &SessionId,
+        _execution: &str,
+        _operation: crate::env::OperationContext,
+    ) {
     }
 
     /// 顶层会话里还在跑的后台子代理的描述与状态（`/tasks`，docs/specs/rust-cli/tui-display.md §3.1）。
