@@ -40,8 +40,31 @@ pub struct ChildBinding {
     pub ticket: Option<crate::off_peak_ticket::TicketSource>,
 }
 
+/// What a notification turn of top-level session `session` runs on when its notice belongs to an open off-peak run (see
+/// [`OffPeakPort::bind_notice_turn`]): the run's model and a ticket for it, chosen together.
+#[derive(Debug, Clone)]
+pub struct NoticeTurnBinding {
+    /// None when the run's input named no model: the turn keeps the session's.
+    pub selection: Option<crate::model::ModelSelection>,
+    pub ticket: crate::off_peak_ticket::TicketSource,
+}
+
 #[async_trait]
 pub trait OffPeakPort: Send + Sync {
+    /// Fork (slice 3 layer B, Node `prepareOffPeakTurn` with `ownsTurn`): a notification turn `turn` of `session` whose
+    /// notices came from work of the run `execution`, after the run's own turn. In one step under the run's lock: when the run
+    /// is open and not the user's, the turn becomes the run's turn (it holds a model round of the run, and its end is the
+    /// run's main end) and gets the run's model and a ticket; otherwise None and the turn stays ordinary. Called before the
+    /// turn's `TurnStarted` event is appended.
+    fn bind_notice_turn(
+        &self,
+        _session: &SessionId,
+        _turn: &crate::ids::TurnId,
+        _execution: &str,
+    ) -> Option<NoticeTurnBinding> {
+        None
+    }
+
     /// Fork (slice 3 layer B): the ticket source of the open run `execution`, whichever session asks: the requests of
     /// its turn and of the subagents it started are sent on it. None when no such run is open.
     fn ticket(

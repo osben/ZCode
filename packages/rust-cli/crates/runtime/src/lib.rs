@@ -195,6 +195,8 @@ pub struct LocalKernel {
     detached: Arc<rust_cli_session::DetachedAsks>,
     /// Fork: each queued input runs as its own turn, like the Node desktop agent ([`Extensions::node_desktop`]).
     one_input_per_turn: bool,
+    /// Fork (slice 3 layer B): the Host's off-peak port, for the sessions' notification turns.
+    off_peak_port: Option<Arc<dyn rust_cli_kernel_api::off_peak::OffPeakPort>>,
     /// Fork: goals run like the Node desktop agent ([`Extensions::node_desktop`]).
     desktop_goals: bool,
     /// Fork: `/fork` while a turn runs, like the Node desktop agent ([`Extensions::node_desktop`]).
@@ -589,6 +591,7 @@ impl LocalKernel {
             peers: extensions.peers,
             detached,
             one_input_per_turn: extensions.node_desktop,
+            off_peak_port: extensions.off_peak.clone(),
             desktop_goals: extensions.node_desktop,
             fork_while_running: extensions.node_desktop,
             error_holds_queue: extensions.node_desktop,

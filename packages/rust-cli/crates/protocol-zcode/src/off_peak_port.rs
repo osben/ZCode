@@ -59,6 +59,31 @@ impl OffPeakPort for HostOffPeak {
         ))))
     }
 
+    fn bind_notice_turn(
+        &self,
+        session: &SessionId,
+        turn: &rust_cli_kernel_api::ids::TurnId,
+        execution: &str,
+    ) -> Option<rust_cli_kernel_api::off_peak::NoticeTurnBinding> {
+        let selection =
+            self.context
+                .off_peak
+                .bind_notice_turn(session.as_str(), turn.as_str(), execution)?;
+        let sink: Arc<dyn LifecycleSink> = Arc::new(PeerLifecycle {
+            context: self.context.clone(),
+        });
+        // The turn's own round is the one `bind_notice_turn` retained and `turn_finished` releases, so the source holds none.
+        Some(rust_cli_kernel_api::off_peak::NoticeTurnBinding {
+            selection,
+            ticket: TicketSource(Arc::new(RunTickets::new(
+                self.context.off_peak.clone(),
+                session.as_str().to_owned(),
+                execution,
+                sink,
+            ))),
+        })
+    }
+
     fn child_binding(
         &self,
         session: &SessionId,

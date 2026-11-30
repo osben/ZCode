@@ -59,7 +59,12 @@ fn signals_round_trip() {
             agent: AgentId::new("agent_1"),
             status: crate::env_shell::BackgroundStatus::Completed,
             text: "<system-reminder>…</system-reminder>".to_owned(),
+            off_peak_execution: Some("exe_1".to_owned()),
         }),
+        AgentSignal::SubagentMessage {
+            text: "<subagent-message/>".to_owned(),
+            off_peak_execution: None,
+        },
         AgentSignal::TasksChanged {
             tasks: json!([{"id": "1"}]),
         },

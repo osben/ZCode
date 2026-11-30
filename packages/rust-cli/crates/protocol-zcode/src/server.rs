@@ -708,9 +708,17 @@ impl Server {
                 .map(Reply::new),
             "v4/conversation/rowsRange" => self.rows_range(&params).await.map(Reply::new),
             "v4/conversation/offPeakControl" => {
-                crate::off_peak_control::control_request(&self.context, &params)
-                    .await
-                    .map(Reply::new)
+                let reply = crate::off_peak_control::control_request(&self.context, &params).await;
+                // Fork (slice 3 layer B): an accepted cancel also ends the run's work in the session (Node `cancel`).
+                if params["action"] == "cancel"
+                    && matches!(&reply, Ok(answer) if answer["accepted"] == true)
+                    && let (Some(session), Some(execution)) =
+                        (params["sessionId"].as_str(), params["executionId"].as_str())
+                    && let Some(live) = self.bridge.get(&SessionId::new(session))
+                {
+                    live.handle.off_peak_cancel(execution).await;
+                }
+                reply.map(Reply::new)
             }
             "v4/conversation/contextComposition" => crate::context_composition::read(self, &params)
                 .await

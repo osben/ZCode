@@ -595,6 +595,32 @@ impl AgentSignals for Signals {
         rust_cli_kernel_api::agents::OffPeakAgentWork { running, notifying }
     }
 
+    /// Fork (slice 3 layer B, Node `OffPeakRuntimeExecution.cancel`): each background subagent that inherited `execution` is
+    /// stopped as a user stop does (`/tasks`); its terminal notice is stamped with the run and dropped by the session.
+    async fn off_peak_stop(
+        &self,
+        session: &SessionId,
+        execution: &str,
+        operation: rust_cli_kernel_api::env::OperationContext,
+    ) {
+        let ours: Vec<AgentId> = self
+            .0
+            .live
+            .background_in(session)
+            .iter()
+            .filter(|agent| agent.off_peak_execution.as_deref() == Some(execution))
+            .map(|agent| agent.agent.clone())
+            .collect();
+        for agent in ours {
+            if let Err(error) = self
+                .stop_task(session, agent.as_str(), operation.clone())
+                .await
+            {
+                tracing::warn!(%error, agent = %agent, "an off-peak subagent was not stopped");
+            }
+        }
+    }
+
     async fn background_entries(
         &self,
         session: &SessionId,

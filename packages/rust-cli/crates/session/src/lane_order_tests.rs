@@ -13,6 +13,7 @@ fn terminal(agent: &str) -> Waiting {
         agent: AgentId::new(agent),
         status: BackgroundStatus::Completed,
         text: format!("<task-notification>{agent}</task-notification>"),
+        off_peak_execution: None,
     })
 }
 

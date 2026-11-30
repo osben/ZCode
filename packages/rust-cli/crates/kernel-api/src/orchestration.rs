@@ -623,6 +623,18 @@ pub trait ContextBuilder: Send + Sync {
         self.turn_attachments(request, history).await
     }
 
+    /// Fork (slice 3 layer B, Node `refreshOffPeakTurnAfterTakeover` with `rebuildContextPrefix`): the model identity
+    /// announcement for `request.selection`, or None when the history already announces it. The loop asks for it when the
+    /// user took an off-peak run over and the turn moved to their model, so the very next request already tells the new
+    /// model who it is; the other per-model text (the harness sentence) is built again on every request. Default: none.
+    async fn model_announcement(
+        &self,
+        _request: ContextRequest,
+        _history: &[Message],
+    ) -> Result<Option<AttachmentMessage>, OrchestrationError> {
+        Ok(None)
+    }
+
     /// Fork (slice 5): the loop could not store the batch of attachments it was given (Node's `persistAnnouncements` threw).
     /// What the context took for the batch and keeps once (a finished dream's `memory_update`) is given back for the next
     /// request. Default: nothing is held.

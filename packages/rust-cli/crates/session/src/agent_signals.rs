@@ -26,7 +26,10 @@ impl Actor {
             }
             AgentSignal::Notice(notice) => self.on_agent_notice(notice).await,
             AgentSignal::Stall(stall) => self.on_agent_stall(stall).await,
-            AgentSignal::SubagentMessage { text } => self.on_subagent_message(text).await,
+            AgentSignal::SubagentMessage {
+                text,
+                off_peak_execution,
+            } => self.on_subagent_message(text, off_peak_execution).await,
             AgentSignal::WorkflowNotice { text, workflow } => {
                 self.on_workflow_notice(text, workflow).await
             }
@@ -50,11 +53,20 @@ impl Actor {
 
     /// A child's RespondToCoordinator message (Node `enqueueSubagentMessage`): queued as a `next` item, merged at the
     /// next tool boundary, or it opens a turn when the session is idle. It is not background work and not acknowledged.
-    async fn on_subagent_message(&mut self, text: String) {
+    async fn on_subagent_message(&mut self, text: String, off_peak: Option<String>) {
         if self.closing.is_some() {
             return;
         }
-        self.inbox.push_notice(Waiting::SubagentMessage(text));
+        // Fork (slice 3 layer B): a message of a run's subagent after the run was cancelled is dropped (Node
+        // `offPeakCancelled`) and otherwise carries the run's stamp.
+        if off_peak
+            .as_deref()
+            .is_some_and(|run| self.off_peak_shells.is_cancelled(run))
+        {
+            return;
+        }
+        self.inbox
+            .push_stamped(Waiting::SubagentMessage(text), off_peak);
         if self.running.is_none() {
             self.start_next().await;
         }

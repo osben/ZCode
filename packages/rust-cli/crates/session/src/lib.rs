@@ -51,6 +51,7 @@ mod metering_tests;
 mod mode;
 mod monitors;
 mod notices;
+mod off_peak_shells;
 mod peer_receipts;
 mod peer_restore;
 mod peers;
@@ -163,6 +164,10 @@ pub struct SessionDeps {
     /// (its queue drains one item per turn), and a batch of task notifications that opens a turn is one user
     /// message with a text block per notification, as Node stores it. The app-server turns it on.
     pub one_input_per_turn: bool,
+    /// Fork (slice 3 layer B): the Host's off-peak port. A notification turn whose notices came from an off-peak run's
+    /// work asks it for the run's model and ticket ([`rust_cli_kernel_api::off_peak::OffPeakPort::bind_notice_turn`]).
+    /// None outside the desktop Host.
+    pub off_peak: Option<Arc<dyn rust_cli_kernel_api::off_peak::OffPeakPort>>,
     /// Fork: goals run like the Node desktop agent: Node's continuation prompt, pause and resume,
     /// and `KernelEvent::GoalChanged` for the App's goal panel. The app-server turns it on.
     pub desktop_goals: bool,
@@ -607,11 +612,45 @@ impl SessionHandle for Session {
         self.deps.agents.child_run(child)
     }
 
+    /// The run's subagents (agents) and its background commands (the actor's tags and the shell ledger), read in this
+    /// order and before the caller's busy answer.
     async fn off_peak_work(
         &self,
         execution: &str,
     ) -> rust_cli_kernel_api::agents::OffPeakAgentWork {
-        self.deps.agents.off_peak_work(&self.id, execution).await
+        let agents = self.deps.agents.off_peak_work(&self.id, execution).await;
+        let shells = self
+            .ask(|reply| Request::OffPeakShells {
+                execution: execution.to_owned(),
+                reply,
+            })
+            .await
+            .unwrap_or_default();
+        rust_cli_kernel_api::agents::OffPeakAgentWork {
+            running: agents.running || shells.running,
+            notifying: agents.notifying || shells.notifying,
+        }
+    }
+
+    async fn off_peak_cancel(&self, execution: &str) {
+        let _ = self
+            .ask(|reply| Request::OffPeakCancel {
+                execution: execution.to_owned(),
+                reply,
+            })
+            .await;
+        if let Ok(meta) = self.ask(|reply| Request::Meta { reply }).await {
+            let context = self.deps.operations.next(
+                meta.workspace.environment.clone(),
+                rust_cli_kernel_api::env::Origin::User {
+                    session: Some(self.id.clone()),
+                },
+            );
+            self.deps
+                .agents
+                .off_peak_stop(&self.id, execution, context)
+                .await;
+        }
     }
 
     /// 子代理列表与后台任务的同一份快照（修复线 F34，tui-panels.md §0）：actor 只给出工作区，命令与子代理在调用方的

@@ -68,8 +68,10 @@ struct Run {
     lifecycle: OffPeakLifecycle,
     /// The credentials the Host sent with the ticket it installed by `replace_ticket` (None for the start ticket).
     request_auth: Option<SuppliedAuth>,
-    /// The turn the run's input started (Node's `ownsTurn`): the turn whose end releases the run's idle round.
-    turn: Option<String>,
+    /// The turns the run owns (Node's `ownsTurn`): the one its input started and the notification turns bound to it. Each end
+    /// releases that turn's round. More than one can be listed: the actor binds the next turn right after it appends the
+    /// previous turn's end, before the Host's pump has handled that event.
+    turns: Vec<String>,
     /// The last read of the run's background agents and of the session's busy answer (`refresh_work`).
     agents: OffPeakAgentWork,
     busy: bool,
@@ -84,7 +86,7 @@ impl Run {
     /// the run's background agents, and their notices not yet committed. Queued inputs are in `busy`.
     fn work(&self) -> WorkSnapshot {
         WorkSnapshot {
-            main_running: self.turn.is_some() || self.busy,
+            main_running: !self.turns.is_empty() || self.busy,
             background_running: self.agents.running,
             pending_notifications: self.agents.notifying,
             pending_inputs: false,
@@ -175,7 +177,7 @@ impl OffPeakRuns {
                 provider_error_code: provider_error_code.to_owned(),
                 lifecycle: OffPeakLifecycle::new(ticket_id),
                 request_auth: None,
-                turn: None,
+                turns: Vec::new(),
                 agents: OffPeakAgentWork::default(),
                 busy: false,
                 user_selection: None,
@@ -370,7 +372,7 @@ impl OffPeakRuns {
             return;
         }
         if let Some(run) = self.lock().get_mut(session) {
-            run.turn = Some(turn.to_owned());
+            run.turns.push(turn.to_owned());
             run.selection = pending.selection;
         }
         self.changed.notify_waiters();
@@ -383,10 +385,10 @@ impl OffPeakRuns {
         let Some(run) = runs.get_mut(session) else {
             return Vec::new();
         };
-        if run.turn.as_deref() != Some(turn) {
+        let Some(at) = run.turns.iter().position(|owned| owned == turn) else {
             return Vec::new();
-        }
-        run.turn = None;
+        };
+        run.turns.remove(at);
         run.lifecycle.main_ended(lifecycle_outcome(outcome));
         // The turn is still counted as running here: this runs inside the event of its end, before the agents' work
         // and the session's queue are read. The read that follows (`refresh_work`) completes the run or leaves it
@@ -580,6 +582,29 @@ impl OffPeakRuns {
         })
     }
 
+    /// Fork (slice 3 layer B, Node `prepareOffPeakTurn` with `ownsTurn`): notification turn `turn` of `session`, caused by work
+    /// of run `execution` after the run's own turn, becomes the run's turn. In one step under the run's lock: an open run
+    /// that is not the user's and holds a model round for the turn, records it in `run.turns` (its end is
+    /// the run's main end, [`Self::turn_finished`]) and hands out the run's model. Otherwise None: the turn is ordinary.
+    pub(crate) fn bind_notice_turn(
+        &self,
+        session: &str,
+        turn: &str,
+        execution: &str,
+    ) -> Option<Option<rust_cli_kernel_api::model::ModelSelection>> {
+        let mut runs = self.lock();
+        let run = runs
+            .get_mut(session)
+            .filter(|run| run.execution_id == execution && !run.lifecycle.terminal())?;
+        if run.lifecycle.owned_by_user() || !run.lifecycle.retain_idle_model_round() {
+            return None;
+        }
+        run.turns.push(turn.to_owned());
+        let selection = run.selection.clone();
+        self.changed.notify_waiters();
+        Some(selection)
+    }
+
     /// The child that held a round of run `execution` ended: the round is released, and with it the ticket of a run the
     /// user took over. Returns the notifications that caused.
     pub(crate) fn release_child_round(&self, session: &str, execution: &str) -> Vec<Value> {
@@ -757,3 +782,7 @@ pub(crate) async fn control_request(
 #[cfg(test)]
 #[path = "off_peak_control_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "off_peak_notice_turn_tests.rs"]
+mod notice_turn_tests;

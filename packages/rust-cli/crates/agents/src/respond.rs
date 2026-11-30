@@ -189,7 +189,11 @@ impl RespondToCoordinator {
                         }
                     }
                     None => {
-                        self.core.hub.subagent_message(&live.parent, message);
+                        self.core.hub.subagent_message(
+                            &live.parent,
+                            message,
+                            live.off_peak_execution.clone(),
+                        );
                         Ok(response_id)
                     }
                 }

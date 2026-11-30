@@ -35,7 +35,7 @@ struct Channel {
     /// 无进展提醒（不 ack，不计入 `pending`）：交给订阅方时就从这里取走。
     stalls: Vec<(u64, AgentStall)>,
     /// 子代理发给这个会话的消息（RespondToCoordinator；不 ack）：交给订阅方时从这里取走。
-    messages: Vec<(u64, String)>,
+    messages: Vec<(u64, String, Option<String>)>,
     /// 工作流 run 的模型可见通知（9.38，W7-7c；不 ack，不计入后台工作）：交给订阅方时从这里取走。
     workflows: Vec<(u64, String, Option<serde_json::Value>)>,
 }
@@ -102,8 +102,16 @@ fn next_signal(channel: &mut Channel, cursor: &Cursor) -> Option<(u64, AgentSign
     let message = channel
         .messages
         .iter()
-        .find(|(order, _)| *order > cursor.delivered)
-        .map(|(order, text)| (*order, AgentSignal::SubagentMessage { text: text.clone() }));
+        .find(|(order, _, _)| *order > cursor.delivered)
+        .map(|(order, text, execution)| {
+            (
+                *order,
+                AgentSignal::SubagentMessage {
+                    text: text.clone(),
+                    off_peak_execution: execution.clone(),
+                },
+            )
+        });
     let workflow = channel
         .workflows
         .iter()
@@ -125,7 +133,7 @@ fn next_signal(channel: &mut Channel, cursor: &Cursor) -> Option<(u64, AgentSign
         channel.stalls.retain(|(stalled, _)| *stalled != order);
     }
     if matches!(signal, AgentSignal::SubagentMessage { .. }) {
-        channel.messages.retain(|(sent, _)| *sent != order);
+        channel.messages.retain(|(sent, _, _)| *sent != order);
     }
     if matches!(signal, AgentSignal::WorkflowNotice { .. }) {
         channel.workflows.retain(|(sent, _, _)| *sent != order);
@@ -184,6 +192,7 @@ impl Hub {
         agent: AgentId,
         status: BackgroundStatus,
         text: String,
+        off_peak_execution: Option<String>,
     ) -> u64 {
         let seq = {
             let mut channels = self.channels();
@@ -194,6 +203,7 @@ impl Hub {
                 agent,
                 status,
                 text,
+                off_peak_execution,
             };
             let order = channel.order();
             channel.pending.push((order, notice));
@@ -217,12 +227,17 @@ impl Hub {
 
     /// 子代理的消息进了父会话的信号通道（RespondToCoordinator 的“已排队”）。不进 `pending`：不算后台工作，也不 ack；
     /// 会话的 actor 交出时取走它。
-    pub(crate) fn subagent_message(&self, session: &SessionId, text: String) {
+    pub(crate) fn subagent_message(
+        &self,
+        session: &SessionId,
+        text: String,
+        off_peak_execution: Option<String>,
+    ) {
         {
             let mut channels = self.channels();
             let channel = channels.entry(session.clone()).or_default();
             let order = channel.order();
-            channel.messages.push((order, text));
+            channel.messages.push((order, text, off_peak_execution));
         }
         self.wake();
     }

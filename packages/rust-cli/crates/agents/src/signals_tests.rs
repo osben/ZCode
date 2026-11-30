@@ -15,6 +15,7 @@ async fn unacked_notices_are_delivered_again_to_a_new_subscriber() {
         AgentId::new("agent_1"),
         rust_cli_kernel_api::env_shell::BackgroundStatus::Completed,
         "done".to_owned(),
+        None,
     );
     assert_eq!(seq, 1);
     let Some(AgentSignal::Notice(notice)) = first.next().await else {
@@ -81,6 +82,7 @@ async fn a_slow_consumer_gets_the_latest_task_list_and_every_notice() {
         AgentId::new("a1"),
         rust_cli_kernel_api::env_shell::BackgroundStatus::Completed,
         "one".to_owned(),
+        None,
     );
     for version in 0..100 {
         hub.tasks_changed(&session, json!(version));
@@ -90,6 +92,7 @@ async fn a_slow_consumer_gets_the_latest_task_list_and_every_notice() {
         AgentId::new("a2"),
         rust_cli_kernel_api::env_shell::BackgroundStatus::Failed,
         "two".to_owned(),
+        None,
     );
     let mut seen = Vec::new();
     for _ in 0..3 {

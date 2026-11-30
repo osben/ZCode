@@ -775,6 +775,22 @@ impl ContextBuilder for PromptAssembler {
         })
     }
 
+    /// Fork (slice 3 layer B): the model identity for the request's model, after the user took an off-peak run over.
+    /// The same comparison and the same incognito gate as the per-step group (`turn_group`).
+    async fn model_announcement(
+        &self,
+        request: ContextRequest,
+        history: &[Message],
+    ) -> Result<Option<AttachmentMessage>, OrchestrationError> {
+        if Thread::of(&request.source).is_none()
+            || self.excludes(&request, IncognitoKey::Environment)
+        {
+            return Ok(None);
+        }
+        Ok(announce::model(history, &request.selection)
+            .map(|found| self.attachment(announce::MODEL, found)))
+    }
+
     /// 当步的 attachment（query.md §1.1）：主线程与子代理的工具轮结束时（子代理见 agents.md
     /// §4.3）；摘要与旁路请求没有。
     async fn turn_attachments(

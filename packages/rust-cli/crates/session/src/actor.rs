@@ -54,6 +54,16 @@ pub(crate) enum Request {
     Busy {
         reply: oneshot::Sender<bool>,
     },
+    /// Fork (slice 3 layer B): the work of off-peak run `execution` that lives in this session's shell ledger.
+    OffPeakShells {
+        execution: String,
+        reply: oneshot::Sender<rust_cli_kernel_api::agents::OffPeakAgentWork>,
+    },
+    /// Fork (slice 3 layer B): the Host cancelled run `execution` (see `Actor::off_peak_cancel`).
+    OffPeakCancel {
+        execution: String,
+        reply: oneshot::Sender<()>,
+    },
     Meta {
         reply: oneshot::Sender<SessionMeta>,
     },
@@ -298,6 +308,8 @@ pub(crate) struct Actor {
     pub(crate) titles: TitleState,
     /// `/loop` 哨兵展开的状态（loop_tick.rs）：不持久化，主线程压缩后清空。
     pub(crate) loop_ticks: crate::loop_tick::LoopTicks,
+    /// Fork (slice 3 layer B): which of the session's background commands belong to an off-peak run.
+    pub(crate) off_peak_shells: crate::off_peak_shells::OffPeakShells,
     pub(crate) naming: Option<crate::rename::NameJob>,
     /// `/goal` 的目标（goal.rs）：提交 `goal_status` 后才改，冷加载从活动历史恢复。
     pub(crate) goal: crate::goal::Goals,
@@ -439,6 +451,7 @@ impl Actor {
             generation: 0,
             titles: TitleState::new(state.title_pending),
             loop_ticks: Default::default(),
+            off_peak_shells: Default::default(),
             naming: None,
             goal,
             goal_written,
@@ -738,6 +751,13 @@ impl Actor {
             }
             Request::Goal { reply } => {
                 let _ = reply.send(self.goal_view());
+            }
+            Request::OffPeakShells { execution, reply } => {
+                let _ = reply.send(self.off_peak_shell_work(&execution).await);
+            }
+            Request::OffPeakCancel { execution, reply } => {
+                self.off_peak_cancel(&execution).await;
+                let _ = reply.send(());
             }
             // Closing: the reply is dropped and the caller answers that the session is closed.
             Request::AppToolContext { reply, .. }

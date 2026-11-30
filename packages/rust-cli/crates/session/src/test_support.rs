@@ -165,6 +165,8 @@ pub(crate) struct Setup {
     pub detached: Option<Arc<crate::DetachedAsks>>,
     /// Fork: `SessionDeps::one_input_per_turn`; off by default.
     pub one_input_per_turn: bool,
+    /// Fork (slice 3 layer B): `SessionDeps::off_peak`; none by default.
+    pub off_peak: Option<Arc<dyn rust_cli_kernel_api::off_peak::OffPeakPort>>,
     /// Fork: `SessionDeps::desktop_goals`; off by default.
     pub desktop_goals: bool,
     /// Fork: `SessionDeps::fork_while_running`; off by default.
@@ -236,6 +238,7 @@ impl Setup {
             peers: crate::PeerDeps::off(),
             detached: None,
             one_input_per_turn: false,
+            off_peak: None,
             desktop_goals: false,
             fork_while_running: false,
             error_holds_queue: false,
@@ -353,6 +356,7 @@ impl Setup {
                 compositions: self.compositions.clone(),
                 detached: self.detached,
                 one_input_per_turn: self.one_input_per_turn,
+                off_peak: self.off_peak.clone(),
                 desktop_goals: self.desktop_goals,
                 fork_while_running: self.fork_while_running,
                 error_holds_queue: self.error_holds_queue,

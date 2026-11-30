@@ -73,9 +73,17 @@ fn holds_commands(entry: &LiveAgent, listed: &[AgentId], leftover: &[Notice]) ->
             .any(|notice| entry.delivered.contains(&notice.from))
 }
 
-fn to_root(hub: &Hub, root: &SessionId, notice: Notice) {
+/// Fork (slice 3 layer B): the off-peak run the ended agent belongs to, stamped on its notice (Node stamps the queued
+/// command with the source task's `offPeakExecutionId`).
+fn execution_of(agents: &Agents, agent: &AgentId) -> Option<String> {
+    agents
+        .get(agent)
+        .and_then(|entry| entry.off_peak_execution.clone())
+}
+
+fn to_root(hub: &Hub, execution: Option<String>, root: &SessionId, notice: Notice) {
     let text = texts::notification_wrap(&notice.envelope);
-    hub.notify(root, notice.from, notice.status, text);
+    hub.notify(root, notice.from, notice.status, text, execution);
 }
 
 /// 把通知送给 owner（§5.1 第 2 条）：在跑进邮箱；停放就续跑；已结束、不存在或没有 owner 时送顶层会话。
@@ -87,8 +95,9 @@ pub(crate) fn deliver(
     root: &SessionId,
     notice: Notice,
 ) -> Option<Wake> {
+    let execution = execution_of(agents, &notice.from);
     let Some(entry) = owner.and_then(|owner| agents.get_mut(owner)) else {
-        to_root(hub, root, notice);
+        to_root(hub, execution, root, notice);
         return None;
     };
     match &mut entry.state {
@@ -107,7 +116,7 @@ pub(crate) fn deliver(
             })
         }
         AgentState::Finished(_) => {
-            to_root(hub, root, notice);
+            to_root(hub, execution, root, notice);
             None
         }
     }
@@ -294,7 +303,8 @@ pub(crate) async fn settle(core: &Core, id: &AgentId, finished: &Finished) -> Se
         }
         // 结束：没来得及并入的通知送顶层会话，再送出自己的通知。
         for notice in leftover {
-            to_root(&core.hub, &entry.root, notice);
+            let execution = execution_of(agents, &notice.from);
+            to_root(&core.hub, execution, &entry.root, notice);
         }
         if let Some(slot) = agents.get_mut(id) {
             slot.state = AgentState::Finished(ending);

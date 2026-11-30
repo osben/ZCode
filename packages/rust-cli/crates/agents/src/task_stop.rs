@@ -485,6 +485,9 @@ impl TaskStopTool {
                     .await?
                 {
                     BackgroundStop::Stopped { command } => {
+                        // A stop sends no notice, so nothing else tells an off-peak run waiting on this command that its
+                        // work changed: the change tick makes the Host read the run's work again.
+                        self.core.live.with(|_| ());
                         // 停掉的命令不发通知：只为命令停放的子代理不会再被它唤醒，重新判断一次（agents.md §5.2 第 5 条）。
                         let owner = self.core.live.with(|agents| {
                             agents

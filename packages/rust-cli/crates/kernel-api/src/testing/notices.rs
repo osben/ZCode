@@ -45,6 +45,8 @@ pub struct NoticeEnvironment {
     acks_open: watch::Sender<bool>,
     /// Fork: acks that started (including held ones).
     acks_started: AtomicUsize,
+    /// Fork: the next `shell_state` calls that fail ([`Self::fail_next_shell_states`]).
+    shell_state_failures: AtomicUsize,
 }
 
 impl Default for NoticeEnvironment {
@@ -65,6 +67,7 @@ impl Default for NoticeEnvironment {
             owners: Arc::default(),
             acks_open: watch::channel(true).0,
             acks_started: AtomicUsize::new(0),
+            shell_state_failures: AtomicUsize::new(0),
         }
     }
 }
@@ -115,6 +118,11 @@ impl NoticeEnvironment {
 
     pub fn release_acks(&self) {
         self.acks_open.send_replace(true);
+    }
+
+    /// Fork: the next `count` `shell_state` calls fail, as an unreadable ledger does.
+    pub fn fail_next_shell_states(&self, count: usize) {
+        self.shell_state_failures.store(count, Ordering::SeqCst);
     }
 
     /// Fork: acks that started, including ones still held.
@@ -242,6 +250,15 @@ impl Shell for NoticeEnvironment {
         workspace: &WorkspaceRef,
         _session: &SessionId,
     ) -> Result<ShellState, EnvError> {
+        if self
+            .shell_state_failures
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok()
+        {
+            return Err(unused());
+        }
         let acked = self.acked();
         let mut finished = Vec::new();
         let background = {

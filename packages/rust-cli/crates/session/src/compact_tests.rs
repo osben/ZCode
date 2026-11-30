@@ -258,6 +258,7 @@ async fn session_with_hooks(
             peers: crate::PeerDeps::off(),
             detached: None,
             one_input_per_turn: false,
+            off_peak: None,
             desktop_goals: false,
             fork_while_running: false,
             error_holds_queue: false,

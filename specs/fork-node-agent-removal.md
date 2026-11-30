@@ -43,7 +43,7 @@ Sizes: S is under a day, M is a few days, L is a week or more. Sources are the p
 | Done (#658): topic resources, bot source guidance and group task permission scope. `ReplyToChannel` is off in Node too                                                                    | M    |
 | Done (#662): imported history `sharedContext` and `removePreviousImportedSessionHistory`                                                                                                  | M    |
 | Done (#661): off-peak layer B (lifecycle, control, `startNow`, guard, background agents, takeover, child binding)                                                                         | M    |
-| Off-peak layer B follow-ups: background shell commands in a run's work, notification turns on the run's ticket after the run's own turn, context prefix rebuild after a takeover          | M    |
+| Done (#681): off-peak layer B follow-ups: background shell commands in a run's work, notification turns on the run's ticket after the run's own turn, model announcement at a takeover    | M    |
 | Done (#659, #663): `AutomationCreateLimitError` recovery and Host `toolSearchMode` (`auto` is local where Node picks native)                                                              | L    |
 | Done (#660): compact summary replayed once without streaming after a failed stream                                                                                                        | S    |
 | Done (#678): `session/debug` diagnostics for Developer Tools ([fork-rust-session-debug.md](fork-rust-session-debug.md))                                                                   | M    |
