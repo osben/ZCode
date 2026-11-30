@@ -46,9 +46,11 @@ double them. With a `communication` override, the override is the whole section 
 pronouns and the confirm-first paragraph together).
 
 C4. **Incognito.** `harness` off drops the Communication section, as before. The confirm-first paragraph stays as the
-floor (`Caution` section, Node `identity.ts`). On the desktop its text is Node's `DEFAULT_CONFIRMATION_PARAGRAPH` byte for
+floor. On the desktop its text is Node's `DEFAULT_CONFIRMATION_PARAGRAPH` byte for
 byte (`prompts/system/communication_confirmation.txt`, written by the same script), not zcode-rs's own wording, which is
-an older variant that differs from it after "look at the target". `systemPromptOverrides` off ignores
+an older variant that differs from it after "look at the target". It is the last paragraph of the identity (static) block,
+where Node's `buildIdentityPrompt` puts it, and no longer a `Caution` session section
+([fork-rust-system-prompt-keys.md](fork-rust-system-prompt-keys.md) K5). `systemPromptOverrides` off ignores
 the override file, so the default text is sent.
 
 C5. **Override.** The file is `<home>/.zcode/system-prompt/communication.md`, home as for the memory keys
@@ -84,7 +86,7 @@ reach the Host as one `system_prompt` category ([fork-rust-context-breakdown.md]
 3. Desktop with an override: the section is the golden override result (trimmed text), and Node's default is absent.
    Whitespace padding is trimmed, blank and empty files fall back to the default (golden cases).
 4. Desktop, incognito without `systemPromptOverrides`: the default text, the file ignored.
-5. Desktop, incognito without `harness`: no Communication section, Node's confirm-first paragraph present once.
+5. Desktop, incognito without `harness`: no Communication section, Node's confirm-first paragraph present once, in the static block.
 6. A side request gets the default text, never the override.
 7. The override is read once per session: a changed file does not affect a running session; a new session sees it.
 8. TUI and `-p` (`CommunicationPrompt::Lean`): the three short sections, unchanged, and no override file is read.
@@ -95,19 +97,12 @@ reach the Host as one `system_prompt` category ([fork-rust-context-breakdown.md]
 
 ### 4.1 Other override keys
 
-Node's whitelist has eight keys. Rust reads three (the memory keys, [fork-rust-project-memory.md](fork-rust-project-memory.md))
-and now `communication`. The other four are not read. A file for one of them changes nothing on Rust.
+Node's whitelist has eight keys. Rust reads all of them on the desktop app-server: `communication` here, the four keys of the
+identity and context management parts in [fork-rust-system-prompt-keys.md](fork-rust-system-prompt-keys.md), and the three
+memory keys in [fork-rust-project-memory.md](fork-rust-project-memory.md). The five system prompt files are read together, once
+per session, by the same port.
 
-| Key                                                    | Node                                                                       | Rust today                                                               | What a port takes                                                                                                                                                        |
-| ------------------------------------------------------ | -------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `cli-prefix`                                           | the first system message, `DEFAULT_CLI_PREFIX_PROMPT`                      | the identity block (`texts::identity()`, with a final period), not read  | read the file through the same per-session port, pass it into `system_blocks` as the identity text. Small. Also settle the period (Node's constant has none).            |
-| `identity-intro`                                       | the intro sentence of the identity section                                 | the `intro` text inside the static block `lean_body`, not read           | the static block is `scope: global` and shared by every session. An override makes it per session, so the cache scope must drop to ephemeral for those sessions. Medium. |
-| `harness`                                              | the `# Harness` block of the identity section                              | the harness part of `lean_body`, spliced by the model's reminder wording | same cache change as `identity-intro`, and the override has to replace the reminder variants that `lean_body` renders. Medium.                                           |
-| `context-management`                                   | the whole `# Context management` body, the act-dont-rederive part included | two sections, `Context management` and `Working style`, not read         | with an override emit one section with the override text and skip `Working style`. Small, but `/context` shows one row less.                                             |
-| `memory-guidance`, `memory-extraction`, `memory-dream` | as above                                                                   | done ([fork-rust-project-memory.md](fork-rust-project-memory.md))        | none                                                                                                                                                                     |
-
-Node also gives its subagent and workflow children the code defaults, never the overrides. Rust does the same for the keys
-it reads.
+Node also gives its subagent and workflow children the code defaults, never the overrides. Rust does the same.
 
 ### 4.2 Leading separator
 
