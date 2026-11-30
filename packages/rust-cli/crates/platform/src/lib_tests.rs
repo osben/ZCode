@@ -740,6 +740,31 @@ async fn a_ticket_supplies_the_credentials_and_names_the_ticket() {
     );
 }
 
+/// Fork: an off-peak request (it carries a ticket) posts without `?beta=true`, as Node; an ordinary one keeps it.
+#[tokio::test]
+async fn an_off_peak_request_posts_without_the_beta_query() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = Arc::new(Supplied(std::sync::Mutex::new(Vec::new())));
+    let (platform, select) = zai_account_platform(dir.path(), source).await;
+    let ticket = rust_cli_kernel_api::off_peak_ticket::TicketSource(Arc::new(Ticketed {
+        issued: std::sync::Mutex::new(0),
+        supplies: true,
+    }));
+    let off_peak = platform
+        .endpoint(EndpointQuery {
+            ticket: Some(&ticket),
+            ..EndpointQuery::new(&select)
+        })
+        .await
+        .unwrap();
+    assert!(!off_peak.anthropic_beta_query);
+    let ordinary = platform
+        .endpoint(EndpointQuery::new(&select))
+        .await
+        .unwrap();
+    assert!(ordinary.anthropic_beta_query);
+}
+
 /// A ticket without credentials of its own falls back to the ordinary source, as Node's `requestAuth ?? source`.
 #[tokio::test]
 async fn a_ticket_without_credentials_falls_back_to_the_ordinary_source() {

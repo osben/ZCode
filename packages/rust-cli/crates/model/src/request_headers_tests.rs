@@ -131,6 +131,7 @@ fn endpoint(protocol: WireProtocol, base_url: &str, headers: &[(&str, &str)]) ->
         },
         renewable: false,
         compress_body_over: None,
+        anthropic_beta_query: true,
     }
 }
 

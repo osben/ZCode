@@ -74,6 +74,10 @@ pub struct ModelEndpoint {
     /// Fork: request bodies longer than this many bytes are sent gzip-compressed with `content-encoding: gzip`
     /// (ChatGPT Plan, specs/fork-rust-chatgpt-plan.md rule 14); `None` never compresses.
     pub compress_body_over: Option<usize>,
+    /// Fork: whether the Anthropic adapter posts to `.../messages?beta=true`. False for an off-peak request (it posts to
+    /// `.../messages` with no query, as Node; specs/fork-rust-automations.md). The platform decides, the adapter never
+    /// edits the URL itself.
+    pub anthropic_beta_query: bool,
 }
 
 /// 一次取端点的查询（F129，审查 K1：以前是 `endpoint → endpoint_with_output_limit → endpoint_in` 三层伸缩的方法，

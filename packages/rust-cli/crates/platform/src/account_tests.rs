@@ -140,6 +140,55 @@ async fn individual_plans_follow_the_manual_key_or_the_app_login() {
     ));
 }
 
+/// An off-peak provider has no plan of its own (Node `isCodingPlanDerivedMode`): it is entitled when a Coding Plan of
+/// the same family is. Before this the overlay marked it `entitled: false`, so an off-peak run's model request found no
+/// provider ("model account:bigmodel-offpeak-idle-plan/GLM-5.2 is not available").
+#[tokio::test]
+async fn the_off_peak_provider_follows_a_coding_plan_of_its_family() {
+    const ZAI_OFF_PEAK: &str = "account:zai-offpeak-idle-plan";
+    const BIGMODEL_OFF_PEAK: &str = "account:bigmodel-offpeak-idle-plan";
+    const BIGMODEL_TEAM: &str = "account:bigmodel-team-coding-plan";
+    let (_dir, logged_in) = credentials(&[(&identity_key(ZAI), "u1")]).await;
+    let layer_of = |personal: HashMap<String, bool>, teams: HashMap<String, Vec<TeamPlan>>| {
+        let logged_in = &logged_in;
+        async move {
+            let view = AccountView {
+                credentials: Some(logged_in),
+                personal: &personal,
+                teams: &teams,
+            };
+            super::overlay(&builtin(), &view).await.unwrap()
+        }
+    };
+    // No plan is entitled: neither off-peak provider is.
+    let layer = layer_of(HashMap::new(), HashMap::new()).await;
+    assert!(!entitled(&layer, ZAI_OFF_PEAK));
+    assert!(!entitled(&layer, BIGMODEL_OFF_PEAK));
+    // An individual plan of one family entitles that family's off-peak provider only.
+    let layer = layer_of(HashMap::from([(ZAI.to_owned(), true)]), HashMap::new()).await;
+    assert!(entitled(&layer, ZAI_OFF_PEAK));
+    assert!(!entitled(&layer, BIGMODEL_OFF_PEAK));
+    // A team plan entitles it too.
+    let plan = TeamPlan {
+        id: rust_cli_kernel_api::model::ModelConnection {
+            product_id: "p".to_owned(),
+            organization_id: "o".to_owned(),
+            project_id: "j".to_owned(),
+        },
+        name: "Team".to_owned(),
+    };
+    let layer = layer_of(
+        HashMap::new(),
+        HashMap::from([(BIGMODEL_TEAM.to_owned(), vec![plan])]),
+    )
+    .await;
+    assert!(entitled(&layer, BIGMODEL_OFF_PEAK));
+    assert!(!entitled(&layer, ZAI_OFF_PEAK));
+    // Unreadable credentials stay fail-closed for the derived provider too.
+    let layer = overlay(&builtin(), None, &[ZAI]).await;
+    assert!(!entitled(&layer, ZAI_OFF_PEAK));
+}
+
 #[tokio::test]
 async fn personal_accounts_read_the_app_profile_id() {
     let identity = "key-0123456789abcdef01234567";

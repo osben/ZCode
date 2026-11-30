@@ -46,6 +46,9 @@ pub struct PendingRun {
     pub provider_error_code: String,
     /// The model the run's input chose (Node `selection`); subagents of the run are forced onto it.
     pub selection: Option<rust_cli_kernel_api::model::ModelSelection>,
+    /// The first ticket's credentials (`modelExecution.requestAuth`, Node `initial.requestAuth`); installed when the turn
+    /// opens the run, replaced by a renewal.
+    pub request_auth: Option<SuppliedAuth>,
 }
 
 /// What [`OffPeakRuns::bind_child`] chose for one subagent.
@@ -374,6 +377,7 @@ impl OffPeakRuns {
         if let Some(run) = self.lock().get_mut(session) {
             run.turns.push(turn.to_owned());
             run.selection = pending.selection;
+            run.request_auth = pending.request_auth;
         }
         self.changed.notify_waiters();
     }
@@ -699,7 +703,7 @@ fn lifecycle_outcome(outcome: &TurnOutcome) -> Outcome {
 /// carries neither, so the ordinary request auth source keeps supplying the credentials (an empty set would suppress it).
 /// `accountScope` rides along: the platform refreshes the account's token against it on every attempt. `apiKeyId` is not
 /// kept: it only routes the request, and the fork's endpoint edition is direct (it never rewrites an endpoint).
-fn supplied_auth(auth: &Value) -> Option<SuppliedAuth> {
+pub(crate) fn supplied_auth(auth: &Value) -> Option<SuppliedAuth> {
     let api_key = auth["apiKey"].as_str().map(RedactedString::new);
     let headers: Vec<(String, RedactedString)> = auth["headers"]
         .as_object()

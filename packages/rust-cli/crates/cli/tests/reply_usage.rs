@@ -282,6 +282,7 @@ async fn openai_usage_reported_at_the_end_is_kept() {
         },
         renewable: false,
         compress_body_over: None,
+        anthropic_beta_query: true,
     };
     let selection = selection("openai-test", "gpt-test");
     let kernel = sandbox.kernel(endpoint, &selection).await;

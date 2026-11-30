@@ -15,6 +15,7 @@ fn pending(selection: Option<rust_cli_kernel_api::model::ModelSelection>) -> Pen
         provider_id: "prov".to_owned(),
         provider_error_code: "3105".to_owned(),
         selection,
+        request_auth: None,
     }
 }
 

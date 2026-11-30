@@ -7,7 +7,8 @@
 //! - overlay：内置配置里 `access.type = zhipu-account`、`mode = individual-coding-plan`、有 `accountType`
 //!   与内置模型的 provider（个人 Coding Plan）：手工 key（`auth-source = manual`）有 key 时授权；其余照 App——有
 //!   profile id，个人订阅 available 时授权（`personal/`，§5.7）。团队 provider 有可用的团队项目时授权（`team/`，
-//!   模型按团队项目平铺，§9.3）；其余账号 provider 一律不授权——缺少成员不能表达“已断开”，必须显式
+//!   模型按团队项目平铺，§9.3）；off-peak provider（派生入口）在同一 family 有授权的个人或团队 provider 时授权
+//!   （fork，Node `isCodingPlanDerivedMode`）；其余账号 provider 一律不授权——缺少成员不能表达“已断开”，必须显式
 //!   `entitled: false`。不写 `states.current`、不读 App 的连接选择（工作线 F49）。
 //! - 每请求鉴权：手工 key 取存好的 key；OAuth 登录（App 或 `zcode login`）按 profile id 用 access token 换短期
 //!   项目令牌（`auth.rs`、`token/`）。
@@ -33,6 +34,7 @@ use rust_cli_base::account::Family;
 
 pub(crate) const INDIVIDUAL_CODING_PLAN: &str = "individual-coding-plan";
 pub(crate) const TEAM_CODING_PLAN: &str = "team-coding-plan";
+const OFF_PEAK: &str = "off-peak";
 /// bigmodel 旧版本可能把它误写进 OAuth access token（App 的防御）。
 pub(crate) const ZCODE_JWT_KEY: &str = "zcodejwttoken";
 
@@ -206,8 +208,11 @@ pub(crate) async fn overlay(
     view: &AccountView<'_>,
 ) -> Result<AccountLayer, CredentialError> {
     let supported = coding_plan_providers(builtin);
+    let candidates = account_providers(builtin);
     let mut providers = Map::new();
-    for candidate in account_providers(builtin) {
+    let mut plan_entitled: Vec<Family> = Vec::new();
+    // Plans first: an off-peak provider reads their result below.
+    for candidate in candidates.iter().filter(|c| c.mode != OFF_PEAK) {
         let id = candidate.provider.as_str();
         let individual = supported.iter().any(|supported| supported.provider == id);
         let entitled = match view.credentials {
@@ -225,8 +230,31 @@ pub(crate) async fn overlay(
                 }
             }
         };
+        if entitled
+            && matches!(
+                candidate.mode.as_str(),
+                INDIVIDUAL_CODING_PLAN | TEAM_CODING_PLAN
+            )
+            && let Some(family) = candidate.family
+        {
+            plan_entitled.push(family);
+        }
         providers.insert(
             id.to_owned(),
+            json!({"access": {"type": "zhipu-account", "entitled": entitled}}),
+        );
+    }
+    // Fork: off-peak is an execution entry derived from a connected Coding Plan, with no plan of its own (Node
+    // `isCodingPlanDerivedMode`, `accountProviderConnectionResolver.ts`). It is entitled when a plan of its family is.
+    // Node narrows this to the plan kind the App selected; the Rust agent reads no App selection (F49), so any entitled
+    // plan of the family counts. The Host decides whether a task runs (it issues the ticket); this only lets the
+    // registry resolve the run's provider.
+    for candidate in candidates.iter().filter(|c| c.mode == OFF_PEAK) {
+        let entitled = candidate
+            .family
+            .is_some_and(|family| plan_entitled.contains(&family));
+        providers.insert(
+            candidate.provider.clone(),
             json!({"access": {"type": "zhipu-account", "entitled": entitled}}),
         );
     }

@@ -58,10 +58,13 @@ impl Protocol for Anthropic {
         };
         // SDK：`betas` 数组的 toString（逗号连接）进 `anthropic-beta`；没有 beta 时不发这个 header。
         let betas = betas.join(",");
-        let mut http = HttpRequest::post(anthropic_messages_url(&endpoint.base_url), encoded.body)
-            .header(header::ACCEPT, header::JSON)
-            .header(header::CONTENT_TYPE, header::JSON)
-            .header(VERSION_HEADER, API_VERSION);
+        let mut http = HttpRequest::post(
+            anthropic_messages_url(&endpoint.base_url, endpoint.anthropic_beta_query),
+            encoded.body,
+        )
+        .header(header::ACCEPT, header::JSON)
+        .header(header::CONTENT_TYPE, header::JSON)
+        .header(VERSION_HEADER, API_VERSION);
         if !betas.is_empty() {
             http = http.header(BETA_HEADER, betas);
         }

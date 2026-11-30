@@ -155,7 +155,29 @@ fn pending(session: &str, execution: &str) -> crate::off_peak_control::PendingRu
         provider_id: "prov".to_owned(),
         provider_error_code: "3105".to_owned(),
         selection: None,
+        request_auth: None,
     }
+}
+
+/// The first ticket's credentials ride in the run's input (`modelExecution.requestAuth`, Node `initial.requestAuth`):
+/// the run keeps them from its turn's start, so the first request carries `X-Coding-Plan-Api-Key`.
+#[test]
+fn the_first_ticket_carries_the_credentials_of_the_run_input() {
+    let runs = OffPeakRuns::default();
+    let mut run = pending("sess_1", "exe_1");
+    run.request_auth = crate::off_peak_control::supplied_auth(&json!({
+        "apiKey": "jwt",
+        "headers": {"X-Coding-Plan-Api-Key": "plan-key"},
+    }));
+    runs.admit("sess_1", "cmd_1", run).unwrap();
+    runs.turn_started("sess_1", "turn_1", Some("cmd_1"));
+    let Poll::Ready(ticket) = runs.poll_ticket("sess_1", "exe_1") else {
+        panic!("the first ticket is usable");
+    };
+    let auth = ticket.auth.expect("the input's credentials");
+    assert_eq!(auth.api_key.unwrap().expose(), "jwt");
+    assert_eq!(auth.headers[0].0, "X-Coding-Plan-Api-Key");
+    assert_eq!(auth.headers[0].1.expose(), "plan-key");
 }
 
 /// Node `prepareOffPeakTurn`: an admitted off-peak input opens no run; its turn's start does. An input that is refused

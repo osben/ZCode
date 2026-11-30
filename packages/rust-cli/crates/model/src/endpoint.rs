@@ -43,6 +43,7 @@ impl From<AnthropicEndpoint> for ModelEndpoint {
             },
             renewable: false,
             compress_body_over: None,
+            anthropic_beta_query: true,
         }
     }
 }
@@ -108,9 +109,11 @@ pub fn anthropic_v1_base_url(base_url: &str) -> String {
 }
 
 /// `{base}/v1/messages?beta=true`（[`anthropic_v1_base_url`]）。用 SDK 的 beta 接口时，路径
-/// 带 `?beta=true`。
-pub(crate) fn anthropic_messages_url(base_url: &str) -> String {
-    format!("{}/messages?beta=true", anthropic_v1_base_url(base_url))
+/// 带 `?beta=true`。Fork: an off-peak request posts to `{base}/v1/messages` with no query, as Node; the platform decides
+/// (`ModelEndpoint::anthropic_beta_query`).
+pub(crate) fn anthropic_messages_url(base_url: &str, beta_query: bool) -> String {
+    let query = if beta_query { "?beta=true" } else { "" };
+    format!("{}/messages{query}", anthropic_v1_base_url(base_url))
 }
 
 /// `{base}/chat/completions`（OpenAI SDK 的 `baseURL` 已含 `/v1`）。
@@ -128,18 +131,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_messages_url_drops_the_beta_query_only_when_asked() {
+        assert_eq!(
+            anthropic_messages_url("http://127.0.0.1:9/api/v1/off-peak/anthropic", false),
+            "http://127.0.0.1:9/api/v1/off-peak/anthropic/v1/messages"
+        );
+    }
+
+    #[test]
     fn urls_follow_the_sdk_rules() {
         assert_eq!(
-            anthropic_messages_url("http://127.0.0.1:9/"),
+            anthropic_messages_url("http://127.0.0.1:9/", true),
             "http://127.0.0.1:9/v1/messages?beta=true"
         );
         let zai = rust_cli_base::hosts::ZAI_ANTHROPIC;
         assert_eq!(
-            anthropic_messages_url(&format!(" {zai} ")),
+            anthropic_messages_url(&format!(" {zai} "), true),
             format!("{zai}/v1/messages?beta=true")
         );
         assert_eq!(
-            anthropic_messages_url("https://gw.example.com/V1/"),
+            anthropic_messages_url("https://gw.example.com/V1/", true),
             "https://gw.example.com/V1/messages?beta=true"
         );
         assert_eq!(

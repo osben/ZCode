@@ -442,6 +442,10 @@ impl ModelEndpoints for Platform {
             }
             None => (None, None),
         };
+        // Fork: an off-peak request posts to `.../messages` with no `?beta=true`, as Node. The ticket and the provider's
+        // mode both name it, so a renewal retry and the compact summary of an off-peak turn (same ticket) agree.
+        let off_peak = ticket_id.is_some()
+            || matches!(&template.access, Access::Account { mode, .. } if mode == "off-peak");
         let (key, supplied) = match ticket_auth {
             Some(auth) => {
                 // A scoped off-peak ticket judges the rejected Coding Plan token, not the ticket's own key (Node
@@ -517,6 +521,7 @@ impl ModelEndpoints for Platform {
             capabilities: template.capabilities,
             renewable: matches!(template.access, Access::Account { .. } | Access::ChatGpt),
             compress_body_over: chatgpt.then_some(chatgpt::COMPRESS_BODY_OVER),
+            anthropic_beta_query: !off_peak,
         })
     }
 

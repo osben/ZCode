@@ -130,6 +130,7 @@ fn endpoint(
         },
         renewable: false,
         compress_body_over: None,
+        anthropic_beta_query: true,
     }
 }
 

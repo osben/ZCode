@@ -440,6 +440,37 @@ the same incognito gate) and commits the attachment before the next request. Tes
 `a_takeover_announces_the_new_model_before_its_first_request` (query, `run_off_peak_prefix_tests.rs`) and
 `the_model_announcement_follows_the_request_model_against_the_history` (context, `lib_tests.rs`).
 
+Provider resolution of a run (state owner: the platform registry; the Host only issues tickets). A run's selection names
+the hidden off-peak provider (`account:<family>-offpeak-idle-plan`, `access.mode = "off-peak"`), and `Platform::endpoint`
+resolves it from the registry snapshot before it asks the ticket for credentials. The off-peak provider has no plan of its
+own (Node `isCodingPlanDerivedMode`), so the account overlay (`platform/src/account.rs`) decides it after the plans, in
+one pass: it is entitled when an individual or team Coding Plan of the same family is. Before this it was always
+`entitled: false`, the snapshot had no such provider, and the run's first request failed with "model
+account:bigmodel-offpeak-idle-plan/GLM-5.2 is not available" (the E2E `conversation-session-offpeak-create-existing-session`,
+the first spec that lets a created task run to the end). Divergence kept: Node narrows the entitlement to the plan kind
+the App selected (`settings.selections`, `providerFamilyDomain`); the Rust agent reads no App selection (F49), so any
+entitled plan of the family counts. Highspeed, the other derived mode, is not changed. Test:
+`the_off_peak_provider_follows_a_coding_plan_of_its_family` (platform, `account_tests.rs`).
+
+Credentials of the first ticket. The Host sends the first ticket's request auth with the run's input, as
+`modelExecution.requestAuth` (a sibling of `modelExecution.offPeak`: `apiKey`, `headers` with `Authorization`,
+`X-Coding-Plan-Api-Key`, the ticket id and the Team identity, and `accountScope`); Node hands it to the run's binding as
+`initial.requestAuth` (`OffPeakTicketAuthority`, `this.requestAuth ?? source`). Later tickets arrive with
+`replace_ticket` and the same shape. The run's owner (`OffPeakRuns`) keeps it: `PendingRun.request_auth` is read from the
+input at admission (`admit_off_peak_run`) and installed when the turn opens the run (`turn_started`); a renewal replaces
+it. Before this the first ticket had none, so the first request fell back to the ordinary header source and went without
+`X-Coding-Plan-Api-Key` (the E2E checks `hasCodingPlanApiKey` on every captured request). An input without
+`requestAuth` keeps the fallback.
+
+Request URL of a run. Off-peak requests post to `{base}/v1/messages` with no query, as Node (the AI SDK sends no
+`?beta=true`; the off-peak gateway and its E2E mock match the exact path). Every other Anthropic request keeps
+`?beta=true` (upstream's choice). The owner is the endpoint the platform builds: `ModelEndpoint.anthropic_beta_query` is
+false when the request carries an off-peak ticket or its provider's `access.mode` is `off-peak`, true otherwise, and the
+Anthropic adapter appends the query only when it is true. The final URL is never edited. A renewal retry and the compact
+summary of an off-peak turn ask the platform again with the same ticket, so they get the same endpoint. Tests:
+`an_off_peak_request_posts_without_the_beta_query` (platform, `lib_tests.rs`) and
+`the_messages_url_drops_the_beta_query_only_when_asked` (model, `endpoint.rs`).
+
 Divergences kept: `ticket_released` for the main turn comes when the turn ends, not at the switch; the title sidecar of an
 off-peak turn is not bound to the run's ticket.
 
