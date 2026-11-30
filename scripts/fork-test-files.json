@@ -141,6 +141,7 @@
   "packages/services/test/modelTrajectoryV2RequestFacts.test.ts",
   "packages/services/test/modelTrajectoryV2ToolTiming.test.ts",
   "packages/services/test/oauthCorruptSessionRecovery.test.ts",
+  "packages/services/test/offPeakTaskServiceProjectExecution.test.ts",
   "packages/services/test/ollamaDetection.test.ts",
   "packages/services/test/projectForkOwnership.test.ts",
   "packages/services/test/projectRepositoryGlobalCreateReservation.test.ts",
