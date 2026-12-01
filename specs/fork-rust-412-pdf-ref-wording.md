@@ -45,13 +45,31 @@ Each row: 4.1.2 text, Rust location, action.
 | Item                                    | 4.1.2 text (added)                                                                                                                                                                                                                                                                           | Rust location                                                                      | Action                                                                                                                                |
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | Bash background                         | `... No \`&\` needed. You will be notified when it exits \u2014 do not poll its output file while waiting. Foreground \`sleep\` of N seconds or more is blocked; ...`                                                                                                                        | `prompts/tools/Bash.json`, anchor `MONITOR_ANCHOR` in `tools/src/bash_settings.rs` | add the sentence after `No \`&\` needed.`; the Monitor sentence now follows it                                                        |
-| ResumeWorkflowRun                       | `- The resumed run is backgrounded: you will be notified with the final output when it completes. Do not poll it; continue with other work, or end your turn if the user asked you to wait.`                                                                                                 | `tools/assets/node_workflow_tools.json`                                            | replace the 4.0.0 line                                                                                                                |
-| GetWorkflowRun                          | `- This is an instant snapshot and never waits. To wait for a run THIS session started, end your turn: its completion notification wakes you. GetWorkflowRun is the right tool when you need the state now, or when the run belongs to another session (its notification never comes here).` | same file                                                                          | replace the 4.0.0 line (it named TaskOutput as the waiting tool)                                                                      |
+| ResumeWorkflowRun                       | `- The resumed run is backgrounded: you will be notified with the final output when it completes. Do not poll it; continue with other work, or end your turn if the user asked you to wait.`                                                                                                 | not edited (generated file)                                                        | unchanged, see "Generated descriptions and shared skill"                                                                              |
+| GetWorkflowRun                          | `- This is an instant snapshot and never waits. To wait for a run THIS session started, end your turn: its completion notification wakes you. GetWorkflowRun is the right tool when you need the state now, or when the run belongs to another session (its notification never comes here).` | not edited (generated file)                                                        | unchanged, see "Generated descriptions and shared skill"                                                                              |
 | Run started / resumed / amended results | `It is still running \u2014 you will be notified with the final output when it completes. Do not poll it; continue with other work, or end your turn if the user asked you to wait.`                                                                                                         | `workflow_create.rs`, `workflow_amend.rs`, `workflow_run_tools.rs`                 | replace the 4.0.0 tail (`Do not wait for it or poll it with TaskOutput; continue with other work unless the user asked you to wait.`) |
 | Fill hole result                        | `... Do not poll the run; you will be notified when it completes.`                                                                                                                                                                                                                           | `workflow_fill_hole.rs` (was `Do not wait for the run.`)                           | replace                                                                                                                               |
 | Stall report                            | the line ends at `Tell the user if they are waiting on it.` (the `TaskOutput with block=false shows its current activity.` sentence is gone)                                                                                                                                                 | `agents/src/stall.rs`, `stall_golden.json`                                         | drop the sentence                                                                                                                     |
 
 The golden file `stall_golden.json` pins the Node 4.0.0 report text; it is updated together with the code.
+
+### Generated descriptions and shared skill
+
+`tools/assets/node_workflow_tools.json` is generated from the fork's Node workflow tools
+(`pnpm rust-agent:workflow-tools:check`), which still carry the 4.0.0 text. The GetWorkflowRun and
+ResumeWorkflowRun descriptions therefore stay as generated and change when the 4.1.x Node source lands.
+The result texts built in Rust (create, amend, resume, fill) are not generated and follow 4.1.2.
+
+The bundled `dynamic-workflows` skill is the Node-owned pack (`apps/zcode-cli/packages/bundled-skills`, found at runtime by
+`crates/ext/src/skills/bundled.rs`). 4.1.2 did change it (the TaskOutput bullets around line 776 and the amend
+sentence "Do not wait for it or poll it"), but it is shared with Node, so it is kept and moves with the 4.1.x sync.
+
+### Bash backgrounded result
+
+The Bash description says not to poll the output file, while the backgrounded result says "To check interim output, use
+Read on that file path." That pair is upstream's: the 4.1.2 bundle keeps the result text unchanged from 4.0.0
+(`Command running in background with ID: ... To check interim output, use <Read> on that file path.`). Rust keeps
+`bash_output.rs` as is.
 
 ### CreateSession `model`
 
@@ -86,6 +104,6 @@ Existing tests that pin the old text are updated first and fail before the code 
 
 - `tools/src/bash_tests.rs`, `bash_sleep_tests.rs`, `bash_settings_tests.rs`: Bash description.
 - `tools/src/workflow_run_tools_tests.rs`, `workflow_create_tests.rs`: workflow result text.
-- `tools/src/workflow_tools_tests.rs`: GetWorkflowRun and ResumeWorkflowRun descriptions (new assertions).
+- `tools/src/workflow_amend_tests.rs`: the amended-run result carries the no-poll, end-your-turn tail and no TaskOutput (new assertions).
 - `tools/src/workflow_fill_hole_tests.rs`: fill result tail (new assertion if no test pinned it).
 - `agents/src/stall_golden.json` and its test: stall report.

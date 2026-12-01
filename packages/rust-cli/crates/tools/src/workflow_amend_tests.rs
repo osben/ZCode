@@ -402,6 +402,14 @@ async fn an_amend_with_a_script_stops_the_predecessor_and_reports_the_successor(
         "{text}"
     );
     assert!(text.contains("you will be notified"), "{text}");
+    // Upstream 4.1.2: no TaskOutput, and ending the turn is the way to wait.
+    assert!(
+        text.contains(
+            "Do not poll it; continue with other work, or end your turn if the user asked you to wait."
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("TaskOutput"), "{text}");
     // Node's display field set is frozen and parsed strictly: the run id is in the text, not on the card.
     assert_eq!(output.display["kind"], "create_workflow");
     assert_eq!(output.display["ok"], json!(true));

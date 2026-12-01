@@ -32,30 +32,6 @@ fn the_contracts_are_node_s_ten_workflow_tools_and_list_models_in_node_s_order()
     }
 }
 
-/// Upstream 4.1.2 wording (specs/fork-rust-412-pdf-ref-wording.md): the run tools no longer send the model to
-/// TaskOutput. A run this session started is waited for by ending the turn.
-#[test]
-fn the_run_tools_tell_the_model_to_end_its_turn_not_to_poll() {
-    let description = |name: &str| {
-        contracts()
-            .iter()
-            .find(|contract| contract.name == name)
-            .unwrap_or_else(|| panic!("{name} has no contract"))
-            .description
-            .to_owned()
-    };
-    let get = description(tool_names::GET_WORKFLOW_RUN);
-    assert!(get.contains(
-        "- This is an instant snapshot and never waits. To wait for a run THIS session started, end your turn: its completion notification wakes you. GetWorkflowRun is the right tool when you need the state now, or when the run belongs to another session (its notification never comes here)."
-    ));
-    assert!(!get.contains("TaskOutput"));
-    let resume = description(tool_names::RESUME_WORKFLOW_RUN);
-    assert!(resume.contains(
-        "- The resumed run is backgrounded: you will be notified with the final output when it completes. Do not poll it; continue with other work, or end your turn if the user asked you to wait."
-    ));
-    assert!(!resume.contains("TaskOutput"));
-}
-
 #[test]
 fn every_contract_carries_a_provider_description_and_an_object_schema() {
     for contract in contracts() {
