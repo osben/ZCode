@@ -836,7 +836,7 @@ async fn a_workspace_layer_reload_replaces_the_loaded_slot() {
     );
     let config = || {
         Some(rust_cli_ext::WorkspaceConfig {
-        disabled: Vec::new(),
+            disabled: Vec::new(),
             plugins: Default::default(),
             servers: Vec::new(),
         })
@@ -1406,7 +1406,7 @@ async fn mcp_enable_and_disable_reload_the_named_workspaces_layer() {
     );
     let config = || {
         Some(rust_cli_ext::WorkspaceConfig {
-        disabled: Vec::new(),
+            disabled: Vec::new(),
             plugins: Default::default(),
             servers: Vec::new(),
         })

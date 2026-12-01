@@ -167,7 +167,7 @@ impl WorkspaceConfigLoader for Loader {
             tracing::debug!(warning, "configuration (workspace layer)");
         }
         Some(WorkspaceConfig {
-        disabled,
+            disabled,
             plugins: sources,
             servers,
         })
