@@ -388,7 +388,9 @@ async fn background_agents_count_running_ones_and_unacked_notices() {
 async fn a_subagent_of_an_off_peak_turn_is_sent_on_its_ticket() {
     let gates = Gates::default();
     let harness = held(&gates, true);
-    *harness.off_peak.binding.lock().unwrap() = Some(binding("exe_1", "run-model", true));
+    let binding = binding("exe_1", "run-model", true);
+    let expected_ticket = binding.ticket.clone();
+    *harness.off_peak.binding.lock().unwrap() = Some(binding);
     let launched = harness
         .call_as_in(
             ROOT,
@@ -404,6 +406,8 @@ async fn a_subagent_of_an_off_peak_turn_is_sent_on_its_ticket() {
     harness.started(1).await;
     let outer_request = harness.seen()[0].request.clone();
     assert_eq!(outer_request.off_peak_execution.as_deref(), Some("exe_1"));
+    assert_eq!(outer_request.selection.model, "run-model");
+    assert_eq!(outer_request.off_peak_ticket, expected_ticket);
     // The outer child's loop starts an inner subagent with its own run and execution.
     let launched = harness
         .call_as_in(
@@ -423,6 +427,8 @@ async fn a_subagent_of_an_off_peak_turn_is_sent_on_its_ticket() {
         Some("exe_1"),
         "the nested subagent is sent on the ticket too"
     );
+    assert_eq!(harness.seen()[1].request.selection.model, "run-model");
+    assert_eq!(harness.seen()[1].request.off_peak_ticket, expected_ticket);
 }
 
 #[tokio::test]

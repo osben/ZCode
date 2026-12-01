@@ -181,8 +181,9 @@ async fn a_request_bound_by_its_owner_is_sent_on_its_ticket() {
         QuerySource::Subagent("general-purpose".to_owned()),
         QuerySource::Compact,
     ] {
-        let seen = requests_of(source, Some(a_ticket())).await;
-        assert!(seen[0].options.off_peak_ticket.is_some());
+        let ticket = a_ticket();
+        let seen = requests_of(source, Some(ticket.clone())).await;
+        assert_eq!(seen[0].options.off_peak_ticket, Some(ticket));
     }
 }
 
@@ -220,15 +221,16 @@ async fn a_running_subagent_keeps_its_model_and_ticket_through_a_takeover() {
     let run_model = child.selection.clone();
     let sink = Arc::new(rust_cli_kernel_api::testing::RecordingSink::default());
     let mut scope = RunScope::new(&child, sink, parts(model.clone(), Vec::new()), Abort::new());
-    scope.off_peak_ticket = Some(TicketSource(Arc::new(Takeover {
+    let ticket = TicketSource(Arc::new(Takeover {
         polls: AtomicUsize::new(0),
         user: user_model(),
-    })));
+    }));
+    scope.off_peak_ticket = Some(ticket.clone());
     crate::run::run(Arc::new(scope), child).await.unwrap();
     let seen = model.requests();
     assert_eq!(seen.len(), 2);
     for request in &seen {
         assert_eq!(request.selection, run_model);
-        assert!(request.options.off_peak_ticket.is_some());
+        assert_eq!(request.options.off_peak_ticket.as_ref(), Some(&ticket));
     }
 }

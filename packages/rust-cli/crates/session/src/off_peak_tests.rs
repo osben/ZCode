@@ -489,9 +489,18 @@ async fn a_cancel_drops_and_acks_the_runs_notices() {
 }
 
 /// An off-peak port that binds the title of run `exe_1` and records every ask.
-#[derive(Default)]
 struct TitlePort {
     asked: Mutex<Vec<String>>,
+    ticket: TicketSource,
+}
+
+impl Default for TitlePort {
+    fn default() -> Self {
+        Self {
+            asked: Mutex::default(),
+            ticket: TicketSource(Arc::new(AnyTicket)),
+        }
+    }
 }
 
 #[async_trait]
@@ -504,7 +513,7 @@ impl OffPeakPort for TitlePort {
         self.asked.lock().unwrap().push(execution.to_owned());
         (execution == "exe_1").then(|| rust_cli_kernel_api::off_peak::TitleBinding {
             selection: Some(run_model()),
-            ticket: TicketSource(Arc::new(AnyTicket)),
+            ticket: self.ticket.clone(),
         })
     }
 
@@ -559,7 +568,10 @@ async fn a_title_of_a_run_turn_is_bound_to_the_run() {
     eventually(|| title_model.requests().len() == 1).await;
     let requests = title_model.requests();
     assert_eq!(requests[0].selection, run_model());
-    assert!(requests[0].options.off_peak_ticket.is_some());
+    assert_eq!(
+        requests[0].options.off_peak_ticket.as_ref(),
+        Some(&port.ticket)
+    );
     assert_eq!(*port.asked.lock().unwrap(), ["exe_1"]);
 }
 
