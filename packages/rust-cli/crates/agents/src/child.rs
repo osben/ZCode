@@ -331,6 +331,7 @@ impl Interactions for ChildSink {
         // 界面在标题后标出发起询问的子代理（最里层写入，外层转发时不改）。
         let request = match request {
             InteractionRequest::Permission {
+                interaction,
                 tool_use,
                 tool,
                 input,
@@ -345,6 +346,7 @@ impl Interactions for ChildSink {
                 origin,
                 display,
             } => InteractionRequest::Permission {
+                interaction,
                 machine,
                 tool_use,
                 tool,

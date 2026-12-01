@@ -191,6 +191,10 @@ impl rust_cli_kernel_api::tool::Tool for AskingTool {
         let request = match input.get("permission") {
             Some(permission) => {
                 rust_cli_kernel_api::orchestration::InteractionRequest::Permission {
+                    // Fork: `{"permission": {"interaction": "<id>"}}` presets the id (the pipeline mints it before the hooks).
+                    interaction: permission["interaction"]
+                        .as_str()
+                        .map(rust_cli_kernel_api::ids::InteractionId::new),
                     origin: permission["subagent"].as_bool().unwrap_or(false).then(|| {
                         Box::new(rust_cli_kernel_api::orchestration::AskOrigin {
                             agent: rust_cli_kernel_api::ids::AgentId::new("agent_1"),

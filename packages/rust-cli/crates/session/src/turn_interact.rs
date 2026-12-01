@@ -16,7 +16,11 @@ impl Actor {
         reply: oneshot::Sender<Result<InteractionAnswer, OrchestrationError>>,
         scope: crate::actor::AskScope,
     ) {
-        let id = self.deps.ids.interaction();
+        // An ask whose hooks needed the id first (the Node PermissionRequest input's `requestId`) arrives with it.
+        let id = request
+            .preset_interaction()
+            .cloned()
+            .unwrap_or_else(|| self.deps.ids.interaction());
         let (kind, tool) = describe(&request);
         // Fork (F3b a): a tool the user allowed for this session is answered without a prompt, after the
         // pipeline's deny rules and hooks, as Node's session rule is checked before its ask.

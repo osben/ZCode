@@ -524,7 +524,7 @@ impl BashTool {
                 text.push('\n');
                 text.push_str(&output::background_cwd_hint(cwd.as_str()));
             }
-            return Ok(Ran::Text(file_on_machine(text, &context)));
+            return Ok(self.backgrounded(file_on_machine(text, &context), &file));
         }
         let collected = collect(
             &context,
@@ -536,17 +536,28 @@ impl BashTool {
         )
         .await?;
         if collected.finished == CommandEvent::Backgrounded {
-            return Ok(Ran::Text(file_on_machine(
-                output::moved_to_background(timeout_ms, &task, &collected.output_file, deadline_ms),
-                &context,
-            )));
+            return Ok(self.backgrounded(
+                file_on_machine(
+                    output::moved_to_background(
+                        timeout_ms,
+                        &task,
+                        &collected.output_file,
+                        deadline_ms,
+                    ),
+                    &context,
+                ),
+                &collected.output_file,
+            ));
         }
         // 用户的转后台键或低延迟投递（修复线 L-A，tui-input.md §11）：对照实现的两种说法。
         if let CommandEvent::BackgroundedBy { reason } = collected.finished {
-            return Ok(Ran::Text(file_on_machine(
-                output::backgrounded_by(reason, &task, &collected.output_file),
-                &context,
-            )));
+            return Ok(self.backgrounded(
+                file_on_machine(
+                    output::backgrounded_by(reason, &task, &collected.output_file),
+                    &context,
+                ),
+                &collected.output_file,
+            ));
         }
         let CommandEvent::Finished {
             output_unreadable,
@@ -637,6 +648,24 @@ impl BashTool {
             return Ok(Ran::Shown(shown));
         }
         Ok(Ran::Text(body))
+    }
+}
+
+impl BashTool {
+    /// The result of a command that went to the background. Under node_desktop it carries its output file in a
+    /// hook-only display: Node's backgrounded result sets `persistedOutputPath` to the task's output file, which the
+    /// PostToolUse input names in `artifactRefs`. Node shows no display for it, so the pipeline drops this one after
+    /// the hook (specs/fork-rust-hook-request-id-artifact-refs.md).
+    fn backgrounded(&self, body: String, output_file: &str) -> Ran {
+        if !self.settings.node_desktop {
+            return Ran::Text(body);
+        }
+        let mut shown = text(body);
+        shown.display = json!({
+            "kind": crate::pipeline_hooks::HOOK_ONLY_DISPLAY,
+            "outputPath": output_file,
+        });
+        Ran::Shown(shown)
     }
 }
 

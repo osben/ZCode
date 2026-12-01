@@ -116,6 +116,10 @@ pub struct NodeHookFields {
     /// PermissionRequest: `reason`, the text of the ask decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_reason: Option<String>,
+    /// PermissionRequest: `requestId`, the id of the interaction the ask will register (Node's `perm_<uuid>`). The
+    /// pipeline mints it before the hooks run and presets it on the request (`InteractionRequest::Permission.interaction`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
     /// SessionStart: `model` as `<provider>/<model>`, for an event that carries no selection (the compact one: a
     /// selection would also change the default model of its prompt hooks).
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -13,6 +13,7 @@ use crate::DetachedAsks;
 
 fn question() -> InteractionRequest {
     InteractionRequest::Permission {
+        interaction: None,
         origin: None,
         machine: Default::default(),
         tool_use: ToolUseId::new("tu1"),

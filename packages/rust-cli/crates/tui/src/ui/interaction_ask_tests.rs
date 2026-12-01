@@ -22,6 +22,7 @@ fn ask(
     independent: bool,
 ) -> InteractionRequest {
     InteractionRequest::Permission {
+        interaction: None,
         tool_use: ToolUseId::new("toolu_1"),
         tool: TOOL.to_owned(),
         input,

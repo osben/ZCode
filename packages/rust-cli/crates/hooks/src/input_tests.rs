@@ -410,8 +410,20 @@ fn node_input_carries_the_stop_count_the_permission_reason_and_the_attachments()
         json!({"tool_name": "Bash", "tool_input": {}, "tool_use_id": "t1"}),
     );
     assert_eq!(permission["reason"], "Tool Bash requires approval");
-    // Rust has no request id when the hooks run, so the key is absent rather than invented.
+    // Without a minted id the key is absent rather than invented.
     assert!(permission.get("requestId").is_none());
+    let with_id = node(
+        HookEventName::PermissionRequest,
+        HookContext {
+            node: NodeHookFields {
+                request_id: Some("interaction_1".to_owned()),
+                ..NodeHookFields::default()
+            },
+            ..HookContext::default()
+        },
+        json!({"tool_name": "Bash", "tool_input": {}, "tool_use_id": "t1"}),
+    );
+    assert_eq!(with_id["requestId"], "interaction_1");
 
     let prompt = node(
         HookEventName::UserPromptSubmit,
@@ -472,6 +484,7 @@ fn the_node_only_inputs_are_not_sent_on_other_events_or_in_the_claude_code_input
         node: NodeHookFields {
             tool_calls: Some(2),
             permission_reason: Some("r".to_owned()),
+            request_id: Some("interaction_1".to_owned()),
             attachments_summary: Some("1:file".to_owned()),
             ..NodeHookFields::default()
         },
@@ -482,7 +495,7 @@ fn the_node_only_inputs_are_not_sent_on_other_events_or_in_the_claude_code_input
         context.clone(),
         json!({"tool_name": "Bash", "tool_input": {}, "tool_use_id": "t1"}),
     );
-    for key in ["toolCallCount", "reason", "attachmentsSummary"] {
+    for key in ["toolCallCount", "reason", "requestId", "attachmentsSummary"] {
         assert!(other.get(key).is_none(), "{key}");
     }
     let event = HookEvent {

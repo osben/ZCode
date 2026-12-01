@@ -95,7 +95,10 @@ impl DetachedAsks {
                 return Err(gone());
             }
             let ask = DetachedAsk {
-                interaction: self.ids.interaction(),
+                interaction: request
+                    .preset_interaction()
+                    .cloned()
+                    .unwrap_or_else(|| self.ids.interaction()),
                 session: session.clone(),
                 title,
                 request,

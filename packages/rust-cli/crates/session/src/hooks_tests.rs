@@ -814,29 +814,78 @@ fn attached(name: &str, mime: &str) -> rust_cli_kernel_api::message::AttachedFil
 }
 
 /// Fork: Node's `attachmentsSummary` (`runtime/methods/hooks.ts` `summarizeTurnAttachments`): one line per file, its
-/// path, else its stored content's length, else just its type; nothing for an input without files.
+/// path, else its content's length, else just its type; nothing for an input without files. The App's refs map to
+/// Node's attachments as `attachment-refs.ts` `mapAttachmentRef` does: a local path is `path`; a URI ref of an image,
+/// video or PDF is `content` (the URI) with `path` set to the file name, so the file name is what the line shows; a
+/// text file within 64 KiB is `content` (the decoded text) with `path` the file name; a larger one is neither; a text
+/// material (topic history, clipboard text) keeps only `content`, the URI.
 #[test]
 fn the_attachments_summary_follows_node() {
     use super::attachments_summary;
+    use rust_cli_kernel_api::message::{Material, MaterialKind};
     let mut path = attached("a.txt", "text/plain");
     path.reference = Some("/work/a.txt".to_owned());
+    // A local video is `video`, like a local image.
+    let mut local_video = attached("v.mp4", "video/mp4");
+    local_video.reference = Some("/work/v.mp4".to_owned());
     let mut image = attached("p.png", "image/png");
     image.reference = Some("zcode-artifact://sess_1/call_1".to_owned());
-    let mut stored = attached("v.mp4", "video/mp4");
+    let mut video = attached("v2.mp4", "video/mp4");
+    video.reference = Some("zcode-artifact://sess_1/call_2".to_owned());
+    let mut pdf = attached("d.pdf", "application/pdf");
+    pdf.reference = Some("zcode-artifact://sess_1/call_3".to_owned());
+    let mut text = attached("notes.txt", "text/plain");
+    text.reference = Some("zcode-artifact://sess_1/call_4".to_owned());
+    let mut large = attached("big.log", "text/plain");
+    large.reference = Some("zcode-artifact://sess_1/call_5".to_owned());
+    large.bytes = 64 * 1024 + 1;
+    let mut material = attached("history.txt", "text/plain");
+    material.reference = Some("zcode-artifact://sess_1/call_6".to_owned());
+    material.material = Some(Box::new(Material {
+        kind: MaterialKind::TopicHistory,
+        message_count: Some(4),
+    }));
+    let mut stored = attached("v3.mp4", "video/mp4");
     stored.stored = Some("zcode-artifact://s/2".into());
-    let bare = attached("d.pdf", "application/pdf");
-    let content = vec![
-        ContentBlock::Text {
-            text: "look".to_owned(),
-        },
-        ContentBlock::File { file: path },
-        ContentBlock::File { file: image },
-        ContentBlock::File { file: stored },
-        ContentBlock::File { file: bare },
-    ];
+    let bare = attached("d2.pdf", "application/pdf");
+    let content: Vec<_> = std::iter::once(ContentBlock::Text {
+        text: "look".to_owned(),
+    })
+    .chain(
+        [
+            path,
+            local_video,
+            image,
+            video,
+            pdf,
+            text,
+            large,
+            material,
+            stored,
+            bare,
+        ]
+        .into_iter()
+        .map(|file| ContentBlock::File { file }),
+    )
+    .collect();
     assert_eq!(
         attachments_summary(&content).as_deref(),
-        Some("1:file:/work/a.txt\n2:image:inline:30 chars\n3:video:inline:20 chars\n4:pdf")
+        Some(
+            [
+                "1:file:/work/a.txt",
+                "2:video:/work/v.mp4",
+                "3:image:p.png",
+                "4:video:v2.mp4",
+                "5:pdf:d.pdf",
+                "6:file:notes.txt",
+                "7:file",
+                "8:file:inline:30 chars",
+                "9:video:inline:20 chars",
+                "10:pdf",
+            ]
+            .join("\n")
+            .as_str()
+        )
     );
     assert_eq!(
         attachments_summary(&[ContentBlock::Text {

@@ -323,6 +323,7 @@ fn a_permission_ask_marks_the_tool_and_lists_the_interaction() {
     let asked = feed.apply(KernelEvent::InteractionAsked {
         interaction: InteractionId::new("int_1"),
         request: InteractionRequest::Permission {
+            interaction: None,
             origin: None,
             tool_use: tool.clone(),
             tool: "Write".into(),
@@ -388,6 +389,7 @@ fn a_scheduled_call_has_its_card_before_the_prompt() {
     let asked = feed.apply(KernelEvent::InteractionAsked {
         interaction: InteractionId::new("int_1"),
         request: InteractionRequest::Permission {
+            interaction: None,
             origin: None,
             tool_use: tool,
             tool: "Write".into(),
@@ -426,6 +428,7 @@ fn a_denied_permission_does_not_turn_the_card_running() {
     feed.apply(KernelEvent::InteractionAsked {
         interaction: InteractionId::new("int_1"),
         request: InteractionRequest::Permission {
+            interaction: None,
             origin: None,
             tool_use: tool,
             tool: "Write".into(),
@@ -517,6 +520,7 @@ fn a_denial_on_a_settled_card_leaves_no_entry() {
     feed.apply(KernelEvent::InteractionAsked {
         interaction: InteractionId::new("int_1"),
         request: InteractionRequest::Permission {
+            interaction: None,
             origin: None,
             tool_use: tool.clone(),
             tool: "Bash".into(),
@@ -574,6 +578,7 @@ fn a_single_use_ask_offers_no_always_allow_and_no_full_access() {
     let asked = feed.apply(KernelEvent::InteractionAsked {
         interaction: InteractionId::new("int_1"),
         request: InteractionRequest::Permission {
+            interaction: None,
             origin: None,
             tool_use: tool,
             tool: "Bash".into(),
@@ -625,6 +630,7 @@ fn a_subagent_ask_and_an_independent_ask_offer_no_mode_switch() {
         let asked = feed.apply(KernelEvent::InteractionAsked {
             interaction: InteractionId::new("int_1"),
             request: InteractionRequest::Permission {
+                interaction: None,
                 origin: origin.map(Box::new),
                 tool_use: ToolUseId::new("toolu_1"),
                 tool: "mcp__srv__write".into(),
@@ -662,6 +668,7 @@ fn an_independent_ask_offers_allow_once_and_deny_only() {
     let asked = feed.apply(KernelEvent::InteractionAsked {
         interaction: InteractionId::new("int_1"),
         request: InteractionRequest::Permission {
+            interaction: None,
             origin: None,
             tool_use: ToolUseId::new("toolu_1"),
             tool: "mcp__srv__write".into(),
@@ -2698,6 +2705,7 @@ fn a_session_level_ask_stays_pending_after_the_turn_ends() {
     feed.apply(KernelEvent::InteractionAsked {
         interaction: InteractionId::new("int_app"),
         request: InteractionRequest::Permission {
+            interaction: None,
             origin: None,
             tool_use: ToolUseId::new("helper_req_1"),
             tool: "mcp__plugin_e2e_mention__mention_search".into(),
@@ -2762,6 +2770,7 @@ fn a_workflow_launch_ask_carries_its_window_display() {
     let asked = feed.apply(KernelEvent::InteractionAsked {
         interaction: InteractionId::new("int_wf"),
         request: InteractionRequest::Permission {
+            interaction: None,
             origin: None,
             tool_use: tool,
             tool: "CreateWorkflow".into(),
@@ -2922,6 +2931,7 @@ fn a_workflow_ask_offers_refine_after_the_standard_options() {
         let asked = feed.apply(KernelEvent::InteractionAsked {
             interaction: InteractionId::new("int_1"),
             request: InteractionRequest::Permission {
+                interaction: None,
                 origin: None,
                 tool_use,
                 tool: tool.into(),
@@ -2984,6 +2994,7 @@ fn an_ask_with_the_session_allow_offers_no_mode_switch() {
         let asked = feed.apply(KernelEvent::InteractionAsked {
             interaction: InteractionId::new("int_1"),
             request: InteractionRequest::Permission {
+                interaction: None,
                 origin: None,
                 tool_use,
                 tool: "CreateWorkflow".into(),

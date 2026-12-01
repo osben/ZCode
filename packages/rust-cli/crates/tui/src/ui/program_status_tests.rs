@@ -54,6 +54,7 @@ fn finished(app: &mut App, outcome: TurnOutcome, seen: bool) {
 
 fn bash() -> InteractionRequest {
     InteractionRequest::Permission {
+        interaction: None,
         origin: None,
         machine: Default::default(),
         tool_use: ToolUseId::new("tu1"),

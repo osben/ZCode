@@ -660,6 +660,26 @@ async fn call_desktop(
     .await
 }
 
+/// Fork (node_desktop): a backgrounded result carries its output file in a hook-only display, Node's
+/// `persistedOutputPath` of the task, for the PostToolUse `artifactRefs`. Without node_desktop it has no display.
+#[tokio::test]
+async fn a_backgrounded_desktop_result_names_its_output_file_for_the_hook() {
+    let input = json!({"command": "sleep 9", "description": "Wait", "run_in_background": true});
+    let env = Arc::new(Scripted {
+        hold: true,
+        ..Scripted::default()
+    });
+    let output = call_desktop(env.clone(), input.clone(), "toolu_bg")
+        .await
+        .unwrap();
+    assert_eq!(
+        output.display,
+        json!({"kind": crate::pipeline_hooks::HOOK_ONLY_DISPLAY, "outputPath": "/t/b.output"})
+    );
+    assert!(text_of(&output).contains("/t/b.output"));
+    let plain = call(env, input, None).await.unwrap();
+    assert_eq!(plain.display, Value::Null);
+}
 #[tokio::test]
 async fn desktop_commands_derive_the_task_id_from_the_tool_call() {
     let env = Arc::new(Scripted {

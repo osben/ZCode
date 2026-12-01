@@ -893,6 +893,11 @@ pub trait RuleSnapshots: Send + Sync {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum InteractionRequest {
     Permission {
+        /// Fork: the id this ask is registered under, when its minter needed it earlier. The execution pipeline mints
+        /// it before the PermissionRequest hooks run, so the hook input's `requestId` is the id the App later answers
+        /// (Node's `perm_<uuid>`, specs/fork-rust-hook-request-id-artifact-refs.md). `None`: the session actor mints it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        interaction: Option<crate::ids::InteractionId>,
         tool_use: ToolUseId,
         tool: String,
         input: Value,
@@ -979,6 +984,15 @@ pub struct AskOrigin {
 }
 
 impl InteractionRequest {
+    /// Fork: the id the asker already gave this ask (a permission ask whose PermissionRequest hooks saw it). Every
+    /// owner that registers an ask uses it instead of minting its own.
+    pub fn preset_interaction(&self) -> Option<&crate::ids::InteractionId> {
+        match self {
+            Self::Permission { interaction, .. } => interaction.as_ref(),
+            _ => None,
+        }
+    }
+
     /// 发起询问的工具调用（三种询问都带它；同一个调用同时只有一个询问）。
     pub fn tool_use(&self) -> &ToolUseId {
         match self {

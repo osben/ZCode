@@ -349,6 +349,7 @@ fn confirming_for_an_ask_allows_it_once_then_switches() {
             event: KernelEvent::InteractionAsked {
                 interaction: ask.clone(),
                 request: InteractionRequest::Permission {
+                    interaction: None,
                     origin: None,
                     machine: Default::default(),
                     rule_seed: None,

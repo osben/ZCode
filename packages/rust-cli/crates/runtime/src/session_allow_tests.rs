@@ -69,6 +69,7 @@ async fn open(kernel: &LocalKernel) -> (SessionId, Arc<dyn SessionHandle>) {
 
 fn ask(tool: &str, session_allow: bool) -> InteractionRequest {
     InteractionRequest::Permission {
+        interaction: None,
         origin: None,
         tool_use: ToolUseId::new("tu"),
         tool: tool.to_owned(),

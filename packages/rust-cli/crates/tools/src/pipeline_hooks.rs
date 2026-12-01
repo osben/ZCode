@@ -123,8 +123,9 @@ pub(crate) fn with_risk(event: &mut HookEvent, tool: &dyn Tool, input: &Value) {
 }
 
 /// Fork: Node's PermissionRequest `reason` (`tool/executor/hook-flow.ts`): the text of the ask decision, or
-/// `Tool <name> requires approval` when it has none. Only the Node-compatible stdin reads it. Node's `requestId` has
-/// no counterpart: Rust mints the interaction id when the request is registered, after these hooks (specs/fork-rust-hook-blocked-prompt-inputs.md).
+/// `Tool <name> requires approval` when it has none. Only the Node-compatible stdin reads it. Node's `requestId` is set
+/// by the caller (`Pipeline::ask`), which mints the interaction id before the hooks run
+/// (specs/fork-rust-hook-request-id-artifact-refs.md).
 pub(crate) fn with_reason(event: &mut HookEvent, tool: &dyn Tool, message: &str) {
     let reason = if message.is_empty() {
         format!("Tool {} requires approval", tool.name())
@@ -134,13 +135,19 @@ pub(crate) fn with_reason(event: &mut HookEvent, tool: &dyn Tool, message: &str)
     event.context.node.permission_reason = Some(reason);
 }
 
-/// Fork: Node's PostToolUse `artifactRefs` (`hook-flow.ts` `runPostToolUseHooks`, `findArtifactPath` in
-/// `result-serialization.ts`): the first output path the result names, `persistedOutputPath`, `rawOutputPath`,
-/// `artifactPath` or `outputPath` in that order. Rust's results are content blocks; only a display payload carries such
-/// a key (a Bash result whose output went to a file, `outputPath`). A result persisted by the budget gets its artifact
-/// after the hooks, so it has none here. Only the Node-compatible stdin reads it.
-pub(crate) fn with_artifact_refs(event: &mut HookEvent, output: &ToolOutput) {
-    let path = [
+/// Display kind of a result whose display only carries data for the PostToolUse hook (a backgrounded Bash result: its
+/// output file, Node's `persistedOutputPath`). The pipeline drops it once the hook has run, so the App and the stored
+/// result never see it. `outputPath` is the file.
+pub const HOOK_ONLY_DISPLAY: &str = "hook_only";
+
+/// Fork: Node's PostToolUse `artifactRefs` (`hook-flow.ts` `runPostToolUseHooks`, `result-serialization.ts`): the budget
+/// artifact when the budget persisted the result (`artifact.path ?? artifact.uri`, here the `zcode-artifact://` URI),
+/// else the first output path the result names, `persistedOutputPath`, `rawOutputPath`, `artifactPath` or `outputPath`
+/// in that order. Rust's results are content blocks; only a display payload carries such a key (a Bash result whose
+/// output went to a file, `outputPath`, or a backgrounded one, [`HOOK_ONLY_DISPLAY`]). Only the Node-compatible stdin
+/// reads it.
+pub(crate) fn with_artifact_refs(event: &mut HookEvent, output: &ToolOutput, budget: Option<&str>) {
+    let named = [
         "persistedOutputPath",
         "rawOutputPath",
         "artifactPath",
@@ -154,8 +161,15 @@ pub(crate) fn with_artifact_refs(event: &mut HookEvent, output: &ToolOutput) {
             .and_then(Value::as_str)
             .filter(|path| !path.is_empty())
     });
-    if let Some(path) = path {
+    if let Some(path) = budget.or(named) {
         event.context.node.artifact_refs = vec![path.to_owned()];
+    }
+}
+
+/// Removes a [`HOOK_ONLY_DISPLAY`] display from a settled result.
+pub(crate) fn drop_hook_only_display(output: &mut ToolOutput) {
+    if output.display["kind"] == HOOK_ONLY_DISPLAY {
+        output.display = Value::Null;
     }
 }
 
