@@ -20,6 +20,7 @@ fn config(name: &str, command: &str) -> McpServer {
         options: crate::mcp::McpServerOptions {
             timeout_ms: Some(80),
             always_load: false,
+            ..Default::default()
         },
         oauth: None,
         machine: Default::default(),

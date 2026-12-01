@@ -36,14 +36,21 @@ impl McpManager {
     /// (a workspace layer that turned `Invalid`, or a replaced group). The cancelled tasks drop
     /// their sessions, which ends the stdio children; late status updates find no entry and no-op.
     pub fn shutdown(&self) {
+        self.0.stop.cancel();
         // Fork (F7 PR 1): a published client that goes away is a new app connection, so its listeners run (after the
         // lock), as `retire` does: a panel of the replaced group is revoked rather than left with a dead lease.
+        let mut clients = Vec::new();
         let listeners: Vec<_> = {
             let mut servers = self.0.servers();
             let mut listeners = Vec::new();
             for (_, server) in servers.iter_mut() {
                 server.cancel.cancel();
-                if server.client.is_some() {
+                // Dropping a client does not close its transport connection (the stdio process would stay), and a
+                // shared one must give its lease back.
+                let published = server.client.take();
+                let had_client = published.is_some();
+                clients.extend(published);
+                if had_client {
                     listeners.extend(
                         server
                             .app_listeners
@@ -57,6 +64,16 @@ impl McpManager {
         };
         for listener in listeners {
             listener();
+        }
+        if !clients.is_empty() {
+            // Detached: the task ends with its closes.
+            self.0
+                .spawner
+                .spawn_resident("mcp-shutdown-close", async move {
+                    for client in clients {
+                        client.close().await;
+                    }
+                });
         }
         self.0.changed.send_modify(|version| *version += 1);
     }

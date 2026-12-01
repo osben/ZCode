@@ -15,6 +15,7 @@ mod resources;
 mod result;
 mod retired;
 mod rpc;
+mod shared;
 mod startup;
 mod tool;
 mod wait_tool;
@@ -22,10 +23,12 @@ pub(crate) mod workspaces;
 
 pub use app_provided::{app_provided_tool, app_provided_tools};
 pub use config::{
-    McpScope, McpServer, McpServerOptions, McpServers, McpSettings, normalize_name, tool_name,
+    McpIsolation, McpScope, McpServer, McpServerOptions, McpServers, McpSettings, normalize_name,
+    tool_name,
 };
 pub use manager::{McpManager, Reconciled};
 pub use node_config::{NodeMcpServer, normalize_node_server, parse_node_servers};
+pub(crate) use parse::raw_isolation;
 pub use parse::{EnvLookups, expand_vars, merge_scopes, parse_servers, parse_servers_keeping};
 pub use retired::{is_retired_cua_server, is_retired_cua_stdio};
 pub use rpc::helper_elicitation_answer;

@@ -398,7 +398,19 @@ impl Reader<'_> {
                 }
             }
         }
-        let mcp_servers = self.mcp_servers(&name, dir, self.workspace.root.as_str(), tables);
+        let mut mcp_servers = self.mcp_servers(&name, dir, self.workspace.root.as_str(), tables);
+        let official_suffix = format!("@{}", rust_cli_base::names::OFFICIAL_MARKETPLACE);
+        if id.ends_with(&official_suffix) {
+            // Node `resolveMcpServerConfig`: only an official plugin may declare `isolation` (the server then
+            // partitions its own state by session); every other plugin server stays session-isolated.
+            let prefix = format!("plugin:{name}:");
+            for server in &mut mcp_servers {
+                let raw = server.name.strip_prefix(&prefix).unwrap_or(&server.name);
+                if let Some(entry) = tables.iter().find_map(|table| table.get(raw)) {
+                    server.options.isolation = crate::mcp::raw_isolation(entry);
+                }
+            }
+        }
         Plugin {
             id,
             name,

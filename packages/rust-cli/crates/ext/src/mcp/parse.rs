@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use rust_cli_kernel_api::mcp::McpTransportConfig;
 use serde_json::Value;
 
-use super::config::{McpScope, McpServer};
+use super::config::{McpIsolation, McpScope, McpServer, McpServerOptions};
 use super::oauth::McpOAuthConfig;
 
 /// `${VAR}` 与 `${VAR:-默认}` 展开：规则只有一份，在 kernel-api（远端的执行器也用它，remote-exec.md §22.7）。
@@ -192,6 +192,15 @@ fn js_string(value: Option<&Value>) -> String {
     }
 }
 
+/// The `isolation` of a raw server entry; a missing or unknown value is the default (session).
+pub(crate) fn raw_isolation(entry: &Value) -> McpIsolation {
+    entry
+        .get("isolation")
+        .and_then(Value::as_str)
+        .and_then(McpIsolation::parse)
+        .unwrap_or_default()
+}
+
 /// 服务器表（`mcpServers` 的值）里的服务器，按名字排序；返回服务器与警告。
 pub fn parse_servers(
     servers: &Value,
@@ -248,7 +257,14 @@ pub fn parse_servers_keeping(
                     name: name.clone(),
                     scope,
                     transport,
-                    options: Default::default(),
+                    // A plugin's declaration is honored only for official plugins (`plugins/mod.rs`), like Node.
+                    options: McpServerOptions {
+                        isolation: match scope {
+                            McpScope::Plugin => McpIsolation::Session,
+                            _ => raw_isolation(&entries[name]),
+                        },
+                        ..Default::default()
+                    },
                     oauth,
                     machine: Default::default(),
                 });

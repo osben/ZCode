@@ -381,6 +381,7 @@ async fn node_options_apply_per_server() {
         options: McpServerOptions {
             timeout_ms,
             always_load,
+            ..Default::default()
         },
         machine: Default::default(),
         ..config(name, false)

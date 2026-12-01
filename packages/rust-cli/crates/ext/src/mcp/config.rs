@@ -41,6 +41,28 @@ pub struct McpServerOptions {
     pub timeout_ms: Option<u64>,
     /// 这个服务器的工具都不延迟（工具自己的 `_meta` 标记也不延迟，`tool.rs` 的 `ALWAYS_LOAD_KEYS`）。
     pub always_load: bool,
+    /// Node `isolation` (`specs/fork-rust-mcp-isolation.md`): whether sessions of one workspace share the connection.
+    pub isolation: McpIsolation,
+}
+
+/// Node `McpServerConfig.isolation`. `Session` (the default) gives every session its own connection;
+/// `Workspace` shares one connection per workspace key, for a server that keeps no per-session state.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum McpIsolation {
+    #[default]
+    Session,
+    Workspace,
+}
+
+impl McpIsolation {
+    /// The value of a config `isolation` field; anything else is not a Node value.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "session" => Some(Self::Session),
+            "workspace" => Some(Self::Workspace),
+            _ => None,
+        }
+    }
 }
 
 pub type McpServers = Vec<McpServer>;

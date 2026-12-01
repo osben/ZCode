@@ -32,6 +32,7 @@ fn remote(name: &str, url: &str, headers: &[(&str, &str)]) -> McpServer {
         options: McpServerOptions {
             timeout_ms: None,
             always_load: true,
+            ..Default::default()
         },
         machine: Default::default(),
         oauth: None,

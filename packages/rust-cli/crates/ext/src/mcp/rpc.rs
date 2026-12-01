@@ -123,12 +123,15 @@ impl Drop for CallGuard {
 pub(crate) struct Client {
     transport: Arc<dyn McpTransport>,
     connection: McpConnectionId,
-    next: AtomicU64,
+    next: Arc<AtomicU64>,
     pending: Arc<Mutex<Pending>>,
     closed: CancellationToken,
     /// Fork (F3b(c)): the tool calls in flight on this connection, oldest first.
     calls: Arc<Mutex<Vec<Registered>>>,
-    next_call: AtomicU64,
+    next_call: Arc<AtomicU64>,
+    /// Fork (`specs/fork-rust-mcp-isolation.md`): set on a handle of a connection that sessions share. Closing the
+    /// handle releases the lease; the connection ends when the last lease goes.
+    lease: Option<super::shared::Lease>,
 }
 
 /// 服务器发来的请求的回答：`ping`、`roots/list`；其余回 Method not found。
@@ -207,11 +210,12 @@ impl Client {
         let client = Arc::new(Self {
             transport,
             connection,
-            next: AtomicU64::new(0),
+            next: Arc::default(),
             pending: Arc::default(),
             closed: CancellationToken::new(),
             calls: Arc::default(),
-            next_call: AtomicU64::new(0),
+            next_call: Arc::default(),
+            lease: None,
         });
         let (notices, receiver) = notices::channel();
         let reader = Reader {
@@ -302,7 +306,47 @@ impl Client {
         outcome
     }
 
+    /// A handle of this connection for one more session. It shares the request ids, the pending table and the calls, so
+    /// sessions keep one JSON-RPC conversation on the wire.
+    pub(crate) fn share(&self, lease: super::shared::Lease) -> Arc<Self> {
+        Arc::new(Self {
+            transport: self.transport.clone(),
+            connection: self.connection.clone(),
+            next: self.next.clone(),
+            pending: self.pending.clone(),
+            closed: self.closed.clone(),
+            calls: self.calls.clone(),
+            next_call: self.next_call.clone(),
+            lease: Some(lease),
+        })
+    }
+
+    /// Fork: see [`super::shared::Lease::wire_join`]; an unshared connection has no other holder.
+    pub(crate) fn wire_join(&self, uri: &str) -> super::shared::WireJoin {
+        match &self.lease {
+            Some(lease) => lease.wire_join(uri),
+            None => super::shared::WireJoin::Ask(None),
+        }
+    }
+
+    pub(crate) fn wire_add(&self, uri: &str) {
+        if let Some(lease) = &self.lease {
+            lease.wire_add(uri);
+        }
+    }
+
+    pub(crate) fn wire_leave(&self, uri: &str) -> Option<super::shared::UnsubscribeMarker> {
+        match &self.lease {
+            Some(lease) => lease.wire_leave(uri),
+            None => Some(super::shared::UnsubscribeMarker::none()),
+        }
+    }
+
     pub(crate) async fn close(&self) {
+        if let Some(lease) = &self.lease {
+            lease.release();
+            return;
+        }
         if let Err(error) = self.transport.close(&self.connection).await {
             tracing::debug!(%error, "closing an MCP connection failed");
         }

@@ -4,6 +4,33 @@ use serde_json::json;
 use super::*;
 
 #[test]
+fn isolation_is_parsed_and_defaults_to_session() {
+    let (servers, warnings) = parse_node_servers(
+        &json!({
+            "shared": {"command": "node", "isolation": "workspace"},
+            "own": {"command": "node", "isolation": "session"},
+            "plain": {"command": "node"},
+            "bad": {"command": "node", "isolation": "global"}
+        }),
+        McpScope::User,
+    );
+    let isolation = |name: &str| {
+        servers
+            .iter()
+            .find(|found| found.server.name == name)
+            .map(|found| found.server.options.isolation)
+    };
+    assert_eq!(isolation("shared"), Some(McpIsolation::Workspace));
+    assert_eq!(isolation("own"), Some(McpIsolation::Session));
+    assert_eq!(isolation("plain"), Some(McpIsolation::Session));
+    assert_eq!(isolation("bad"), None);
+    assert_eq!(
+        warnings,
+        vec!["mcp.servers.bad: isolation: expected session or workspace".to_owned()]
+    );
+}
+
+#[test]
 fn servers_follow_the_node_shape_and_legacy_fields() {
     let (servers, warnings) = parse_node_servers(
         &json!({
@@ -108,6 +135,7 @@ fn node_server_fields_are_read_or_reported() {
         McpServerOptions {
             timeout_ms: Some(45_000),
             always_load: true,
+            ..Default::default()
         }
     );
     // 小数毫秒按 Node 的正数接受，向上取整到整毫秒。

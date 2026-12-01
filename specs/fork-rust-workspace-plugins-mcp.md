@@ -41,7 +41,7 @@ official cache and `installed_plugins.json` all live under the storage root
 
 ## Design (agreed 2026-11-14)
 
-1. **MCP connections isolate per workspace, not per session.** One connection per server name per
+1. **Superseded on 2026-11-30 by `specs/fork-rust-mcp-isolation.md`** (user decision: one process per session by default, shared only with `isolation: "workspace"`). Original text: 1. **MCP connections isolate per workspace, not per session.** One connection per server name per
    workspace key, shared by that workspace's sessions (Node's `workspaceKey`; keeps the shared
    runtime's child-process win over per-session apps).
 2. **Lazy layer loading.** A workspace's layer is assembled at the session's first need, like

@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use rust_cli_kernel_api::mcp::McpTransportConfig;
 use serde_json::{Map, Value};
 
-use super::config::{McpScope, McpServer, McpServerOptions};
+use super::config::{McpIsolation, McpScope, McpServer, McpServerOptions};
 use super::connection::PROTOCOL_VERSION;
 
 /// Node 配置里 `protocolVersion` 认的较新版本（不支持，按 [`PROTOCOL_VERSION`] 握手；F55：以前写了两次）。
@@ -149,6 +149,13 @@ fn extra_fields(
         None => false,
         Some(value) => value.as_bool().ok_or("alwaysLoad: expected a boolean")?,
     };
+    let isolation = match server.get("isolation") {
+        None => McpIsolation::Session,
+        Some(value) => value
+            .as_str()
+            .and_then(McpIsolation::parse)
+            .ok_or("isolation: expected session or workspace")?,
+    };
     let mut warnings = Vec::new();
     match server.get("protocolVersion").map(Value::as_str) {
         None | Some(Some("legacy")) => {}
@@ -164,6 +171,7 @@ fn extra_fields(
     let options = McpServerOptions {
         timeout_ms,
         always_load,
+        isolation,
     };
     Ok((cwd, options, warnings))
 }

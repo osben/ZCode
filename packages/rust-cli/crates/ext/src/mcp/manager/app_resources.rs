@@ -24,6 +24,7 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use super::{Inner, McpManager, Server};
+use crate::mcp::shared::WireJoin;
 
 /// A resource notification callback of one server (the owner of the subscriptions it names).
 pub(crate) type ResourceListener = McpResourceCallback;
@@ -287,15 +288,19 @@ async fn send_unsubscribe(inner: Arc<Inner>, name: String, uri: String, generati
         let timeout = Duration::from_millis(inner.settings.tool_timeout_for(server.config.options));
         (client, timeout)
     };
-    match client
+    // Sessions of a shared connection hold one server subscription: it ends when the last holder leaves.
+    let Some(_unsubscribing) = client.wire_leave(&uri) else {
+        return;
+    };
+    let answer = client
         .request(
             "resources/unsubscribe",
             json!({"uri": uri}),
             timeout,
             &CancellationToken::new(),
         )
-        .await
-    {
+        .await;
+    match answer {
         Ok(_) => tracing::info!(server = %name, %uri, "MCP resource unsubscribed"),
         Err(error) => {
             tracing::warn!(server = %name, %uri, %error, "MCP resource unsubscribe failed");
@@ -480,21 +485,50 @@ impl McpManager {
                     expected: expected.clone(),
                     armed: true,
                 };
-                let result = self
-                    .app_request(
-                        name,
-                        expected,
-                        "resources/subscribe",
-                        json!({"uri": uri}),
-                        cancel,
-                    )
-                    .await
-                    .map(|_| ());
+                let client = self
+                    .0
+                    .servers()
+                    .get(name)
+                    .and_then(|server| server.client.clone());
+                let join = client.as_ref().map(|client| client.wire_join(uri));
+                let mut never_sent = false;
+                let result = if matches!(join, Some(WireJoin::Held)) {
+                    // Another session of the shared connection holds the server's subscription already.
+                    Ok(())
+                } else {
+                    let mut cancelled_waiting = false;
+                    if let Some(WireJoin::Ask(Some(mut done))) = join {
+                        // An unsubscribe of this uri is on its way: ours must come after it.
+                        tokio::select! {
+                            _ = done.changed() => {}
+                            () = cancel.cancelled() => cancelled_waiting = true,
+                        }
+                    }
+                    let result = if cancelled_waiting {
+                        // Nothing was sent: the server holds nothing to release.
+                        never_sent = true;
+                        Err(McpAppError::Cancelled)
+                    } else {
+                        self.app_request(
+                            name,
+                            expected,
+                            "resources/subscribe",
+                            json!({"uri": uri}),
+                            cancel,
+                        )
+                        .await
+                        .map(|_| ())
+                    };
+                    if let (Ok(()), Some(client)) = (&result, &client) {
+                        client.wire_add(uri);
+                    }
+                    result
+                };
                 // The request answered (or was cancelled, or timed out): the asker settles the uri itself, and a request
                 // that may have reached the server is released (review, round 5).
                 asker.armed = false;
-                let may_have_reached =
-                    matches!(result, Err(McpAppError::Cancelled | McpAppError::TimedOut));
+                let may_have_reached = !never_sent
+                    && matches!(result, Err(McpAppError::Cancelled | McpAppError::TimedOut));
                 settle_asked(
                     &self.0,
                     name,
