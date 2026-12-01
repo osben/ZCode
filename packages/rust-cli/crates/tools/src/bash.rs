@@ -609,7 +609,7 @@ impl BashTool {
             )));
         }
         let head = if timed_out && self.settings.node_desktop {
-            output::aborted(&head)
+            output::desktop_timed_out(timeout_ms, &head)
         } else if timed_out {
             output::timed_out(timeout_ms, &head)
         } else {
