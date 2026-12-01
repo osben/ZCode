@@ -142,7 +142,11 @@ Callers pass only the subcommand and its arguments and no longer assemble safety
    - textconv runs when a patch is printed: `diff -p`, `--binary`, `--no-index`, `show`, `log -p`.
      `--numstat`, `--stat`, `--name-only` and `show <ref>:<path>` do not run it, so the added arguments have no side effect on them.
    - Both arguments must be present together, because `--binary` does not turn textconv off.
-3. Callers do not repeat these arguments, so none is missed. `GitCommandExecutionResult.args` keeps the caller's original arguments; only the argv actually spawned carries the prefix.
+3. Filter drivers (4.1.2 parity, `specs/git-filter-drivers-no-exec.md`): before `status`, `diff`, `diff-files`, `diff-index`, `diff-tree`, `show` and `log`,
+   the entry lists `filter.<name>.clean|smudge|process|required` with `git config --includes --null --name-only --get-regexp` (coalesced per cwd) and blanks every
+   configured driver for that call (`clean`, `process`, `smudge` empty, `required=false`). Git 2.31+ gets `GIT_CONFIG_COUNT` entries appended after existing ones; older git gets `-c`
+   arguments, and a driver name containing `=` is refused. A failed probe fails the command. `commit`, `add`, `checkout` and the like are not guarded.
+4. Callers do not repeat these arguments, so none is missed. `GitCommandExecutionResult.args` keeps the caller's original arguments; only the argv actually spawned carries the prefix.
 
 Preview and statistics use the raw content, and a worktree patch must apply to the original file; converted display text is not accepted.
 This constraint covers only commands built by the product and does not rewrite terminal/Bash commands the user runs explicitly.

@@ -43,13 +43,25 @@ impl Git {
     }
 
     async fn run(&self, cwd: &Path, args: &[&str]) -> Output {
+        // `status` and the other read commands get filter drivers blanked (git_filters.rs).
+        // `worktree add` and `branch -D` are user-initiated checkouts and stay as they were.
+        let prepared = match crate::git_filters::prepare(cwd, &self.env, args).await {
+            Ok(prepared) => prepared,
+            Err(message) => {
+                return Output {
+                    ok: false,
+                    stdout: String::new(),
+                    stderr: message,
+                };
+            }
+        };
         let mut command = rust_cli_proc::command("git");
         command
             .args(NO_HOOKS)
-            .args(args)
+            .args(&prepared.args)
             .current_dir(cwd)
             .env_clear()
-            .envs(&self.env)
+            .envs(&prepared.env)
             .stdin(Stdio::null())
             .kill_on_drop(true);
         match command.output().await {

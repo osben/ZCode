@@ -4,6 +4,13 @@ import {
   createGitEnvironmentProvider,
   type GitEnvironmentProvider,
 } from "./gitEnvironmentProvider.js";
+import {
+  buildFilterOverrideInjection,
+  GIT_FILTER_PROBE_ARGS,
+  mergeGitConfigEnv,
+  parseGitFilterDriverNames,
+  shouldDisableGitFilters,
+} from "./gitFilterGuard.js";
 
 export interface GitCommandExecutionOptions {
   cwd: string;
@@ -91,6 +98,97 @@ function forceKillChildProcess(child: ChildProcess, platform: NodeJS.Platform): 
   child.kill("SIGKILL");
 }
 
+type FilterProbe =
+  | { kind: "ok"; names: string[] }
+  | { kind: "failed"; stderr: string; exitCode: number };
+
+const FILTER_PROBE_MAX_BYTES = 1024 * 1024;
+
+function immediateFailure(
+  binaryPath: string,
+  command: GitCommandExecutionOptions,
+  stderr: string,
+  exitCode: number,
+  startedAt: number,
+): GitCommandExecutionResult {
+  return {
+    binaryPath,
+    cwd: command.cwd,
+    args: command.args,
+    stdout: "",
+    stderr,
+    exitCode,
+    signal: null,
+    durationMs: Date.now() - startedAt,
+    timedOut: false,
+    outputTruncated: false,
+  };
+}
+
+/** Runs `git config --get-regexp` for filter drivers. Exit 1 (no match) means no drivers. */
+async function probeConfiguredFilterDrivers(
+  binaryPath: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+): Promise<FilterProbe> {
+  const failed = (stderr?: string, exitCode = -1): FilterProbe => ({
+    kind: "failed",
+    stderr: stderr || "Failed to inspect Git filter configuration before read-only Git command.",
+    exitCode,
+  });
+  return await new Promise<FilterProbe>((resolve) => {
+    let stdout = "";
+    let stderr = "";
+    let bytes = 0;
+    let settled = false;
+    const child = spawn(binaryPath, [...PRODUCT_GIT_CONFIG_ARGS, ...GIT_FILTER_PROBE_ARGS], {
+      cwd,
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    const done = (result: FilterProbe) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.removeAllListeners();
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      resolve(result);
+    };
+    const timer = setTimeout(
+      () => {
+        child.kill("SIGKILL");
+        done(failed());
+      },
+      Math.min(timeoutMs, DEFAULT_GIT_COMMAND_TIMEOUT_MS),
+    );
+    child.stdout?.on("data", (chunk: Buffer) => {
+      bytes += chunk.byteLength;
+      if (bytes > FILTER_PROBE_MAX_BYTES) {
+        child.kill("SIGKILL");
+        done(failed());
+        return;
+      }
+      stdout += chunk.toString("utf-8");
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      if (stderr.length < 4096) stderr += chunk.toString("utf-8");
+    });
+    child.once("error", (error) => {
+      done(failed(error instanceof Error ? error.message : String(error), -2));
+    });
+    child.once("close", (exitCode) => {
+      if (exitCode === 1) return done({ kind: "ok", names: [] });
+      if (exitCode !== 0) return done(failed(stderr.trim(), exitCode ?? -1));
+      const names = parseGitFilterDriverNames(stdout);
+      if (names === null) return done(failed("Failed to parse Git filter configuration output."));
+      done({ kind: "ok", names });
+    });
+  });
+}
+
 export function createGitCommandProvider(options?: {
   environmentProvider?: GitEnvironmentProvider;
   platform?: NodeJS.Platform;
@@ -102,6 +200,30 @@ export function createGitCommandProvider(options?: {
   const timeoutKillGraceMs = options?.timeoutKillGraceMs ?? DEFAULT_TIMEOUT_KILL_GRACE_MS;
   const timeoutForceKillGraceMs =
     options?.timeoutForceKillGraceMs ?? DEFAULT_TIMEOUT_FORCE_KILL_GRACE_MS;
+
+  // Concurrent automatic calls in one cwd share a single probe. Calls with a custom env do not.
+  const inflightProbes = new Map<string, Promise<FilterProbe>>();
+  function getFilterProbe(
+    binaryPath: string,
+    cwd: string,
+    env: NodeJS.ProcessEnv,
+    timeoutMs: number,
+    coalesce: boolean,
+  ): Promise<FilterProbe> {
+    if (coalesce) {
+      const existing = inflightProbes.get(cwd);
+      if (existing) return existing;
+    }
+    const probe = probeConfiguredFilterDrivers(binaryPath, cwd, env, timeoutMs);
+    if (coalesce) {
+      inflightProbes.set(cwd, probe);
+      const cleanup = () => {
+        if (inflightProbes.get(cwd) === probe) inflightProbes.delete(cwd);
+      };
+      void probe.then(cleanup, cleanup);
+    }
+    return probe;
+  }
 
   return {
     async resolveGitBinary(): Promise<string | null> {
@@ -117,11 +239,36 @@ export function createGitCommandProvider(options?: {
 
       const timeoutMs = command.timeoutMs ?? DEFAULT_GIT_COMMAND_TIMEOUT_MS;
       const maxOutputBytes = command.maxOutputBytes ?? DEFAULT_GIT_OUTPUT_BYTES;
-      const env = {
+      const baseEnv = {
         ...environmentProvider.createCommandEnv(),
         ...command.env,
       };
       const startedAt = Date.now();
+      let env: NodeJS.ProcessEnv = baseEnv;
+      let filterConfigArgs: string[] = [];
+
+      if (shouldDisableGitFilters(command.args)) {
+        // Fail closed: when the filter configuration cannot be inspected, do not run the command.
+        const probe = await getFilterProbe(
+          binaryPath,
+          command.cwd,
+          baseEnv,
+          timeoutMs,
+          command.env === undefined,
+        );
+        if (probe.kind === "failed") {
+          return immediateFailure(binaryPath, command, probe.stderr, probe.exitCode, startedAt);
+        }
+        if (probe.names.length > 0) {
+          const version = await environmentProvider.resolveGitVersion?.();
+          const injection = buildFilterOverrideInjection(probe.names, version ?? null);
+          if (!injection.ok) {
+            return immediateFailure(binaryPath, command, injection.error, -1, startedAt);
+          }
+          env = mergeGitConfigEnv(baseEnv, injection.envEntries);
+          filterConfigArgs = injection.configArgs;
+        }
+      }
 
       return await new Promise<GitCommandExecutionResult>((resolve) => {
         let stdout = "";
@@ -135,12 +282,16 @@ export function createGitCommandProvider(options?: {
         let outputTruncated = false;
         let settled = false;
 
-        const child = spawn(binaryPath, buildProductGitArgs(command.args), {
-          cwd: command.cwd,
-          env,
-          stdio: ["ignore", "pipe", "pipe"],
-          windowsHide: true,
-        });
+        const child = spawn(
+          binaryPath,
+          [...filterConfigArgs, ...buildProductGitArgs(command.args)],
+          {
+            cwd: command.cwd,
+            env,
+            stdio: ["ignore", "pipe", "pipe"],
+            windowsHide: true,
+          },
+        );
 
         function buildResult(
           exitCode: number | null,

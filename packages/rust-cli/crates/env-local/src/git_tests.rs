@@ -220,3 +220,73 @@ async fn uncommitted_changes_come_back_as_raw_git_output() {
     assert!(patch.contains("\n-two\n+2\n+three"), "{patch}");
     assert_eq!(untracked, "new.txt");
 }
+
+/// A repository whose `.gitattributes` and `filter.evil.*` config point at a script that writes a
+/// marker file. Returns the marker path; `a.txt` is modified and `b.txt` is untracked.
+#[cfg(unix)]
+pub(crate) fn filter_repo(root: &Path, home: &Path, scripts: &Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let marker = scripts.join("filter-ran");
+    let script = scripts.join("filter.sh");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\ntouch \"{}\"\ncat\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(root, home, &["init", "-q", "-b", "main"]);
+    std::fs::write(root.join("a.txt"), "one\n").unwrap();
+    git(root, home, &["add", "a.txt"]);
+    git(root, home, &["commit", "-q", "-m", "first"]);
+    std::fs::write(root.join(".gitattributes"), "*.txt filter=evil\n").unwrap();
+    let script = script.to_string_lossy().into_owned();
+    git(root, home, &["config", "filter.evil.clean", &script]);
+    git(root, home, &["config", "filter.evil.smudge", &script]);
+    std::fs::write(root.join("a.txt"), "two\n").unwrap();
+    std::fs::write(root.join("b.txt"), "new\n").unwrap();
+    marker
+}
+
+/// Control: plain `git status` runs the clean filter in that repository. Without it the marker
+/// checks would pass for the wrong reason.
+#[cfg(unix)]
+pub(crate) fn plain_git_runs_the_filter(root: &Path, home: &Path, marker: &Path) -> bool {
+    let _ = std::fs::remove_file(marker);
+    git(root, home, &["status", "--short"]);
+    let ran = marker.exists();
+    let _ = std::fs::remove_file(marker);
+    ran
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_git_snapshot_does_not_run_configured_filter_drivers() {
+    let home = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let scripts = tempfile::tempdir().unwrap();
+    let marker = filter_repo(work.path(), home.path(), scripts.path());
+    assert!(
+        plain_git_runs_the_filter(work.path(), home.path(), &marker),
+        "control: plain git status did not run the filter"
+    );
+
+    let env = local(home.path());
+    let found = snapshot_of(status(&env, work.path()).await);
+    assert!(found.status.contains("a.txt"), "{}", found.status);
+    assert!(!marker.exists(), "snapshot ran the filter driver");
+
+    let diff = env
+        .git_diff(
+            &workspace(work.path()),
+            GitDiffRequest {
+                cwd: EnvPath::new(work.path().to_string_lossy()),
+            },
+        )
+        .await
+        .unwrap();
+    match diff {
+        GitDiff::Repository { numstat, .. } => assert!(numstat.contains("a.txt"), "{numstat}"),
+        GitDiff::NotRepository => panic!("expected a repository"),
+    }
+    assert!(!marker.exists(), "diff ran the filter driver");
+}

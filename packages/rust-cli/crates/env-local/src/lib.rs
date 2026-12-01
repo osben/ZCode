@@ -18,6 +18,7 @@ mod cron_watch;
 pub use cron_watch::json_changes;
 mod files;
 mod git;
+mod git_filters;
 mod hook_http;
 mod host;
 mod mcp;
