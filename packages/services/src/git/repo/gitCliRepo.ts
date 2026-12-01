@@ -300,9 +300,18 @@ async function resolveBranchComparisonBase(
 
 // The command provider decodes stdout as UTF-8, which corrupts non-UTF-8 blobs; the temp copy
 // must hold the exact blob bytes, so this reads them directly (raw `cat-file blob`, no filters).
-async function readGitBlobBytes(repoRoot: string, ref: string, path: string): Promise<Buffer> {
+async function readGitBlobBytes(
+  commandProvider: GitCommandProvider,
+  repoRoot: string,
+  ref: string,
+  path: string,
+): Promise<Buffer> {
+  const gitBinary = await commandProvider.resolveGitBinary();
+  if (!gitBinary) {
+    throw new Error("Git binary is not available.");
+  }
   const { stdout } = await execFileAsync(
-    "git",
+    gitBinary,
     ["-c", "core.fsmonitor=", "cat-file", "blob", `${ref}:${path}`],
     {
       cwd: repoRoot,
@@ -328,7 +337,10 @@ async function compareRestoredBranchFile(
   const tempDir = await mkdtemp(join(tmpdir(), "git-branch-diff-"));
   try {
     const beforePath = join(tempDir, "before");
-    await writeFile(beforePath, await readGitBlobBytes(repoRoot, base, repoRelativePath));
+    await writeFile(
+      beforePath,
+      await readGitBlobBytes(commandProvider, repoRoot, base, repoRelativePath),
+    );
     return await commandProvider.run({
       cwd: repoRoot,
       args: [
