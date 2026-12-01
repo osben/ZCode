@@ -816,6 +816,7 @@ fn reviewer_snapshot(
             .collect(),
         explore: None,
         general_purpose: None,
+        inherit_parent: Vec::new(),
         plugins: Default::default(),
     }
 }

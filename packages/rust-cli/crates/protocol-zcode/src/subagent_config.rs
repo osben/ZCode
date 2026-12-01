@@ -290,6 +290,8 @@ fn snapshot(result: &Value) -> Result<SubagentSnapshot, String> {
         profiles,
         explore: selection(&overrides["Explore"])?,
         general_purpose: selection(&overrides["general-purpose"])?,
+        // Upstream 4.1.2: absent when the Host's list is empty; the inbound check already refused other values.
+        inherit_parent: inherit_parent(&result["builtInModelInheritParent"]),
         plugins: result["pluginAgentModelSelectionOverrides"]
             .as_object()
             .into_iter()
@@ -300,6 +302,22 @@ fn snapshot(result: &Value) -> Result<SubagentSnapshot, String> {
             })
             .collect::<Result<_, _>>()?,
     })
+}
+
+/// Node `builtInModelInheritParent`: the built-in agent types that follow the parent's model, each once.
+fn inherit_parent(value: &Value) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for name in value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if !names.iter().any(|known| known == name) {
+            names.push(name.to_owned());
+        }
+    }
+    names
 }
 
 fn profile(value: &Value) -> Result<SubagentProfile, String> {

@@ -20,6 +20,7 @@ import type {
   ModelTextResult,
 } from "@zcode/contracts";
 import type { RegistryModelConfig, RegistryProviderConfig } from "@zcode/provider";
+import { wellFormed } from "./runner-record.js";
 import {
   AiSdkModelExecution,
   type AiSdkResolvedModel,
@@ -344,12 +345,20 @@ export class AiSdkModelAdapter {
     });
   }
 
+  // Sanitize lone surrogates first, then normalize reasoning history.
+  private projectLogicalRequest(
+    request: AiSdkModelTextRequest,
+    resolved: ResolvedAiSdkModel,
+  ): AiSdkModelTextRequest {
+    return projectRequestHistory(toWellFormedModelRequest(request, this.logger), resolved);
+  }
+
   private generateTextWithResolved(
     request: AiSdkModelTextRequest,
     resolved: ResolvedAiSdkModel,
     resolveModel: () => ResolvedAiSdkModel,
   ): Promise<ModelTextResult> {
-    const projectedRequest = projectRequestHistory(request, resolved);
+    const projectedRequest = this.projectLogicalRequest(request, resolved);
     return runGenerateText({
       debugDir: this.debugDir,
       env: this.env,
@@ -373,7 +382,7 @@ export class AiSdkModelAdapter {
     resolved: ResolvedAiSdkModel,
     resolveModel: () => ResolvedAiSdkModel,
   ): AsyncGenerator<ModelStreamEvent> {
-    const projectedRequest = projectRequestHistory(request, resolved);
+    const projectedRequest = this.projectLogicalRequest(request, resolved);
     const stream = runStreamText({
       debugDir: this.debugDir,
       env: this.env,
@@ -453,4 +462,34 @@ function projectRequestHistory(
   // or derive from this request-local history.
   const messages = normalizeReasoningHistory(request.messages, targetModel);
   return messages === request.messages ? request : { ...request, messages };
+}
+
+const LONE_SURROGATE_SANITIZED_EVENT = "model.request.lone_surrogate_sanitized";
+
+/**
+ * A lone UTF-16 surrogate cannot be encoded as UTF-8 JSON, so the provider rejects the whole
+ * request. Replace each one with U+FFFD in messages, tools and the response schema. The caller's
+ * objects are never mutated; a clean request is returned as the same object.
+ */
+export function toWellFormedModelRequest(
+  request: AiSdkModelTextRequest,
+  logger?: Logger,
+): AiSdkModelTextRequest {
+  const counter = { replacedStrings: 0 };
+  const messages = wellFormed(request.messages, counter);
+  const tools = wellFormed(request.tools, counter);
+  const responseJsonSchema = wellFormed(request.responseJsonSchema, counter);
+  if (counter.replacedStrings === 0) return request;
+  const querySource = request.metadata?.querySource;
+  logger?.warn("Model request contained unpaired UTF-16 surrogates; replaced with U+FFFD", {
+    event: LONE_SURROGATE_SANITIZED_EVENT,
+    ...(typeof querySource === "string" ? { querySource } : {}),
+    replacedStrings: counter.replacedStrings,
+  });
+  return {
+    ...request,
+    messages,
+    ...(tools === undefined ? {} : { tools }),
+    ...(responseJsonSchema === undefined ? {} : { responseJsonSchema }),
+  };
 }

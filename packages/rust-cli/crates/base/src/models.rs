@@ -24,6 +24,7 @@ pub const GLM_4_FLASH: &str = "glm-4-flash-250414";
 /// 内置目录里的视觉模型。
 pub const GLM_4V_FLASH: &str = "glm-4v-flash";
 /// 账号 provider（内置配置的 `zhipu-account`）里的写法：大写的 ID。
+pub const GLM_5_4_ACCOUNT: &str = "GLM-5.4";
 pub const GLM_5_3_ACCOUNT: &str = "GLM-5.3";
 pub const GLM_5_3_FLASH_ACCOUNT: &str = "GLM-5.3-Flash";
 pub const GLM_5_ACCOUNT: &str = "GLM-5";

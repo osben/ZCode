@@ -194,6 +194,7 @@ async fn an_open_gate_reads_and_maps_the_ready_snapshot() {
             "builtInModelSelectionOverrides": {
                 "Explore": {"providerId": "zai", "modelId": "glm-5.3"},
             },
+            "builtInModelInheritParent": ["general-purpose", "general-purpose"],
             "pluginAgentModelSelectionOverrides": {
                 "plugin:kit@market:review": {"providerId": "zai", "modelId": "glm-5.3-air",
                     "options": {"reasoningLevel": "low"}},
@@ -243,6 +244,7 @@ async fn an_open_gate_reads_and_maps_the_ready_snapshot() {
             ],
             explore: Some(ModelSelection::new("zai", "glm-5.3")),
             general_purpose: None,
+            inherit_parent: vec!["general-purpose".to_owned()],
             plugins: [(
                 "plugin:kit@market:review".to_owned(),
                 ModelSelection {
@@ -320,6 +322,11 @@ async fn an_invalid_or_failed_read_fails() {
         json!({"kind": "ready", "profiles": [], "builtInModelSelectionOverrides": {},
             "pluginAgentModelSelectionOverrides": {}, "extra": 1}),
         json!({"kind": "built-in-fallback", "profiles": []}),
+        // Upstream 4.1.2 `builtInModelInheritParent` is an array of the two built-in names.
+        json!({"kind": "ready", "profiles": [], "builtInModelSelectionOverrides": {},
+            "builtInModelInheritParent": ["Plan"], "pluginAgentModelSelectionOverrides": {}}),
+        json!({"kind": "ready", "profiles": [], "builtInModelSelectionOverrides": {},
+            "builtInModelInheritParent": "Explore", "pluginAgentModelSelectionOverrides": {}}),
         json!({"kind": "ready", "profiles": [{"name": "Explore", "description": "", "source": "built-in",
             "systemPrompt": ""}], "builtInModelSelectionOverrides": {},
             "pluginAgentModelSelectionOverrides": {}}),

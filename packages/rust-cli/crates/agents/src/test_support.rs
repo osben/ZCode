@@ -427,6 +427,8 @@ pub(crate) struct Harness {
     pub(crate) grants: Arc<RecordingGrants>,
     /// Fork (slice 3 layer B): the off-peak port every child start binds through; it answers what a test sets.
     pub(crate) off_peak: Arc<FakeOffPeak>,
+    /// Fork (default Flash rule): the selection the parent runs of a call carry; the fixture selection by default.
+    pub(crate) parent_selection: Arc<Mutex<rust_cli_kernel_api::model::ModelSelection>>,
     pub(crate) _scope: TaskScope,
 }
 
@@ -838,6 +840,7 @@ fn built_full(
         injected,
         grants,
         off_peak,
+        parent_selection: Arc::new(Mutex::new(selection())),
         _scope: scope,
     }
 }
@@ -938,7 +941,7 @@ impl Harness {
                 RunId::new(run),
                 workspace(),
                 Vec::new(),
-                selection(),
+                self.parent_selection.lock_unpoisoned().clone(),
                 PermissionMode::DontAsk,
                 QuerySource::MainThread,
             )

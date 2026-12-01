@@ -151,10 +151,15 @@ impl Messaging {
             Some(parent) => (parent.selection.clone(), parent.mode),
             None => (agent.selection.clone(), agent.mode),
         };
+        let default_selection = self
+            .core
+            .catalog
+            .default_selection(&definition, &parent_selection)
+            .await;
         Ok(Ok(crate::live::Refreshed {
             selection: spawn::selection(
                 &parent_selection,
-                definition.selection.as_ref(),
+                definition.selection.as_ref().or(default_selection.as_ref()),
                 definition.model.as_deref(),
                 definition.effort.clone(),
             ),

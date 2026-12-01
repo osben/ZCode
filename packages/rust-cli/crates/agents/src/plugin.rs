@@ -116,6 +116,7 @@ pub(crate) fn parse(
         background: text("background") == Some("true"),
         selection: None,
         inject_agents_md: frontmatter::inject_agents_md(text("injectAgentsMd")),
+        inherit_parent_model: false,
         mcp_servers: frontmatter::names(map.get("mcpServers")),
         skills: frontmatter::names(map.get("skills")),
         memory: text("memory")

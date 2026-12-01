@@ -14,6 +14,11 @@ use rust_cli_kernel_api::env_files::PathStyle;
 use options::{COMMAND_SCAN, Hit, Scan, Table, enabled, parse, settle, unwrap};
 use word::{Word, basename};
 
+/// Node `word.hasUnquotedGlob`, for the read-only policy.
+pub(crate) fn has_unquoted_glob(word: &crate::shell::parse::WordText) -> bool {
+    Word::from_text(word).glob
+}
+
 /// Node `ExecutionShellSelection.dialect` 里本工程用得到的两种：Bash 工具总用 bash，Windows 上是 Git Bash。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dialect {

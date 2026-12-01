@@ -65,6 +65,9 @@ pub struct AgentDefinition {
     pub skills: Option<Vec<String>>,
     /// Fork: `memory`, the persistent agent memory scope (rule 18).
     pub memory: Option<rust_cli_kernel_api::subagent_config::AgentMemoryScope>,
+    /// Fork: the built-in agent follows the parent's model and skips the default Flash rule (Node `inheritParentModel`,
+    /// from the Host's `builtInModelInheritParent`; specs/fork-rust-subagent-default-flash.md).
+    pub inherit_parent_model: bool,
 }
 
 impl AgentDefinition {
@@ -126,6 +129,7 @@ fn built_in(agent_type: &str, when_to_use: &str, prompt: &str) -> AgentDefinitio
         background: false,
         selection: None,
         inject_agents_md: true,
+        inherit_parent_model: false,
         mcp_servers: None,
         skills: None,
         memory: None,
@@ -146,6 +150,7 @@ pub fn builtins() -> Vec<AgentDefinition> {
         disallowed_tools: names(READ_ONLY_DISALLOWED),
         model: Some("inherit".to_owned()),
         inject_agents_md: false,
+        inherit_parent_model: false,
         mcp_servers: None,
         skills: None,
         memory: None,
