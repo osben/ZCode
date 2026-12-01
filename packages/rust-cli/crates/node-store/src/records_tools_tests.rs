@@ -267,6 +267,19 @@ fn registered() -> Vec<Registered> {
             json!(1010),
             json!(1030),
         ),
+        // Fork: the turn's end writes Node's stable fork boundary on the final assistant (`turn.ts`,
+        // `persistStableForkCompletionBoundary`). The fixture records the store writes of the tool turn, not the
+        // turn's completion.
+        (
+            "message",
+            "msg_sx_a3",
+            4,
+            Some("/anchor"),
+            json!({"turnId": "turn_00000000-0000-4000-8000-000000000001", "historyRoundCount": 3,
+                "orderedMessageIds": ["msg_ru_u1", "msg_rv_a1", "msg_sn_a2", "msg_sx_a3"],
+                "boundaryMessageId": "msg_sx_a3", "goalBoundary": {"kind": "none"}}),
+            json!({"turnId": "turn_00000000-0000-4000-8000-000000000001"}),
+        ),
         ("part", A1_STEP_FINISH, 3, None, json!(1010), json!(1030)),
         ("part", A1_STEP_FINISH, 4, None, json!(1010), json!(1030)),
         (

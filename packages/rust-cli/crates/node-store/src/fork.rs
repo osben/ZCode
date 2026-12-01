@@ -232,7 +232,20 @@ pub(crate) fn fork(
     let state = rust_cli_kernel_api::permission::ExecutionState::from_parts(fork.mode, fork.plan);
     facts::apply(&ctx, &Fact::ExecutionChanged { state })?;
     // fork 源分支：只应用 `session.revert`，不按压缩边界截断（Node `forkSourceMessagesForSession`）。
-    let records = messages::messages(&tx, fork.parent.as_str()).storage()?;
+    let mut records = messages::messages(&tx, fork.parent.as_str()).storage()?;
+    // Fork: the first fork of a turn adds its product turn id to the parent's boundary anchor (Node
+    // `persistResolvedAnchor`); the copy below then maps it into the child. A boundary that has one is left alone.
+    if !side_chat
+        && let Some(through) = fork.through.as_ref()
+        && crate::fork_boundary::backfill_product_turn(
+            &tx,
+            &records,
+            through.as_str(),
+            ids.now_ms() as i64,
+        )?
+    {
+        records = messages::messages(&tx, fork.parent.as_str()).storage()?;
+    }
     let branch = select_branch(
         records.iter().map(Cow::Borrowed).collect(),
         &Branch::from_revert(parent.revert.as_ref()),

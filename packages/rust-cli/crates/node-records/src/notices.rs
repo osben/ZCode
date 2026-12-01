@@ -126,7 +126,13 @@ pub fn hydrate(record: &WithParts) -> Option<Message> {
     let message = match marker["message"].as_str()? {
         ATTACHMENT => Message::Attachment(AttachmentMessage {
             id,
-            source,
+            // Fork: a notice absorbed mid-turn is stored as Node's background notice (source `background_task`,
+            // presentation `task_notification_steer`) with this marker; it reads back as the attachment it was.
+            source: if source == BACKGROUND_TASK_SOURCE {
+                rust_cli_kernel_api::hooks::queued_command::SOURCE.to_owned()
+            } else {
+                source
+            },
             text: text(first),
             data: with_blocks(
                 marker.get("data").cloned().unwrap_or(Value::Null),

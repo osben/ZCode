@@ -272,6 +272,11 @@ pub(crate) fn apply(ctx: &Commit<'_>, fact: &Fact) -> Result<(), StoreError> {
         Fact::TurnEnded { status } => {
             // `lastOutcome` 是业务事实，在 savepoint 之外。
             last_outcome(ctx, *status)?;
+            // Fork: a successful turn gets Node's stable fork boundary on its final assistant, in the batch that
+            // precedes TurnFinished (Node: before TurnComplete is published).
+            if *status == CallStatus::Completed {
+                crate::fork_boundary::observe(ctx)?;
+            }
             crate::usage::observe(ctx, "usage.turn.write.failed", || {
                 crate::usage::turn_ended(ctx, *status)
             })
