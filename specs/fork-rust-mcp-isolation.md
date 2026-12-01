@@ -6,6 +6,10 @@ This spec supersedes design point 1 of `specs/fork-rust-workspace-plugins-mcp.md
 workspace, not per session"). Rust now follows Node: the default is one connection per session, and a server shares
 its connection only when its config says `isolation: "workspace"`.
 
+Decision: the user approved this on 2026-11-30. Rust MCP follows Node, with one process per session by default and
+sharing only for servers that declare `isolation: "workspace"`, at the cost of more child processes in the shared
+runtime.
+
 ## Background
 
 Upstream 4.1.2 added a settings checkbox "Share process across sessions in this project". It writes
