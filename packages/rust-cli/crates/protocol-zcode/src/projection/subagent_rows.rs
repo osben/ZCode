@@ -48,6 +48,8 @@ pub(super) struct Manifest {
     child_session_ids: Vec<String>,
     running: Vec<Value>,
     ended_total: usize,
+    /// Node `boundEndedSubagentPreviews`: the newest ended children, newest end first, for the Activity capsule.
+    ended: Vec<Value>,
 }
 
 impl Manifest {
@@ -57,6 +59,7 @@ impl Manifest {
             "childSessionIds": self.child_session_ids,
             "running": self.running,
             "endedTotal": self.ended_total,
+            "ended": self.ended,
         })
     }
 }
@@ -447,6 +450,7 @@ impl Projection {
         let previous = &self.subagents.manifest;
         let mut child_session_ids: Vec<String> = Vec::new();
         let mut running = Vec::new();
+        let mut ended = Vec::new();
         for row in &self.rows {
             if RowKind::of(row) != Some(RowKind::Subagent) {
                 continue;
@@ -459,6 +463,10 @@ impl Projection {
             }
             child_session_ids.push(child.to_owned());
             if field(row, "status") != "running" {
+                // Node builds `ended` from the latest row of each child that is not running.
+                if let Some(item) = ended_preview(row, child, previous) {
+                    ended.push(item);
+                }
                 continue;
             }
             let previous_title = previous
@@ -511,9 +519,11 @@ impl Projection {
             })
         });
         let ended_total = child_session_ids.len() - running.len();
+        let ended = bound_ended_previews(ended);
         if child_session_ids == previous.child_session_ids
             && running == previous.running
             && ended_total == previous.ended_total
+            && ended == previous.ended
         {
             return None;
         }
@@ -522,7 +532,80 @@ impl Projection {
             child_session_ids,
             running,
             ended_total,
+            ended,
         };
         Some(self.subagents.manifest.to_value())
     }
+}
+
+/// Node `SUBAGENT_ENDED_PREVIEW_LIMIT` and the preview caps of `boundEndedSubagentPreviews`.
+const ENDED_PREVIEW_LIMIT: usize = 100;
+const TITLE_PREVIEW_CHARS: usize = 256;
+const TYPE_PREVIEW_CHARS: usize = 128;
+const SUMMARY_PREVIEW_CHARS: usize = 4096;
+
+fn truncated(text: &str, chars: usize) -> String {
+    text.chars().take(chars).collect()
+}
+
+/// The `ended` summary of a child whose row is no longer running (Node `product-projection.ts`: the title is the one the
+/// child showed while it ran, else its type; `summary` is the row's summary text).
+fn ended_preview(row: &Map<String, Value>, child: &str, previous: &Manifest) -> Option<Value> {
+    let status = field(row, "status").as_str()?;
+    if !matches!(status, "success" | "failed" | "cancelled") {
+        return None;
+    }
+    let subagent_type = field(row, "subagentType").as_str().unwrap_or_default();
+    let prior_title = previous
+        .running
+        .iter()
+        .chain(&previous.ended)
+        .find(|item| item["childSessionId"] == child)
+        .and_then(|item| item["title"].as_str())
+        .filter(|title| !title.is_empty());
+    let mut item = json!({
+        "childSessionId": child,
+        "subagentType": subagent_type,
+        "title": prior_title.unwrap_or(subagent_type),
+        "summary": field(row, "summaryText").as_str().unwrap_or_default(),
+        "status": status,
+    });
+    if let Some(agent) = field(row, "entityId").as_str() {
+        item["agentId"] = json!(agent);
+    }
+    if let Some(started) = field(row, "startedAt").as_u64() {
+        item["startedAt"] = json!(started);
+    }
+    if let Some(ended) = field(row, "endedAt").as_u64() {
+        item["endedAt"] = json!(ended);
+    }
+    Some(item)
+}
+
+/// Newest end first (ties by child id, descending), at most [`ENDED_PREVIEW_LIMIT`], with capped text: the ended list
+/// is a display preview, not the history directory.
+fn bound_ended_previews(mut items: Vec<Value>) -> Vec<Value> {
+    items.sort_by(|left, right| {
+        let ended = |item: &Value| item["endedAt"].as_u64().unwrap_or(0);
+        ended(right).cmp(&ended(left)).then_with(|| {
+            right["childSessionId"]
+                .as_str()
+                .cmp(&left["childSessionId"].as_str())
+        })
+    });
+    items.truncate(ENDED_PREVIEW_LIMIT);
+    for item in &mut items {
+        for (key, limit) in [
+            ("title", TITLE_PREVIEW_CHARS),
+            ("subagentType", TYPE_PREVIEW_CHARS),
+            ("summary", SUMMARY_PREVIEW_CHARS),
+        ] {
+            if let Some(text) = item[key].as_str()
+                && text.chars().count() > limit
+            {
+                item[key] = json!(truncated(text, limit));
+            }
+        }
+    }
+    items
 }
