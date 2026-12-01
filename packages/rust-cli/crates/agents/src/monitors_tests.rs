@@ -411,7 +411,7 @@ async fn an_expired_monitor_stops_with_the_kernel_generation() {
 }
 
 #[tokio::test]
-async fn a_monitor_that_ends_before_a_command_keeps_the_subagent_parked() {
+async fn a_monitor_that_ends_before_a_command_does_not_keep_the_subagent_parked() {
     let gates = Gates::default();
     let env = Arc::new(MonitorEnv::default());
     let harness = held_ticking(&gates, true, env.clone().machine());
@@ -431,7 +431,8 @@ async fn a_monitor_that_ends_before_a_command_keeps_the_subagent_parked() {
             .is_some_and(|entry| matches!(entry.state, crate::live::AgentState::Parked { .. }))
     })
     .await;
-    // monitor 结束：推迟的通知现在送出（keepalive 的 note），b2 还在跑，留在停放。
+    // monitor 结束：推迟的通知现在送出。Fork: b2 is a command of the child session, which no longer keeps the agent
+    // parked (specs/fork-rust-subagent-bash-seal.md), so the agent ends with the plain note.
     env.stop("b1");
     output
         .send(Ok(CommandEvent::Finished {
@@ -450,7 +451,7 @@ async fn a_monitor_that_ends_before_a_command_keeps_the_subagent_parked() {
     assert_eq!(own.agent, agent);
     assert!(
         own.text
-            .contains("<note>This agent stopped with background work of its own still running."),
+            .contains("<note>A task-notification fires each time this agent stops"),
         "{}",
         own.text
     );
@@ -460,14 +461,14 @@ async fn a_monitor_that_ends_before_a_command_keeps_the_subagent_parked() {
             .core
             .live
             .get(&agent)
-            .is_some_and(|entry| matches!(
-                entry.state,
-                crate::live::AgentState::Parked { notified: true, .. }
-            ))
+            .is_some_and(|entry| matches!(entry.state, crate::live::AgentState::Finished(_)))
     );
-    // b2 结束：通知让它续跑。
+    // b2 ends: its notice is dropped with the seal and wakes nothing.
     env.end(shell_notice(2, "b2"));
-    harness.started(2).await;
+    for _ in 0..1_000 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(harness.seen().len(), 1, "the finished child ran again");
 }
 
 // `-p` 不为 monitor 停放（agents.md §5.3 第 3 条）：命令保活在 `-p` 也有（§5.2 第 5 条），但 monitor 在看的命令不算，
