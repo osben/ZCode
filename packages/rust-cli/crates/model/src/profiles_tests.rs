@@ -267,7 +267,7 @@ fn a_self_hosted_gateway() {
         ),
         main_request(OPUS_5_5, true),
         "anthropic-compatible",
-        &r##"{"model":"<model>","messages":[{"role":"user","content":[{"type":"text","text":"hi"}]},{"role":"system","content":[{"type":"text","text":"# Env","cache_control":{"type":"ephemeral"}}]}],"system":[{"type":"text","text":"I","cache_control":{"type":"ephemeral"}},{"type":"text","text":"S\n\nD","cache_control":{"type":"ephemeral"}}],"tools":[{"name":"Read","description":"d","input_schema":{"type":"object"}},{"name":"WebFetch","description":"d","input_schema":{"type":"object"},"defer_loading":true}],"max_tokens":128000,"stream":true,"thinking":{"type":"adaptive"},"output_config":{"effort":"max"}}"##.replace("<model>", OPUS_5_5),
+        &r##"{"model":"<model>","messages":[{"role":"user","content":[{"type":"text","text":"hi"}]},{"role":"system","content":[{"type":"text","text":"# Env","cache_control":{"type":"ephemeral"}}]}],"system":[{"type":"text","text":"I"},{"type":"text","text":"S","cache_control":{"type":"ephemeral"}},{"type":"text","text":"D","cache_control":{"type":"ephemeral"}}],"tools":[{"name":"Read","description":"d","input_schema":{"type":"object"}},{"name":"WebFetch","description":"d","input_schema":{"type":"object"},"defer_loading":true}],"max_tokens":128000,"stream":true,"thinking":{"type":"adaptive"},"output_config":{"effort":"max"}}"##.replace("<model>", OPUS_5_5),
         Some("mid-conversation-system-2026-04-07,advanced-tool-use-2025-11-20"),
     );
 }

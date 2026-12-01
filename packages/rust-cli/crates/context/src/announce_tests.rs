@@ -59,7 +59,7 @@ fn the_model_identity_is_announced_when_it_changes() {
         card.marketing_name.as_deref().unwrap(),
         card.knowledge_cutoff.as_deref().unwrap(),
     );
-    let (text, data) = model(&[], &selection(OPUS_5_5)).unwrap();
+    let (text, data) = model(&[], &selection(OPUS_5_5), false).unwrap();
     assert_eq!(
         text,
         format!(
@@ -67,19 +67,32 @@ fn the_model_identity_is_announced_when_it_changes() {
         )
     );
     let history = [recorded(MODEL, (text, data))];
-    assert!(model(&history, &selection(OPUS_5_5)).is_none());
-    let (text, _) = model(&history, &selection(GLM_5)).unwrap();
+    assert!(model(&history, &selection(OPUS_5_5), false).is_none());
+    let (text, _) = model(&history, &selection(GLM_5), false).unwrap();
     assert_eq!(text, format!("You are powered by the model {GLM_5}."));
 }
 
 /// 工作线 F121（model.md §11.1）：GLM 借 opus 的卡片形状，不借身份——身份段只写 ID，没有营销名与截止日期。
 #[test]
 fn glm_is_announced_by_its_id_only() {
-    let (text, data) = model(&[], &selection(GLM_5_3)).unwrap();
+    let (text, data) = model(&[], &selection(GLM_5_3), false).unwrap();
     assert_eq!(text, format!("You are powered by the model {GLM_5_3}."));
     assert!(!text.contains("Opus") && !text.contains("cutoff"), "{text}");
     assert_eq!(data["identity"]["marketingName"], Value::Null);
     assert_eq!(data["identity"]["knowledgeCutoff"], Value::Null);
+}
+
+#[test]
+fn the_desktop_announcement_uses_the_provider_qualified_selection() {
+    let selection = selection(GLM_5_3);
+    let (text, data) = model(&[], &selection, true).unwrap();
+    assert_eq!(
+        text,
+        format!("You are powered by the model named p/{GLM_5_3}.")
+    );
+    assert_eq!(data["identity"]["providerId"], "p");
+    assert_eq!(data["identity"]["modelId"], GLM_5_3);
+    assert!(data["identity"].get("marketingName").is_none());
 }
 
 #[test]

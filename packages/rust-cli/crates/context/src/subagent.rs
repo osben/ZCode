@@ -50,9 +50,13 @@ impl PromptAssembler {
             out.push(self.attachment(environment::SOURCE, found));
         }
         out.extend(
-            announce::model(history, &request.selection)
-                .filter(|_| environment)
-                .map(|found| self.attachment(announce::MODEL, found)),
+            announce::model(
+                history,
+                &request.selection,
+                self.config.communication == crate::CommunicationPrompt::Node,
+            )
+            .filter(|_| environment)
+            .map(|found| self.attachment(announce::MODEL, found)),
         );
         if request.tool_names.iter().any(|tool| tool == SKILL_TOOL) {
             out.extend(

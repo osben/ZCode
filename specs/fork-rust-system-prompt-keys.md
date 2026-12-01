@@ -83,6 +83,10 @@ K8. **Cache scope.** The default static block stays `{ephemeral, scope: global}`
 whose rendered static block uses an `identity-intro` or a `harness` override is session specific, so its block is
 `{ephemeral}` without scope (Node never marks a scope). An override that is not rendered (incognito `identity` or
 `harness` off, side request) does not change the scope.
+For an Anthropic-compatible custom gateway, the provider adapter removes unsupported `scope` fields but preserves the
+three Node block boundaries and their existing cache controls: the CLI prefix remains uncached, while the static and
+session blocks remain separate `{ephemeral}` blocks. It must not merge the static and session text or move a cache
+breakpoint onto the CLI prefix.
 
 K9. **Context management.** Default: unchanged bytes, `context_management.txt` + `act_dont_rederive.txt` joined by one blank
 line equal `DEFAULT_CONTEXT_MANAGEMENT_PROMPT` (the script asserts it). With an override: one session section
@@ -115,6 +119,8 @@ session block]`; the identity section equals the golden `default`.
 10. The files are read once per session; a closed session reads again.
 11. TUI and `-p`: unchanged text, no read.
 12. `context-management` override: one `Context management` section, no `Working style`.
+13. A custom Anthropic-compatible gateway sends the same three system texts as Node, in the same order; only unsupported
+    cache-control scope metadata is removed.
 
 ## 4. Known differences
 

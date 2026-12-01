@@ -125,6 +125,9 @@ The PR gate is the curated spec list below, run one spec at a time (`pnpm test:e
 `runtime/conversation-session-unbound-resume` is not in the gate either. DB109 fails on Rust at `fork` a7e2e0481, before the presence work (container run 2026-11-14): `unbound-resume.test.ts:245` expects `thought` `""` and reads `"high"`. It was not run on Node.
 
 Subagents follow Node under `node_desktop` (`AgentsConfig::node_desktop`): an `Agent` call runs in the foreground unless it passes `run_in_background: true` (Node `agent.ts` `run_in_background === true`), the fork subagent mode is off unless `fork_subagent` is set explicitly, and the Agent description and `run_in_background` parameter carry Node's text in place of the zcode-rs "background by default" guidance (`agents` `desktop_prompt.rs`). A foreground child is announced (`ToolProgress {agentId}`) before its first model response. The TUI keeps upstream zcode-rs behaviour (background by default, fork on in interactive sessions).
+The desktop Agent description also uses Node's exact continuation note:
+`Use SendMessage with the agent's ID to continue a previously spawned agent with its context intact; a new Agent call starts fresh.`
+It must not keep zcode-rs's broader `ID or name` wording.
 
 Subagents launch no subagents under `node_desktop`. Node runs every child runtime with `subagents.enabled: false` (core `runtime/methods/subagent.ts`), so a child has no subagent port: no `Agent` tool (nor its `Task` alias) and no `SendMessage` (core `runtime/helpers/runtime-tools.ts` `includeAgent`, `includeSendMessage`), and so no `agent_listing_delta` (`helpers/agent-listing.ts` lists agents only beside the `Agent` tool). Its `TaskStop` stays.
 

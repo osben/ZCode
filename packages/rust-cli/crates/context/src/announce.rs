@@ -20,18 +20,38 @@ const SKILL_SOURCE: &str = "skill";
 pub(crate) const ATTRIBUTION: &str = "remote_session_change";
 
 /// 模型身份段：与压缩边界之后最近一次宣布的身份不同才发。
-pub(crate) fn model(history: &[Message], selection: &ModelSelection) -> Option<(String, Value)> {
+pub(crate) fn model(
+    history: &[Message],
+    selection: &ModelSelection,
+    node_desktop: bool,
+) -> Option<(String, Value)> {
     let card = models::card(&selection.model);
     let name = card.and_then(|card| card.marketing_name.as_deref());
     let cutoff = card.and_then(|card| card.knowledge_cutoff.as_deref());
-    let identity = json!({
-        "modelId": selection.model,
-        "marketingName": name,
-        "knowledgeCutoff": cutoff,
-    });
+    let identity = if node_desktop {
+        json!({
+            "providerId": selection.provider,
+            "modelId": selection.model,
+        })
+    } else {
+        json!({
+            "modelId": selection.model,
+            "marketingName": name,
+            "knowledgeCutoff": cutoff,
+        })
+    };
     let last = attachments(history, MODEL).next_back();
     if last.is_some_and(|attachment| attachment.data.get("identity") == Some(&identity)) {
         return None;
+    }
+    if node_desktop {
+        return Some((
+            format!(
+                "You are powered by the model named {}/{}.",
+                selection.provider, selection.model
+            ),
+            json!({ "identity": identity }),
+        ));
     }
     let mut sentences = vec![match name {
         Some(name) => render(texts::model(), &[("name", name), ("id", &selection.model)]),

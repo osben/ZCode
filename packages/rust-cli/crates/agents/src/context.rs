@@ -210,6 +210,12 @@ impl AgentCatalog {
         let mut found = builtins();
         if self.node_desktop.get().is_some() {
             found.retain(|definition| definition.agent_type != PLAN);
+            for definition in &mut found {
+                definition.prompt = crate::desktop_prompt::built_in_prompt(
+                    &definition.agent_type,
+                    &definition.prompt,
+                );
+            }
         }
         found
     }

@@ -87,8 +87,12 @@ impl PromptAssembler {
             );
         }
         out.extend(
-            announce::model(kept, &request.selection)
-                .map(|found| self.attachment(announce::MODEL, found)),
+            announce::model(
+                kept,
+                &request.selection,
+                self.config.communication == crate::CommunicationPrompt::Node,
+            )
+            .map(|found| self.attachment(announce::MODEL, found)),
         );
         out.extend(language);
         Ok(out)

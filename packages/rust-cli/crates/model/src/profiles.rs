@@ -23,7 +23,7 @@ pub const ANTHROPIC_OFFICIAL_BASE_URL: &str = rust_cli_base::hosts::ANTHROPIC_AP
 pub(crate) enum SystemShape {
     /// context 给的原样：身份句无断点、静态段 `scope: global`、会话段。
     FirstParty,
-    /// 不走全局缓存时的缺省分段：身份句 `ephemeral`，其余合成一段 `ephemeral`，不带 `scope`。
+    /// Preserve the context's Node block boundaries and remove only unsupported `scope` fields.
     ThirdParty,
 }
 
