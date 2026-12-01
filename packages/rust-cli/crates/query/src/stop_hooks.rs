@@ -42,6 +42,8 @@ pub(crate) struct StopCounts {
     pub blocked: u32,
     /// Fork: goal continuations under [`StopContinuations::NodeTurn`].
     pub goals: u32,
+    /// Fork: the tool calls the turn has run, for Node's `toolCallCount`.
+    pub tool_calls: u32,
 }
 
 /// 最后一条 assistant 的文本块用 `\n` 连接后去空白；没有文本时省略。
@@ -141,6 +143,8 @@ pub(crate) async fn stop_hooks(
             session_mode: None,
             node: NodeHookFields {
                 turn: view.turn_id,
+                // Node has no SubagentStop event.
+                tool_calls: (name == HookEventName::Stop).then_some(counts.tool_calls),
                 ..NodeHookFields::default()
             },
         },

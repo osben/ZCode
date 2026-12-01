@@ -108,6 +108,8 @@ pub(crate) fn node_compatible(event: &HookEvent, cwd: &str, now_ms: u64) -> Map<
             if let Some(selection) = &context.selection {
                 let model = format!("{}/{}", selection.provider, selection.model);
                 input.insert("model".to_owned(), Value::from(model));
+            } else if let Some(model) = &context.node.session_model {
+                input.insert("model".to_owned(), Value::from(model.as_str()));
             }
         }
         _ => {}
@@ -143,6 +145,39 @@ fn node_fields(input: &mut Map<String, Value>, event: &HookEvent) {
         if let Some(value) = value {
             input.insert(key.to_owned(), Value::from(value));
         }
+    }
+    // Only the events Node builds these for read them, so a stray value on another event is not sent.
+    match event.name {
+        HookEventName::Stop => {
+            if let Some(count) = node.tool_calls {
+                input.insert("toolCallCount".to_owned(), Value::from(count));
+            }
+        }
+        HookEventName::PostToolUse if !node.artifact_refs.is_empty() => {
+            input.insert(
+                "artifactRefs".to_owned(),
+                Value::from(node.artifact_refs.clone()),
+            );
+        }
+        HookEventName::PermissionRequest => {
+            if let Some(reason) = &node.permission_reason {
+                input.insert("reason".to_owned(), Value::from(reason.as_str()));
+            }
+        }
+        HookEventName::UserPromptSubmit => {
+            if let Some(summary) = &node.attachments_summary {
+                input.insert(
+                    "attachmentsSummary".to_owned(),
+                    Value::from(summary.as_str()),
+                );
+            }
+        }
+        // Node closes a session with one reason, `close`; the Rust end reason (`clear`, `logout`, ...) stays in the
+        // Claude Code input.
+        HookEventName::SessionEnd => {
+            input.insert("reason".to_owned(), Value::from("close"));
+        }
+        _ => {}
     }
 }
 

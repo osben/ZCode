@@ -143,6 +143,60 @@ async fn a_blocked_prompt_does_not_hold_the_queue() {
     }
 }
 
+/// Node's desktop prompt runs through `admitPrompt`, which never sets `continueActiveTargetAfterTurn`, so no post-turn
+/// goal step (verification, continuation) follows a prompt a UserPromptSubmit hook blocked: the turn completes as a
+/// success and the goal stays as it was (specs/fork-rust-hook-blocked-prompt-inputs.md). A prompt that is not blocked
+/// keeps the verification (`goal_verify_tests`).
+#[tokio::test]
+async fn a_blocked_prompt_gets_no_post_turn_goal_step() {
+    use rust_cli_kernel_api::goal::GoalPhase;
+    let replies = [
+        "reply 0",
+        r#"{"passed": false, "reason": "Tests fail."}"#,
+        r#"{"passed": true, "reason": "done"}"#,
+    ];
+    let model = Arc::new(ScriptedModel::new(
+        replies
+            .iter()
+            .map(|reply| text_response(&[reply]))
+            .collect(),
+    ));
+    let hooks = Arc::new(ScriptedHooks::default());
+    let mut setup = Setup::new(model.clone());
+    setup.hooks = hooks.clone();
+    setup.desktop_goals = true;
+    setup.hook_rows = true;
+    let built = setup.build().await;
+    let mut events = built.session.subscribe(None);
+    // The goal turn and its failed verification leave an active goal. Goal turns skip UserPromptSubmit.
+    built.session.send(submit("c1", "/goal tests pass")).await;
+    until(&mut events, |event| {
+        matches!(event, KernelEvent::GoalChanged { goal: Some(goal) } if goal.status == GoalPhase::NotSatisfied)
+    })
+    .await;
+    hooks.set(HookEventName::UserPromptSubmit, blocking());
+    built.session.send(submit("c2", "blocked text")).await;
+    let seen = until(&mut events, finished).await;
+    assert!(
+        seen.iter()
+            .any(|event| matches!(event, KernelEvent::PromptBlocked { .. })),
+        "the prompt is blocked: {:?}",
+        kinds(&seen)
+    );
+    assert!(matches!(
+        seen.last(),
+        Some(KernelEvent::TurnFinished {
+            outcome: TurnOutcome::Success,
+            ..
+        })
+    ));
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    // The goal turn and its one verification only: the blocked prompt started no second verification.
+    assert_eq!(model.requests().len(), 2);
+    let goal = built.session.view().await.unwrap().goal.unwrap();
+    assert_eq!(goal.verifications.len(), 1);
+}
+
 #[tokio::test]
 async fn an_allowed_prompt_reports_its_hook_runs_after_its_input() {
     let model = Arc::new(ScriptedModel::new(vec![text_response(&["ok"])]));

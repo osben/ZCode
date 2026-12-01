@@ -192,6 +192,9 @@ pub(crate) struct Running {
     pub(crate) selection: rust_cli_kernel_api::model::ModelSelection,
     /// The model the loop moved to when the user took the off-peak turn over (Node updates `state.model` there).
     pub(crate) taken_over: rust_cli_kernel_api::orchestration::TakenOverModel,
+    /// Fork: a UserPromptSubmit hook blocked this turn's prompt (`QueryEvent::PromptBlocked`). Node's desktop prompt runs
+    /// no post-turn goal step, so the turn's end skips the verification (specs/fork-rust-hook-blocked-prompt-inputs.md).
+    pub(crate) prompt_blocked: bool,
 }
 
 enum Next {

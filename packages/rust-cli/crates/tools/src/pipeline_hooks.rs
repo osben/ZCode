@@ -122,6 +122,43 @@ pub(crate) fn with_risk(event: &mut HookEvent, tool: &dyn Tool, input: &Value) {
     }
 }
 
+/// Fork: Node's PermissionRequest `reason` (`tool/executor/hook-flow.ts`): the text of the ask decision, or
+/// `Tool <name> requires approval` when it has none. Only the Node-compatible stdin reads it. Node's `requestId` has
+/// no counterpart: Rust mints the interaction id when the request is registered, after these hooks (specs/fork-rust-hook-blocked-prompt-inputs.md).
+pub(crate) fn with_reason(event: &mut HookEvent, tool: &dyn Tool, message: &str) {
+    let reason = if message.is_empty() {
+        format!("Tool {} requires approval", tool.name())
+    } else {
+        message.to_owned()
+    };
+    event.context.node.permission_reason = Some(reason);
+}
+
+/// Fork: Node's PostToolUse `artifactRefs` (`hook-flow.ts` `runPostToolUseHooks`, `findArtifactPath` in
+/// `result-serialization.ts`): the first output path the result names, `persistedOutputPath`, `rawOutputPath`,
+/// `artifactPath` or `outputPath` in that order. Rust's results are content blocks; only a display payload carries such
+/// a key (a Bash result whose output went to a file, `outputPath`). A result persisted by the budget gets its artifact
+/// after the hooks, so it has none here. Only the Node-compatible stdin reads it.
+pub(crate) fn with_artifact_refs(event: &mut HookEvent, output: &ToolOutput) {
+    let path = [
+        "persistedOutputPath",
+        "rawOutputPath",
+        "artifactPath",
+        "outputPath",
+    ]
+    .iter()
+    .find_map(|key| {
+        output
+            .display
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|path| !path.is_empty())
+    });
+    if let Some(path) = path {
+        event.context.node.artifact_refs = vec![path.to_owned()];
+    }
+}
+
 pub(crate) fn pre_tool_use(tool: &str, input: &Value, context: &ToolUseContext) -> Value {
     json!({"tool_name": tool, "tool_input": input, "tool_use_id": context.tool_use})
 }

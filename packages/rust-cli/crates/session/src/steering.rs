@@ -90,6 +90,7 @@ impl Actor {
                     let event = self.user_prompt_submit(
                         &input.text,
                         self.running.as_ref().map(|running| running.turn.clone()),
+                        None,
                     );
                     items.push(ClaimedItem::Prompt(
                         input.command.clone(),

@@ -11,10 +11,11 @@ use rust_cli_kernel_api::ids::CommandId;
 // 权限询问多久没回答才发 Notification（6000 ms）：只定义在 kernel-api，TUI 的终端通知用同一个值（F58：
 // 以前这里与 tui 各写一份）。
 use rust_cli_kernel_api::interaction::NOTIFY_AFTER as PERMISSION_NOTIFY_DELAY;
-use rust_cli_kernel_api::message::Message;
+use rust_cli_kernel_api::message::{ContentBlock, Message};
 use rust_cli_kernel_api::model::ModelSelection;
 use rust_cli_kernel_api::orchestration::InteractionRequest;
 use rust_cli_kernel_api::permission::PermissionMode;
+use rust_cli_kernel_api::persisted_output::ARTIFACT_SCHEME;
 use rust_cli_kernel_api::session_api::{Delivery, EndReason, QueuedInput, StartSource};
 use rust_cli_kernel_api::store::{Fact, SessionMeta, StoreError};
 use serde_json::{Map, Value, json};
@@ -282,6 +283,7 @@ impl Actor {
         &self,
         text: &str,
         turn: Option<rust_cli_kernel_api::ids::TurnId>,
+        attachments_summary: Option<String>,
     ) -> HookEvent {
         let mut payload = Map::new();
         payload.insert("prompt".into(), text.into());
@@ -294,6 +296,7 @@ impl Actor {
             // Fork: Node runs the hook inside the turn, so its input has the turn (specs/fork-rust-hook-node-fields.md).
             node: rust_cli_kernel_api::hooks::NodeHookFields {
                 turn,
+                attachments_summary,
                 ..Default::default()
             },
             ..HookContext::default()
@@ -345,3 +348,41 @@ mod tests;
 #[cfg(test)]
 #[path = "early_interrupt_tests.rs"]
 mod early_interrupt_tests;
+
+/// Fork: Node's `attachmentsSummary` of the UserPromptSubmit input (`runtime/methods/hooks.ts`
+/// `summarizeTurnAttachments`): one line per attached file, `<n>:<type>:<path>` for a file with a path,
+/// `<n>:<type>:inline:<len> chars` for one held as stored content, else `<n>:<type>`; `None` without files. Node's
+/// `type` is `image`, `video`, `pdf` or `file`, read from the media type here.
+pub(crate) fn attachments_summary(content: &[ContentBlock]) -> Option<String> {
+    let lines: Vec<String> = content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::File { file } => Some(file),
+            _ => None,
+        })
+        .enumerate()
+        .map(|(index, file)| {
+            let kind = match file.mime.as_str() {
+                mime if mime.starts_with("image/") => "image",
+                mime if mime.starts_with("video/") => "video",
+                "application/pdf" => "pdf",
+                _ => "file",
+            };
+            let number = index + 1;
+            // A session artifact ref is stored content in Node (`content` holds the artifact URI), a local path is `path`.
+            let inline = |uri: &str| {
+                format!(
+                    "{number}:{kind}:inline:{} chars",
+                    rust_cli_base::js::string::utf16_len(uri)
+                )
+            };
+            match (file.reference.as_deref(), file.stored.as_deref()) {
+                (Some(uri), _) if uri.starts_with(ARTIFACT_SCHEME) => inline(uri),
+                (Some(path), _) if !path.is_empty() => format!("{number}:{kind}:{path}"),
+                (_, Some(uri)) if !uri.is_empty() => inline(uri),
+                _ => format!("{number}:{kind}"),
+            }
+        })
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}

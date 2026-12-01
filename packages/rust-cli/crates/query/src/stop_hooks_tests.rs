@@ -226,6 +226,34 @@ async fn under_node_a_tool_round_does_not_reset_the_continuation_count() {
     assert!(!messages.contains(&feedback("Stop hook feedback:\nstep 4")));
 }
 
+/// Fork: the Stop event carries the turn's tool call count (Node `state.toolCallCount`, `toolCallCount` in the
+/// stdin); a Stop hook that continues the turn keeps the count (specs/fork-rust-hook-blocked-prompt-inputs.md).
+#[tokio::test]
+async fn the_stop_event_counts_the_tool_calls_of_the_turn() {
+    use rust_cli_kernel_api::testing::tool_use_response;
+    let responses = vec![
+        text_response(&["reply 0"]),
+        tool_use_response("toolu_1", "Read", &json!({"file_path": "a"})),
+        tool_use_response("toolu_2", "Read", &json!({"file_path": "b"})),
+        text_response(&["reply 3"]),
+    ];
+    // The first Stop hook sees no tool call and blocks; two calls follow; the second Stop hook sees both.
+    let outcomes = vec![blocking("Stop hook feedback:\nagain")];
+    let (stop, _, events, _) = run_node(responses, outcomes).await;
+    assert_eq!(stop, QueryStop::Completed);
+    let counts: Vec<_> = events
+        .iter()
+        .map(|event| (event.name, event.context.node.tool_calls))
+        .collect();
+    assert_eq!(
+        counts,
+        [
+            (HookEventName::Stop, Some(0)),
+            (HookEventName::Stop, Some(2))
+        ]
+    );
+}
+
 // Fork: under `hook_rows` the Stop dispatch reports its hook runs (specs/fork-rust-agent-parity.md HK-UP-01): one
 // `HookInvocation` event per dispatch, emitted when the dispatch finished; none without the switch.
 

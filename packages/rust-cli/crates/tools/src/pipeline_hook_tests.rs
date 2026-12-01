@@ -53,7 +53,11 @@ impl Tool for Echo {
                 text: format!("ran {}", input["command"].as_str().unwrap_or_default()),
             }],
             is_error: false,
-            display: Value::Null,
+            // A result whose output went to a file names it, like Bash's `bash_output` display.
+            display: input.get("outputPath").map_or(
+                Value::Null,
+                |path| json!({"kind": "bash_output", "outputPath": path}),
+            ),
         })
     }
 }
@@ -648,6 +652,81 @@ async fn under_node_hooks_the_permission_request_names_the_tool_call() {
     let claude = run_ordered(ask_gate(), &[deny], false).await;
     assert_eq!(claude.events[1].name, HookEventName::PermissionRequest);
     assert!(claude.events[1].payload.get("tool_use_id").is_none());
+}
+
+/// Fork: under Node hooks the PermissionRequest event carries Node's `reason` (the ask decision's text, else
+/// `Tool <name> requires approval`); the Claude Code path leaves it off. Node's `requestId` has no Rust source when
+/// the hooks run, so no event carries one (specs/fork-rust-hook-blocked-prompt-inputs.md).
+#[tokio::test]
+async fn under_node_hooks_the_permission_request_carries_the_reason() {
+    for node_hooks in [true, false] {
+        let ran = run_ordered(ask_gate(), &[], node_hooks).await;
+        let event = ran
+            .events
+            .iter()
+            .find(|event| event.name == HookEventName::PermissionRequest)
+            .expect("the permission hook ran");
+        let reason = event.context.node.permission_reason.as_deref();
+        assert_eq!(reason, node_hooks.then_some("chain asks"));
+        assert!(event.payload.get("requestId").is_none());
+    }
+    let empty = Gate::new(PermissionDecision::ask("", Vec::new()), None);
+    let ran = run_ordered(empty, &[], true).await;
+    let event = ran
+        .events
+        .iter()
+        .find(|event| event.name == HookEventName::PermissionRequest)
+        .expect("the permission hook ran");
+    assert_eq!(
+        event.context.node.permission_reason.as_deref(),
+        Some("Tool Bash requires approval")
+    );
+}
+
+/// Fork: under Node hooks the PostToolUse event carries Node's `artifactRefs` when the result names an output file
+/// (`findArtifactPath`); a result without one, and the Claude Code path, carry none.
+#[tokio::test]
+async fn under_node_hooks_the_post_tool_use_names_the_output_file() {
+    for (node_hooks, input) in [
+        (true, json!({"command": "ls", "outputPath": "/tmp/out.txt"})),
+        (true, json!({"command": "ls"})),
+        (
+            false,
+            json!({"command": "ls", "outputPath": "/tmp/out.txt"}),
+        ),
+    ] {
+        let hooks = Arc::new(Hooks::default());
+        let asked = Arc::new(ScriptedInteractions::allowing());
+        let gate = Gate::new(
+            PermissionDecision::Allow {
+                updated_input: None,
+            },
+            None,
+        );
+        let pipeline = Pipeline::new(gate, hooks.clone()).with_node_hooks(node_hooks);
+        let (progress, _updates) = mpsc::channel(4);
+        let expected = node_hooks
+            .then(|| input["outputPath"].as_str().map(str::to_owned))
+            .flatten();
+        pipeline
+            .execute(
+                Arc::new(Echo),
+                input,
+                context(asked),
+                progress,
+                no_tool_start(),
+            )
+            .await;
+        let seen = hooks.seen.lock().unwrap().clone();
+        let post = seen
+            .iter()
+            .find(|event| event.name == HookEventName::PostToolUse)
+            .expect("the post hook ran");
+        assert_eq!(
+            post.context.node.artifact_refs,
+            expected.into_iter().collect::<Vec<_>>()
+        );
+    }
 }
 
 /// Fork: under Node hooks the failure input carries Node's `error_details` (`{message, type}`, the CoreError type);

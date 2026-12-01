@@ -42,11 +42,12 @@ pub(crate) enum Responded {
         error: ModelError,
         call: ModelCall,
     },
-    /// 工具都已执行完，结果已提交：发下一次请求。
-    ToolsFinished,
+    /// 工具都已执行完，结果已提交：发下一次请求。The count is the batch's tool calls (Node `executableToolCalls`), for
+    /// the Stop hook's `toolCallCount`.
+    ToolsFinished(u32),
     /// Fork: the batch's results are committed and one of them was the Host's automation create limit: the loop goes
     /// on with a text-only request (specs/fork-rust-automations.md "Create limit").
-    AutomationLimit,
+    AutomationLimit(u32),
     /// 工具都已执行完，结果已提交，本批有工具的 hook 要求停止：以 `hook_stopped` 结束（query.md §3，缺陷 D3）。
     HookStopped,
     Aborted,
@@ -355,6 +356,14 @@ pub(crate) async fn respond(
             Err(error.into())
         }
         Ending::Commit { assistant, call } => {
+            let calls = u32::try_from(
+                assistant
+                    .content
+                    .iter()
+                    .filter(|block| matches!(block, ContentBlock::ToolUse { .. }))
+                    .count(),
+            )
+            .unwrap_or(u32::MAX);
             commit_batch(scope, history, (assistant, call), handed, &mut batch).await?;
             if aborted_streaming {
                 return interrupted(scope, history, false).await;
@@ -364,12 +373,12 @@ pub(crate) async fn respond(
             }
             // 先看中止、再看停止请求（query.md §3）。
             if batch.automation_limit() {
-                return Ok(Responded::AutomationLimit);
+                return Ok(Responded::AutomationLimit(calls));
             }
             if batch.stop_requested() {
                 return Ok(Responded::HookStopped);
             }
-            Ok(Responded::ToolsFinished)
+            Ok(Responded::ToolsFinished(calls))
         }
     }
 }

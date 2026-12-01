@@ -113,6 +113,11 @@ pub(crate) async fn session_start(
             session_mode: request.mode,
             node: NodeHookFields {
                 turn: request.turn.clone(),
+                // Fork: Node's `model` is `<provider>/<model>` of the session's selection.
+                session_model: Some(format!(
+                    "{}/{}",
+                    request.selection.provider, request.selection.model
+                )),
                 ..NodeHookFields::default()
             },
             ..HookContext::default()

@@ -797,3 +797,102 @@ async fn a_compaction_without_a_session_start_context_keeps_the_held_result() {
     let messages = history_after_compaction_over_a_held_result(false).await;
     assert!(holds_start_context(&messages), "{messages:?}");
 }
+
+fn attached(name: &str, mime: &str) -> rust_cli_kernel_api::message::AttachedFile {
+    rust_cli_kernel_api::message::AttachedFile {
+        name: name.to_owned(),
+        mime: mime.to_owned(),
+        bytes: 3,
+        reference: None,
+        preview_reference: None,
+        stored: None,
+        material: None,
+        image: None,
+        unnamed: false,
+        body: rust_cli_kernel_api::message::AttachedBody::Omitted,
+    }
+}
+
+/// Fork: Node's `attachmentsSummary` (`runtime/methods/hooks.ts` `summarizeTurnAttachments`): one line per file, its
+/// path, else its stored content's length, else just its type; nothing for an input without files.
+#[test]
+fn the_attachments_summary_follows_node() {
+    use super::attachments_summary;
+    let mut path = attached("a.txt", "text/plain");
+    path.reference = Some("/work/a.txt".to_owned());
+    let mut image = attached("p.png", "image/png");
+    image.reference = Some("zcode-artifact://sess_1/call_1".to_owned());
+    let mut stored = attached("v.mp4", "video/mp4");
+    stored.stored = Some("zcode-artifact://s/2".into());
+    let bare = attached("d.pdf", "application/pdf");
+    let content = vec![
+        ContentBlock::Text {
+            text: "look".to_owned(),
+        },
+        ContentBlock::File { file: path },
+        ContentBlock::File { file: image },
+        ContentBlock::File { file: stored },
+        ContentBlock::File { file: bare },
+    ];
+    assert_eq!(
+        attachments_summary(&content).as_deref(),
+        Some("1:file:/work/a.txt\n2:image:inline:30 chars\n3:video:inline:20 chars\n4:pdf")
+    );
+    assert_eq!(
+        attachments_summary(&[ContentBlock::Text {
+            text: "hi".to_owned()
+        }]),
+        None
+    );
+}
+
+/// Fork: the UserPromptSubmit event of an input with files carries the summary (Node sends it under
+/// `attachmentsSummary`); an input without files carries none.
+#[tokio::test]
+async fn the_prompt_event_carries_the_attachments_summary() {
+    let model = Arc::new(ScriptedModel::new(vec![
+        text_response(&["a"]),
+        text_response(&["b"]),
+    ]));
+    let hooks = Arc::new(ScriptedHooks::with(
+        HookEventName::UserPromptSubmit,
+        HookOutcome::default(),
+    ));
+    let mut setup = Setup::new(model);
+    setup.hooks = hooks.clone();
+    let built = setup.build().await;
+    let mut events = built.session.subscribe(Some(0));
+    let mut file = attached("a.txt", "text/plain");
+    file.reference = Some("/work/a.txt".to_owned());
+    built
+        .session
+        .send(envelope(
+            "c1",
+            Command::SubmitWith {
+                kind: rust_cli_kernel_api::session_api::QueuedKind::Text,
+                text: "look".to_owned(),
+                content: vec![
+                    ContentBlock::Text {
+                        text: "look".to_owned(),
+                    },
+                    ContentBlock::File { file },
+                ],
+                delivery: rust_cli_kernel_api::session_api::Delivery::Queue,
+                execution: None,
+                behind_held: false,
+                intent: None,
+                lease: None,
+            },
+        ))
+        .await;
+    until(&mut events, finished).await;
+    built.session.send(submit("c2", "plain")).await;
+    until(&mut events, finished).await;
+    let seen: Vec<_> = hooks
+        .seen()
+        .into_iter()
+        .filter(|event| event.name == HookEventName::UserPromptSubmit)
+        .map(|event| event.context.node.attachments_summary)
+        .collect();
+    assert_eq!(seen, [Some("1:file:/work/a.txt".to_owned()), None]);
+}
