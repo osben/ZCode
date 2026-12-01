@@ -137,6 +137,32 @@ async fn closing_a_session_closes_its_own_connection() {
     assert_eq!(fake.closed(), ["srv"], "only a's process is closed");
 }
 
+#[tokio::test]
+async fn a_handshake_in_flight_when_its_session_closes_is_closed() {
+    let scope = TaskScope::root("test", |_| {});
+    let fake = Arc::new(FakeMcp::default().with("srv", crate::test_support::held(|_, _| None)));
+    let mcp = groups(&fake, &scope);
+    let sessions = SessionWorkspaces::default();
+    mcp.start(
+        "/work/a",
+        workspace(),
+        vec![config("srv", McpIsolation::Session)],
+    );
+    let a = session_in(&sessions, "a", "/work/a");
+    mcp.for_session(&sessions, &a);
+    until(|| connects(&fake) == 1).await;
+    settle().await;
+
+    mcp.release(&a);
+    until(|| fake.closed().len() == 1).await;
+
+    assert_eq!(
+        fake.closed(),
+        ["srv"],
+        "the unfinished connection is closed"
+    );
+}
+
 fn subscribing_fake() -> Arc<FakeMcp> {
     Arc::new(FakeMcp::default().with(
         "srv",

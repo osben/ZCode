@@ -102,6 +102,21 @@ fn connect_failure(error: McpError) -> ConnectFailure {
     }
 }
 
+/// Closes the connection of a handshake that never finished: the future was dropped while it waited.
+struct CloseOnDrop {
+    client: Option<Arc<Client>>,
+    spawner: Spawner,
+}
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        if let Some(client) = self.client.take() {
+            self.spawner
+                .spawn_resident("mcp-abandoned-close", async move { client.close().await });
+        }
+    }
+}
+
 pub(crate) async fn open(
     pipe: &Pipe<'_>,
     spawner: &Spawner,
@@ -132,6 +147,11 @@ pub(crate) async fn open(
             .map_err(connect_failure)?;
         let roots = vec![workspace.root.as_str().to_owned()];
         let (client, notices) = Client::start(transport.clone(), connection, spawner, roots);
+        // A handshake that is dropped (its session closed meanwhile) must not leave the process running.
+        let mut abandoned = CloseOnDrop {
+            client: Some(client.clone()),
+            spawner: spawner.clone(),
+        };
         let params = json!({
             "protocolVersion": PROTOCOL_VERSION,
             // Fork (F3b(c)): form elicitation, as Node advertises it; the answer for a question with no call is a decline.
@@ -142,6 +162,7 @@ pub(crate) async fn open(
         let result = match client.request("initialize", params, timeout, &never).await {
             Ok(result) => result,
             Err(error) => {
+                abandoned.client = None;
                 client.close().await;
                 // 缺陷修复：initialize 自己的期限与整个握手的期限相同，总是先到，原来报的是 RPC 的
                 // `timed out`；按 spec（ext.md §3.3）报连接超时的文本。
@@ -159,6 +180,7 @@ pub(crate) async fn open(
             }
         };
         if let Err(error) = client.notify("notifications/initialized", None).await {
+            abandoned.client = None;
             client.close().await;
             return Err(connect_failure_of_rpc(error));
         }
@@ -167,6 +189,7 @@ pub(crate) async fn open(
             .and_then(Value::as_str)
             .filter(|text| !text.is_empty())
             .map(truncate_description);
+        abandoned.client = None;
         Ok(Session {
             client,
             notices,
