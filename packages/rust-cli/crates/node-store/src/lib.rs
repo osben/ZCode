@@ -16,6 +16,7 @@ mod dream_sources;
 mod facts;
 mod fork;
 mod fork_acp_binding;
+mod fork_boundary;
 mod fork_clone;
 mod fork_execution_worktree;
 mod fork_usage_query;

@@ -59,12 +59,37 @@ pub fn append_attachment(
         text: attachment.text.clone(),
     }];
     blocks.extend(attachment.blocks());
+    // Fork: a notification absorbed at a tool boundary is Node's mid-turn background notice
+    // (`persistBackgroundTaskNotificationBatch(midTurn)`): the same message shape as the idle one, with the
+    // presentation `task_notification_steer`. The marker keeps the attachment, so a cold read gives it back unchanged.
+    if is_absorbed_notice(attachment) {
+        let notice = background_notice(&blocks[..1], None, None, STEER_PRESENTATION);
+        return save(
+            ctx,
+            attachment.id.as_str(),
+            BACKGROUND_TASK_SOURCE,
+            &blocks[..1],
+            marker,
+            Some(&notice),
+        );
+    }
     let source = if RENAMED_SOURCES.contains(&attachment.source.as_str()) {
         keys::named(&attachment.source)
     } else {
         attachment.source.clone()
     };
     save(ctx, attachment.id.as_str(), &source, &blocks, marker, None)
+}
+
+/// Node `inputPresentation` of a notice that joins a running turn.
+const STEER_PRESENTATION: &str = "task_notification_steer";
+/// Node `inputPresentation` of a notice that opens a turn.
+pub(crate) const IDLE_PRESENTATION: &str = "task_notification";
+
+/// A `queued_command` attachment of mode `task-notification`: the main loop's absorbed notice (query `commit_absorbed`).
+fn is_absorbed_notice(attachment: &AttachmentMessage) -> bool {
+    use rust_cli_kernel_api::hooks::queued_command::{MODE_KEY, SOURCE};
+    attachment.source == SOURCE && attachment.data[MODE_KEY] == TASK_NOTIFICATION
 }
 
 pub fn append_meta(ctx: &Commit<'_>, user: &UserMessage, source: &str) -> Result<(), StoreError> {
@@ -75,6 +100,7 @@ pub fn append_meta(ctx: &Commit<'_>, user: &UserMessage, source: &str) -> Result
             &texts,
             user.stall_execution.as_deref(),
             user.workflow_meta.as_ref(),
+            IDLE_PRESENTATION,
         );
         return save(
             ctx,
@@ -112,6 +138,7 @@ fn background_notice(
     blocks: &[ContentBlock],
     execution: Option<&str>,
     workflow: Option<&Value>,
+    presentation: &str,
 ) -> Value {
     // The execution belongs to a message that is exactly one stall reminder; a batch keeps base fields only.
     let execution = if blocks.len() == 1 { execution } else { None };
@@ -124,7 +151,7 @@ fn background_notice(
             _ => None,
         })
         .collect();
-    let mut notice = json!({"inputPresentation": "task_notification"});
+    let mut notice = json!({ "inputPresentation": presentation });
     if let Some(meta) = batch_meta(&metas) {
         notice["originMeta"] = meta;
     }
