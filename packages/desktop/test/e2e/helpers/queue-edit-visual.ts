@@ -134,5 +134,16 @@ export function expectQueueFreezeEditWithoutFlash(
   const topChanges = tops.filter(
     (top, index) => index > 0 && Math.abs(top - tops[index - 1]!) >= 1,
   );
+  if (topChanges.length > 1) {
+    // Keep the sampled positions in the failure: they show which step moved the row a second time.
+    const steps = tops.flatMap((top, index) =>
+      index > 0 && Math.abs(top - tops[index - 1]!) >= 1
+        ? [`#${index}:${tops[index - 1]}->${top}`]
+        : [],
+    );
+    throw new Error(
+      `queue row top changed ${topChanges.length} times (limit 1): ${steps.join(" ")}; samples=${samples.length}`,
+    );
+  }
   expect(topChanges.length).toBeLessThanOrEqual(1);
 }

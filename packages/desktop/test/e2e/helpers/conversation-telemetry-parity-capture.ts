@@ -271,22 +271,30 @@ async function waitForTargetReportRequests(
   minimumInventory: Record<string, number>,
 ): Promise<JsonRecord[]> {
   let latest: JsonRecord[] = [];
-  await browser.waitUntil(
-    async () => {
-      await telemetryFetch.update();
-      latest = telemetryFetch.mock.calls
-        .map((call) => parseTelemetryRequest(call))
-        .filter((request): request is JsonRecord => request !== null)
-        .filter((request) =>
-          CONVERSATION_REPORT_EVENT_NAMES.includes(String(request.element_name) as never),
-        );
-      return inventoryContains(inventory(latest, "element_name"), minimumInventory);
-    },
-    {
-      timeout: 30000,
-      timeoutMsg: `最终 /event/report 没有达到最低事件集合 ${JSON.stringify(minimumInventory)}`,
-    },
-  );
+  try {
+    await browser.waitUntil(
+      async () => {
+        await telemetryFetch.update();
+        latest = telemetryFetch.mock.calls
+          .map((call) => parseTelemetryRequest(call))
+          .filter((request): request is JsonRecord => request !== null)
+          .filter((request) =>
+            CONVERSATION_REPORT_EVENT_NAMES.includes(String(request.element_name) as never),
+          );
+        return inventoryContains(inventory(latest, "element_name"), minimumInventory);
+      },
+      {
+        timeout: 30000,
+        timeoutMsg: `最终 /event/report 没有达到最低事件集合 ${JSON.stringify(minimumInventory)}`,
+      },
+    );
+  } catch (error) {
+    // The observed inventory tells a missing event from a late one when a runtime fails this wait.
+    throw new Error(
+      `${(error as Error).message}; actual ${JSON.stringify(inventory(latest, "element_name"))}`,
+      { cause: error },
+    );
+  }
   // 旧版 terminal 的 agent_step/completion 是两个 fire-and-forget 请求；最低集合刚满足时
   // 仍可能有同一轮的另一请求在途，短暂等待后再取最终快照，避免把调度差异当成口径差异。
   await browser.pause(1000);
