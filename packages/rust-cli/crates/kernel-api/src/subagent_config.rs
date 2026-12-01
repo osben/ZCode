@@ -75,6 +75,9 @@ pub enum SubagentSnapshot {
         profiles: Vec<SubagentProfile>,
         explore: Option<ModelSelection>,
         general_purpose: Option<ModelSelection>,
+        /// Node `builtInModelInheritParent` (upstream 4.1.2): the built-in agent types (`general-purpose`, `Explore`) that
+        /// follow the parent's model instead of the default Flash rule. Empty when the Host sends none.
+        inherit_parent: Vec<String>,
         /// Node `pluginAgentModelSelectionOverrides`, keyed `plugin:<plugin id>:<bare name lowercased>`.
         plugins: BTreeMap<String, ModelSelection>,
     },

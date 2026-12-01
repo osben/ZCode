@@ -34,6 +34,15 @@ impl Family {
     }
 }
 
+/// Fork: the four Coding Plan account provider ids (Node `BUILTIN_MODEL_PROVIDER_IDS` zai/bigmodel individual and team
+/// coding plans), the providers the default subagent Flash rule applies to (specs/fork-rust-subagent-default-flash.md).
+pub const CODING_PLAN_PROVIDERS: [&str; 4] = [
+    "account:zai-individual-coding-plan",
+    "account:zai-team-coding-plan",
+    "account:bigmodel-individual-coding-plan",
+    "account:bigmodel-team-coding-plan",
+];
+
 /// Fork: the builtin ChatGPT Plan (SIWC) provider id. It is only the template rule: the registry publishes one entry
 /// per signed-in account, `account:chatgpt-plan:<accountKey>` (specs/fork-rust-chatgpt-plan.md, Node
 /// `BUILTIN_MODEL_PROVIDER_IDS.chatgptPlan`).

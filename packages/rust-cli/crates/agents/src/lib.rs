@@ -13,6 +13,7 @@ mod agent_tool;
 mod child;
 mod context;
 mod custom;
+mod default_model;
 mod definitions;
 mod desktop_prompt;
 mod doing;
@@ -801,3 +802,7 @@ mod tests;
 #[cfg(test)]
 #[path = "machines_tests.rs"]
 mod machines_tests;
+
+#[cfg(test)]
+#[path = "default_model_start_tests.rs"]
+mod default_model_start_tests;

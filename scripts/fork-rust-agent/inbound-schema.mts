@@ -134,6 +134,7 @@ const REPLIES = {
   "topic/resource/cancel": zcodeTopicResourceCancelResultSchema,
   // Subagent runtime config: the gate and the Host's snapshot (specs/fork-rust-subagent-runtime-config.md).
   "session/requestRuntimePreferences": zcodeSessionRuntimePreferencesResultSchema,
+  // Replaced below with the 4.1.2 shape that adds `builtInModelInheritParent` (specs/fork-rust-subagent-default-flash.md).
   "subagents/readRuntimeConfig": subagentRuntimeConfigSchema,
 };
 
@@ -144,6 +145,16 @@ const schemaPath = fileURLToPath(
 const { z } = createRequire(
   fileURLToPath(new URL("../../packages/shared/package.json", import.meta.url)),
 )("zod") as typeof import("zod");
+
+// Upstream 4.1.2 adds the optional `builtInModelInheritParent` list to the `ready` reply. The upstream-identical shared
+// schema does not have it yet (it arrives with the source merge), so the generator extends it here.
+const [readyConfig, fallbackConfig] = subagentRuntimeConfigSchema.options;
+const readRuntimeConfigReply = z.discriminatedUnion("kind", [
+  readyConfig.extend({
+    builtInModelInheritParent: z.array(z.enum(["general-purpose", "Explore"])).optional(),
+  }),
+  fallbackConfig,
+]);
 
 const json = (schema: Parameters<typeof z.toJSONSchema>[0]) =>
   z.toJSONSchema(schema, { io: "input", unrepresentable: "any" });
@@ -157,7 +168,11 @@ const data = {
   ),
   requiresBaseRevision: [...COMMANDS_REQUIRING_BASE_REVISION].sort(),
   requiresBaseLogEpoch: [...ROW_TARGETING_COMMANDS].sort(),
-  replies: byName(Object.entries(REPLIES).map(([name, schema]) => [name, json(schema)])),
+  replies: byName(
+    Object.entries({ ...REPLIES, "subagents/readRuntimeConfig": readRuntimeConfigReply }).map(
+      ([name, schema]) => [name, json(schema)],
+    ),
+  ),
 };
 const next = `${JSON.stringify(data, null, 2)}\n`;
 const current = await readFile(schemaPath, "utf8");
