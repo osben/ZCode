@@ -2982,3 +2982,13 @@ exceptions:
     paths:
       - apps/zcode-cli/packages/cli/src/browser-state-option.ts
     reason: --browser-state 与 --no-browser-state 的参数校验与来源解析（docs/browser-use/2026-11-17-cli-browser-state-spec.md §4），只被已有 unmanaged 的 CLI 入口 run.ts 调用。不新增模块边界或状态 owner；接管整个 zcode-cli 不在本次范围内。
+  - id: cli-git-automatic-env-new-file
+    rule: unmanaged-new-file
+    paths:
+      - apps/zcode-cli/packages/adapters/src/context/git-automatic-env.ts
+    reason: The automatic-git config and environment builders (specs/git-filter-drivers-no-exec.md) moved out of git-snapshot.ts to keep that file under the staged size limit. Only git-snapshot.ts in the same directory imports it. No new module boundary or state owner; adopting all of zcode-cli is out of scope.
+  - id: services-git-filter-guard-new-file
+    rule: unmanaged-new-file
+    paths:
+      - packages/services/src/git/providers/gitFilterGuard.ts
+    reason: Pure helpers for blanking repository filter drivers (specs/git-filter-drivers-no-exec.md), used only by gitCommandProvider.ts and gitEnvironmentProvider.ts in the same directory. No new module boundary or state owner; the services git tree is unmanaged.
