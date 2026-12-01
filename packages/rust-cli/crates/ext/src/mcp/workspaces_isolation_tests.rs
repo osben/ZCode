@@ -125,6 +125,77 @@ fn started(isolation: McpIsolation) -> (Arc<FakeMcp>, WorkspaceMcp, SessionWorks
 }
 
 #[tokio::test]
+async fn closing_a_session_closes_its_own_connection() {
+    let (fake, mcp, sessions, _scope) = started(McpIsolation::Session);
+    let a = session_in(&sessions, "a", "/work/a");
+    open(&mcp, &sessions, "a", "/work/a").await;
+    open(&mcp, &sessions, "b", "/work/a").await;
+
+    mcp.release(&a);
+    until(|| fake.closed().len() == 1).await;
+
+    assert_eq!(fake.closed(), ["srv"], "only a's process is closed");
+}
+
+fn subscribing_fake() -> Arc<FakeMcp> {
+    Arc::new(FakeMcp::default().with(
+        "srv",
+        server(
+            json!({"tools": {}, "resources": {"subscribe": true}}),
+            None,
+            |method, _| match method {
+                "tools/list" => Some(Ok(tool_list(1))),
+                "resources/subscribe" | "resources/unsubscribe" => Some(Ok(json!({}))),
+                _ => None,
+            },
+        ),
+    ))
+}
+
+fn sent(fake: &FakeMcp, method: &str) -> usize {
+    fake.received()
+        .iter()
+        .filter(|(_, message)| message["method"] == method)
+        .count()
+}
+
+#[tokio::test]
+async fn one_sessions_unsubscribe_keeps_the_shared_subscription_for_the_other() {
+    let scope = TaskScope::root("test", |_| {});
+    let fake = subscribing_fake();
+    let mcp = groups(&fake, &scope);
+    let sessions = SessionWorkspaces::default();
+    mcp.start(
+        "/work/a",
+        workspace(),
+        vec![config("srv", McpIsolation::Workspace)],
+    );
+    let a = open(&mcp, &sessions, "a", "/work/a").await;
+    let b = open(&mcp, &sessions, "b", "/work/a").await;
+    let never = tokio_util::sync::CancellationToken::new();
+    for (manager, who) in [(&a, "a|x|1"), (&b, "b|x|1")] {
+        let connection = manager.app_connection("srv").expect("connected");
+        manager
+            .app_subscribe("srv", &connection, "file:///r", who, &never)
+            .await
+            .expect("subscribed");
+    }
+    assert_eq!(
+        sent(&fake, "resources/subscribe"),
+        1,
+        "one wire subscription"
+    );
+
+    a.app_unsubscribe("srv", "file:///r", "a|x|1").await;
+    settle().await;
+    assert_eq!(sent(&fake, "resources/unsubscribe"), 0, "b still holds it");
+
+    b.app_unsubscribe("srv", "file:///r", "b|x|1").await;
+    until(|| sent(&fake, "resources/unsubscribe") == 1).await;
+    assert_eq!(sent(&fake, "resources/unsubscribe"), 1);
+}
+
+#[tokio::test]
 async fn the_default_gives_every_session_its_own_connection() {
     let (fake, mcp, sessions, _scope) = started(McpIsolation::default());
 

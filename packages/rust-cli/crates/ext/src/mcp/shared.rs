@@ -64,6 +64,9 @@ struct Live {
     instructions: Option<String>,
     subscribers: Vec<(u64, NoticeSender)>,
     next_subscriber: u64,
+    /// The sessions that hold a wire-level `resources/subscribe` of each uri. The server has one subscription per
+    /// connection, so it is asked once and unsubscribed when the last holder leaves.
+    wire: std::collections::HashMap<String, std::collections::BTreeSet<u64>>,
 }
 
 pub(crate) struct SharedConnections {
@@ -96,6 +99,9 @@ impl Lease {
                 return;
             };
             live.subscribers.retain(|(id, _)| *id != self.subscriber);
+            live.wire.values_mut().for_each(|holders| {
+                holders.remove(&self.subscriber);
+            });
             if !live.subscribers.is_empty() {
                 return;
             }
@@ -105,6 +111,50 @@ impl Lease {
             self.spawner
                 .spawn_resident("mcp-shared-close", async move { base.close().await });
         }
+    }
+}
+
+impl Lease {
+    fn with_live<T>(&self, change: impl FnOnce(&mut Live) -> T) -> Option<T> {
+        let mut state = self.entry.state.lock_unpoisoned();
+        let live = state
+            .live
+            .as_mut()
+            .filter(|live| live.generation == self.generation)?;
+        Some(change(live))
+    }
+
+    /// Another session already holds the server's subscription of `uri`: this one joins it and sends nothing.
+    pub(crate) fn wire_join(&self, uri: &str) -> bool {
+        self.with_live(|live| {
+            let holders = live.wire.entry(uri.to_owned()).or_default();
+            if holders.is_empty() {
+                return false;
+            }
+            holders.insert(self.subscriber);
+            true
+        })
+        .unwrap_or(false)
+    }
+
+    /// This session's `resources/subscribe` of `uri` reached the server.
+    pub(crate) fn wire_add(&self, uri: &str) {
+        self.with_live(|live| {
+            live.wire
+                .entry(uri.to_owned())
+                .or_default()
+                .insert(self.subscriber);
+        });
+    }
+
+    /// This session leaves `uri`; true when no session holds it any more (the server is unsubscribed then).
+    pub(crate) fn wire_leave(&self, uri: &str) -> bool {
+        self.with_live(|live| {
+            let holders = live.wire.entry(uri.to_owned()).or_default();
+            holders.remove(&self.subscriber);
+            holders.is_empty()
+        })
+        .unwrap_or(true)
     }
 }
 
@@ -175,6 +225,7 @@ impl SharedConnections {
                 instructions,
                 subscribers: Vec::new(),
                 next_subscriber: 0,
+                wire: Default::default(),
             });
             let generation = state.generation;
             let Some(session) = self.join(&entry, &mut state) else {

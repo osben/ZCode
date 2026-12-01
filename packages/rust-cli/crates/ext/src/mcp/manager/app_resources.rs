@@ -287,6 +287,10 @@ async fn send_unsubscribe(inner: Arc<Inner>, name: String, uri: String, generati
         let timeout = Duration::from_millis(inner.settings.tool_timeout_for(server.config.options));
         (client, timeout)
     };
+    // Sessions of a shared connection hold one server subscription: it ends when the last holder leaves.
+    if !client.wire_leave(&uri) {
+        return;
+    }
     match client
         .request(
             "resources/unsubscribe",
@@ -480,16 +484,30 @@ impl McpManager {
                     expected: expected.clone(),
                     armed: true,
                 };
-                let result = self
-                    .app_request(
-                        name,
-                        expected,
-                        "resources/subscribe",
-                        json!({"uri": uri}),
-                        cancel,
-                    )
-                    .await
-                    .map(|_| ());
+                let client = self
+                    .0
+                    .servers()
+                    .get(name)
+                    .and_then(|server| server.client.clone());
+                let result = if client.as_ref().is_some_and(|client| client.wire_join(uri)) {
+                    // Another session of the shared connection holds the server's subscription already.
+                    Ok(())
+                } else {
+                    let result = self
+                        .app_request(
+                            name,
+                            expected,
+                            "resources/subscribe",
+                            json!({"uri": uri}),
+                            cancel,
+                        )
+                        .await
+                        .map(|_| ());
+                    if let (Ok(()), Some(client)) = (&result, &client) {
+                        client.wire_add(uri);
+                    }
+                    result
+                };
                 // The request answered (or was cancelled, or timed out): the asker settles the uri itself, and a request
                 // that may have reached the server is released (review, round 5).
                 asker.armed = false;

@@ -48,7 +48,15 @@ workingDirectory`.
 4. Lifecycle. `Client::close` on a shared handle only releases the lease. The last release closes the connection. A
    connection that the server closes leaves the table and the pump forwards the close to every subscriber; the next
    acquire opens a new one.
-5. Helper-hosted servers (`NodeHelper`) are always shared, as they were when a group served all sessions of a
+   `McpManager::shutdown` closes every published client (an unshared one ends its process, a shared one gives its
+   lease back), since dropping a `Client` does not close its transport connection.
+5. Resource subscriptions on a shared connection are counted per connection: the server is asked to subscribe a uri
+   once, and unsubscribed when the last session holding it leaves (`Lease::wire_join/wire_add/wire_leave`; a lease
+   release drops that session's holds). Each session still keeps its own subscriber registry and receives the
+   fanned-out notices. Node's pool keeps one adapter per shared connection, so its registry is connection-wide; this
+   gives the same wire behavior. A cancelled first request that raced with another session's join can release that
+   session's hold (rare, accepted).
+6. Helper-hosted servers (`NodeHelper`) are always shared, as they were when a group served all sessions of a
    workspace.
 
 ## Event order
