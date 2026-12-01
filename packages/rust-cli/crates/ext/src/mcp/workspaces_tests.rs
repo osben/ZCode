@@ -202,16 +202,24 @@ async fn an_official_plugin_server_is_known_across_groups() {
         )
     };
 
-    mcp.start_with_plugins(PROCESS, workspace(), Vec::new(), vec![id("docs", official)]);
+    mcp.start_with_plugins(
+        PROCESS,
+        workspace(),
+        Vec::new(),
+        Vec::new(),
+        vec![id("docs", official)],
+    );
     mcp.start_with_plugins(
         "/work/a",
         workspace(),
+        Vec::new(),
         Vec::new(),
         vec![id("local", "my-market"), id("shared", official)],
     );
     mcp.start_with_plugins(
         "/work/b",
         workspace(),
+        Vec::new(),
         Vec::new(),
         vec![id("shared", "my-market")],
     );
@@ -233,12 +241,13 @@ async fn a_pinned_retired_group_still_decides_provenance() {
         "/work/a",
         workspace(),
         Vec::new(),
+        Vec::new(),
         vec![("plugin:docs:k".to_owned(), format!("docs@{official}"))],
     );
     let sessions = rust_cli_kernel_api::workspace_key::SessionWorkspaces::default();
     let session = session_in(&sessions, "a", "/work/a");
     let _ = mcp.for_session(&sessions, &session);
-    mcp.start_with_plugins("/work/a", workspace(), Vec::new(), Vec::new());
+    mcp.start_with_plugins("/work/a", workspace(), Vec::new(), Vec::new(), Vec::new());
     assert!(mcp.official_plugin_server("plugin:docs:k"));
     mcp.release(&session);
     assert!(!mcp.official_plugin_server("plugin:docs:k"));

@@ -27,6 +27,9 @@ use crate::plugins::PluginSources;
 pub struct WorkspaceConfig {
     pub plugins: PluginSources,
     pub servers: Vec<McpServer>,
+    /// Declared with `enabled: false`: registered on the group without connecting, like `Ext::start` does for the
+    /// process (specs/fork-rust-helper-plugins-live.md).
+    pub disabled: Vec<McpServer>,
 }
 
 /// Discovers a workspace's project layer (the cli owns the IO and Node's merge semantics).
@@ -62,6 +65,11 @@ pub struct WorkspaceLayer {
     loading: RwLock<std::collections::HashMap<String, Arc<tokio::sync::Notify>>>,
     /// The process workspace (its sessions read the process group, which already serves it).
     process: Option<WorkspaceRef>,
+    /// Fork (specs/fork-rust-helper-plugins-live.md): the desktop agent re-reads the process root at each session
+    /// open, like any workspace, and installs a slot only when its plugin set differs from `process_plugins`.
+    process_reread: std::sync::atomic::AtomicBool,
+    /// The plugin set `Ext::start` loaded for the process root (the baseline of that re-read).
+    process_plugins: RwLock<Option<crate::plugins::Plugins>>,
 }
 
 /// The installed slots with the epoch of the write that put each. An epoch is taken (reserved)
@@ -86,6 +94,7 @@ enum Install {
     Loaded {
         workspace: WorkspaceRef,
         servers: Vec<McpServer>,
+        disabled: Vec<McpServer>,
         plugins: Arc<crate::plugins::Plugins>,
     },
     Invalid,
@@ -122,7 +131,56 @@ impl WorkspaceLayer {
             }),
             loading: RwLock::new(std::collections::HashMap::new()),
             process,
+            process_reread: std::sync::atomic::AtomicBool::new(false),
+            process_plugins: RwLock::new(None),
         }
+    }
+
+    /// Fork (specs/fork-rust-helper-plugins-live.md): the process root goes through the layer's re-read too (the
+    /// desktop app-server). The TUI and `-p` keep the process group as the only owner of the root.
+    pub(crate) fn enable_process_reread(&self) {
+        let Some(process) = &self.process else {
+            return;
+        };
+        self.mcp.set_process_key(project_key(process.root.as_str()));
+        self.process_reread
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The plugin set the process started with: a re-read of the root that equals it installs nothing.
+    pub(crate) fn note_process_plugins(&self, plugins: &crate::plugins::Plugins) {
+        *self.process_plugins.write_unpoisoned() = Some(plugins.clone());
+    }
+
+    /// Whether `key` is the process root and the layer serves it by re-read. A process root without the re-read is
+    /// served by the process group alone (`None`), and one whose baseline is not noted yet is not read.
+    fn process_root(&self, key: &str) -> Option<bool> {
+        let is_root = self
+            .process
+            .as_ref()
+            .is_some_and(|process| project_key(process.root.as_str()) == key);
+        if !is_root {
+            return Some(false);
+        }
+        let reread = self
+            .process_reread
+            .load(std::sync::atomic::Ordering::Relaxed)
+            && self.process_plugins.read_unpoisoned().is_some();
+        reread.then_some(true)
+    }
+
+    /// Whether `install` is the process root's startup set with no slot yet: the process group already serves it.
+    fn is_process_baseline(&self, key: &str, install: &Install) -> bool {
+        if self.process_root(key) != Some(true) || self.slot(key).is_some() {
+            return false;
+        }
+        let Install::Loaded { plugins, .. } = install else {
+            return false;
+        };
+        self.process_plugins
+            .read_unpoisoned()
+            .as_ref()
+            .is_some_and(|baseline| baseline == &**plugins)
     }
 
     pub fn set_loader(&self, loader: Arc<dyn WorkspaceConfigLoader>) {
@@ -230,11 +288,7 @@ impl WorkspaceLayer {
 
     async fn load_for(&self, workspace: &WorkspaceRef, prewarm: bool) {
         let key = project_key(workspace.root.as_str());
-        if self
-            .process
-            .as_ref()
-            .is_some_and(|process| project_key(process.root.as_str()) == key)
-        {
+        if self.process_root(&key).is_none() {
             // The process group already serves exactly this workspace (the TUI and `-p`); a second
             // group would duplicate every connection.
             return;
@@ -284,7 +338,7 @@ impl WorkspaceLayer {
         // this load runs reserved after it, so whichever finishes first the later read wins.
         let epoch = self.reserve();
         let install = self.assemble(&loader, workspace).await;
-        if !self.installed_matches(&key, &install) {
+        if !self.installed_matches(&key, &install) && !self.is_process_baseline(&key, &install) {
             self.put_or_superseded(&key, workspace, epoch, install);
         }
         if prewarm {
@@ -303,14 +357,17 @@ impl WorkspaceLayer {
             (
                 Some((Slot::Loaded(current), _)),
                 Install::Loaded {
-                    servers, plugins, ..
+                    servers,
+                    disabled,
+                    plugins,
+                    ..
                 },
             ) => {
                 **current == **plugins
                     && slots
                         .servers
                         .get(key)
-                        .is_some_and(|current| current == servers)
+                        .is_some_and(|current| *current == declared(servers, disabled))
             }
             (Some((Slot::Invalid, _)), Install::Invalid) => true,
             _ => false,
@@ -328,11 +385,7 @@ impl WorkspaceLayer {
     /// installs `Invalid` and stops the group.
     pub(crate) async fn reload(&self, workspace: &WorkspaceRef) {
         let key = project_key(workspace.root.as_str());
-        if self
-            .process
-            .as_ref()
-            .is_some_and(|process| project_key(process.root.as_str()) == key)
-        {
+        if self.process_root(&key).is_none() {
             // The process group serves exactly this workspace; it has no slot to replace.
             return;
         }
@@ -346,7 +399,7 @@ impl WorkspaceLayer {
         let install = self.assemble(&loader, workspace).await;
         // An equal read installs nothing, like a session-open re-read: a new group would only duplicate the
         // connections of the one the open sessions hold.
-        if !self.installed_matches(&key, &install) {
+        if !self.installed_matches(&key, &install) && !self.is_process_baseline(&key, &install) {
             self.put_or_superseded(&key, workspace, epoch, install);
         }
     }
@@ -382,6 +435,7 @@ impl WorkspaceLayer {
                 Install::Loaded {
                     workspace: workspace.clone(),
                     servers,
+                    disabled: config.disabled,
                     plugins: Arc::new(loaded),
                 }
             }
@@ -420,12 +474,20 @@ impl WorkspaceLayer {
             Install::Loaded {
                 workspace,
                 servers,
+                disabled,
                 plugins,
             } => {
                 // A replaced group's connections stop inside `start` (`McpManager::shutdown`).
-                slots.servers.insert(key.to_owned(), servers.clone());
-                self.mcp
-                    .start_with_plugins(key, workspace, servers, plugins.mcp_plugin_ids());
+                slots
+                    .servers
+                    .insert(key.to_owned(), declared(&servers, &disabled));
+                self.mcp.start_with_plugins(
+                    key,
+                    workspace,
+                    servers,
+                    disabled,
+                    plugins.mcp_plugin_ids(),
+                );
                 if let Some(sink) = self.hooks.get() {
                     sink(key, &plugins);
                 }
@@ -441,6 +503,11 @@ impl WorkspaceLayer {
         }
         true
     }
+}
+
+/// Every declaration of a group, enabled then disabled: what a re-read is compared against.
+fn declared(servers: &[McpServer], disabled: &[McpServer]) -> Vec<McpServer> {
+    servers.iter().chain(disabled).cloned().collect()
 }
 
 /// Releases an abandoned load's claim: a session open cancelled mid-load must not leave the

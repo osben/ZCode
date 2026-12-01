@@ -45,6 +45,10 @@ pub(crate) struct WorkspaceMcp {
     print: std::sync::atomic::AtomicBool,
     /// Fork (`specs/fork-rust-mcp-isolation.md`): the connections that sessions of one workspace share.
     hub: Arc<super::shared::SharedConnections>,
+    /// Fork (specs/fork-rust-helper-plugins-live.md): the workspace key of the process root when the layer re-reads
+    /// it. A session of that key that resolves to the process group is pinned to it, so a slot installed later does
+    /// not move it to a forked manager.
+    process_key: std::sync::OnceLock<String>,
 }
 
 impl WorkspaceMcp {
@@ -67,7 +71,16 @@ impl WorkspaceMcp {
             groups: RwLock::default(),
             pins: RwLock::default(),
             print: std::sync::atomic::AtomicBool::new(false),
+            process_key: std::sync::OnceLock::new(),
         }
+    }
+
+    pub(crate) fn set_process_key(&self, key: String) {
+        // The process manager opens the root's workspace-isolated servers through the hub too, so the root sessions
+        // that fork after a slot installs join that connection instead of adding a second one. Set before
+        // `Ext::start` connects anything.
+        self.process.set_shared(self.hub.clone(), key.clone());
+        let _ = self.process_key.set(key);
     }
 
     /// Fork: the print startup wait covers the process group and every workspace group (the print
@@ -160,7 +173,12 @@ impl WorkspaceMcp {
                 pins.insert(session.clone(), manager.clone());
                 manager
             }
-            _ => self.process.clone(),
+            _ => {
+                if self.process_key.get().is_some_and(|root| *root == key) {
+                    pins.insert(session.clone(), self.process.clone());
+                }
+                self.process.clone()
+            }
         }
     }
 
@@ -171,6 +189,10 @@ impl WorkspaceMcp {
         let Some(group) = pins.remove(session) else {
             return;
         };
+        if Arc::ptr_eq(&group, &self.process) {
+            // The process group outlives its sessions.
+            return;
+        }
         if group.is_session_owned() {
             // Its own connections end now; a shared one stays while another session holds it.
             drop(pins);
@@ -242,7 +264,7 @@ impl WorkspaceMcp {
     /// (`frontends/print.rs`), where it stays cancellable against the stop token.
     #[cfg(test)]
     pub(crate) fn start(&self, key: &str, workspace: WorkspaceRef, servers: Vec<McpServer>) {
-        self.start_with_plugins(key, workspace, servers, Vec::new());
+        self.start_with_plugins(key, workspace, servers, Vec::new(), Vec::new());
     }
 
     /// Fork: [`Self::start`] with the plugin id of each plugin-declared server (`McpManager::note_plugin_ids`).
@@ -251,6 +273,7 @@ impl WorkspaceMcp {
         key: &str,
         workspace: WorkspaceRef,
         servers: Vec<McpServer>,
+        disabled: Vec<McpServer>,
         plugin_ids: Vec<(String, String)>,
     ) {
         if key == PROCESS {
@@ -266,6 +289,8 @@ impl WorkspaceMcp {
         }
         manager.note_plugin_ids(plugin_ids);
         manager.start(workspace, servers);
+        // Declared `enabled: false`: listed in the status, never connected (a session fork registers them again).
+        manager.register_disabled(disabled);
         // Lock order: pins, then groups (as `for_session`), so a session cannot pin the group being retired.
         let pins = self.pins.write_unpoisoned();
         let previous = self

@@ -286,6 +286,7 @@ async fn the_workspace_layer_and_the_process_assembly_load_a_trusted_project_dir
         paths: fixture.paths.clone(),
         process_env: Default::default(),
         flag: None,
+        root_flag: None,
         project_is_local: true,
         process: Default::default(),
         strict: false,

@@ -89,6 +89,7 @@ fn gated(
 // WorkspaceConfig is not Clone-sensitive here; build one with a project server.
 fn config_with_server(name: &str) -> WorkspaceConfig {
     WorkspaceConfig {
+        disabled: Vec::new(),
         plugins: PluginSources::default(),
         servers: vec![McpServer {
             name: name.to_owned(),
@@ -281,6 +282,7 @@ async fn a_loaded_slot_hands_its_plugin_set_to_the_hooks_sink() {
         })
     });
     layer.set_loader(Arc::new(Fixed(Some(WorkspaceConfig {
+        disabled: Vec::new(),
         plugins: PluginSources::default(),
         servers: Vec::new(),
     }))));
@@ -645,3 +647,6 @@ async fn an_equal_reload_keeps_the_group() {
     assert!(Arc::ptr_eq(&before, &mcp.group("/w").unwrap()));
     assert_eq!(names(&mcp, "/w"), ["same"]);
 }
+
+#[path = "workspace_layer_root_tests.rs"]
+mod root;
