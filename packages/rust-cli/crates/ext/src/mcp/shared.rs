@@ -99,10 +99,35 @@ impl Lease {
                 return;
             };
             live.subscribers.retain(|(id, _)| *id != self.subscriber);
-            live.wire.values_mut().for_each(|holders| {
-                holders.remove(&self.subscriber);
-            });
+            // The uris this session was the only holder of: the server keeps sending them to a connection that others
+            // still use, so they are unsubscribed on it.
+            let abandoned: Vec<String> = live
+                .wire
+                .iter_mut()
+                .filter_map(|(uri, holders)| {
+                    (holders.remove(&self.subscriber) && holders.is_empty()).then(|| uri.clone())
+                })
+                .collect();
             if !live.subscribers.is_empty() {
+                for uri in abandoned {
+                    let base = live.base.clone();
+                    self.spawner
+                        .spawn_resident("mcp-shared-unsubscribe", async move {
+                            let never = tokio_util::sync::CancellationToken::new();
+                            let timeout = std::time::Duration::from_secs(30);
+                            if let Err(error) = base
+                                .request(
+                                    "resources/unsubscribe",
+                                    serde_json::json!({"uri": uri}),
+                                    timeout,
+                                    &never,
+                                )
+                                .await
+                            {
+                                tracing::warn!(%uri, %error, "MCP resource unsubscribe failed");
+                            }
+                        });
+                }
                 return;
             }
             state.live.take().map(|live| live.base)

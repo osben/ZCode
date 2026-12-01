@@ -222,6 +222,35 @@ async fn one_sessions_unsubscribe_keeps_the_shared_subscription_for_the_other() 
 }
 
 #[tokio::test]
+async fn a_leaving_sessions_only_subscription_is_unsubscribed_on_the_surviving_connection() {
+    let scope = TaskScope::root("test", |_| {});
+    let fake = subscribing_fake();
+    let mcp = groups(&fake, &scope);
+    let sessions = SessionWorkspaces::default();
+    mcp.start(
+        "/work/a",
+        workspace(),
+        vec![config("srv", McpIsolation::Workspace)],
+    );
+    let a = session_in(&sessions, "a", "/work/a");
+    let manager_a = open(&mcp, &sessions, "a", "/work/a").await;
+    let b = open(&mcp, &sessions, "b", "/work/a").await;
+    let never = tokio_util::sync::CancellationToken::new();
+    let connection = manager_a.app_connection("srv").expect("connected");
+    manager_a
+        .app_subscribe("srv", &connection, "file:///r", "a|x|1", &never)
+        .await
+        .expect("subscribed");
+
+    mcp.release(&a);
+    until(|| sent(&fake, "resources/unsubscribe") == 1).await;
+
+    assert_eq!(sent(&fake, "resources/unsubscribe"), 1);
+    assert_eq!(tools(&b), 1, "b keeps the connection");
+    assert!(fake.closed().is_empty());
+}
+
+#[tokio::test]
 async fn the_default_gives_every_session_its_own_connection() {
     let (fake, mcp, sessions, _scope) = started(McpIsolation::default());
 
