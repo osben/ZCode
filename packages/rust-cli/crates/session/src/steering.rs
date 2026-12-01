@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::actor::Actor;
 use crate::inbox::{LaneItem, NoticeKey, Screening, is_slash};
+use crate::lane::Waiting;
 use crate::sink::{ActorSink, SinkRequest};
 
 /// 领取到的一项，按通道顺序。
@@ -67,11 +68,24 @@ impl Actor {
     /// 按通道顺序给出插话与通知。遇到留下的插话后不再给插话（筛查屏障只挡 `prompt`），通知照常
     /// 给出。已中止或没有回合时不领取，都继续排队。Fork: `prompts_only` (the text-only boundary) leaves the
     /// notices in the lane.
-    pub(crate) fn claim_steering(&self, prompts_only: bool) -> Option<Claimed> {
+    pub(crate) fn claim_steering(&mut self, prompts_only: bool) -> Option<Claimed> {
         let running = self.running.as_ref()?;
         if running.abort.is_aborted() {
             return None;
         }
+        // Fork: Node starts watching a background command only after its launch result is delivered, so the completion
+        // notice never rides the request that carries that result. A claim for notices holds back the notice of every
+        // command launched since the last one, and the next claim (or the turn's end, which opens a turn for it) takes it
+        // (specs/fork-rust-bash-notice-after-launch-ack.md).
+        let launched = if prompts_only {
+            Vec::new()
+        } else {
+            self.running
+                .as_mut()
+                .map(|running| std::mem::take(&mut running.launched))
+                .unwrap_or_default()
+        };
+        let running = self.running.as_ref()?;
         let mut items = Vec::new();
         let mut barrier = false;
         for item in self.inbox.lane() {
@@ -99,6 +113,8 @@ impl Actor {
                     ));
                 }
                 LaneItem::Notice(_) if prompts_only => {}
+                LaneItem::Notice(notice) if matches!(&notice.waiting, Waiting::Shell(shell) if launched.contains(&shell.notice.task)) =>
+                    {}
                 LaneItem::Notice(notice) => {
                     items.push(ClaimedItem::Notice(notice.key, notice.waiting.text()));
                 }

@@ -605,3 +605,94 @@ async fn the_release_lease_has_one_owner() {
     ));
     until_finished(&mut events, 1).await;
 }
+
+/// A Bash stand-in (named apart: the real Bash asks for permission): it launches background command `b1`, which ends (and so does `b2`, launched earlier) before the
+/// result is committed, the way a short command ends before the next request is built.
+struct LaunchingTool {
+    env: Arc<NoticeEnvironment>,
+    gate: Arc<Notify>,
+}
+
+#[async_trait::async_trait]
+impl Tool for LaunchingTool {
+    fn name(&self) -> &str {
+        "LaunchProbe"
+    }
+
+    fn input_schema(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object"})
+    }
+
+    fn description(&self, _context: &rust_cli_kernel_api::tool::PromptContext) -> String {
+        String::new()
+    }
+
+    fn is_read_only(&self, _input: &serde_json::Value) -> bool {
+        true
+    }
+
+    async fn check_permissions(
+        &self,
+        _input: &serde_json::Value,
+        _context: &rust_cli_kernel_api::tool::ToolUseContext,
+    ) -> rust_cli_kernel_api::permission::PermissionDecision {
+        rust_cli_kernel_api::permission::PermissionDecision::Allow {
+            updated_input: None,
+        }
+    }
+
+    async fn call(
+        &self,
+        _input: serde_json::Value,
+        _context: rust_cli_kernel_api::tool::ToolUseContext,
+        _progress: tokio::sync::mpsc::Sender<rust_cli_kernel_api::tool::ToolProgress>,
+    ) -> Result<rust_cli_kernel_api::tool::ToolOutput, rust_cli_kernel_api::tool::ToolError> {
+        self.env.finish(shell_notice(1, "b1"));
+        self.env.finish(shell_notice(2, "b2"));
+        self.gate.notified().await;
+        Ok(rust_cli_kernel_api::tool::ToolOutput {
+            content: vec![rust_cli_kernel_api::message::ToolResultContent::Text {
+                text: "Command running in background with ID: b1. Output is being written to: /tmp/b1.output. You will be notified when it completes. To check interim output, use Read on that file path.".to_owned(),
+            }],
+            is_error: false,
+            display: serde_json::Value::Null,
+        })
+    }
+}
+
+/// Node starts watching a background command only after its launch result is delivered, so the completion notice is
+/// never in the request that carries that result. A notice of another command still joins it. The held notice opens
+/// its own turn when the reply ends the turn (specs/fork-rust-bash-notice-after-launch-ack.md).
+#[tokio::test]
+async fn a_notice_waits_for_the_request_after_its_launch_result() {
+    let scope = TaskScope::root("test", |_| {});
+    let env = Arc::new(NoticeEnvironment::default());
+    let gate = Arc::new(Notify::new());
+    let model = Arc::new(ScriptedModel::new(vec![
+        tool_use_response("toolu_1", "LaunchProbe", &serde_json::json!({})),
+        text_response(&["started"]),
+        text_response(&["finished"]),
+    ]));
+    let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(LaunchingTool {
+        env: env.clone(),
+        gate: gate.clone(),
+    })];
+    let session = session(&scope, env.clone(), model.clone(), tools, Vec::new()).await;
+    let mut events = session.subscribe(Some(0));
+    session.send(submit("c1", "run it")).await;
+    queued(&mut events, "b1").await;
+    queued(&mut events, "b2").await;
+    gate.notify_one();
+    until_finished(&mut events, 2).await;
+    let requests = model.requests();
+    assert_eq!(requests.len(), 3);
+    let second = format!("{:?}", requests[1].messages);
+    assert!(second.contains("<task-id>b2</task-id>"), "{second}");
+    assert!(!second.contains("<task-id>b1</task-id>"), "{second}");
+    let third = format!("{:?}", requests[2].messages);
+    assert_eq!(third.matches("<task-id>b1</task-id>").count(), 1, "{third}");
+    let view = session.view().await.unwrap();
+    assert_eq!(absorbed(&view.messages), ["notice:b2"]);
+    assert_eq!(env.acked().len(), 2);
+    assert!(view.background.is_empty() && !view.running);
+}

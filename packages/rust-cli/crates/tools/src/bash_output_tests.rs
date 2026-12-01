@@ -4,6 +4,34 @@ use rust_cli_kernel_api::ids::{OperationId, ShellTaskId};
 
 use super::*;
 
+/// The session finds the launched command in these texts (`launched_task`), so the wording and the reader move together.
+#[test]
+fn the_launch_texts_name_the_task_the_session_reads() {
+    use rust_cli_kernel_api::env::BackgroundReason;
+    use rust_cli_kernel_api::env_shell::launched_task;
+    let task = ShellTaskId::new("b1a2b3c4d");
+    assert_eq!(
+        launched_task(&backgrounded(&task, "/o/b1a2b3c4d.output")),
+        Some(task.clone())
+    );
+    for reason in [BackgroundReason::User, BackgroundReason::DeliverMessage] {
+        assert_eq!(
+            launched_task(&backgrounded_by(reason, &task, "/o/x.output")),
+            Some(task.clone())
+        );
+    }
+    assert_eq!(
+        launched_task(&moved_to_background(
+            5_000,
+            &task,
+            "/o/x.output",
+            Some(60_000)
+        )),
+        Some(task)
+    );
+    assert_eq!(launched_task("Command exited with code 0"), None);
+}
+
 #[test]
 fn task_ids_are_stable_and_well_shaped() {
     let id = task_id(&OperationId::new("op_1"));

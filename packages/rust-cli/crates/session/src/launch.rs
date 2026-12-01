@@ -127,6 +127,7 @@ impl Actor {
             ),
             limits,
             prompt_blocked: false,
+            launched: Vec::new(),
         });
     }
 }

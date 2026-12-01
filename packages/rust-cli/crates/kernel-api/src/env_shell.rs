@@ -229,6 +229,25 @@ pub struct ShellNotice {
     pub output_bytes: u64,
 }
 
+/// The background command a Bash result text launched or moved to the background, by the wording of the result
+/// (`tools` `bash_output`: `backgrounded`, `backgrounded_by`, `moved_to_background`). The session holds this command's
+/// completion notice back from the request that carries the result (specs/fork-rust-bash-notice-after-launch-ack.md).
+pub fn launched_task(text: &str) -> Option<ShellTaskId> {
+    let rest = if let Some(rest) = text.strip_prefix("Command running in background with ID: ") {
+        // "...with ID: b1. Output is ..." (the id ends at the period).
+        rest.split('.').next()?
+    } else if let Some(rest) =
+        text.strip_prefix("Command was manually backgrounded by user with ID: ")
+    {
+        rest.split('.').next()?
+    } else {
+        let (_, rest) = text.split_once("was moved to the background (ID: ")?;
+        rest.split(')').next()?
+    };
+    let task = rest.trim();
+    (!task.is_empty()).then(|| ShellTaskId::new(task))
+}
+
 impl ShellNotice {
     /// 终态通知的入参（文字在 prompts 的 `notification`）：会话与子代理的通知都由这里换算（工作线 F134，
     /// modularity.md §7 F131-2：以前 session 的 `notices.rs` 与 agents 的 `shell_notices.rs` 各写一份）。
