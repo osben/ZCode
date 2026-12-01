@@ -169,6 +169,17 @@ impl Run {
         self.facts.extend(facts);
     }
 
+    fn admission(&mut self, admitted: Option<&str>) -> Option<Value> {
+        let at = Observed {
+            scope: "",
+            seq: self.seq,
+            now: 1_000 + self.seq,
+            provider: &self.provider,
+            automation: None,
+        };
+        self.telemetry.turn_admission(&at, admitted)
+    }
+
     fn links(&mut self, links: &[SubagentLink]) -> Vec<String> {
         let mut out = Vec::new();
         self.seq += 1;
@@ -301,6 +312,38 @@ fn a_promoted_turn_reports_the_queued_items_source_command() {
     assert!(!commands.is_empty());
     assert!(commands.iter().all(|command| *command == "queued-1"));
     assert!(run.facts.iter().any(|fact| fact["kind"] == "turn.terminal"));
+}
+
+/// Node `normalizeTurnAdmission`: the first input of a session reads `isFirstMessage: true`, a later one `false`, and the
+/// admitted delivery gives the send mode (`startNow` is `direct`, `queue` is `queued`). The Host reports both on the
+/// turn's `message_completion`, so the notification must name the same command as the turn's facts.
+#[test]
+fn a_turn_admission_names_first_message_and_send_mode() {
+    let mut run = Run::new("sess_main", Role::Main);
+    run.event(turn_started("turn_1", Some("cmd-1")));
+    let first = run.admission(Some("startNow")).expect("an admission");
+    assert_eq!(first["kind"], "turn.admission");
+    assert_eq!(first["sourceCommandId"], "cmd-1");
+    assert_eq!(first["turnId"], "turn_1");
+    assert_eq!(first["isFirstMessage"], true);
+    assert_eq!(first["sendMode"], "direct");
+    run.event(finished("turn_1"));
+
+    run.event(turn_started("turn_2", Some("cmd-2")));
+    let second = run.admission(Some("queue")).expect("an admission");
+    assert_eq!(second["isFirstMessage"], false);
+    assert_eq!(second["sendMode"], "queued");
+    assert_eq!(second["sourceCommandId"], "cmd-2");
+    run.event(finished("turn_2"));
+
+    // A wake turn has no input command, so it has no admission; a history seeds the count.
+    run.event(turn_started("turn_3", None));
+    assert!(run.admission(Some("queue")).is_none());
+    let mut reopened = Run::new("sess_old", Role::Main);
+    reopened.telemetry.seed_inputs(3);
+    reopened.event(turn_started("turn_9", Some("cmd-9")));
+    assert_eq!(reopened.admission(None).unwrap()["isFirstMessage"], false);
+    assert!(reopened.admission(None).unwrap().get("sendMode").is_none());
 }
 
 #[test]

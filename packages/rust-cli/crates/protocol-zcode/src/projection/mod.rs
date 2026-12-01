@@ -621,6 +621,11 @@ impl Projection {
         Some(self.queue_patch())
     }
 
+    /// Fork: how the input was admitted (`queue` or `startNow`), for the telemetry's send mode.
+    pub fn input_admitted(&self, command: &str) -> Option<&'static str> {
+        self.inputs.get(command).map(|meta| meta.admitted)
+    }
+
     /// Fork: the automation the Host sent with a remembered input (see [`InputMeta::automation`]).
     pub fn input_automation(&self, command: &str) -> Option<String> {
         self.inputs.get(command)?.automation.clone()
