@@ -391,3 +391,113 @@ async fn the_first_fork_adds_the_product_turn_id_and_later_forks_leave_the_paren
         .unwrap();
     assert_eq!(rows_of(&t, "sess_1"), stable);
 }
+
+/// Node `finishTargetRun` settles the running stretch before `persistStableForkCompletionBoundary` snapshots the goal,
+/// so the snapshot's `timeUsedSeconds` already holds the stretch up to the completion.
+#[tokio::test]
+async fn the_goal_snapshot_settles_the_running_stretch_at_completion() {
+    let t = TestStore::new();
+    started(&t, "sess_1").await;
+    t.source.at(2000);
+    commit(
+        &t,
+        "sess_1",
+        vec![
+            user("msg_1_u1", "work"),
+            Fact::GoalTargetSaved {
+                goal: GoalState {
+                    target: "goal_1".to_owned(),
+                    objective: "tests pass".to_owned(),
+                    status: GoalPhase::Active,
+                    iteration: 0,
+                    time_used_seconds: 30,
+                    active_run_started_at_ms: Some(2000),
+                    summary_title: None,
+                    verifications: Vec::new(),
+                },
+                seen_at_ms: 2000,
+            },
+            assistant("msg_2_a1", vec![text("done")], None),
+        ],
+    )
+    .await;
+    t.source.at(12_500);
+    commit(&t, "sess_1", vec![ended(CallStatus::Completed)]).await;
+    let goal = anchor(&t, "msg_2_a1")["goalBoundary"].clone();
+    assert_eq!(goal["target"]["timeUsedSeconds"], 40);
+    assert_eq!(goal["target"]["activeRunStartedAtMs"], Value::Null);
+}
+
+/// After a rewind the messages past the cursor stay in the table but are not part of the conversation: neither the
+/// segment nor the verifier entries of the boundary may name them (Node forks the active branch only).
+#[tokio::test]
+async fn a_boundary_after_a_rewind_names_only_active_branch_messages() {
+    use rust_cli_kernel_api::goal::{GoalVerification, VerificationStatus, VerificationVerdict};
+    use rust_cli_kernel_api::store::RevertCursor;
+    let t = TestStore::new();
+    started(&t, "sess_1").await;
+    t.source.at(2000);
+    let goal = Fact::GoalTargetSaved {
+        goal: GoalState {
+            target: "goal_1".to_owned(),
+            objective: "tests pass".to_owned(),
+            status: GoalPhase::Active,
+            iteration: 0,
+            time_used_seconds: 0,
+            active_run_started_at_ms: None,
+            summary_title: None,
+            verifications: Vec::new(),
+        },
+        seen_at_ms: 2000,
+    };
+    let verify = |id: &str, anchor: &str| Fact::GoalVerificationRecorded {
+        verification: GoalVerification {
+            target_id: "goal_1".to_owned(),
+            status: VerificationStatus::Completed,
+            verification_id: id.to_owned(),
+            verification: Some(VerificationVerdict {
+                passed: false,
+                reason: "no".to_owned(),
+                next_action: None,
+            }),
+            goal_iteration: 1,
+            anchor_assistant_message_id: Some(anchor.to_owned()),
+            anchor_turn_id: None,
+        },
+        at_ms: 2000,
+    };
+    commit(
+        &t,
+        "sess_1",
+        vec![
+            user("msg_1_u1", "one"),
+            goal,
+            assistant("msg_2_a1", vec![text("one")], None),
+            verify("ver_1", "msg_2_a1"),
+            ended(CallStatus::Completed),
+            user("msg_3_u2", "two"),
+            assistant("msg_4_a2", vec![text("two")], None),
+            verify("ver_2", "msg_4_a2"),
+            ended(CallStatus::Completed),
+            Fact::RevertSet {
+                cursor: RevertCursor {
+                    target: MessageId::new("msg_3_u2"),
+                    kept: vec![MessageId::new("msg_1_u1"), MessageId::new("msg_2_a1")],
+                    cut_after: MessageId::new("msg_4_a2"),
+                    generation: 1,
+                },
+            },
+            user("msg_5_u3", "three"),
+            assistant("msg_6_a3", vec![text("three")], None),
+            ended(CallStatus::Completed),
+        ],
+    )
+    .await;
+    let boundary = anchor(&t, "msg_6_a3");
+    assert_eq!(
+        ids(&boundary["orderedMessageIds"]),
+        ["msg_5_u3", "msg_6_a3"]
+    );
+    let entries = ids(&boundary["goalBoundary"]["verificationEntryIds"]);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+}
