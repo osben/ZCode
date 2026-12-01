@@ -213,6 +213,8 @@ P2 adds remote URL discovery/cache and admin/managed policy roots.
 7. bundled/system
 8. admin/managed
 
+Unreadable entries: when probing one child directory of a user or project root fails (for example EACCES), the scan reports it through `onEntryError` as a `skill_scan_failed` warning whose `path` is that child directory, ignores `ENOTDIR`, and keeps scanning the other children, so one locked directory no longer drops the whole root. Plugin roots do not use the callback and keep the whole-root diagnostic. Errors on the root itself always propagate. See `specs/fork-cli-lone-surrogates-skill-scan.md`.
+
 On a same-name collision the higher-priority entry wins and duplicates go to diagnostics. If a plugin
 namespace is introduced later, `plugin:skill-name` can be supported.
 

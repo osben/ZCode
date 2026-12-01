@@ -695,6 +695,8 @@ reasoning/thinking provider options，避免用户当前会话的高推理档位
 开关，GLM-5.2 等明确支持 `none` 的 effort-only 模型写入 canonical
 `reasoningEffort=none`；不得只删除 effort，也不得重新合成 `extra_body`。
 
+Lone UTF-16 surrogates: `AiSdkModelAdapter.projectLogicalRequest` first replaces every unpaired surrogate in `messages`, `tools` and `responseJsonSchema` with U+FFFD (`String.prototype.toWellFormed`), then runs the reasoning-history projection. A lone surrogate cannot be encoded as UTF-8 JSON and the provider rejects the whole request. The walk is copy-on-write: caller objects are never mutated and a clean request is returned as the same object. When anything changed it logs once at warn level with event `model.request.lone_surrogate_sanitized` (fields `querySource`, `replacedStrings`). See `specs/fork-cli-lone-surrogates-skill-scan.md`.
+
 关键事件：
 
 - `model.selected`
