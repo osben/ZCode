@@ -195,8 +195,8 @@ pub(crate) struct Running {
     /// Fork: a UserPromptSubmit hook blocked this turn's prompt (`QueryEvent::PromptBlocked`). Node's desktop prompt runs
     /// no post-turn goal step, so the turn's end skips the verification (specs/fork-rust-hook-blocked-prompt-inputs.md).
     pub(crate) prompt_blocked: bool,
-    /// Fork: background commands whose launch result was committed since the last notice claim. Their completion
-    /// notices wait for the next claim (specs/fork-rust-bash-notice-after-launch-ack.md).
+    /// Fork: background commands whose launch result was committed since the last notice claim with no other tool result
+    /// after it (`note_launches`). Their completion notices wait for the next claim (specs/fork-rust-bash-notice-after-launch-ack.md).
     pub(crate) launched: Vec<rust_cli_kernel_api::ids::ShellTaskId>,
 }
 
