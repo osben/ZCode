@@ -43,6 +43,7 @@ pub(crate) fn definition() -> AgentDefinition {
         background: true,
         selection: None,
         inject_agents_md: true,
+        inherit_parent_model: false,
         mcp_servers: None,
         skills: None,
         memory: None,

@@ -365,6 +365,7 @@ impl LiveAgent {
                 background: true,
                 selection: None,
                 inject_agents_md: false,
+                inherit_parent_model: false,
                 mcp_servers: None,
                 skills: None,
                 memory: None,
