@@ -133,3 +133,31 @@ async fn outside_a_repository() {
     .unwrap();
     assert!(listed.root.is_none() && listed.entries.is_empty());
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn inspecting_a_worktree_does_not_run_configured_filter_drivers() {
+    use crate::git::tests::{filter_repo, plain_git_runs_the_filter};
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let scripts = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let marker = filter_repo(&root, home.path(), scripts.path());
+    assert!(
+        plain_git_runs_the_filter(&root, home.path(), &marker),
+        "control: plain git status did not run the filter"
+    );
+    let found = changes(
+        WorktreeInspect {
+            path: EnvPath::new(root.to_string_lossy()),
+            base: Some("HEAD".to_owned()),
+        },
+        projected(home.path()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    // a.txt modified, .gitattributes and b.txt untracked.
+    assert_eq!(found.changed_files, 3);
+    assert!(!marker.exists(), "worktree status ran the filter driver");
+}

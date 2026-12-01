@@ -481,5 +481,7 @@
   "packages/web/test/webRemoteControlV2Pairing.test.ts",
   "packages/web/test/webRemoteControlWorkspaceOpen.test.ts",
   "packages/zcode-server-cli/test/componentCacheTarOutput.test.ts",
-  "packages/zcode-server-cli/test/lockAtomicPublish.test.ts"
+  "packages/zcode-server-cli/test/lockAtomicPublish.test.ts",
+  "packages/services/test/gitFilterDriversNoExec.test.ts",
+  "apps/zcode-cli/packages/adapters/tests/git-snapshot-filter-drivers.test.ts"
 ]

@@ -5,6 +5,15 @@ import { dirname, join, posix, win32 } from "node:path";
 import { promisify } from "node:util";
 import type { GitContext } from "@zcode/contracts";
 import { getWindowsEnvValue, splitWindowsPath } from "../exec/windows-executable.js";
+import {
+  automaticGitArgs,
+  automaticGitEnv,
+  isFullPathEntry,
+  WINDOWS_SPAWNABLE_EXTENSIONS,
+  type ConfigPair,
+} from "./git-automatic-env.js";
+
+export { automaticGitEnv };
 
 const DEFAULT_GIT_COMMAND_TIMEOUT_MS = 3000;
 const DEFAULT_COMMAND_MAX_BUFFER_BYTES = 1024 * 1024;
@@ -84,11 +93,7 @@ export async function resolveGitSnapshot(
     resolveGitBranch(workingDirectory, signal),
     resolveMainBranch(workingDirectory, signal),
     resolveGitUser(workingDirectory, signal),
-    readGitOutput(
-      ["--no-optional-locks", "status", "--short", "--ignore-submodules=dirty"],
-      workingDirectory,
-      signal,
-    ),
+    readHardenedGitStatusOutput(workingDirectory, signal),
     readGitOutput(
       ["--no-optional-locks", "log", "--oneline", "-n", String(MAX_RECENT_COMMITS)],
       workingDirectory,
@@ -210,10 +215,103 @@ function resolveGitExecutable(): Promise<string | undefined> {
   return gitExecutable;
 }
 
+const GIT_STATUS_ARGS = ["--no-optional-locks", "status", "--short", "--ignore-submodules=dirty"];
+// Lists every configured filter driver; exit 1 means there is none.
+const GIT_FILTER_PROBE_ARGS = [
+  "config",
+  "--includes",
+  "--null",
+  "--name-only",
+  "--get-regexp",
+  "^filter\\..*\\.(clean|smudge|process|required)$",
+];
+const FILTER_KEY_PREFIX = "filter.";
+
+/** Driver names from NUL separated `--name-only` output; null when a key is not a filter key. */
+function parseSnapshotGitFilterDrivers(output: string): string[] | null {
+  const names = new Set<string>();
+  for (const key of output.split("\0")) {
+    if (key.length === 0) continue;
+    const lastDot = key.lastIndexOf(".");
+    if (!key.toLowerCase().startsWith(FILTER_KEY_PREFIX) || lastDot < FILTER_KEY_PREFIX.length) {
+      return null;
+    }
+    names.add(key.slice(FILTER_KEY_PREFIX.length, lastDot));
+  }
+  return [...names];
+}
+
+/** GIT_CONFIG_COUNT and its KEY/VALUE variables exist since Git 2.31. */
+function supportsSnapshotGitConfigCount(versionOutput: string): boolean {
+  const match = versionOutput.match(/git version (\d+)\.(\d+)/i);
+  if (!match) return false;
+  const major = Number.parseInt(match[1] ?? "", 10);
+  const minor = Number.parseInt(match[2] ?? "", 10);
+  return major > 2 || (major === 2 && minor >= 31);
+}
+
+function buildDisabledFilterConfigPairs(names: readonly string[]): ConfigPair[] {
+  const pairs: ConfigPair[] = [];
+  for (const name of names) {
+    pairs.push([`filter.${name}.clean`, ""]);
+    pairs.push([`filter.${name}.process`, ""]);
+    pairs.push([`filter.${name}.smudge`, ""]);
+    pairs.push([`filter.${name}.required`, "false"]);
+  }
+  return pairs;
+}
+
+async function readGitVersionOutput(
+  executable: string,
+  workingDirectory: string,
+  signal: AbortSignal | undefined,
+): Promise<string> {
+  try {
+    const result = await execFile(executable, ["--version"], {
+      cwd: workingDirectory,
+      encoding: "utf8",
+      env: automaticGitEnv(process.env),
+      maxBuffer: DEFAULT_COMMAND_MAX_BUFFER_BYTES,
+      signal,
+      timeout: DEFAULT_GIT_COMMAND_TIMEOUT_MS,
+      windowsHide: true,
+    });
+    return outputToString(result.stdout);
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * `git status` can run filter.<name>.clean programs from the repository config. Probe the
+ * configured drivers first and blank them for this one call. If the probe fails, the status is
+ * left out (empty) instead of running unguarded.
+ */
+async function readHardenedGitStatusOutput(
+  workingDirectory: string,
+  signal: AbortSignal | undefined,
+): Promise<string> {
+  const probe = await execGitNoThrow([...GIT_FILTER_PROBE_ARGS], workingDirectory, signal);
+  if (probe.code !== 0 && probe.code !== 1) return "";
+  const names = probe.code === 0 ? parseSnapshotGitFilterDrivers(probe.stdout) : [];
+  if (names === null) return "";
+  if (names.length === 0) return (await execGitNoThrow([...GIT_STATUS_ARGS], workingDirectory, signal)).stdout;
+  if (names.some((name) => name.includes("="))) {
+    // A `-c name=value` argument cannot carry such a name; only the env form can.
+    const executable = await resolveGitExecutable();
+    if (executable === undefined) return "";
+    const version = await readGitVersionOutput(executable, workingDirectory, signal);
+    if (!supportsSnapshotGitConfigCount(version)) return "";
+  }
+  const extra = buildDisabledFilterConfigPairs(names);
+  return (await execGitNoThrow([...GIT_STATUS_ARGS], workingDirectory, signal, extra)).stdout;
+}
+
 async function execGitNoThrow(
   args: string[],
   workingDirectory: string,
   signal: AbortSignal | undefined,
+  extraConfig: readonly ConfigPair[] = [],
 ): Promise<GitCommandResult> {
   const executable = await resolveGitExecutable();
   // git not found is the same as git failing to spawn: no exit code, empty output.
@@ -224,10 +322,10 @@ async function execGitNoThrow(
     // Windows, execute repo-configured fsmonitor and hooks, and an inherited GIT_DIR made the
     // snapshot read a different repository. Now use the absolute path from PATH, with a fixed
     // config override and environment on every command.
-    const result = await execFile(executable, automaticGitArgs(args), {
+    const result = await execFile(executable, automaticGitArgs(args, process.platform, extraConfig), {
       cwd: workingDirectory,
       encoding: "utf8",
-      env: automaticGitEnv(process.env),
+      env: automaticGitEnv(process.env, process.platform, extraConfig),
       maxBuffer: DEFAULT_COMMAND_MAX_BUFFER_BYTES,
       // git ends immediately when the request is cancelled; no need to wait out the 3s timeout.
       signal,
@@ -248,182 +346,6 @@ async function execGitNoThrow(
       stdout: "",
     };
   }
-}
-
-// Hardening for automatic git: resolve git to an absolute path from PATH and attach the same
-// config overrides and environment to every command.
-// Rules live in the Git snapshot section of docs/design/v2/loop/meta-user-context.md.
-
-const GIT_HOOK_NAMES = [
-  "applypatch-msg",
-  "pre-applypatch",
-  "post-applypatch",
-  "pre-commit",
-  "pre-merge-commit",
-  "prepare-commit-msg",
-  "commit-msg",
-  "post-commit",
-  "pre-rebase",
-  "post-checkout",
-  "post-merge",
-  "pre-push",
-  "pre-receive",
-  "update",
-  "proc-receive",
-  "post-receive",
-  "post-update",
-  "reference-transaction",
-  "push-to-checkout",
-  "pre-auto-gc",
-  "post-rewrite",
-  "sendemail-validate",
-  "fsmonitor-watchman",
-  "p4-changelist",
-  "p4-prepare-changelist",
-  "p4-post-changelist",
-  "p4-pre-submit",
-  "post-index-change",
-] as const;
-
-const GIT_CONTEXT_ENV = {
-  GIT_ALLOW_PROTOCOL: "/",
-  GIT_CONFIG_PARAMETERS: [
-    "'alias.remote-none=version'",
-    "'alias.remote-none.command=version'",
-    "'alias.remote-/.command=version'",
-    "'fetch.bundleURI='",
-    "'help.autocorrect=0'",
-  ].join(" "),
-  GIT_NO_LAZY_FETCH: "1",
-  GIT_NO_REPLACE_OBJECTS: "1",
-  GIT_TERMINAL_PROMPT: "0",
-  GIT_LFS_SKIP_SMUDGE: "1",
-  GIT_SSH_COMMAND: "false",
-} as const;
-
-// These inherited variables would make git read a different repository or config; strip them
-// case-insensitively.
-const INHERITED_GIT_ENV = new Set([
-  "GIT_DIR",
-  "GIT_WORK_TREE",
-  "GIT_COMMON_DIR",
-  "GIT_INDEX_FILE",
-  "GIT_CEILING_DIRECTORIES",
-  "GIT_DISCOVERY_ACROSS_FILESYSTEM",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_SHALLOW_FILE",
-  "GIT_NAMESPACE",
-  "GIT_IMPLICIT_WORK_TREE",
-  "GIT_REFERENCE_BACKEND",
-  "GIT_CONFIG_COUNT",
-  "GIT_CONFIG_PARAMETERS",
-  "GIT_CONFIG_GLOBAL",
-  "GIT_CONFIG_SYSTEM",
-  "GIT_CONFIG",
-]);
-const INHERITED_GIT_CONFIG_ENTRY = /^GIT_CONFIG_(KEY|VALUE)_\d+$/i;
-const POSIX_NULL_DEVICE = "/dev/null";
-const WINDOWS_NULL_DEVICE = "\\\\.\\NUL";
-// Same as Node spawning by bare name: try .com then .exe in each directory, ignoring PATHEXT;
-// .cmd / .bat cannot start without a shell.
-const WINDOWS_SPAWNABLE_EXTENSIONS = [".com", ".exe"] as const;
-
-interface AutomaticGitConfig {
-  /** `-c` arguments prefixed to the command. */
-  args: readonly string[];
-  /** GIT_CONFIG_COUNT / KEY / VALUE mirror of the same config set. */
-  env: Readonly<Record<string, string>>;
-}
-
-// Config overrides depend only on the platform; build once per platform instead of twice per command.
-const automaticGitConfigs = new Map<NodeJS.Platform, AutomaticGitConfig>();
-
-function automaticGitConfig(platform: NodeJS.Platform): AutomaticGitConfig {
-  const cached = automaticGitConfigs.get(platform);
-  if (cached) return cached;
-  const pairs: ReadonlyArray<readonly [string, string]> = [
-    ["core.fsmonitor", ""],
-    ["core.hooksPath", nullDevice(platform)],
-    ["core.askPass", ""],
-    ["protocol.ext.allow", "never"],
-    ["submodule.recurse", "false"],
-    ["log.showSignature", "false"],
-    ["format.pretty", "medium"],
-    ["gc.auto", "0"],
-    ["maintenance.auto", "false"],
-    ...GIT_HOOK_NAMES.map((hook) => [`hook.${hook}.enabled`, "false"] as const),
-  ];
-  const env: Record<string, string> = { GIT_CONFIG_COUNT: String(pairs.length) };
-  pairs.forEach(([key, value], index) => {
-    env[`GIT_CONFIG_KEY_${index}`] = key;
-    env[`GIT_CONFIG_VALUE_${index}`] = value;
-  });
-  const config = { args: pairs.flatMap(([key, value]) => ["-c", `${key}=${value}`]), env };
-  automaticGitConfigs.set(platform, config);
-  return config;
-}
-
-function nullDevice(platform: NodeJS.Platform): string {
-  return platform === "win32" ? WINDOWS_NULL_DEVICE : POSIX_NULL_DEVICE;
-}
-
-/** Full arguments for an automatic git command: config overrides first, then the command. */
-function automaticGitArgs(
-  args: readonly string[],
-  platform: NodeJS.Platform = process.platform,
-): string[] {
-  return [...automaticGitConfig(platform).args, ...args];
-}
-
-/** Environment for automatic git commands: drop inherited repository/config selection variables,
- *  add fixed safety variables and the config mirror. */
-export function automaticGitEnv(
-  baseEnv: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform = process.platform,
-): NodeJS.ProcessEnv {
-  const mirrored = automaticGitConfig(platform).env;
-  const setKeys = new Set([...Object.keys(GIT_CONTEXT_ENV), ...Object.keys(mirrored)]);
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(baseEnv)) {
-    const upper = key.toUpperCase();
-    // Drop same-name variables with different casing too; on Windows they are the same variable.
-    const replaced = setKeys.has(upper) && key !== upper;
-    if (INHERITED_GIT_ENV.has(upper) || INHERITED_GIT_CONFIG_ENTRY.test(key) || replaced) continue;
-    env[key] = value;
-  }
-  Object.assign(env, GIT_CONTEXT_ENV, mirrored);
-  env.GIT_PROXY_COMMAND = baseEnv.GIT_PROXY_COMMAND ?? "";
-  // Variable names are case-insensitive on Windows; elsewhere only handle the variable named PATH.
-  for (const key of Object.keys(env)) {
-    const isPath = platform === "win32" ? key.toUpperCase() === "PATH" : key === "PATH";
-    const value = env[key];
-    if (isPath && value !== undefined) env[key] = absolutePathEntries(value, platform);
-  }
-  return env;
-}
-
-/**
- * Keep only absolute PATH entries so git never launches external programs from the working
- * directory; fall back to the null device when none remain.
- * Fix rationale: the old code split on ":" regardless of platform and kept only "/"-prefixed
- * entries. The desktop host starts the Agent with an uppercase PATH on Windows, all Windows
- * entries were dropped, git could not find git-lfs and other external programs, status failed on
- * LFS repositories, and the snapshot showed clean.
- */
-function absolutePathEntries(value: string, platform: NodeJS.Platform): string {
-  const pathApi = platform === "win32" ? win32 : posix;
-  const entries = platform === "win32" ? splitWindowsPath(value) : value.split(posix.delimiter);
-  const kept = entries.filter((entry) => isFullPathEntry(entry, platform));
-  return kept.length > 0 ? kept.join(pathApi.delimiter) : nullDevice(platform);
-}
-
-/** PATH entries that do not depend on the process directory. Windows accepts only drive-letter
- *  or UNC prefixes; `\dir` resolves against the current drive and its root is a single character. */
-function isFullPathEntry(entry: string, platform: NodeJS.Platform): boolean {
-  return platform === "win32"
-    ? win32.isAbsolute(entry) && win32.parse(entry).root.length > 1
-    : posix.isAbsolute(entry);
 }
 
 export interface ExecutableLookupOptions {

@@ -68,12 +68,17 @@ struct Git {
 impl Git {
     /// 跑一条 git 命令：成功时为 stdout（去首尾空白），否则为 None。
     async fn run(&self, args: &[&str]) -> Option<String> {
+        // Commands that can run a filter driver get the drivers blanked (git_filters.rs); when the
+        // filter configuration cannot be inspected the command does not run.
+        let prepared = crate::git_filters::prepare(&self.cwd, &self.env, args)
+            .await
+            .ok()?;
         let mut command = rust_cli_proc::command("git");
         command
-            .args(args)
+            .args(&prepared.args)
             .current_dir(&self.cwd)
             .env_clear()
-            .envs(&self.env)
+            .envs(&prepared.env)
             .stdin(Stdio::null())
             .kill_on_drop(true);
         match tokio::time::timeout(TIMEOUT, command.output()).await {
@@ -151,12 +156,26 @@ pub(crate) async fn status(
         git.branch(),
         git.default_branch(),
         git.output(&[
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=",
             "--no-optional-locks",
             "status",
             "--short",
             "--ignore-submodules=dirty",
         ]),
-        git.output(&["--no-optional-locks", "log", "--oneline", "-n", "5"]),
+        git.output(&[
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=",
+            "--no-optional-locks",
+            "log",
+            "--oneline",
+            "-n",
+            "5"
+        ]),
         git.output(&["config", "user.name"]),
     );
     Ok(GitStatus::Repository(GitSnapshot {
@@ -188,9 +207,34 @@ pub(crate) async fn diff(
         env: restricted(projected),
     };
     let (numstat, patch, untracked) = tokio::join!(
-        git.output(&["--no-optional-locks", "diff", "HEAD", "--numstat"]),
-        git.output(&["--no-optional-locks", "diff", "HEAD"]),
         git.output(&[
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=",
+            "--no-optional-locks",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "HEAD",
+            "--numstat"
+        ]),
+        git.output(&[
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=",
+            "--no-optional-locks",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "HEAD"
+        ]),
+        git.output(&[
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=",
             "--no-optional-locks",
             "ls-files",
             "--others",

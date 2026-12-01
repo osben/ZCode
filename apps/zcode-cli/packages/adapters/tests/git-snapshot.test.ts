@@ -160,6 +160,16 @@ const SNAPSHOT_COMMANDS = [
   ["--no-optional-locks", "log", "--oneline", "-n", "5"],
 ];
 const STATUS_COMMAND = SNAPSHOT_COMMANDS[3]!;
+// Status waits for this probe of configured filter drivers, so the probe is what starts in
+// parallel with the other commands.
+const FILTER_PROBE_COMMAND = [
+  "config",
+  "--includes",
+  "--null",
+  "--name-only",
+  "--get-regexp",
+  "^filter\\..*\\.(clean|smudge|process|required)$",
+];
 const GIT_EXECUTABLE_NAME = process.platform === "win32" ? "git.exe" : "git";
 
 let root: string;
@@ -377,6 +387,7 @@ describe("resolveGitSnapshot command semantics", () => {
     });
     setGitResponse(["show-ref", "--verify", "--quiet", "refs/remotes/origin/trunk"], { code: 0 });
     setGitResponse(["config", "user.name"], { code: 0, stdout: "ZCode Tester\n" });
+    setGitResponse(FILTER_PROBE_COMMAND, { code: 1 });
     setGitResponse(STATUS_COMMAND, { code: 0, stdout: " M a.ts\n" });
     setGitResponse(["--no-optional-locks", "log", "--oneline", "-n", "5"], {
       code: 0,
@@ -386,8 +397,12 @@ describe("resolveGitSnapshot command semantics", () => {
     const release = holdGitCommands();
     const pending = resolveGitSnapshot(repoDirectory);
     // 修复原因：串行执行时，git 卡住的仓库每条命令都要等满 3 秒。
-    await vi.waitFor(() => expect(heldGitArgs).toHaveLength(SNAPSHOT_COMMANDS.length));
-    expect(heldGitArgs).toEqual(expect.arrayContaining(SNAPSHOT_COMMANDS));
+    const started = [
+      ...SNAPSHOT_COMMANDS.filter((args) => args !== STATUS_COMMAND),
+      FILTER_PROBE_COMMAND,
+    ];
+    await vi.waitFor(() => expect(heldGitArgs).toHaveLength(started.length));
+    expect(heldGitArgs).toEqual(expect.arrayContaining(started));
     release();
     expect(await pending).toEqual({
       isGitRepository: true,
