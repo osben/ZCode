@@ -14,6 +14,7 @@ use rust_cli_kernel_api::sampling::{
     NO_IMAGE_INPUT, SamplingBlock, SamplingError, SamplingReply, SamplingRequest,
     UNSUPPORTED_COMPLETION,
 };
+use rust_cli_kernel_api::session_api::KernelError;
 use rust_cli_kernel_api::side_request::{Requester, SideReply, SideSource};
 use rust_cli_kernel_api::store::Fact;
 use tokio_util::sync::CancellationToken;
@@ -140,6 +141,24 @@ impl Session {
             Err(error) => tracing::warn!(%error, "the MCP App sampling usage was not stored"),
         }
         answer
+    }
+}
+
+impl Session {
+    /// The usage row of a workspace model call made on this session's behalf: its own batch, anchored to no turn.
+    /// Unlike a sampling row it is not kept past a close.
+    pub async fn record_side_call(&self, call: ModelCall) -> Result<(), KernelError> {
+        match self
+            .ask(|reply| Request::RecordModelCall {
+                call: Box::new(call),
+                reply,
+                kept: false,
+            })
+            .await?
+        {
+            Ok(()) => Ok(()),
+            Err(message) => Err(KernelError::Failed { message }),
+        }
     }
 }
 

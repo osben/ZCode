@@ -24,6 +24,9 @@ pub struct Context {
     counter: Mutex<u64>,
     /// 打开着的会话 → 所在的工作区（取账号凭据的反向请求要带工作区）。
     sessions: Mutex<HashMap<String, String>>,
+    /// Fork: the requester sessions of workspace model calls, by synthetic session id, with the call's full workspace
+    /// ref (`workspaceIdentity` and `remoteSessionId` included). Kept apart from `sessions`: they are not open sessions.
+    requesters: Mutex<HashMap<String, serde_json::Value>>,
     /// Fork: the off-peak runs of this agent (specs/fork-rust-automations.md, slice 3).
     pub(crate) off_peak: std::sync::Arc<crate::off_peak_control::OffPeakRuns>,
     /// Fork: the debug records of subagent children (`session/debug`, specs/fork-rust-session-debug.md).
@@ -403,6 +406,7 @@ impl Context {
             ordinals: Mutex::new(HashMap::new()),
             counter: Mutex::new(0),
             sessions: Mutex::new(HashMap::new()),
+            requesters: Mutex::new(HashMap::new()),
             off_peak: Default::default(),
             child_debug: Default::default(),
             prefix,
@@ -438,21 +442,47 @@ impl Context {
             .insert(session.to_owned(), workspace.to_owned());
     }
 
-    /// Fork: forgets a session registered only for one call (a workspace model call's requester).
+    /// Fork: registers the requester session of one workspace model call with the call's workspace ref
+    /// (`zcodeWorkspaceRefSchema` as the Host sent it), so the credential request names it unchanged.
+    pub(crate) fn register_requester(&self, session: &str, workspace: serde_json::Value) {
+        self.requesters
+            .lock_unpoisoned()
+            .insert(session.to_owned(), workspace);
+    }
+
+    /// Fork: forgets a requester session when its call ends.
     pub(crate) fn unregister(&self, session: &str) {
-        self.sessions.lock_unpoisoned().remove(session);
+        self.requesters.lock_unpoisoned().remove(session);
     }
 
     pub fn workspace_of(&self, session: &str) -> Option<String> {
+        if let Some(workspace) = self.requesters.lock_unpoisoned().get(session) {
+            return workspace["workspacePath"].as_str().map(str::to_owned);
+        }
         self.sessions.lock_unpoisoned().get(session).cloned()
     }
 
     /// The protocol `workspace` ref of an open session (`zcodeWorkspaceRefSchema`, a local workspace: its key is its
-    /// path).
+    /// path). A workspace model call's requester carries the ref the Host sent.
     pub fn workspace_ref(&self, session: &str) -> Option<serde_json::Value> {
+        if let Some(workspace) = self.requesters.lock_unpoisoned().get(session) {
+            return Some(workspace.clone());
+        }
         self.workspace_of(session).map(
             |workspace| serde_json::json!({"workspacePath": workspace, "workspaceKey": workspace}),
         )
+    }
+
+    /// Fork: the open session of the workspace listed under `key` (Node finds the first open record whose
+    /// `workspaceKey` matches); with several, the smallest id, as `Server::workspace_config` picks. Requester sessions
+    /// of workspace calls are not open sessions and never match.
+    pub(crate) fn open_session_in(&self, key: &str) -> Option<String> {
+        self.sessions
+            .lock_unpoisoned()
+            .iter()
+            .filter(|(_, workspace)| workspace.as_str() == key)
+            .map(|(session, _)| session.clone())
+            .min()
     }
 
     pub fn now(&self) -> u64 {

@@ -115,6 +115,19 @@ impl Kernel for LocalKernel {
         self.sample(call).await
     }
 
+    async fn record_side_model_call(
+        &self,
+        session: &SessionId,
+        call: rust_cli_kernel_api::metering::ModelCall,
+    ) -> Result<(), KernelError> {
+        let Some(open) = self.settled(session).await else {
+            return Err(KernelError::NotFound {
+                session: session.clone(),
+            });
+        };
+        open.record_side_call(call).await
+    }
+
     async fn list_sessions(
         &self,
         filter: SessionFilter,

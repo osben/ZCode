@@ -96,6 +96,8 @@ pub struct MemoryStore {
     turns: Mutex<HashMap<SessionId, Vec<Option<crate::store::TurnAnchor>>>>,
     /// 软删除的会话（修复线 F29，node-store.md §5.1）：事实保留，读、列、提交都当作不存在。
     deleted: Mutex<HashSet<SessionId>>,
+    /// Fork: the sessions this store holds as drafts ([`Self::mark_draft`]).
+    drafts: Mutex<HashSet<SessionId>>,
     /// 测试给的活动时间（`set_updated`）；没有时取创建时间。
     updated: Mutex<HashMap<SessionId, u64>>,
     /// 前端记录（缺口 G2）：按写入顺序，同 key 覆盖。
@@ -141,6 +143,11 @@ pub struct MemoryStore {
 }
 
 impl MemoryStore {
+    /// Fork: holds `session` as a draft the store has not persisted ([`StoreQueries::is_draft`]).
+    pub fn mark_draft(&self, session: &SessionId) {
+        self.drafts.lock_unpoisoned().insert(session.clone());
+    }
+
     /// Fork: the status of an imported share's entry (`None` when there is none).
     pub fn shared_status(&self, session: &SessionId, context: &str) -> Option<String> {
         self.shared_entries
@@ -812,6 +819,10 @@ impl LocalSettings for MemoryStore {
 
 #[async_trait]
 impl StoreQueries for MemoryStore {
+    async fn is_draft(&self, session: &SessionId) -> Result<bool, StoreError> {
+        Ok(self.drafts.lock_unpoisoned().contains(session))
+    }
+
     async fn import_shared_context(
         &self,
         session: &SessionId,
