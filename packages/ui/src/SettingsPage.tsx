@@ -2346,6 +2346,24 @@ export function SettingsPage({
                               isDesktop={Boolean(isDesktop)}
                               workspaceDisplayNames={memoryWorkspaceDisplayNames}
                             />
+                          ) : activeSection === "instructions" ? (
+                            <UserInstructionsSettingsSection
+                              isDesktop={Boolean(isDesktop)}
+                              activeTarget={userInstructionsActiveTarget}
+                              onDirtyChange={handleInstructionsDirtyChange}
+                            />
+                          ) : activeSection === "outputStyles" ? (
+                            <OutputStylesSection
+                              isDesktop={Boolean(isDesktop)}
+                              activeTarget={userInstructionsActiveTarget}
+                              onDirtyChange={handleOutputStylesDirtyChange}
+                            />
+                          ) : activeSection === "systemPrompt" ? (
+                            <SystemPromptSection
+                              isDesktop={Boolean(isDesktop)}
+                              activeTarget={userInstructionsActiveTarget}
+                              onDirtyChange={handleSystemPromptDirtyChange}
+                            />
                           ) : activeSection === "plugin" ? (
                             <PluginsSection
                               key={`plugin:${settingsSectionNavigationVersion}`}
