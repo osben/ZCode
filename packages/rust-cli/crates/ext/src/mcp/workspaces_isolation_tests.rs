@@ -293,6 +293,85 @@ async fn a_new_subscriber_is_ordered_after_a_pending_cleanup_unsubscribe() {
 }
 
 #[tokio::test]
+async fn a_dropped_unsubscribe_does_not_block_a_later_subscribe() {
+    let scope = TaskScope::root("test", |_| {});
+    let fake = subscribing_fake();
+    let mcp = groups(&fake, &scope);
+    let sessions = SessionWorkspaces::default();
+    mcp.start(
+        "/work/a",
+        workspace(),
+        vec![config("srv", McpIsolation::Workspace)],
+    );
+    let a = open(&mcp, &sessions, "a", "/work/a").await;
+    let b = open(&mcp, &sessions, "b", "/work/a").await;
+    let never = tokio_util::sync::CancellationToken::new();
+    let connection = a.app_connection("srv").expect("connected");
+    a.app_subscribe("srv", &connection, "file:///r", "a|x|1", &never)
+        .await
+        .expect("subscribed");
+
+    // A's unsubscribe starts (the marker is held) and is cancelled before it finishes.
+    let client_a = a.0.client("srv").expect("connected");
+    let marker = client_a
+        .wire_leave("file:///r")
+        .expect("a was the only holder");
+    let connection = b.app_connection("srv").expect("connected");
+    let subscribing = b.app_subscribe("srv", &connection, "file:///r", "b|x|1", &never);
+    tokio::pin!(subscribing);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(50), &mut subscribing)
+            .await
+            .is_err(),
+        "B waits for the unsubscribe"
+    );
+    drop(marker);
+
+    tokio::time::timeout(std::time::Duration::from_secs(2), subscribing)
+        .await
+        .expect("the dropped unsubscribe released the waiter")
+        .expect("subscribed");
+}
+
+#[tokio::test]
+async fn a_cancelled_wait_for_an_unsubscribe_sends_no_subscribe() {
+    let scope = TaskScope::root("test", |_| {});
+    let fake = subscribing_fake();
+    let mcp = groups(&fake, &scope);
+    let sessions = SessionWorkspaces::default();
+    mcp.start(
+        "/work/a",
+        workspace(),
+        vec![config("srv", McpIsolation::Workspace)],
+    );
+    let a = open(&mcp, &sessions, "a", "/work/a").await;
+    let b = open(&mcp, &sessions, "b", "/work/a").await;
+    let never = tokio_util::sync::CancellationToken::new();
+    let connection = a.app_connection("srv").expect("connected");
+    a.app_subscribe("srv", &connection, "file:///r", "a|x|1", &never)
+        .await
+        .expect("subscribed");
+    let client_a = a.0.client("srv").expect("connected");
+    let _marker = client_a.wire_leave("file:///r").expect("only holder");
+
+    let cancel = tokio_util::sync::CancellationToken::new();
+    cancel.cancel();
+    let connection = b.app_connection("srv").expect("connected");
+    let result = b
+        .app_subscribe("srv", &connection, "file:///r", "b|x|1", &cancel)
+        .await;
+
+    assert!(result.is_err());
+    assert_eq!(sent(&fake, "resources/subscribe"), 1, "only A's request");
+    settle().await;
+    assert_eq!(
+        sent(&fake, "resources/unsubscribe"),
+        0,
+        "no release for a request that was never sent"
+    );
+}
+
+#[tokio::test]
 async fn the_default_gives_every_session_its_own_connection() {
     let (fake, mcp, sessions, _scope) = started(McpIsolation::default());
 

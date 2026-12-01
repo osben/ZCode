@@ -329,22 +329,17 @@ impl Client {
         }
     }
 
-    pub(crate) fn wire_unsubscribed(&self, uri: &str) {
-        if let Some(lease) = &self.lease {
-            lease.wire_unsubscribed(uri);
-        }
-    }
-
     pub(crate) fn wire_add(&self, uri: &str) {
         if let Some(lease) = &self.lease {
             lease.wire_add(uri);
         }
     }
 
-    pub(crate) fn wire_leave(&self, uri: &str) -> bool {
-        self.lease
-            .as_ref()
-            .is_none_or(|lease| lease.wire_leave(uri))
+    pub(crate) fn wire_leave(&self, uri: &str) -> Option<super::shared::UnsubscribeMarker> {
+        match &self.lease {
+            Some(lease) => lease.wire_leave(uri),
+            None => Some(super::shared::UnsubscribeMarker::none()),
+        }
     }
 
     pub(crate) async fn close(&self) {

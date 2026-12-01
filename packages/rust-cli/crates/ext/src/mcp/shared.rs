@@ -117,8 +117,7 @@ impl Lease {
                         continue;
                     }
                     let base = live.base.clone();
-                    let entry = self.entry.clone();
-                    let generation = self.generation;
+                    let marker = self.marker(&uri);
                     self.spawner
                         .spawn_resident("mcp-shared-unsubscribe", async move {
                             let never = tokio_util::sync::CancellationToken::new();
@@ -134,7 +133,7 @@ impl Lease {
                             {
                                 tracing::warn!(%uri, %error, "MCP resource unsubscribe failed");
                             }
-                            end_unsubscribe(&entry, generation, &uri);
+                            drop(marker);
                         });
                 }
                 return;
@@ -186,20 +185,38 @@ impl Lease {
         });
     }
 
-    /// This session leaves `uri`; true when no session holds it any more and the caller must send the unsubscribe, then
-    /// call [`Self::wire_unsubscribed`].
-    pub(crate) fn wire_leave(&self, uri: &str) -> bool {
+    /// This session leaves `uri`. `Some` when no session holds it any more and the caller must send the unsubscribe:
+    /// the marker keeps other sessions' subscribes of `uri` waiting until it is dropped (on every exit path).
+    pub(crate) fn wire_leave(&self, uri: &str) -> Option<UnsubscribeMarker> {
         self.with_live(|live| {
             let holders = live.wire.entry(uri.to_owned()).or_default();
             holders.remove(&self.subscriber);
-            holders.is_empty() && begin_unsubscribe(live, uri)
+            (holders.is_empty() && begin_unsubscribe(live, uri)).then(|| self.marker(uri))
         })
-        .unwrap_or(true)
+        .unwrap_or(Some(UnsubscribeMarker::none()))
     }
 
-    /// The unsubscribe that [`Self::wire_leave`] asked for is done.
-    pub(crate) fn wire_unsubscribed(&self, uri: &str) {
-        end_unsubscribe(&self.entry, self.generation, uri);
+    fn marker(&self, uri: &str) -> UnsubscribeMarker {
+        UnsubscribeMarker(Some((self.entry.clone(), self.generation, uri.to_owned())))
+    }
+}
+
+/// An unsubscribe of a uri is in flight. Dropping it, whether the unsubscribe finished, failed or was cancelled, lets
+/// the sessions that wait to subscribe the uri go on.
+pub(crate) struct UnsubscribeMarker(Option<(Arc<Entry>, u64, String)>);
+
+impl UnsubscribeMarker {
+    /// The marker of an unshared connection: nothing waits on it.
+    pub(crate) fn none() -> Self {
+        Self(None)
+    }
+}
+
+impl Drop for UnsubscribeMarker {
+    fn drop(&mut self) {
+        if let Some((entry, generation, uri)) = self.0.take() {
+            end_unsubscribe(&entry, generation, &uri);
+        }
     }
 }
 
