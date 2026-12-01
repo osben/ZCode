@@ -221,7 +221,23 @@ impl Live {
         let levels = view.selection.reasoning.iter().cloned().collect();
         // A subagent's child session (`sess_subagent_<agentId>`) is reported by its parent.
         let telemetry = (!view.meta.id.as_str().starts_with(SUBAGENT_SESSION_PREFIX))
-            .then(|| Telemetry::new(view.meta.id.as_str(), Role::Main));
+            .then(|| Telemetry::new(view.meta.id.as_str(), Role::Main))
+            .map(|mut telemetry| {
+                // The session's stored real inputs: the next one is not its first message.
+                let prior = view
+                    .messages
+                    .iter()
+                    .filter(|message| {
+                        matches!(
+                            message,
+                            rust_cli_kernel_api::message::Message::User(user)
+                                if user.origin == rust_cli_kernel_api::message::UserOrigin::Human
+                        )
+                    })
+                    .count();
+                telemetry.seed_inputs(u32::try_from(prior).unwrap_or(u32::MAX));
+                telemetry
+            });
         let epoch = context.fresh("epoch");
         let workspace = listed.unwrap_or_else(|| view.meta.workspace.root.as_str().to_owned());
         context.register(view.meta.id.as_str(), &workspace);
@@ -575,6 +591,11 @@ impl Live {
 
     pub fn remember_input(&self, command: &str, meta: InputMeta) {
         self.state().projection.remember_input(command, meta);
+    }
+
+    /// Fork: see [`Projection::remember_promotion`].
+    pub fn remember_promotion(&self, fresh: &str, source: &str) {
+        self.state().projection.remember_promotion(fresh, source);
     }
 
     /// Fork: see [`Projection::attachment_mime`].
@@ -1334,7 +1355,7 @@ impl Live {
         for fact in facts {
             self.context
                 .peer
-                .notify(crate::telemetry::FACT, &fact)
+                .notify(crate::telemetry::fact_method(&fact), &fact)
                 .await;
         }
         for metric in metrics {
@@ -1598,7 +1619,34 @@ impl SessionSink for Live {
             } => state.projection.input_automation(command.as_str()),
             _ => None,
         };
+        // The admitted delivery of the input a started turn runs; a promoted item keeps the one it was queued with.
+        let admitted = match &event.event {
+            KernelEvent::TurnStarted {
+                command: Some(command),
+                ..
+            } => {
+                let source = state.projection.promoted_source(command.as_str());
+                state
+                    .projection
+                    .input_admitted(source.as_deref().unwrap_or(command.as_str()))
+            }
+            _ => None,
+        };
+        // A promoted queue item's turn is the queued item's own command for the Host's telemetry.
+        let promoted = match &event.event {
+            KernelEvent::TurnStarted {
+                command: Some(command),
+                ..
+            } => state
+                .projection
+                .promoted_source(command.as_str())
+                .map(|source| (command.as_str().to_owned(), source)),
+            _ => None,
+        };
         if let Some(telemetry) = &mut state.telemetry {
+            if let Some((fresh, source)) = &promoted {
+                telemetry.alias_command(fresh, source);
+            }
             let at = Observed {
                 scope: "",
                 seq: event.seq,
@@ -1607,6 +1655,12 @@ impl SessionSink for Live {
                 automation: automation.as_deref(),
             };
             let facts = telemetry.observe(&event.event, &at);
+            let admission = match &event.event {
+                KernelEvent::TurnStarted {
+                    command: Some(_), ..
+                } => telemetry.turn_admission(&at, admitted),
+                _ => None,
+            };
             // The metrics notification is its own method, not a fact: it goes out with the write.
             let metric = match &event.event {
                 KernelEvent::ModelRequestCompleted { call } => {
@@ -1647,6 +1701,9 @@ impl SessionSink for Live {
             }
             state.facts.extend(facts);
             state.metrics.extend(metric);
+            // Queued right after the turn's facts, in the facts channel: the Host engine reports `message_completion`
+            // on `turn.terminal`, so the admission must not trail a terminal of the same write.
+            state.facts.extend(admission);
         }
         let spawned = Self::subagent_facts(&mut state, "", event.seq, now);
         drop(state);

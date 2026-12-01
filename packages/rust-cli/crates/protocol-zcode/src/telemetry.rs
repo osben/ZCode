@@ -22,6 +22,19 @@ pub const FACT: &str = "v4/telemetry/event";
 /// The notification method of one completed model request (Node `V4_NOTIFICATIONS.modelRequestMetrics`). Its own
 /// method, not a `FACT`: the App ignores it when it does not know it.
 pub const METRICS: &str = "v4/telemetry/model-request-metrics";
+/// The notification method of a fact in the ordered facts channel: a turn admission has its own method but keeps its
+/// place after the turn's `turn.started`.
+pub fn fact_method(fact: &Value) -> &'static str {
+    if fact["kind"] == "turn.admission" {
+        ADMISSION
+    } else {
+        FACT
+    }
+}
+
+/// Fork: Node `normalizeTurnAdmission` (`v4/telemetry/turn-admission`): the first-message and send-mode attribution of a
+/// turn, a notification of its own after the turn's `turn.started` fact.
+pub const ADMISSION: &str = "v4/telemetry/turn-admission";
 
 /// Whose facts these are: the open session itself, or a subagent child read through the parent's feed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +102,9 @@ struct Turn {
     request: Option<Request>,
     tokens: u64,
     tool_calls: u32,
+    /// Whether the input this turn runs was the session's first (Node `readFirstMessageAttribution`); None for a turn
+    /// without an input command.
+    first_message: Option<bool>,
 }
 
 #[derive(Debug, Default)]
@@ -106,6 +122,11 @@ pub struct Telemetry {
     subagents: HashMap<String, (String, Option<String>)>,
     /// Facts per kernel seq, for distinct event IDs when one event yields several facts.
     emitted: (u64, u32),
+    /// A promoted queue item's fresh kernel command id → the queued item's own command id, which the Host's prompt
+    /// seed is keyed by (see [`Telemetry::alias_command`]).
+    aliases: HashMap<String, String>,
+    /// Inputs this session has started a turn for, history included (see [`Telemetry::seed_inputs`]).
+    inputs_started: u32,
 }
 
 impl Telemetry {
@@ -117,7 +138,44 @@ impl Telemetry {
             tools: HashMap::new(),
             subagents: HashMap::new(),
             emitted: (0, 0),
+            aliases: HashMap::new(),
+            inputs_started: 0,
         }
+    }
+
+    /// Fork: the session opened with `count` real inputs already in its history, so the next input is not its first.
+    pub fn seed_inputs(&mut self, count: u32) {
+        self.inputs_started = count;
+    }
+
+    /// Fork: the `v4/telemetry/turn-admission` notification of the turn that just started (Node
+    /// `normalizeTurnAdmission`): `isFirstMessage` and, when the admitted delivery is known, `sendMode` (`queue` is
+    /// `queued`, `startNow` is `direct`). None for a turn without an input command.
+    pub fn turn_admission(&mut self, at: &Observed<'_>, admitted: Option<&str>) -> Option<Value> {
+        let turn = self.turn.as_ref()?;
+        let send_mode = match admitted {
+            Some("queue") => Some("queued"),
+            Some("startNow") => Some("direct"),
+            _ => None,
+        };
+        // A wake turn has no input, so nothing to attribute.
+        let first = turn.first_message?;
+        let (command, id) = (turn.command.clone(), turn.id.clone());
+        let mut fact = self.fact_base("turn.admission", at);
+        fact.insert("sourceCommandId".into(), json!(command));
+        fact.insert("turnId".into(), json!(id));
+        fact.insert("isFirstMessage".into(), json!(first));
+        if let Some(mode) = send_mode {
+            fact.insert("sendMode".into(), json!(mode));
+        }
+        Some(Value::Object(fact))
+    }
+
+    /// Fork: `sendQueuedNow` restarts the promoted item under a fresh kernel command id, while Node starts that turn
+    /// with the queued item's own id (`inputId: queueItem.sourceCommandId`, `commands/handlers/queue.ts`) and the
+    /// Host's prompt seed is keyed by it. The turn that starts under `fresh` reports `source` as its command.
+    pub fn alias_command(&mut self, fresh: &str, source: &str) {
+        self.aliases.insert(fresh.to_owned(), source.to_owned());
     }
 
     /// Fork: the turn the session is in (the debug record's trace id).
@@ -152,7 +210,11 @@ impl Telemetry {
                     id: turn.as_str().to_owned(),
                     command: command
                         .as_ref()
-                        .map_or_else(uuid_v7_now(at.now), |command| command.as_str().to_owned()),
+                        .map_or_else(uuid_v7_now(at.now), |command| {
+                            self.aliases
+                                .remove(command.as_str())
+                                .unwrap_or_else(|| command.as_str().to_owned())
+                        }),
                     started_at: at.now,
                     held: (command.is_none() && self.role == Role::Main)
                         .then_some((at.seq, at.now)),
@@ -162,6 +224,13 @@ impl Telemetry {
                     ..Turn::default()
                 });
                 self.tools.clear();
+                if self.role == Role::Main && command.is_some() {
+                    let first = self.inputs_started == 0;
+                    self.inputs_started += 1;
+                    if let Some(turn) = &mut self.turn {
+                        turn.first_message = Some(first);
+                    }
+                }
                 if command.is_some() || self.role == Role::Child {
                     self.turn_started(at, &mut out);
                 }

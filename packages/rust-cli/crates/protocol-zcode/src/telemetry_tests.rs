@@ -169,6 +169,17 @@ impl Run {
         self.facts.extend(facts);
     }
 
+    fn admission(&mut self, admitted: Option<&str>) -> Option<Value> {
+        let at = Observed {
+            scope: "",
+            seq: self.seq,
+            now: 1_000 + self.seq,
+            provider: &self.provider,
+            automation: None,
+        };
+        self.telemetry.turn_admission(&at, admitted)
+    }
+
     fn links(&mut self, links: &[SubagentLink]) -> Vec<String> {
         let mut out = Vec::new();
         self.seq += 1;
@@ -278,6 +289,80 @@ fn a_plain_turn_reports_its_request_usage_and_terminal() {
     assert_eq!(facts[6]["tokenCount"], 140);
     assert_eq!(facts[6]["toolCallCount"], 0);
     assert_eq!(facts[6]["resultType"], "success");
+}
+
+/// A queued item promoted by `sendQueuedNow` restarts under a fresh kernel command id, but the Host's prompt seed
+/// (and so its lifecycle) is keyed by the queued item's own command id: Node starts the promoted turn with
+/// `inputId: queueItem.sourceCommandId` (`zcode-protocol-v4/commands/handlers/queue.ts`). Every fact of the turn
+/// must carry that source id, or the Host's telemetry never finds the lifecycle and reports no `message_completion`.
+#[test]
+fn a_promoted_turn_reports_the_queued_items_source_command() {
+    let mut run = Run::new("sess_main", Role::Main);
+    run.telemetry.alias_command("promote:send", "queued-1");
+    run.event(turn_started("turn_2", Some("promote:send")));
+    run.event(text_delta("turn_2", 0, "hello"));
+    run.event(assistant("msg_2", 128, 12));
+    run.event(finished("turn_2"));
+
+    let commands: Vec<&str> = run
+        .facts
+        .iter()
+        .filter_map(|fact| fact["sourceCommandId"].as_str())
+        .collect();
+    assert!(!commands.is_empty());
+    assert!(commands.iter().all(|command| *command == "queued-1"));
+    assert!(run.facts.iter().any(|fact| fact["kind"] == "turn.terminal"));
+}
+
+/// Node `normalizeTurnAdmission`: the first input of a session reads `isFirstMessage: true`, a later one `false`, and the
+/// admitted delivery gives the send mode (`startNow` is `direct`, `queue` is `queued`). The Host reports both on the
+/// turn's `message_completion`, so the notification must name the same command as the turn's facts.
+#[test]
+fn a_turn_admission_names_first_message_and_send_mode() {
+    let mut run = Run::new("sess_main", Role::Main);
+    run.event(turn_started("turn_1", Some("cmd-1")));
+    let first = run.admission(Some("startNow")).expect("an admission");
+    assert_eq!(first["kind"], "turn.admission");
+    assert_eq!(first["sourceCommandId"], "cmd-1");
+    assert_eq!(first["turnId"], "turn_1");
+    assert_eq!(first["isFirstMessage"], true);
+    assert_eq!(first["sendMode"], "direct");
+    run.event(finished("turn_1"));
+
+    run.event(turn_started("turn_2", Some("cmd-2")));
+    let second = run.admission(Some("queue")).expect("an admission");
+    assert_eq!(second["isFirstMessage"], false);
+    assert_eq!(second["sendMode"], "queued");
+    assert_eq!(second["sourceCommandId"], "cmd-2");
+    run.event(finished("turn_2"));
+
+    // A wake turn has no input command, so it has no admission; a history seeds the count.
+    run.event(turn_started("turn_3", None));
+    assert!(run.admission(Some("queue")).is_none());
+    let mut reopened = Run::new("sess_old", Role::Main);
+    reopened.telemetry.seed_inputs(3);
+    reopened.event(turn_started("turn_9", Some("cmd-9")));
+    assert_eq!(reopened.admission(None).unwrap()["isFirstMessage"], false);
+    assert!(reopened.admission(None).unwrap().get("sendMode").is_none());
+}
+
+/// The Host reports `message_completion` on `turn.terminal`, so the admission of a turn that starts and ends in one write
+/// must come before its terminal: it is sent in the facts channel, ahead of the turn's later facts.
+#[test]
+fn an_admission_keeps_its_place_before_the_turn_terminal() {
+    let mut run = Run::new("sess_main", Role::Main);
+    run.event(turn_started("turn_1", Some("cmd-1")));
+    let admission = run.admission(Some("startNow")).unwrap();
+    run.facts.push(admission);
+    run.event(finished("turn_1"));
+    let kinds: Vec<&str> = run
+        .facts
+        .iter()
+        .filter_map(|f| f["kind"].as_str())
+        .collect();
+    assert_eq!(kinds, ["turn.started", "turn.admission", "turn.terminal"]);
+    assert_eq!(super::fact_method(&run.facts[1]), super::ADMISSION);
+    assert_eq!(super::fact_method(&run.facts[0]), super::FACT);
 }
 
 #[test]
