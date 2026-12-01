@@ -36,10 +36,9 @@ export function assertSubagentListingTrajectory(
     const description = request.tools.find((tool) => tool.name === "Agent")?.description;
     assert.ok(description);
     assert.ok(description.includes(DESCRIPTION_POINTER));
-    assert.ok(
-      description.includes(
-        "Use SendMessage with the agent's ID to continue a previously spawned agent with its context intact; a new Agent call starts fresh.",
-      ),
+    assert.match(
+      description,
+      /Use SendMessage with the agent's ID to continue a previously spawned agent with its context intact; a new Agent call starts fresh\./,
     );
     assert.ok(
       description.includes(

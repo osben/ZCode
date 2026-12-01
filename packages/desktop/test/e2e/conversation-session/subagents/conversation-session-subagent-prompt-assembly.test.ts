@@ -1,4 +1,5 @@
 import { assertSubagentListingTrajectory } from "#e2e/helpers/subagent-listing-assertions";
+import { DEFAULT_CLI_PREFIX_PROMPT } from "@zcode/shared";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { clearAppData, DEFAULT_WORKSPACE } from "#e2e/helpers/desktop-app";
@@ -24,6 +25,9 @@ const BUILTIN_PARENT_MARKER = "E2E_SUBAGENT_PROMPT_ASSEMBLY_BUILTIN_PARENT";
 const BUILTIN_CHILD_MARKER = "E2E_SUBAGENT_PROMPT_ASSEMBLY_BUILTIN_CHILD";
 const BUILTIN_CHILD_REPLY_TOKEN = "E2E_SUBAGENT_PROMPT_ASSEMBLY_BUILTIN_CHILD_OK";
 const BUILTIN_FINAL_TOKEN = "subagent-prompt-assembly-builtin-done";
+const BUILTIN_GENERAL_PURPOSE_PROMPT_MARKER =
+  "Given the user's message, you should use the tools available to complete the task.";
+const EXPLORE_PROMPT_MARKER = "You excel at thoroughly navigating and exploring codebases.";
 const EXPLORE_PARENT_MARKER = "E2E_SUBAGENT_PROMPT_ASSEMBLY_EXPLORE_PARENT";
 const EXPLORE_CHILD_MARKER = "E2E_SUBAGENT_PROMPT_ASSEMBLY_EXPLORE_CHILD";
 const EXPLORE_CHILD_REPLY_TOKEN = "E2E_SUBAGENT_PROMPT_ASSEMBLY_EXPLORE_CHILD_OK";
@@ -96,7 +100,7 @@ describe("会话区 subagent prompt assembly E2E", () => {
 
     await runSubagentPromptAssemblyScenario({
       agentPromptIncludes: [
-        "You are an agent for ZCode CLI",
+        BUILTIN_GENERAL_PURPOSE_PROMPT_MARKER,
         "the caller will relay this to the user",
       ],
       agentPromptExcludes: [CUSTOM_AGENT_PROMPT_MARKER],
@@ -113,7 +117,7 @@ describe("会话区 subagent prompt assembly E2E", () => {
     // 全局新建会改变 cwd，导致 custom child 缺少本项目的 AGENTS.md 指令。
     await prepareV4ConversationE2E({ skipProvider: true });
     await runSubagentPromptAssemblyScenario({
-      agentPromptIncludes: ["You are ZCode Explore", "READ-ONLY MODE"],
+      agentPromptIncludes: [EXPLORE_PROMPT_MARKER, "READ-ONLY MODE"],
       agentPromptExcludes: [CUSTOM_AGENT_PROMPT_MARKER],
       childMarker: EXPLORE_CHILD_MARKER,
       childReplyToken: EXPLORE_CHILD_REPLY_TOKEN,
@@ -130,7 +134,7 @@ describe("会话区 subagent prompt assembly E2E", () => {
         CUSTOM_AGENT_PROMPT_MARKER,
         "Reply only with the requested marker.",
       ],
-      agentPromptExcludes: ["You are an agent for ZCode CLI"],
+      agentPromptExcludes: [BUILTIN_GENERAL_PURPOSE_PROMPT_MARKER],
       childMarker: CUSTOM_CHILD_MARKER,
       childReplyToken: CUSTOM_CHILD_REPLY_TOKEN,
       finalToken: CUSTOM_FINAL_TOKEN,
@@ -146,7 +150,7 @@ describe("会话区 subagent prompt assembly E2E", () => {
         ISOLATED_CUSTOM_AGENT_PROMPT_MARKER,
         "Reply only with the requested marker.",
       ],
-      agentPromptExcludes: ["You are an agent for ZCode CLI"],
+      agentPromptExcludes: [BUILTIN_GENERAL_PURPOSE_PROMPT_MARKER],
       childMarker: ISOLATED_CUSTOM_CHILD_MARKER,
       childReplyToken: ISOLATED_CUSTOM_CHILD_REPLY_TOKEN,
       finalToken: ISOLATED_CUSTOM_FINAL_TOKEN,
@@ -166,7 +170,7 @@ describe("会话区 subagent prompt assembly E2E", () => {
       mcs: true,
       modelId,
       agentPromptIncludes: [
-        "You are an agent for ZCode CLI",
+        BUILTIN_GENERAL_PURPOSE_PROMPT_MARKER,
         "the caller will relay this to the user",
       ],
       agentPromptExcludes: [CUSTOM_AGENT_PROMPT_MARKER],
@@ -346,7 +350,7 @@ function assertChildSystemPromptShape(
     { type: "ephemeral" },
     { type: "ephemeral" },
   ]);
-  expect(systems[0]).toBe("You are ZCode, an interactive coding agent");
+  expect(systems[0]).toBe(DEFAULT_CLI_PREFIX_PROMPT);
   for (const expected of input.agentPromptIncludes) {
     expect(systems[1]).toContain(expected);
   }
