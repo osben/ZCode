@@ -1,9 +1,12 @@
 //! Fork (slice 3 layer B): the run's ticket source, Node `OffPeakTicketAuthority` over the lifecycle.
 
+use std::future::Future;
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures_util::FutureExt;
 use rust_cli_kernel_api::model::ModelError;
 use rust_cli_kernel_api::off_peak_ticket::OffPeakTicketSource;
 use serde_json::{Value, json};
@@ -43,7 +46,7 @@ impl LifecycleSink for Closed {
     }
 }
 
-fn sink() -> (Sent, Arc<dyn LifecycleSink>) {
+fn sink() -> (Sent, Arc<Keep>) {
     let sent = Arc::new(Mutex::new(Vec::new()));
     (sent.clone(), Arc::new(Keep(sent)))
 }
@@ -83,6 +86,53 @@ async fn until(mut done: impl FnMut() -> bool) {
     })
     .await
     .expect("the condition holds");
+}
+
+/// Starts a waiter and reports after its first pending poll registered the task's waker.
+fn spawn_registered<F>(
+    future: F,
+) -> (
+    tokio::sync::oneshot::Receiver<()>,
+    tokio::task::JoinHandle<F::Output>,
+)
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    let (registered, registration) = tokio::sync::oneshot::channel();
+    let waiting = tokio::spawn(async move {
+        tokio::pin!(future);
+        let mut registered = Some(registered);
+        futures_util::future::poll_fn(|context| match future.as_mut().poll(context) {
+            Poll::Pending => {
+                if let Some(registered) = registered.take() {
+                    let _ = registered.send(());
+                }
+                Poll::Pending
+            }
+            Poll::Ready(output) => Poll::Ready(output),
+        })
+        .await
+    });
+    (registration, waiting)
+}
+
+async fn registered(registration: tokio::sync::oneshot::Receiver<()>) {
+    tokio::time::timeout(Duration::from_secs(5), registration)
+        .await
+        .expect("the waiter is polled")
+        .expect("the waiter reports registration");
+}
+
+/// A spawned delivery owns the only sink reference above this baseline; returning to it happens after all sends.
+async fn wait_for_delivery_tasks(sink: &Arc<Keep>, idle_references: usize) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while Arc::strong_count(sink) != idle_references {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("every delivery task dropped its sink reference");
 }
 
 #[tokio::test]
@@ -168,20 +218,125 @@ async fn a_cancelled_run_ends_its_attempts() {
     let (_sent, sink) = sink();
     let source = Arc::new(tickets(&runs, sink));
     let _ = runs.expire_ticket("sess_1", "exe_1", "tkt_1");
-    let waiting = {
+    let (registration, waiting) = spawn_registered({
         let source = source.clone();
-        tokio::spawn(async move { source.expired("tkt_1").await })
-    };
+        async move { source.expired("tkt_1").await }
+    });
+    registered(registration).await;
     let _ = runs.control(
         "sess_1",
         &json!({"sessionId": "sess_1", "executionId": "exe_1", "action": "cancel"}),
     );
-    let error = waiting.await.unwrap().unwrap_err();
+    let error = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .expect("cancellation wakes the registered renewal waiter")
+        .expect("the waiter task completes")
+        .unwrap_err();
     assert!(
         matches!(error, ModelError::Cancelled),
         "a cancellation, not {error:?}"
     );
-    assert!(source.acquire().await.is_err());
+    assert!(matches!(
+        source
+            .acquire()
+            .now_or_never()
+            .expect("a cancelled run is immediately inaccessible"),
+        Err(ModelError::Cancelled)
+    ));
+}
+
+/// A replacement can complete an otherwise idle run. That transition wakes the waiter already registered on its open
+/// renewal; a later refusal is terminal immediately and asks the Host for no ticket.
+#[tokio::test]
+async fn completion_wakes_the_waiter_and_late_expiry_asks_for_no_ticket() {
+    let runs = runs_with_run();
+    let (sent, sink) = sink();
+    let source = Arc::new(tickets(&runs, sink.clone()));
+    let idle_sink_references = Arc::strong_count(&sink);
+    let _ = runs.expire_ticket("sess_1", "exe_1", "tkt_1");
+    let notes = runs.release_child_round("sess_1", "exe_1");
+    assert!(
+        notes.iter().all(|note| note["type"] != "completed"),
+        "the pending renewal keeps the run open: {notes:?}"
+    );
+    let (registration, waiting) = spawn_registered({
+        let source = source.clone();
+        async move { source.expired("tkt_1").await }
+    });
+    registered(registration).await;
+    replace(&runs, 1, "tkt_2", Value::Null);
+    let error = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .expect("completion wakes the registered renewal waiter")
+        .expect("the waiter task completes")
+        .unwrap_err();
+    assert!(matches!(error, ModelError::Cancelled), "{error:?}");
+    wait_for_delivery_tasks(&sink, idle_sink_references).await;
+    assert!(!runs.has_open_run("sess_1"));
+    let late = source
+        .expired("tkt_2")
+        .now_or_never()
+        .expect("a late expiry on a terminal run returns immediately")
+        .unwrap_err();
+    assert!(matches!(late, ModelError::Cancelled), "{late:?}");
+    wait_for_delivery_tasks(&sink, idle_sink_references).await;
+    assert!(
+        sent.lock()
+            .unwrap()
+            .iter()
+            .all(|note| note["type"] != "ticket_needed"),
+        "a terminal run asks for no ticket"
+    );
+}
+
+/// Invalid renewal answers leave the current round and waiter attached to the same renewal. A later valid answer
+/// resumes the attempt on the replacement ticket.
+#[tokio::test]
+async fn invalid_replacements_preserve_the_wait_until_a_valid_ticket_arrives() {
+    let runs = runs_with_run();
+    let (_sent, sink) = sink();
+    let source = Arc::new(tickets(&runs, sink));
+    let _ = runs.expire_ticket("sess_1", "exe_1", "tkt_1");
+    let (registration, waiting) = spawn_registered({
+        let source = source.clone();
+        async move { source.expired("tkt_1").await }
+    });
+    registered(registration).await;
+    let stale = runs.control(
+        "sess_1",
+        &json!({"sessionId": "sess_1", "executionId": "exe_1", "action": "replace_ticket",
+            "renewalId": 2, "ticketId": "tkt_bad", "requestAuth": null}),
+    );
+    assert!(!stale.accepted);
+    assert!(
+        !waiting.is_finished(),
+        "a stale answer preserves the same waiter"
+    );
+    let same = runs.control(
+        "sess_1",
+        &json!({"sessionId": "sess_1", "executionId": "exe_1", "action": "replace_ticket",
+            "renewalId": 1, "ticketId": "tkt_1", "requestAuth": null}),
+    );
+    assert!(!same.accepted);
+    assert!(
+        !waiting.is_finished(),
+        "reusing the expired ticket preserves the same waiter"
+    );
+    replace(&runs, 1, "tkt_2", Value::Null);
+    tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .expect("the valid replacement wakes the registered waiter")
+        .expect("the waiter task completes")
+        .unwrap();
+    assert_eq!(
+        source
+            .acquire()
+            .now_or_never()
+            .expect("the valid replacement is immediately usable")
+            .unwrap()
+            .id,
+        "tkt_2"
+    );
 }
 
 /// A renewal answered before the attempt starts waiting is not waited for: the waiter sees the state it was answered
@@ -216,7 +371,6 @@ async fn an_undelivered_renewal_request_ends_the_run_instead_of_waiting() {
 /// is the only trigger of the Host's renewal, so it must not depend on the attempt's future staying alive.
 #[tokio::test]
 async fn a_renewal_request_is_sent_even_when_its_attempt_is_dropped() {
-    use futures_util::FutureExt;
     let runs = runs_with_run();
     let (sent, sink) = sink();
     let source = tickets(&runs, sink);

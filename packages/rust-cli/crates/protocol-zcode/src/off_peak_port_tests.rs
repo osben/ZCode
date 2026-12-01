@@ -294,6 +294,7 @@ async fn a_title_binding_holds_a_round_until_it_is_dropped() {
     );
     let binding = port.bind_title(&session, "exe_1").expect("an open run");
     assert_eq!(binding.selection, Some(run_model));
+    assert_eq!(binding.ticket.0.acquire().await.unwrap().id, "tkt_1");
     // The turn ends and releases its own round; the title's round keeps the run open and the ticket valid.
     let _ = context.off_peak.turn_finished(
         "sess_1",
@@ -309,6 +310,49 @@ async fn a_title_binding_holds_a_round_until_it_is_dropped() {
     // The round's release reads the work: none is left, so the run completes with the title.
     assert!(!context.off_peak.has_open_run("sess_1"), "completed");
     assert!(port.bind_title(&session, "exe_1").is_none(), "ended");
+}
+
+/// The Host port turns one controller snapshot into the child's execution, model and exact ticket source.
+#[tokio::test]
+async fn a_child_binding_carries_the_open_runs_model_and_ticket() {
+    let (_scope, context, _lines, _host_out) = connected();
+    let port = HostOffPeak::new(context.clone());
+    let session = SessionId::new("sess_1");
+    let run_model = rust_cli_kernel_api::testing::selection();
+    context
+        .off_peak
+        .admit(
+            "sess_1",
+            "cmd_1",
+            crate::off_peak_control::PendingRun {
+                session: "sess_1".to_owned(),
+                execution_id: "exe_1".to_owned(),
+                off_peak_task_id: "oft_1".to_owned(),
+                ticket_id: "tkt_1".to_owned(),
+                provider_id: "prov".to_owned(),
+                provider_error_code: "3105".to_owned(),
+                selection: Some(run_model.clone()),
+                request_auth: None,
+            },
+        )
+        .unwrap();
+    context
+        .off_peak
+        .turn_started("sess_1", "turn_1", Some("cmd_1"));
+    let binding = port.child_binding(&session).expect("an open run");
+    assert_eq!(binding.execution, "exe_1");
+    assert_eq!(binding.selection, Some(run_model));
+    assert_eq!(
+        binding
+            .ticket
+            .expect("the run's ticket")
+            .0
+            .acquire()
+            .await
+            .unwrap()
+            .id,
+        "tkt_1"
+    );
 }
 
 /// The port answers the probe from the run store: true only for an open run that holds a selection, and asking holds no

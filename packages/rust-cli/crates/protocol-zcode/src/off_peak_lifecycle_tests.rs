@@ -94,10 +94,21 @@ fn replacing_the_ticket_releases_the_old_one_and_is_idempotent() {
 fn a_stale_or_unknown_renewal_is_refused() {
     let mut life = OffPeakLifecycle::new("tkt_1");
     life.work_changed(running());
+    assert!(life.retain_idle_model_round());
     let renewal = life.ticket_expired("tkt_1").unwrap();
     assert!(!life.replace_ticket(renewal + 1, "tkt_2", running()));
     assert!(!life.replace_ticket(renewal, "tkt_1", running()));
     assert_eq!(life.state(), State::WaitingTicket);
+    assert_eq!(life.pending_renewal, Some(renewal));
+    assert_eq!(life.idle_model_rounds, 1);
+    assert!(life.replace_ticket(renewal, "tkt_2", idle()));
+    assert!(
+        !life.terminal(),
+        "the invalid answers did not lose the open round"
+    );
+    assert!(life.ticket_ready(), "the valid retry is usable");
+    life.release_idle_model_round(idle());
+    assert!(life.terminal(), "the last round release completes the run");
 }
 
 /// A renewal answered after the run's work ended is judged by the real facts: nothing is left, so the run completes
@@ -113,6 +124,11 @@ fn a_renewal_answered_after_the_work_ended_completes_the_run() {
     assert!(life.replace_ticket(1, "tkt_2", idle()));
     assert!(life.terminal(), "no work is left once the renewal is in");
     assert_eq!(life.state(), State::Completed);
+    assert_eq!(life.pending_renewal, None);
+    assert_eq!(life.idle_model_rounds, 0);
+    assert_eq!(life.ticket_id(), None);
+    assert!(!life.ticket_ready());
+    assert_eq!(life.ticket_expired("tkt_2"), None);
 }
 
 #[test]
@@ -134,13 +150,19 @@ fn an_idle_model_round_keeps_the_run_open_until_released() {
 fn cancel_stops_the_run_once_and_refuses_later_renewals() {
     let mut life = OffPeakLifecycle::new("tkt_1");
     life.work_changed(running());
+    assert!(life.retain_idle_model_round());
+    let renewal = life.ticket_expired("tkt_1").unwrap();
     life.drain_events();
     life.cancel();
     life.cancel();
     assert_eq!(life.state(), State::Cancelled);
     assert!(life.terminal());
+    assert_eq!(life.pending_renewal, None);
+    assert_eq!(life.idle_model_rounds, 0);
+    assert_eq!(life.ticket_id(), None);
+    assert!(!life.ticket_ready());
     assert_eq!(life.ticket_expired("tkt_1"), None);
-    assert!(!life.replace_ticket(1, "tkt_2", running()));
+    assert!(!life.replace_ticket(renewal, "tkt_2", running()));
     let events = life.drain_events();
     assert_eq!(
         events,
