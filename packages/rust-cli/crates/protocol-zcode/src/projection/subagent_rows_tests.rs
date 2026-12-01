@@ -167,6 +167,44 @@ fn a_background_child_is_settled_by_the_live_table() {
     );
 }
 
+/// The Activity capsule draws an ended child from `subagents.ended` (Node `product-projection.ts` builds it from the
+/// latest row of each child): a stopped child reads `cancelled`, a finished one `success`, newest end first.
+#[test]
+fn ended_children_are_previewed_in_the_manifest() {
+    let mut feed = Feed::new();
+    start(&mut feed);
+    let first = agent_call(&mut feed, 1);
+    done(&mut feed, &first, 1, "async_launched");
+    let second = agent_call(&mut feed, 2);
+    done(&mut feed, &second, 2, "async_launched");
+    let running = feed.projection.snapshot(feed.seq, "e")["subagents"].clone();
+    assert_eq!(running["ended"], json!([]));
+
+    feed.projection
+        .subagent_table(&[entry(1, SubagentStatus::Killed, false)], 9000);
+    let deltas = feed.projection.subagent_table(
+        &[
+            entry(1, SubagentStatus::Killed, false),
+            entry(2, SubagentStatus::Completed, false),
+        ],
+        9100,
+    );
+    let ended = manifest(&deltas).unwrap()["ended"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(ended.len(), 2);
+    assert_eq!(ended[0]["childSessionId"], "sess_subagent_agent_2");
+    assert_eq!(ended[0]["status"], "success");
+    assert_eq!(ended[0]["endedAt"], 9100);
+    assert_eq!(ended[0]["agentId"], "agent_2");
+    assert_eq!(ended[0]["subagentType"], "general-purpose");
+    assert_eq!(ended[0]["title"], "child 2");
+    assert_eq!(ended[1]["childSessionId"], "sess_subagent_agent_1");
+    assert_eq!(ended[1]["status"], "cancelled");
+    assert_eq!(ended[1]["endedAt"], 9000);
+}
+
 /// A background child that ended before its launch result arrived is settled by that result.
 #[test]
 fn a_launch_result_after_the_child_ended_settles_it() {
