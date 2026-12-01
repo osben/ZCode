@@ -35,6 +35,11 @@ impl McpManager {
     /// Fork (specs/fork-rust-workspace-plugins-mcp.md): stops every connection task of this group
     /// (a workspace layer that turned `Invalid`, or a replaced group). The cancelled tasks drop
     /// their sessions, which ends the stdio children; late status updates find no entry and no-op.
+    #[cfg(test)]
+    pub(crate) fn is_shut_down(&self) -> bool {
+        self.0.stop.is_cancelled()
+    }
+
     pub fn shutdown(&self) {
         self.0.stop.cancel();
         // Fork (F7 PR 1): a published client that goes away is a new app connection, so its listeners run (after the

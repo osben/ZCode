@@ -303,6 +303,7 @@ async fn serve(
                 paths: opened.paths.clone(),
                 process_env: facts.process.env.clone(),
                 flag: None,
+                root_flag: Some((opened.workspace.clone(), opened.resolved.settings.clone())),
                 project_is_local: opened.deployment.primary_is_local(),
                 process: opened.config.plugins.clone(),
                 strict: false,

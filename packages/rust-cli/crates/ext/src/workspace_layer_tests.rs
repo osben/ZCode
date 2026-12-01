@@ -645,3 +645,6 @@ async fn an_equal_reload_keeps_the_group() {
     assert!(Arc::ptr_eq(&before, &mcp.group("/w").unwrap()));
     assert_eq!(names(&mcp, "/w"), ["same"]);
 }
+
+#[path = "workspace_layer_root_tests.rs"]
+mod root;

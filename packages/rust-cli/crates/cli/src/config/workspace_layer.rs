@@ -15,6 +15,7 @@ use rust_cli_ext::mcp::McpServer;
 use rust_cli_ext::{WorkspaceConfig, WorkspaceConfigLoader};
 use rust_cli_kernel_api::env::WorkspaceRef;
 use rust_cli_kernel_api::machine::Files as FilesPort;
+use rust_cli_kernel_api::workspace_key::project_key;
 use rust_cli_paths::StoragePaths;
 use serde_json::Map;
 
@@ -35,6 +36,9 @@ pub(crate) struct Loader {
     /// The `--settings` flag layer is the process's own CLI input; other workspaces' layers do not
     /// re-apply it (the process's own workspace never loads a separate layer).
     pub(crate) flag: Option<Map<String, serde_json::Value>>,
+    /// The process root and the `--settings` layer its re-read applies: the startup read of that workspace had it, so
+    /// an unchanged plugin set compares equal (specs/fork-rust-helper-plugins-live.md). `None` without a re-read.
+    pub(crate) root_flag: Option<(WorkspaceRef, Option<Map<String, serde_json::Value>>)>,
     pub(crate) project_is_local: bool,
     /// The process plugin sources: the workspace overlay keeps their `view_host`/`node_helper`.
     pub(crate) process: PluginSources,
@@ -46,12 +50,20 @@ pub(crate) struct Loader {
 #[async_trait]
 impl WorkspaceConfigLoader for Loader {
     async fn load(&self, workspace: &WorkspaceRef) -> Option<WorkspaceConfig> {
+        let flag = match &self.root_flag {
+            Some((root, flag))
+                if project_key(root.root.as_str()) == project_key(workspace.root.as_str()) =>
+            {
+                flag.as_ref()
+            }
+            _ => self.flag.as_ref(),
+        };
         let inputs = ConfigInputs {
             files: self.files.as_ref(),
             workspace,
             paths: &self.paths,
             process_env: &self.process_env,
-            flag: self.flag.as_ref(),
+            flag,
             project_is_local: self.project_is_local,
         };
         let mut warnings = Vec::new();

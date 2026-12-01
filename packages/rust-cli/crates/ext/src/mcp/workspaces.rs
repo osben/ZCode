@@ -45,6 +45,10 @@ pub(crate) struct WorkspaceMcp {
     print: std::sync::atomic::AtomicBool,
     /// Fork (`specs/fork-rust-mcp-isolation.md`): the connections that sessions of one workspace share.
     hub: Arc<super::shared::SharedConnections>,
+    /// Fork (specs/fork-rust-helper-plugins-live.md): the workspace key of the process root when the layer re-reads
+    /// it. A session of that key that resolves to the process group is pinned to it, so a slot installed later does
+    /// not move it to a forked manager.
+    process_key: std::sync::OnceLock<String>,
 }
 
 impl WorkspaceMcp {
@@ -67,7 +71,12 @@ impl WorkspaceMcp {
             groups: RwLock::default(),
             pins: RwLock::default(),
             print: std::sync::atomic::AtomicBool::new(false),
+            process_key: std::sync::OnceLock::new(),
         }
+    }
+
+    pub(crate) fn set_process_key(&self, key: String) {
+        let _ = self.process_key.set(key);
     }
 
     /// Fork: the print startup wait covers the process group and every workspace group (the print
@@ -160,7 +169,12 @@ impl WorkspaceMcp {
                 pins.insert(session.clone(), manager.clone());
                 manager
             }
-            _ => self.process.clone(),
+            _ => {
+                if self.process_key.get().is_some_and(|root| *root == key) {
+                    pins.insert(session.clone(), self.process.clone());
+                }
+                self.process.clone()
+            }
         }
     }
 
@@ -171,6 +185,10 @@ impl WorkspaceMcp {
         let Some(group) = pins.remove(session) else {
             return;
         };
+        if Arc::ptr_eq(&group, &self.process) {
+            // The process group outlives its sessions.
+            return;
+        }
         if group.is_session_owned() {
             // Its own connections end now; a shared one stays while another session holds it.
             drop(pins);

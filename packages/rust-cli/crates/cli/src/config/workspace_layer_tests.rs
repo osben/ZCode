@@ -42,6 +42,7 @@ fn loader(files: MemoryEnvironment, user_config: &str) -> Loader {
         paths,
         process_env: Default::default(),
         flag: None,
+        root_flag: None,
         project_is_local: true,
         process: PluginSources::default(),
         strict: false,
@@ -88,6 +89,29 @@ async fn unadmitted_project_servers_are_dropped_the_overlay_still_loads() {
     );
 }
 
+/// The process root's re-read applies the `--settings` layer the startup read had (so an unchanged plugin set
+/// compares equal to the baseline); any other workspace ignores it (specs/fork-rust-helper-plugins-live.md).
+#[tokio::test]
+async fn the_settings_layer_applies_to_the_process_root_only() {
+    let mut loader = loader(env(&[]), "{}");
+    let settings: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(r#"{"plugins": {"enabledPlugins": {"flag-plugin@official": true}}}"#)
+            .unwrap();
+    loader.root_flag = Some((workspace("/Users/dev/root"), Some(settings)));
+
+    let root = loader.load(&workspace("/Users/dev/root")).await.unwrap();
+    let other = loader.load(&workspace("/Users/dev/other")).await.unwrap();
+
+    assert_eq!(
+        root.plugins.enabled_plugins.get("flag-plugin@official"),
+        Some(&true)
+    );
+    assert_eq!(
+        other.plugins.enabled_plugins.get("flag-plugin@official"),
+        None
+    );
+}
+
 #[tokio::test]
 async fn a_workspace_without_project_config_loads_empty() {
     let loader = loader(
@@ -122,6 +146,7 @@ async fn a_granted_project_server_loads_through_the_trust_store() {
         paths: paths.clone(),
         process_env: Default::default(),
         flag: None,
+        root_flag: None,
         project_is_local: true,
         process: PluginSources::default(),
         strict: false,
@@ -197,6 +222,7 @@ fn granting_loader(files: &[(&str, &str)]) -> (tempfile::TempDir, Loader) {
         paths,
         process_env: Default::default(),
         flag: None,
+        root_flag: None,
         project_is_local: true,
         process: PluginSources::default(),
         strict: false,

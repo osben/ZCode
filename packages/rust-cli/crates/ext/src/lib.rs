@@ -93,6 +93,9 @@ pub struct ExtConfig {
     /// which schedules through this process's own cron, is not offered, like Node's desktop agent. The runtime sets it
     /// from `Extensions::automation`; a value set elsewhere is overwritten.
     pub host_automations: bool,
+    /// Fork (specs/fork-rust-helper-plugins-live.md): the process root's plugin set is re-read at each session open
+    /// like any workspace's (the desktop app-server). The TUI and `-p` leave it to the process group.
+    pub process_reread: bool,
 }
 
 pub struct Ext {
@@ -167,6 +170,9 @@ impl Ext {
         ));
         // Fork: the skill catalog reads a loaded workspace's own plugin roots.
         skills.set_workspace_layer(layer.clone());
+        if config.process_reread {
+            layer.enable_process_reread();
+        }
         skills.set_incognito(ports.incognito.clone());
         let incognito = IncognitoTools::new(
             ports.incognito,
@@ -285,6 +291,7 @@ impl Ext {
         .await
         .plugins;
         self.skills.set_plugin_roots(loaded.skill_roots());
+        self.layer.note_process_plugins(&loaded);
         let mut servers = self.config.mcp.servers.clone();
         servers.extend(loaded.mcp_servers());
         self.mcp.note_plugin_ids(loaded.mcp_plugin_ids());
