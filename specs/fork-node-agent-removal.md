@@ -20,8 +20,10 @@ Consequences:
 - "Delete Node" means: delete the Node agent runtime path and the code only it uses. The helper entry point and the
   packages it imports stay. The official plugin sources under `apps/zcode-cli/packages` stay until they have a home
   outside the agent.
-- Plugin reload for the process root (open item from the 2026-11-27 round): a process-wide re-select, as Node does.
-  No second layer slot for the process workspace, since duplicate stdio MCP children made the OAuth E2E fragile.
+- Plugin reload for the process root: done in #699 ([fork-rust-helper-plugins-live.md](fork-rust-helper-plugins-live.md)). The
+  session-open re-read covers the process root, and a changed set installs a slot only when it differs from the baseline.
+  A root session that opened before the change stays pinned to the process MCP group (no duplicate stdio children, the
+  OAuth E2E concern). Not verified by a desktop E2E.
 - A PluginHost plugin without a helper (TUI, `-p`) stays skipped. Low priority: the desktop always has the helper.
 
 ## Gaps to close before the switch
