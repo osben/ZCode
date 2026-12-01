@@ -128,6 +128,29 @@ export function dateCommandIsDangerous(_commandText: string, args: readonly stri
   return false;
 }
 
+// uniq INPUT OUTPUT writes OUTPUT, so a second operand is a file write. Mirrors upstream 4.1.2 uniqCommandIsDangerous.
+const UNIQ_NUMERIC_VALUE_FLAGS = new Set(["-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars"]);
+
+export function uniqCommandIsDangerous(_commandText: string, args: readonly string[]): boolean {
+  let operands = 0;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? "";
+    if (operands > 0) return true;
+    if (arg === "--") return args.length - index - 1 > 1;
+    if (arg.startsWith("-") && arg !== "-") {
+      if (!/^-[a-zA-Z0-9_-]/.test(arg)) return true;
+      if (UNIQ_NUMERIC_VALUE_FLAGS.has(arg)) {
+        const value = args[index + 1];
+        if (value === undefined || !/^\d+$/.test(value)) return true;
+        index += 1;
+      }
+      continue;
+    }
+    operands += 1;
+  }
+  return false;
+}
+
 export function psCommandIsDangerous(_commandText: string, args: readonly string[]): boolean {
   return args.some((arg) => !arg.startsWith("-") && /^[a-zA-Z]*e[a-zA-Z]*$/.test(arg));
 }

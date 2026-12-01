@@ -25,6 +25,7 @@ pub(crate) fn by_name(name: &str) -> Option<super::tables::Callback> {
         "ssCommandIsDangerous" => super::callbacks_net::ss,
         "testCommandIsDangerous" => test,
         "tputCommandIsDangerous" => tput,
+        "uniqCommandIsDangerous" => uniq,
         "xargsCommandIsDangerous" => xargs,
         "ghCommandIsDangerous" => super::callbacks_net::gh,
         "dockerCommandIsDangerous" => super::callbacks_net::docker,
@@ -170,6 +171,48 @@ fn date(args: &[String]) -> bool {
         if !arg.starts_with('+') {
             return true;
         }
+        index += 1;
+    }
+    false
+}
+
+/// `uniq INPUT OUTPUT` writes OUTPUT: a second operand, an unknown option or a non-numeric
+/// value for a numeric option is dangerous (upstream 4.1.2 `uniqCommandIsDangerous`).
+fn uniq(args: &[String]) -> bool {
+    let mut operands = 0;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if operands > 0 {
+            return true;
+        }
+        if arg == "--" {
+            return args.len() - index - 1 > 1;
+        }
+        if arg.starts_with('-') && arg != "-" {
+            if !arg[1..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            {
+                return true;
+            }
+            if matches!(
+                arg,
+                "-f" | "-s" | "-w" | "--skip-fields" | "--skip-chars" | "--check-chars"
+            ) {
+                let numeric = args
+                    .get(index + 1)
+                    .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()));
+                if !numeric {
+                    return true;
+                }
+                index += 1;
+            }
+            index += 1;
+            continue;
+        }
+        operands += 1;
         index += 1;
     }
     false

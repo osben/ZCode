@@ -48,6 +48,22 @@ Agent 卡片的“执行失败”hover 仍只显示原文；只影响新产生�
   `PostToolUseFailure:<ToolName> hook additional context:`。tool_result 字节、`is_error`、`ToolCallResult` 事件和 UI 不变
   （hooks.md「失败的定义」）。
 
+## Bash uniq 只读权限收口（2026-11-30）
+
+`uniq INPUT OUTPUT` 的第二个操作数是输出文件，会写文件，但共享 readonly policy 里 `uniq` 原先是
+`allowAnyArgs`，`uniq in.txt out.txt` 被判为只读并免审批。现对齐上游 4.1.2：`uniq` 改用参数白名单
+（`-D -c -d -i -u -z`、带数字值的 `-f -s -w --skip-fields --skip-chars --check-chars`、可选值的
+`--all-repeated --group` 及几个无值长选项）加 `uniqCommandIsDangerous` 回调：未知选项、第一个操作数之后的
+任何参数、`--` 之后多于一个参数、数字选项缺少纯数字值都算危险；`--opt=value` 形式不按带值选项处理。
+`uniq` 同时进入 `GLOB_SENSITIVE_READONLY_COMMANDS`，未加引号的 glob 不再算只读。
+
+链路不变：Bash AST → readonly policy → runtime capability（`readOnly`/`needsApproval`）→ PermissionService →
+executor。影响面：Plan 模式下带输出文件或未知选项的 `uniq` 改为拒绝，Build 下改为请求审批；单个输入文件、
+`-c`、`-f N`、`sort x | uniq -c` 等仍免审批。Rust 版（`packages/rust-cli/crates/policy`，
+`readonly-policy.json`、`callbacks.rs`、`argv.rs`）同步改动，用同一份用例。Bash schema、权限事件结构、
+Hook 与 V4/UI 投影不变。规格与用例见 `specs/readonly-uniq-output-file.md`，回归为 core
+`tests/uniq-readonly.test.ts` 与 Rust `readonly_tests.rs`。
+
 ## Skill 结果的工作流工具未激活提示（2026-11-21）
 
 只改 `Skill` 工具结果的模型可见文本，且只在一种情况下：会话的动态工作流 mode 为 onDemand、工具面尚未激活、
