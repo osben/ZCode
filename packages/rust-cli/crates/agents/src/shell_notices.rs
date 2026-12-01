@@ -4,6 +4,9 @@
 //! 任务：收到一条通知，在 `live::Live` 的一把锁里按这个子代理的状态送出（在跑进邮箱、停放就续跑、已结束送顶层
 //! 会话，与它派生的后台子代理的通知同一条路，`routing::deliver`），交出之后才 ack 执行环境的通知。
 //!
+//! Fork: once the agent's run ended, its child session is sealed like Node's: later notices are dropped and no longer
+//! wake or park it (specs/fork-rust-subagent-bash-seal.md).
+//!
 //! 修正（L18）：以前子会话的命令通知没有接收方——会话 actor 只订阅顶层会话，子代理里 `run_in_background`
 //! 的命令结束后通知一直挂在执行环境里，子代理与主线程都收不到，`-p` 也不等这些命令。
 
@@ -17,7 +20,7 @@ use rust_cli_kernel_api::store::{SessionKind, SessionMeta, StoreError};
 use rust_cli_prompts::notification;
 
 use crate::Core;
-use crate::live::{LiveAgent, Notice};
+use crate::live::{AgentState, LiveAgent, Notice};
 use crate::routes::{Adopted, Started};
 use crate::routing;
 
@@ -189,6 +192,7 @@ fn forward(
     notice: ShellNotice,
 ) -> Option<Vec<routing::Wake>> {
     let status = notice.status();
+    let seq = notice.seq;
     // 入参由 kernel-api 的 `ShellNotice::task_notice` 换算（工作线 F134：以前这里与 session 各写一份）。
     let envelope = notification::task_envelope(&notice.task_notice());
     let notice = Notice {
@@ -208,6 +212,21 @@ fn forward(
             .values()
             .find(|entry| &entry.child == child)
             .map(|entry| entry.agent.clone());
+        // Fork: a finished agent's child session is sealed (Node `shouldSuppressSealedSubagentBashNotification`): the
+        // notice is dropped, not sent to the top-level session and not waking anything. The caller still acknowledges
+        // it, so the executor's ledger forgets it; the command itself is left to finish (Node `retire`).
+        if owner
+            .as_ref()
+            .and_then(|owner| agents.get(owner))
+            .is_some_and(|entry| matches!(entry.state, AgentState::Finished(_)))
+        {
+            tracing::info!(
+                event = "agents.subagent_notice.sealed",
+                seq,
+                "a command notice of a finished subagent was dropped"
+            );
+            return Some(Vec::new());
+        }
         // 交出与记账在同一把锁里：收尾判断“还有没交给它的命令”时去掉它（ack 之前账本还列着，agents.md §5.2 第 5 条）。
         if let Some(entry) = owner.as_ref().and_then(|owner| agents.get_mut(owner)) {
             entry.delivered.push(notice.from.clone());
