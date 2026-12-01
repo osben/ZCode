@@ -41,6 +41,12 @@ export interface ScanSkillFilesOptions {
   followSymbolicLinks?: boolean;
   /** 插件入口自身是技能时停止，不探测其附属目录。 */
   stopAtSkill?: boolean;
+  /**
+   * Called when probing one child entry fails (for example EACCES). The scan records it and
+   * continues with the next entry. Without this callback the error is rethrown. Failures on the
+   * root itself are always rethrown.
+   */
+  onEntryError?: (entryPath: string, error: unknown) => void;
   readDirectory?: (path: string) => Promise<Dirent[]>;
   observe?: (path: string) => Promise<"file" | "directory" | "other" | "missing">;
 }
@@ -80,8 +86,15 @@ export async function scanSkillFilesUnderRoot(
     // parseSkill would silently skip it, but counts and component enumeration also consume this
     // result; without validation, they would include a nonexistent skill.
     const candidate = join(rootPath, entry.name, SKILL_FILE_NAME);
-    if (await isLoadableSkillFile(candidate, followSymlinks, options.observe))
-      files.push(candidate);
+    let loadable: boolean;
+    try {
+      loadable = await isLoadableSkillFile(candidate, followSymlinks, options.observe);
+    } catch (error) {
+      if (!options.onEntryError) throw error;
+      options.onEntryError(join(rootPath, entry.name), error);
+      continue;
+    }
+    if (loadable) files.push(candidate);
   }
   return files;
 }
