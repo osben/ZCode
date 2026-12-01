@@ -59,13 +59,9 @@ async fn a_subagent_command_notice_goes_to_the_subagent_then_to_the_top_level() 
             .starts_with("<system-reminder>\n[SYSTEM NOTIFICATION")
     );
     assert!(absorbed[0].1.contains("<task-id>b1</task-id>"));
-    // 子代理已结束：之后的命令通知送顶层会话。
+    // Fork: the agent has ended, so its child session is sealed (Node `shouldSuppressSealedSubagentBashNotification`):
+    // a later command notice is acknowledged and dropped, not sent to the top level.
     env.finish(shell_notice(2, "b2"));
-    let Some(AgentSignal::Notice(late)) = root.next().await else {
-        panic!("expected the command notice at the top level");
-    };
-    assert_eq!(late.agent.as_str(), "b2");
-    assert!(late.text.contains("<task-id>b2</task-id>"));
     for _ in 0..10_000 {
         if env.acked().len() == 2 {
             break;
@@ -73,13 +69,19 @@ async fn a_subagent_command_notice_goes_to_the_subagent_then_to_the_top_level() 
         tokio::task::yield_now().await;
     }
     assert_eq!(env.acked(), [1, 2]);
+    let quiet = tokio::time::timeout(std::time::Duration::from_millis(50), next_notice(&mut root));
+    assert!(
+        quiet.await.is_err(),
+        "the sealed child's notice reached the top level"
+    );
+    assert_eq!(hub_count(&harness, "b2"), 0);
 }
 
-// 命令保活（agents.md §5.2 第 5 条，用户决定 2026-11-05）：后台子代理跑完时（交互模式与 `-p`），子会话里还有没交给它的后台命令
-// 就停放、现在送出自己的通知（keepalive 的 note），命令的通知让它续跑，而不是送顶层会话。修复前它直接结束，命令的
-// 通知送了顶层会话，子代理再也不醒（2026-11-04 的长任务里两个子代理就这样停住）。
+// Fork (specs/fork-rust-subagent-bash-seal.md): a subagent that ends with a background command of its own still
+// running is sealed like Node's (`sealBackgroundTaskNotifications`): it ends, the command is left to finish, and the
+// command's notice is dropped. Before 2026-12-01 such an agent parked and the notice woke it (user decision
+// 2026-11-05), which the Node case "background subagent 内部 background Bash 完成后只做 child cleanup" does not allow.
 
-const KEEPALIVE: &str = "<note>This agent stopped with background work of its own still running.";
 const PLAIN: &str = "<note>A task-notification fires each time this agent stops";
 
 /// 后台子代理与它的子会话。
@@ -124,112 +126,40 @@ async fn live(harness: &crate::test_support::Harness) -> Vec<String> {
         .collect()
 }
 
-/// 续跑的那次运行的最后一条消息（续跑的第一条消息）。
-fn resumed_with(harness: &crate::test_support::Harness, run: usize) -> String {
-    let request = harness.seen()[run].request.clone();
-    let Some(rust_cli_kernel_api::message::Message::User(first)) = request.messages.last() else {
-        panic!("expected the notice message");
-    };
-    let [rust_cli_kernel_api::message::ContentBlock::Text { text }] = first.content.as_slice()
-    else {
-        panic!("expected one text block");
-    };
-    text.clone()
+#[tokio::test]
+async fn a_subagent_with_a_running_command_ends_and_its_notice_wakes_nothing() {
+    sealed_without_wake(true).await;
 }
 
 #[tokio::test]
-async fn a_subagent_with_a_running_command_parks_and_the_command_wakes_it() {
-    parks_and_wakes(true).await;
+async fn in_print_mode_a_subagent_with_a_running_command_ends_too() {
+    sealed_without_wake(false).await;
 }
 
-// `-p` 同样（用户决定 2026-11-05，agents.md §5.2 第 5 条）：以前 `-p` 里它直接结束、命令的通知送顶层会话。停放的子代理算 `-p` 的后台工作（`background_in`），所以 `-p` 等它续跑完才收尾。
-#[tokio::test]
-async fn in_print_mode_a_subagent_with_a_running_command_parks_too() {
-    parks_and_wakes(false).await;
-}
-
-async fn parks_and_wakes(keep_alive: bool) {
+async fn sealed_without_wake(keep_alive: bool) {
     let gates = Gates::default();
     let env = Arc::new(NoticeEnvironment::default());
     env.finish_after_checks(shell_notice(1, "b1"), usize::MAX);
     let harness = held_with_env(&gates, keep_alive, machine(env.clone()));
     let mut root = harness.agents.signals().signals(&SessionId::new(ROOT));
     let (id, session) = launch(&harness).await;
-    // 跑完时 b1 还在跑：停放，自己的通知现在送出，note 说它可能还会续跑。
+    // b1 still runs when the run ends: the agent ends (not parked) and reports once, with the plain note.
     gates.release(&session);
     let first = next_notice(&mut root).await;
     assert_eq!(first.agent.as_str(), id);
-    assert!(first.text.contains(KEEPALIVE), "{}", first.text);
+    assert!(first.text.contains(PLAIN), "{}", first.text);
     assert!(first.text.contains("<status>completed</status>"));
-    assert_eq!(live(&harness).await, std::slice::from_ref(&id));
-    // b1 结束：通知让子代理续跑，是续跑的第一条消息，不送顶层会话。
-    env.finish(shell_notice(1, "b1"));
-    harness.started(2).await;
-    let prompt = resumed_with(&harness, 1);
-    assert!(prompt.contains("<task-id>b1</task-id>"), "{prompt}");
-    // 续跑结束：命令都交出了，结束并再送一次通知（普通的 note）。
-    gates.release(&session);
-    let second = next_notice(&mut root).await;
-    assert_eq!(second.agent.as_str(), id, "{}", second.text);
-    assert!(second.text.contains(PLAIN), "{}", second.text);
-    // 续跑不属于派生它的 Agent 调用：只有第一次通知带 `<tool-use-id>`（agents.md §5）。
-    assert!(first.text.contains("<tool-use-id>"), "{}", first.text);
-    assert!(!second.text.contains("<tool-use-id>"), "{}", second.text);
-    assert!(live(&harness).await.is_empty());
-    assert_eq!(env.acked(), [1]);
-}
-
-#[tokio::test]
-async fn a_command_that_ends_while_the_run_settles_still_reaches_the_subagent() {
-    let gates = Gates::default();
-    let env = Arc::new(NoticeEnvironment::default());
-    // 第 1 次查询是建子会话时取工作目录（`inherit_directory`），第 2 次是收尾的判断：问到它还在跑，问完立即结束，通知
-    // 与收尾抢同一把锁。先拿到锁的是转发 → 进邮箱，收尾带着它续跑；先拿到的是收尾 → 停放，转发让它续跑。都不丢不重。
-    env.finish_after_checks(shell_notice(1, "b1"), 2);
-    let harness = held_with_env(&gates, true, machine(env.clone()));
-    let mut root = harness.agents.signals().signals(&SessionId::new(ROOT));
-    let (id, session) = launch(&harness).await;
-    gates.release(&session);
-    harness.started(2).await;
-    let prompt = resumed_with(&harness, 1);
-    assert!(prompt.contains("<task-id>b1</task-id>"), "{prompt}");
-    gates.release(&session);
-    // 顶层会话只收到子代理自己的通知（停放时的一条可能有，也可能直接续跑没有），没有 b1 的。
-    loop {
-        let notice = next_notice(&mut root).await;
-        assert_eq!(notice.agent.as_str(), id, "{}", notice.text);
-        if notice.text.contains(PLAIN) {
-            break;
-        }
-    }
-    assert!(live(&harness).await.is_empty());
-}
-
-#[tokio::test]
-async fn stopping_the_last_command_of_a_parked_subagent_ends_it_quietly() {
-    let gates = Gates::default();
-    let env = Arc::new(NoticeEnvironment::default());
-    let mut harness = held_with_env(&gates, true, machine(env.clone()));
-    harness.set_machine(machine(env.clone()));
-    let mut root = harness.agents.signals().signals(&SessionId::new(ROOT));
-    let (id, session) = launch(&harness).await;
-    env.run_in(SessionId::new(&session), shell_notice(1, "b1"));
-    gates.release(&session);
-    let first = next_notice(&mut root).await;
-    assert!(first.text.contains(KEEPALIVE), "{}", first.text);
-    // 主线程停掉 b1：停掉的命令没有通知，子代理不会再醒，就此结束；通知已经送过，不再送。
-    let stopped = harness
-        .call(ROOT, "TaskStop", json!({"task_id": "b1"}))
-        .await;
-    assert!(
-        text(&stopped).contains("Successfully stopped task: b1"),
-        "{}",
-        text(&stopped)
-    );
     assert!(live(&harness).await.is_empty(), "{id} still parked");
-    assert_eq!(harness.seen().len(), 1);
+    // b1 ends: the notice is acknowledged and dropped. Nothing wakes the child, nothing reaches the top level.
+    env.finish(shell_notice(1, "b1"));
+    within("the notice is acknowledged", || env.acked() == [1]).await;
     let quiet = tokio::time::timeout(std::time::Duration::from_millis(50), next_notice(&mut root));
-    assert!(quiet.await.is_err(), "no second notice");
+    assert!(
+        quiet.await.is_err(),
+        "a second notice reached the top level"
+    );
+    assert_eq!(harness.seen().len(), 1, "the finished child ran again");
+    assert_eq!(hub_count(&harness, "b1"), 0);
 }
 
 #[tokio::test]
@@ -267,7 +197,7 @@ async fn a_foreground_subagent_does_not_wait_for_its_command() {
         gates.release(first[0].request.session.as_str());
     };
     let (output, ()) = tokio::join!(call, drive);
-    // 父调用同步拿到结果；子代理结束，命令的通知照旧送顶层会话。
+    // 父调用同步拿到结果；子代理结束。Fork: the command's later notice is dropped with the seal.
     assert!(
         text(&output).contains("Hello from the subagent."),
         "{}",
@@ -275,8 +205,12 @@ async fn a_foreground_subagent_does_not_wait_for_its_command() {
     );
     assert!(live(&harness).await.is_empty());
     env.finish(shell_notice(1, "b1"));
-    let late = next_notice(&mut root).await;
-    assert_eq!(late.agent.as_str(), "b1");
+    within("the notice is acknowledged", || env.acked() == [1]).await;
+    let quiet = tokio::time::timeout(std::time::Duration::from_millis(50), next_notice(&mut root));
+    assert!(
+        quiet.await.is_err(),
+        "the sealed child's notice reached the top level"
+    );
 }
 
 // Fork: after a process restart (specs/fork-rust-agent-parity.md, "After a restart, and on a remote executor").
@@ -911,8 +845,9 @@ fn a_reopen_right_after_a_refused_notice_still_delivers_it() {
             signals.session_opened(&root_meta);
         }
         within(
-            "the pending notice never reached the reopened session",
-            || hub_count(&harness, "b3") == 1 && env.acked().contains(&3),
+            "the pending notice was not taken after the reopen",
+            // The agent had finished, so its child is sealed: the notice is taken and dropped, not delivered.
+            || hub_count(&harness, "b3") == 0 && env.acked().contains(&3),
         )
         .await;
     });
@@ -983,7 +918,9 @@ async fn erasing_a_parked_child_ends_it_and_releases_its_owner() {
     harness.started(1).await;
     let child = launch_from(&harness, owner.as_str()).await;
     harness.started(2).await;
-    env.run_in(child.clone(), shell_notice(1, "b1"));
+    // The child parks because a background agent of its own still runs (a command no longer parks it).
+    let _grandchild = launch_from(&harness, child.as_str()).await;
+    harness.started(3).await;
     gates.release(child.as_str());
     until(|| {
         state_of(&harness, &child)
@@ -1008,9 +945,9 @@ async fn erasing_a_parked_child_ends_it_and_releases_its_owner() {
         "the erased child is still live: {:?}",
         state_of(&harness, &child)
     );
-    let resumed = harness.started(3).await;
+    let resumed = harness.started(4).await;
     assert_eq!(
-        resumed[2].request.session, owner,
+        resumed[3].request.session, owner,
         "the owner did not resume"
     );
     // The erased child is no longer addressable: SendMessage starts no run and no subscription for it.
@@ -1028,7 +965,7 @@ async fn erasing_a_parked_child_ends_it_and_releases_its_owner() {
         .await;
     settle_tasks().await;
     assert!(!text(&sent).contains("resumed"), "{}", text(&sent));
-    assert_eq!(harness.seen().len(), 3, "the erased child ran again");
+    assert_eq!(harness.seen().len(), 4, "the erased child ran again");
     assert_eq!(env.subscribed().len(), subscribed);
 }
 
@@ -1044,16 +981,17 @@ async fn a_running_background_agent_blocks_the_erase_and_keeps_its_notices() {
     let mut root = harness.agents.signals().signals(&SessionId::new(ROOT));
     let parked = launch_from(&harness, ROOT).await;
     harness.started(1).await;
-    env.run_in(parked.clone(), shell_notice(1, "b1"));
+    // It parks because a background agent of its own still runs (a command no longer parks it).
+    let _held = launch_from(&harness, parked.as_str()).await;
+    harness.started(2).await;
     gates.release(parked.as_str());
     until(|| {
         state_of(&harness, &parked)
             .is_some_and(|state| matches!(state, crate::live::AgentState::Parked { .. }))
     })
     .await;
-    let parked_notice = next_notice(&mut root).await;
     let running = launch_from(&harness, ROOT).await;
-    harness.started(2).await;
+    harness.started(3).await;
     let other = SessionId::new("sess_subagent_agent_other");
     let tree = [SessionId::new(ROOT), parked.clone(), running.clone(), other];
     assert_eq!(
@@ -1070,7 +1008,6 @@ async fn a_running_background_agent_blocks_the_erase_and_keeps_its_notices() {
     );
     gates.release(running.as_str());
     let own = next_notice(&mut root).await;
-    assert_ne!(own.agent, parked_notice.agent);
     assert!(
         own.text.contains("<status>completed</status>"),
         "{}",
@@ -1083,7 +1020,7 @@ async fn a_running_background_agent_blocks_the_erase_and_keeps_its_notices() {
             .any(|(session, text)| session == &running && text.contains("<task-id>b2</task-id>")),
         "{absorbed:?}"
     );
-    assert_eq!(harness.seen().len(), 2, "the parked agent woke");
+    assert_eq!(harness.seen().len(), 3, "the parked agent woke");
     assert!(
         harness
             .agents

@@ -52,8 +52,9 @@ impl MonitorBoard {
         self.slots().values().any(|slot| &slot.agent == agent)
     }
 
-    /// 这条后台命令有 monitor 在看（命令保活不算它，agents.md §5.2 第 5 条）。monitor 先 ack 终态通知再撤登记，所以
-    /// 命令在执行环境里列着的时候一直认得出来。
+    /// 这条后台命令有 monitor 在看。monitor 先 ack 终态通知再撤登记，所以命令在执行环境里列着的时候一直认得出来。
+    /// Fork: only tests read it now; a command no longer keeps an agent parked.
+    #[cfg(test)]
     pub(crate) fn watches(&self, task: &str) -> bool {
         self.slots().keys().any(|watched| watched.as_str() == task)
     }
