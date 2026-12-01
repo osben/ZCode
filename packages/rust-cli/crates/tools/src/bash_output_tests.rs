@@ -127,14 +127,14 @@ fn a_requested_move_explains_why() {
     );
 }
 
+/// Node `formatProviderErrorContent` (bash-model-content.ts): a hard timeout is a provider error, so the
+/// timeout line comes first, the output keeps its leading blank lines, and there is no abort marker.
 #[test]
-fn a_desktop_timeout_reads_node_abort_line() {
+fn a_desktop_timeout_reads_the_timeout_line_without_an_abort_marker() {
+    assert_eq!(desktop_timed_out(1_000, ""), "Command timed out after 1s");
     assert_eq!(
-        aborted(""),
-        "<error>Command was aborted before completion</error>"
+        desktop_timed_out(1_000, "\n\npartial\n"),
+        "Command timed out after 1s\n\n\npartial"
     );
-    assert_eq!(
-        aborted("\nslept\n"),
-        "slept\n<error>Command was aborted before completion</error>"
-    );
+    assert_eq!(desktop_timed_out(50, ""), "Command timed out after 0s");
 }
