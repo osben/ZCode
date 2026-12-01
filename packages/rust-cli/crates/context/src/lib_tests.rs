@@ -257,6 +257,50 @@ async fn without_the_token_budget_nothing_mentions_total_tokens() {
     );
 }
 
+/// Fork: the step after a tool result (where the reminder folds into the provider-visible `tool_result`) adds no
+/// `total_tokens_reminder` without the budget, and adds one with it.
+#[tokio::test]
+async fn without_the_token_budget_a_tool_result_step_adds_no_reminder() {
+    use rust_cli_kernel_api::ids::{MessageId, ToolUseId};
+    use rust_cli_kernel_api::message::{ContentBlock, ToolResultContent, UserMessage, UserOrigin};
+    let mut history = prompt();
+    history.push(Message::User(UserMessage {
+        stall_execution: None,
+        workflow_meta: None,
+        epilogue_start: None,
+        intent: None,
+        id: MessageId::new("r1"),
+        content: vec![ContentBlock::ToolResult {
+            tool_use_id: ToolUseId::new("t1"),
+            content: vec![ToolResultContent::Text {
+                text: "ok".to_owned(),
+            }],
+            is_error: false,
+        }],
+        origin: UserOrigin::ToolResult {
+            assistant: MessageId::new("a1"),
+        },
+    }));
+    let count = |budget: bool| {
+        let mut config = ContextConfig::new(Surface::Interactive);
+        config.token_budget = budget;
+        let assembler = assembler_with(config);
+        let history = history.clone();
+        async move {
+            assembler
+                .step(request(QuerySource::MainThread), &history)
+                .await
+                .unwrap()
+                .attachments
+                .iter()
+                .filter(|item| item.source == "total_tokens_reminder")
+                .count()
+        }
+    };
+    assert_eq!(count(true).await, 1);
+    assert_eq!(count(false).await, 0);
+}
+
 /// Fork (specs/fork-rust-agent-parity.md, "Incognito sessions"): `outputStyle` and `systemPromptOverrides` drop the
 /// configured output style and the `--append-system-prompt` text; a normal session keeps them.
 #[tokio::test]
