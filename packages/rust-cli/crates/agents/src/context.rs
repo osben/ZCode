@@ -190,6 +190,13 @@ impl AgentCatalog {
         let _ = self.models.set(models);
     }
 
+    /// Fork: the model catalog, None without a model directory (`set_models`).
+    pub(crate) async fn model_catalog(
+        &self,
+    ) -> Option<rust_cli_kernel_api::provider::ModelCatalog> {
+        Some(self.models.get()?.catalog().await)
+    }
+
     /// Fork (node_desktop, rule 9): Node's `Cannot start subagent: …` when the catalog cannot serve the definition's
     /// own selection; None without a selection, a catalog, or off the desktop.
     pub(crate) async fn selection_refusal(&self, definition: &AgentDefinition) -> Option<String> {
@@ -301,10 +308,13 @@ impl AgentCatalog {
                 profiles,
                 explore,
                 general_purpose,
+                inherit_parent,
                 plugins,
             }) => {
                 let mut built_in = self.builtins();
                 for definition in &mut built_in {
+                    definition.inherit_parent_model =
+                        inherit_parent.contains(&definition.agent_type);
                     let wanted = match definition.agent_type.as_str() {
                         EXPLORE => &explore,
                         GENERAL_PURPOSE => &general_purpose,
@@ -459,6 +469,7 @@ fn from_profile(profile: SubagentProfile) -> AgentDefinition {
         background: profile.background,
         selection: profile.selection,
         inject_agents_md: profile.inject_agents_md,
+        inherit_parent_model: false,
         mcp_servers: profile.mcp_servers,
         skills: profile.skills,
         memory: profile.memory,

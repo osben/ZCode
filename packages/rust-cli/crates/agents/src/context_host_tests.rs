@@ -117,6 +117,7 @@ fn ready(profiles: Vec<SubagentProfile>) -> SubagentSnapshot {
         profiles,
         explore: None,
         general_purpose: None,
+        inherit_parent: Vec::new(),
         plugins: Default::default(),
     }
 }
@@ -357,6 +358,7 @@ async fn overrides_set_the_built_ins_and_a_profile_replaces_a_built_in() {
         profiles: vec![explore],
         explore: Some(full("zai", "glm-5.3", "max")),
         general_purpose: Some(full("custom-openai", "gpt-y", "high")),
+        inherit_parent: Vec::new(),
         plugins: Default::default(),
     }))));
     let found = catalog
@@ -596,6 +598,7 @@ async fn plugin_overrides_set_the_plugin_agents_selection() {
         profiles: Vec::new(),
         explore: None,
         general_purpose: None,
+        inherit_parent: Vec::new(),
         plugins: [
             ("plugin:kit@market:review".to_owned(), review.clone()),
             ("plugin:kit@market:audit".to_owned(), audit.clone()),

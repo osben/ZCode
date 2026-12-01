@@ -274,6 +274,15 @@ impl Tool for AgentTool {
                 .unwrap_or_else(|| parent.selection.clone()),
             _ => parent.selection.clone(),
         };
+        // Fork (upstream 4.1.2, specs/fork-rust-subagent-default-flash.md): a built-in agent without its own selection
+        // runs on Flash under a Coding Plan parent on GLM-5.4 or GLM-5.3.
+        let default_selection = if fork {
+            None
+        } else {
+            core.catalog
+                .default_selection(&definition, &base_selection)
+                .await
+        };
         let entry = LiveAgent {
             off_peak_execution: parent.off_peak_execution.clone(),
             admission_run: None,
@@ -294,7 +303,7 @@ impl Tool for AgentTool {
             } else {
                 spawn::selection(
                     &base_selection,
-                    definition.selection.as_ref(),
+                    definition.selection.as_ref().or(default_selection.as_ref()),
                     definition.model.as_deref(),
                     input.effort.clone().or_else(|| definition.effort.clone()),
                 )

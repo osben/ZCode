@@ -8040,6 +8040,16 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "builtInModelInheritParent": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "general-purpose",
+                  "Explore"
+                ]
+              }
             }
           },
           "required": [

@@ -16,7 +16,7 @@ import type {
 } from "@zcode/contracts";
 import { SkillNotFoundError } from "@zcode/contracts";
 import { resolveDefaultSkillRoots, type SkillRootResolutionOptions } from "./roots.js";
-import { scanSkillFilesUnderRoot } from "./scan.js";
+import { scanSkillFilesUnderRoot, type ScanSkillFilesOptions } from "./scan.js";
 
 const MAX_DESCRIPTION_LENGTH = 1024;
 const SAFE_FRONTMATTER_KEYS = new Set([
@@ -118,7 +118,25 @@ export class NodeSkillAdapter implements SkillPort {
     diagnostics: SkillDiagnostic[],
   ): Promise<string[]> {
     try {
-      return await scanSkillRoot(skillRoot);
+      return await scanSkillRoot(skillRoot, {
+        // Plugin roots are untrusted and reported by the plugin layer; only user and project roots
+        // turn an unreadable child entry into a diagnostic. ENOTDIR just means "not a skill dir".
+        onEntryError:
+          skillRoot.source === "plugin"
+            ? undefined
+            : (entryPath, error) => {
+                if (errorCode(error) === "ENOTDIR") return;
+                diagnostics.push({
+                  code: "skill_scan_failed",
+                  severity: "warning",
+                  message:
+                    error instanceof Error
+                      ? error.message
+                      : `Failed to scan skill directory: ${entryPath}`,
+                  path: entryPath,
+                });
+              },
+      });
     } catch (error) {
       if (isNotFoundError(error)) {
         return [];
@@ -292,8 +310,12 @@ export function createNodeSkillAdapter(options: NodeSkillAdapterOptions = {}): N
  * 信任边界：plugin-scope 内容不可信，不跟随符号链接（目录级与文件级逃逸
  * 一并拒绝）；用户级根保持跟随，symlink 技能导入能力不变。
  */
-export function scanSkillRoot(root: Pick<SkillRoot, "path" | "source">): Promise<string[]> {
+export function scanSkillRoot(
+  root: Pick<SkillRoot, "path" | "source">,
+  options: Pick<ScanSkillFilesOptions, "onEntryError"> = {},
+): Promise<string[]> {
   return scanSkillFilesUnderRoot(root.path, {
+    ...options,
     followSymbolicLinks: root.source !== "plugin",
     stopAtSkill: root.source === "plugin",
   });
@@ -531,12 +553,13 @@ async function readFirstBytes(path: string, maxBytes: number): Promise<Buffer> {
 }
 
 export function isNotFoundError(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { code?: unknown }).code === "ENOENT"
-  );
+  return errorCode(error) === "ENOENT";
+}
+
+function errorCode(error: unknown): unknown {
+  return typeof error === "object" && error !== null && "code" in error
+    ? (error as { code?: unknown }).code
+    : undefined;
 }
 
 export function throwIfAborted(options: SkillOperationOptions | undefined): void {
