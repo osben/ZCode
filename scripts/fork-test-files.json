@@ -131,6 +131,7 @@
   "packages/services/test/forkLocaleStorage.test.ts",
   "packages/services/test/forkWorkspacePinMigration.test.ts",
   "packages/services/test/forkWorkspacePinRepo.test.ts",
+  "packages/services/test/gitBranchComparisonUncommitted.test.ts",
   "packages/services/test/gitRefresh.test.ts",
   "packages/services/test/memoryService.test.ts",
   "packages/services/test/modelTrajectoryInputDelta.test.ts",

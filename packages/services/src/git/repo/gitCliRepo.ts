@@ -1,5 +1,14 @@
 /* eslint-disable max-lines */
-import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
@@ -138,7 +147,11 @@ function warnBranchMergeStatusOnce(workspacePath: string, cause: string, detail:
     return;
   }
   branchMergeStatusWarnedKeys.add(key);
-  log.warn(undefined, "branch-merge-status git probe failed", { workspacePath, cause, detail });
+  log.warn(undefined, "branch-merge-status git probe failed", {
+    workspacePath,
+    cause,
+    detail,
+  });
 }
 
 function normalizeWatchPath(path: string): string {
@@ -244,38 +257,70 @@ async function readGitBlobPreviewContent({
   return result.stdout;
 }
 
-async function readBranchDiffContents({
-  commandProvider,
-  repoRoot,
-  repoRelativePath,
-  trackingBranchName,
-}: {
-  commandProvider: GitCommandProvider;
-  repoRoot: string;
-  repoRelativePath: string;
-  trackingBranchName: string;
-}): Promise<GitDiffContents | null> {
-  const mergeBaseResult = await commandProvider.run({
+// Comparison base for the Review "branch" source: merge-base with the upstream, else HEAD,
+// else the empty tree when HEAD is unborn. The working tree is diffed against it, so
+// uncommitted changes are part of the branch statistics.
+async function resolveBranchComparisonBase(
+  commandProvider: GitCommandProvider,
+  repoRoot: string,
+  trackingBranchName: string | null,
+): Promise<string> {
+  if (!trackingBranchName) {
+    const head = await commandProvider.run({
+      cwd: repoRoot,
+      args: ["rev-parse", "--verify", "--quiet", "HEAD"],
+    });
+    ensureGitCommandSucceeded("git rev-parse HEAD", head, [0, 1]);
+    if (head.exitCode === 0) {
+      return head.stdout.trim();
+    }
+    const emptyTree = await commandProvider.run({
+      cwd: repoRoot,
+      args: ["hash-object", "-t", "tree", getGitNullDevicePath()],
+    });
+    ensureGitCommandSucceeded("git hash-object empty tree", emptyTree);
+    return emptyTree.stdout.trim();
+  }
+
+  const mergeBase = await commandProvider.run({
     cwd: repoRoot,
     args: ["merge-base", trackingBranchName, "HEAD"],
     timeoutMs: DEFAULT_GIT_COMMAND_TIMEOUT_MS,
     maxOutputBytes: DEFAULT_GIT_OUTPUT_BYTES,
   });
-  const mergeBase = mergeBaseResult.exitCode === 0 ? mergeBaseResult.stdout.trim() : "";
-  const beforeContent = await readGitBlobPreviewContent({
-    commandProvider,
-    repoRoot,
-    ref: mergeBase || trackingBranchName,
-    repoRelativePath,
-  });
-  const afterContent = await readGitBlobPreviewContent({
-    commandProvider,
-    repoRoot,
-    ref: "HEAD",
-    repoRelativePath,
-  });
+  ensureGitCommandSucceeded("git merge-base upstream HEAD", mergeBase);
+  return mergeBase.stdout.trim();
+}
 
-  return toCompleteDiffContents(beforeContent, afterContent);
+// An untracked path that exists in the base shows up as deleted in `git diff <base>`; compare the
+// working file with a temp copy of the base content instead.
+async function compareRestoredBranchFile(
+  commandProvider: GitCommandProvider,
+  repoRoot: string,
+  absolutePath: string,
+  baseContent: string,
+  numstat: boolean,
+): Promise<GitCommandExecutionResult> {
+  const tempDir = await mkdtemp(join(tmpdir(), "git-branch-diff-"));
+  try {
+    const beforePath = join(tempDir, "before");
+    await writeFile(beforePath, baseContent);
+    return await commandProvider.run({
+      cwd: repoRoot,
+      args: [
+        "diff",
+        "--no-index",
+        ...(numstat ? ["--numstat", "-z"] : ["--no-color", "--binary"]),
+        "--",
+        beforePath,
+        absolutePath,
+      ],
+      timeoutMs: DEFAULT_GIT_DIFF_TIMEOUT_MS,
+      maxOutputBytes: DEFAULT_GIT_DIFF_BYTES,
+    });
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
 }
 
 async function readStagedDiffContents({
@@ -1610,10 +1655,18 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
     async pruneWorktrees(workspacePath: string): Promise<GitWorktreePruneResult> {
       const resolution = await this.resolveRepository(workspacePath);
       if (!resolution.isGitAvailable) {
-        return { ok: false, prunedCount: 0, issues: [toGitUnavailableWorktreeIssue()] };
+        return {
+          ok: false,
+          prunedCount: 0,
+          issues: [toGitUnavailableWorktreeIssue()],
+        };
       }
       if (!resolution.isRepository) {
-        return { ok: false, prunedCount: 0, issues: [toNotARepositoryWorktreeIssue()] };
+        return {
+          ok: false,
+          prunedCount: 0,
+          issues: [toNotARepositoryWorktreeIssue()],
+        };
       }
 
       const result = await commandProvider.run({
@@ -1629,7 +1682,11 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
       }
 
       if (result.exitCode !== 0) {
-        return { ok: false, prunedCount: 0, issues: parseGitWorktreeIssues(result) };
+        return {
+          ok: false,
+          prunedCount: 0,
+          issues: parseGitWorktreeIssues(result),
+        };
       }
 
       // git worktree prune --verbose reports removed records on stderr (verified against the
@@ -1904,39 +1961,52 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
       const repoRelativePath = await normalizeInputPath(resolution, params.path);
       if (params.sourceId === "branch") {
         const status = await this.getStatus(params.workspacePath);
-        const trackingBranchName = status.summary.trackingBranchName;
-        if (!trackingBranchName) {
-          return toUnavailableDiff(
-            absolutePath,
-            "Current branch does not have an upstream branch.",
-          );
-        }
-
+        const base = await resolveBranchComparisonBase(
+          commandProvider,
+          resolution.repoRoot,
+          status.summary.trackingBranchName,
+        );
         const branchDiffResult = await commandProvider.run({
           cwd: resolution.repoRoot,
-          args: [
-            "diff",
-            "--no-color",
-            "--binary",
-            "--find-renames",
-            `${trackingBranchName}...HEAD`,
-            "--",
-            repoRelativePath,
-          ],
+          args: ["diff", "--no-color", "--binary", "--find-renames", base, "--", repoRelativePath],
           timeoutMs: DEFAULT_GIT_DIFF_TIMEOUT_MS,
           maxOutputBytes: DEFAULT_GIT_DIFF_BYTES,
         });
         const parsedBranchDiff = toDiffResult(absolutePath, branchDiffResult, {
           emptySummary: "No branch comparison diff is available for this file.",
         });
+        const baseContent = await readGitBlobPreviewContent({
+          commandProvider,
+          repoRoot: resolution.repoRoot,
+          ref: base,
+          repoRelativePath,
+        });
+        const workingContent = await readWorkingTreePreviewContent(absolutePath);
+        if (status.entries.some((entry) => entry.path === repoRelativePath && entry.isUntracked)) {
+          if (baseContent === null) {
+            return branchDiffResult.stdout
+              ? toUnavailableDiff(absolutePath, "Branch base content is not previewable.")
+              : await this.getDiff({
+                  ...params,
+                  sourceId: "unstaged",
+                  staged: false,
+                });
+          }
+          const restored = await compareRestoredBranchFile(
+            commandProvider,
+            resolution.repoRoot,
+            absolutePath,
+            baseContent,
+            false,
+          );
+          return withDiffContents(
+            toDiffResult(absolutePath, restored, { allowedExitCodes: [0, 1] }),
+            toCompleteDiffContents(baseContent, workingContent),
+          );
+        }
         return withDiffContents(
           parsedBranchDiff,
-          await readBranchDiffContents({
-            commandProvider,
-            repoRoot: resolution.repoRoot,
-            repoRelativePath,
-            trackingBranchName,
-          }),
+          toCompleteDiffContents(baseContent, workingContent),
         );
       }
 
@@ -2004,11 +2074,7 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
 
     async getBranchComparison(workspacePath: string): Promise<GitBranchComparisonSnapshot> {
       const status = await this.getStatus(workspacePath);
-      if (
-        !status.resolution.isGitAvailable ||
-        !status.resolution.isRepository ||
-        !status.summary.trackingBranchName
-      ) {
+      if (!status.resolution.isGitAvailable || !status.resolution.isRepository) {
         return {
           resolution: status.resolution,
           baseRef: status.summary.trackingBranchName,
@@ -2018,22 +2084,54 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
         };
       }
 
+      const repoRoot = status.resolution.repoRoot;
+      const base = await resolveBranchComparisonBase(
+        commandProvider,
+        repoRoot,
+        status.summary.trackingBranchName,
+      );
       const result = await commandProvider.run({
-        cwd: status.resolution.repoRoot,
-        args: [
-          "diff",
-          "--numstat",
-          "-z",
-          "--find-renames",
-          `${status.summary.trackingBranchName}...HEAD`,
-          "--",
-        ],
+        cwd: repoRoot,
+        args: ["diff", "--numstat", "-z", "--find-renames", base, "--"],
         timeoutMs: DEFAULT_GIT_COMMAND_TIMEOUT_MS,
         maxOutputBytes: DEFAULT_GIT_OUTPUT_BYTES,
       });
-      ensureGitCommandSucceeded("git diff --numstat upstream...HEAD", result);
+      ensureGitCommandSucceeded("git diff --numstat merge-base", result);
 
-      const changes = Array.from(parseNumstat(result.stdout).entries()).map(
+      const stats = parseNumstat(result.stdout);
+      for (const [path, untrackedStat] of status.untrackedStats) {
+        if (!stats.has(path)) {
+          stats.set(path, { ...untrackedStat, kind: "added" });
+          continue;
+        }
+        const baseContent = await readGitBlobPreviewContent({
+          commandProvider,
+          repoRoot,
+          ref: base,
+          repoRelativePath: path,
+        });
+        if (baseContent === null) {
+          throw new Error("Cannot compare a restored file with unreadable branch base content.");
+        }
+        const compared = await compareRestoredBranchFile(
+          commandProvider,
+          repoRoot,
+          resolve(repoRoot, ...path.split("/")),
+          baseContent,
+          true,
+        );
+        ensureGitCommandSucceeded("git diff --no-index --numstat", compared, [0, 1]);
+        stats.delete(path);
+        const restoredStat = parseNumstat(compared.stdout).values().next().value;
+        if (restoredStat) {
+          stats.set(path, {
+            added: restoredStat.added,
+            removed: restoredStat.removed,
+          });
+        }
+      }
+
+      const changes = Array.from(stats.entries()).map(
         ([path, stat]): GitBranchComparisonChange => ({
           path,
           originalPath: stat.originalPath ?? null,
@@ -2042,14 +2140,17 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
           removed: stat.removed,
         }),
       );
+      const trackingBranchName = status.summary.trackingBranchName;
 
       return {
         resolution: status.resolution,
-        baseRef: status.summary.trackingBranchName,
+        baseRef: trackingBranchName,
         headRef: status.summary.branchName ?? "HEAD",
-        comparisonLabel: status.summary.branchName
-          ? `${status.summary.branchName} -> ${status.summary.trackingBranchName}`
-          : `HEAD -> ${status.summary.trackingBranchName}`,
+        comparisonLabel: trackingBranchName
+          ? status.summary.branchName
+            ? `${status.summary.branchName} -> ${trackingBranchName}`
+            : `HEAD -> ${trackingBranchName}`
+          : null,
         changes,
       };
     },
@@ -2164,7 +2265,12 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
         state = "unknown";
       }
 
-      return { state, baseRef, headRef: status.summary.branchName, lastCommitAt };
+      return {
+        state,
+        baseRef,
+        headRef: status.summary.branchName,
+        lastCommitAt,
+      };
     },
 
     async readHeadBranch(workspacePath: string): Promise<string | null> {
