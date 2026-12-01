@@ -106,6 +106,35 @@ async fn an_unchanged_process_root_re_read_installs_nothing() {
     assert_eq!(fired.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 
+/// An `enabled: false` declaration stays listed (disabled, never connected) in a root session after a slot installs,
+/// as `Ext::start` registers it for the process.
+#[tokio::test]
+async fn a_root_slot_keeps_disabled_declarations_listed() {
+    let scope = TaskScope::root("test", |_| {});
+    let fake: Arc<FakeMcp> = Arc::new(FakeMcp::default());
+    let (mcp, layer) = root_layer(&fake, &scope, true);
+    let mut config = config_with_server("project-server");
+    config.disabled = config_with_server("off-server").servers;
+    layer.set_loader(Arc::new(Fixed(Some(config))));
+    layer.note_process_plugins(&Plugins::default());
+    layer.load(&workspace()).await;
+    let sessions = rust_cli_kernel_api::workspace_key::SessionWorkspaces::default();
+    let session = rust_cli_kernel_api::ids::SessionId::new("s");
+    sessions.record(&session, workspace());
+
+    let infos = mcp.for_session(&sessions, &session).server_infos();
+
+    let off = infos.iter().find(|info| info.name == "off-server");
+    assert!(
+        off.is_some_and(|info| info.state == rust_cli_kernel_api::manage::McpServerState::Disabled),
+        "the disabled declaration is listed, not connected"
+    );
+    // A re-read with the same declarations installs nothing.
+    let fired = counting_sink(&layer);
+    layer.load(&workspace()).await;
+    assert_eq!(fired.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
 /// The TUI and `-p` serve one session from the process group: the root is never loaded there.
 #[tokio::test]
 async fn without_process_reread_the_root_is_never_loaded() {

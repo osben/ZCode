@@ -116,6 +116,26 @@ async fn until(mut done: impl FnMut() -> bool) {
     }
 }
 
+/// The process root's own manager joins the workspace hub (specs/fork-rust-helper-plugins-live.md): after a root slot
+/// installs, a root session's forked manager joins the connection the process manager opened instead of adding a
+/// second one.
+#[tokio::test]
+async fn the_process_root_shares_a_workspace_isolated_connection_with_its_sessions() {
+    let scope = TaskScope::root("test", |_| {});
+    let fake = fake();
+    let mcp = groups(&fake, &scope);
+    mcp.set_process_key("/work/a".to_owned());
+    let servers = vec![config("srv", McpIsolation::Workspace)];
+    mcp.process().start(workspace(), servers.clone());
+    mcp.process().wait_ready().await;
+    mcp.start("/work/a", workspace(), servers);
+    let sessions = SessionWorkspaces::default();
+
+    open(&mcp, &sessions, "a", "/work/a").await;
+
+    assert_eq!(connects(&fake), 1, "one connection for the workspace");
+}
+
 fn started(isolation: McpIsolation) -> (Arc<FakeMcp>, WorkspaceMcp, SessionWorkspaces, TaskScope) {
     let scope = TaskScope::root("test", |_| {});
     let fake = fake();

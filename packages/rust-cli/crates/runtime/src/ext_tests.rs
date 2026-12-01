@@ -683,6 +683,7 @@ impl rust_cli_ext::WorkspaceConfigLoader for SwitchingLayer {
 /// change the read, since an equal read installs nothing (specs/fork-rust-workspace-plugins-mcp.md).
 fn layer_with(name: Option<&str>) -> Option<rust_cli_ext::WorkspaceConfig> {
     Some(rust_cli_ext::WorkspaceConfig {
+        disabled: Vec::new(),
         plugins: Default::default(),
         servers: name
             .map(|name| rust_cli_ext::McpServer {
@@ -746,6 +747,7 @@ async fn a_session_resolves_its_workspaces_plugins() {
         },
     );
     kernel.set_workspace_config_loader(Arc::new(FixedLayer(Some(rust_cli_ext::WorkspaceConfig {
+        disabled: Vec::new(),
         plugins: Default::default(),
         servers: Vec::new(),
     }))));
@@ -834,6 +836,7 @@ async fn a_workspace_layer_reload_replaces_the_loaded_slot() {
     );
     let config = || {
         Some(rust_cli_ext::WorkspaceConfig {
+        disabled: Vec::new(),
             plugins: Default::default(),
             servers: Vec::new(),
         })
@@ -941,6 +944,7 @@ fn gated_layer(
 
 fn layer_config() -> rust_cli_ext::WorkspaceConfig {
     rust_cli_ext::WorkspaceConfig {
+        disabled: Vec::new(),
         plugins: Default::default(),
         servers: Vec::new(),
     }
@@ -1402,6 +1406,7 @@ async fn mcp_enable_and_disable_reload_the_named_workspaces_layer() {
     );
     let config = || {
         Some(rust_cli_ext::WorkspaceConfig {
+        disabled: Vec::new(),
             plugins: Default::default(),
             servers: Vec::new(),
         })

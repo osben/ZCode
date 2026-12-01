@@ -89,6 +89,7 @@ fn gated(
 // WorkspaceConfig is not Clone-sensitive here; build one with a project server.
 fn config_with_server(name: &str) -> WorkspaceConfig {
     WorkspaceConfig {
+        disabled: Vec::new(),
         plugins: PluginSources::default(),
         servers: vec![McpServer {
             name: name.to_owned(),
@@ -281,6 +282,7 @@ async fn a_loaded_slot_hands_its_plugin_set_to_the_hooks_sink() {
         })
     });
     layer.set_loader(Arc::new(Fixed(Some(WorkspaceConfig {
+        disabled: Vec::new(),
         plugins: PluginSources::default(),
         servers: Vec::new(),
     }))));

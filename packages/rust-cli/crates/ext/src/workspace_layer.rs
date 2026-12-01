@@ -27,6 +27,9 @@ use crate::plugins::PluginSources;
 pub struct WorkspaceConfig {
     pub plugins: PluginSources,
     pub servers: Vec<McpServer>,
+    /// Declared with `enabled: false`: registered on the group without connecting, like `Ext::start` does for the
+    /// process (specs/fork-rust-helper-plugins-live.md).
+    pub disabled: Vec<McpServer>,
 }
 
 /// Discovers a workspace's project layer (the cli owns the IO and Node's merge semantics).
@@ -91,6 +94,7 @@ enum Install {
     Loaded {
         workspace: WorkspaceRef,
         servers: Vec<McpServer>,
+        disabled: Vec<McpServer>,
         plugins: Arc<crate::plugins::Plugins>,
     },
     Invalid,
@@ -353,14 +357,17 @@ impl WorkspaceLayer {
             (
                 Some((Slot::Loaded(current), _)),
                 Install::Loaded {
-                    servers, plugins, ..
+                    servers,
+                    disabled,
+                    plugins,
+                    ..
                 },
             ) => {
                 **current == **plugins
                     && slots
                         .servers
                         .get(key)
-                        .is_some_and(|current| current == servers)
+                        .is_some_and(|current| *current == declared(servers, disabled))
             }
             (Some((Slot::Invalid, _)), Install::Invalid) => true,
             _ => false,
@@ -428,6 +435,7 @@ impl WorkspaceLayer {
                 Install::Loaded {
                     workspace: workspace.clone(),
                     servers,
+                    disabled: config.disabled,
                     plugins: Arc::new(loaded),
                 }
             }
@@ -466,12 +474,20 @@ impl WorkspaceLayer {
             Install::Loaded {
                 workspace,
                 servers,
+                disabled,
                 plugins,
             } => {
                 // A replaced group's connections stop inside `start` (`McpManager::shutdown`).
-                slots.servers.insert(key.to_owned(), servers.clone());
-                self.mcp
-                    .start_with_plugins(key, workspace, servers, plugins.mcp_plugin_ids());
+                slots
+                    .servers
+                    .insert(key.to_owned(), declared(&servers, &disabled));
+                self.mcp.start_with_plugins(
+                    key,
+                    workspace,
+                    servers,
+                    disabled,
+                    plugins.mcp_plugin_ids(),
+                );
                 if let Some(sink) = self.hooks.get() {
                     sink(key, &plugins);
                 }
@@ -487,6 +503,11 @@ impl WorkspaceLayer {
         }
         true
     }
+}
+
+/// Every declaration of a group, enabled then disabled: what a re-read is compared against.
+fn declared(servers: &[McpServer], disabled: &[McpServer]) -> Vec<McpServer> {
+    servers.iter().chain(disabled).cloned().collect()
 }
 
 /// Releases an abandoned load's claim: a session open cancelled mid-load must not leave the

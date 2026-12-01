@@ -175,6 +175,7 @@ fn plugin_files() -> Vec<(String, String)> {
 
 fn plugin_view() -> Option<WorkspaceConfig> {
     Some(WorkspaceConfig {
+        disabled: Vec::new(),
         plugins: PluginSources {
             candidates: vec![PluginCandidate {
                 dir: EnvPath::new(PLUGIN_DIR),

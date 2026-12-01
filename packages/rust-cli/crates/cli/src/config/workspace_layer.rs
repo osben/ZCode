@@ -109,6 +109,15 @@ impl WorkspaceConfigLoader for Loader {
         // Only the project-origin servers: the layer's group runs the user servers itself (with the
         // workspace as their cwd base, Node `resolve(workingDirectory, cwd)`); a user server that
         // shadows a same-named project server stays out, as in Node's merge.
+        // Fork: `enabled: false` declarations of every origin, registered on the group without connecting, as the
+        // process assembly does (a project one only with its grant, like the process `mcp_disabled`).
+        let granted = trust.granted();
+        let mut disabled: Vec<McpServer> = merged
+            .disabled
+            .iter()
+            .filter(|server| server.scope != McpScope::Project || granted.contains(&server.name))
+            .cloned()
+            .collect();
         let mut servers: Vec<McpServer> = merged
             .servers
             .into_iter()
@@ -146,7 +155,9 @@ impl WorkspaceConfigLoader for Loader {
         )
         .await;
         bindings.bind(&mut servers);
+        bindings.bind(&mut disabled);
         merge::resolve_project_cwds(&mut servers, &merged.origins);
+        merge::resolve_project_cwds(&mut disabled, &merged.origins);
         debug_assert!(
             servers
                 .iter()
@@ -156,6 +167,7 @@ impl WorkspaceConfigLoader for Loader {
             tracing::debug!(warning, "configuration (workspace layer)");
         }
         Some(WorkspaceConfig {
+        disabled,
             plugins: sources,
             servers,
         })
