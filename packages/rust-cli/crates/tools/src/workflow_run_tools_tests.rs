@@ -315,7 +315,7 @@ async fn resume_answers_with_the_backgrounded_guidance_for_the_run() {
         .expect("answers");
     assert_eq!(
         text,
-        "The workflow run dwfrun-1 has been resumed and is running in the background. It is still running — you will be notified with the final output when it completes. Do not wait for it or poll it with TaskOutput; continue with other work unless the user asked you to wait."
+        "The workflow run dwfrun-1 has been resumed and is running in the background. It is still running — you will be notified with the final output when it completes. Do not poll it; continue with other work, or end your turn if the user asked you to wait."
     );
     assert_eq!(port.resumed.lock().unwrap().as_slice(), ["dwfrun-1"]);
 }

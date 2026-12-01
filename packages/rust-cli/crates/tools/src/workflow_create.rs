@@ -1349,7 +1349,7 @@ impl Tool for CreateWorkflowTool {
         let card = crate::workflow_card::card(graph_of(display.as_ref()), true, &[]);
         Ok(output_for(
             format!(
-                "The workflow script compiled cleanly and the run started in the background with ID: {run_id}. It is still running — you will be notified with the final output when it completes. Do not wait for it or poll it with TaskOutput; continue with other work unless the user asked you to wait.{settings}{where_}"
+                "The workflow script compiled cleanly and the run started in the background with ID: {run_id}. It is still running — you will be notified with the final output when it completes. Do not poll it; continue with other work, or end your turn if the user asked you to wait.{settings}{where_}"
             ),
             card,
         ))

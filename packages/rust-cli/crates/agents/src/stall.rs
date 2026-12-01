@@ -393,7 +393,7 @@ pub(crate) fn format(reminder: &Reminder) -> String {
         "If that fits what the agent is doing, do nothing and end your turn; if it is still quiet, the next report comes in about {}.",
         minutes(reminder.next_report_in_ms),
     ));
-    lines.push("Stop it with TaskStop only if you have a concrete reason to think it is stuck (for example, it waits for input that will never arrive). TaskOutput with block=false shows its current activity. Tell the user if they are waiting on it.".to_owned());
+    lines.push("Stop it with TaskStop only if you have a concrete reason to think it is stuck (for example, it waits for input that will never arrive). Tell the user if they are waiting on it.".to_owned());
     truncate_notification(&lines.join("\n"))
 }
 

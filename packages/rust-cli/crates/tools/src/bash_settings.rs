@@ -12,7 +12,7 @@ use rust_cli_prompts::Definition;
 /// “不要用 cat”一行的开头（只在没有去掉这一行时出现；两种点名写法开头相同）。
 pub(crate) const AVOID_LINE: &str = "\n- IMPORTANT: Avoid using this tool to run ";
 /// Monitor 开着时，这句之后接 Monitor 的一句（tools-more.md §19.9）。
-pub(crate) const MONITOR_ANCHOR: &str = "No `&` needed.";
+pub(crate) const MONITOR_ANCHOR: &str = "do not poll its output file while waiting.";
 /// schema 里两段带数字的说明的位置。
 pub(crate) const TIMEOUT_POINTER: &str = "/properties/timeout/description";
 pub(crate) const BACKGROUND_POINTER: &str = "/properties/run_in_background/description";
