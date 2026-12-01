@@ -1,7 +1,7 @@
 //! 修复线 F23（docs/specs/rust-cli/model.md §3.2、§6、§11）：真实 `zcode -p` 经显式覆盖（`ZCODE_MODEL_BASE_URL`）连本地
-//! 夹具。夹具不是 Anthropic 官方 API，落到“其他 Anthropic 兼容”：第三方形状的 system、没有官方专有项，WebSearch
-//! 不发（内置规则只对 `api.anthropic.com/v1` 上按模型 ID 的正则认出的官方模型打开 `supportsNativeWebSearch`）。只给测试用的
-//! `_ZCODE_ASSUME_FIRST_PARTY_BASE_URL=1` 让同一个夹具按 Anthropic 官方处理。
+//! 夹具。夹具不是 Anthropic 官方 API，落到“其他 Anthropic 兼容”：保留 Node 的 system 分段、去掉不支持的
+//! cache scope 与官方专有项，WebSearch 不发（内置规则只对 `api.anthropic.com/v1` 上按模型 ID 的正则认出的官方模型打开
+//! `supportsNativeWebSearch`）。只给测试用的 `_ZCODE_ASSUME_FIRST_PARTY_BASE_URL=1` 让同一个夹具按 Anthropic 官方处理。
 //!
 //! 工作线 F52（tools-more.md §3.2、model.md §3.3、platform.md §10）：每个请求带 `metadata.user_id`，设备身份与 App / Node
 //! 共用 `telemetry-state.json`。工作线 F84（tools-more.md §3.2，推翻 F52 的“其他的不开”）：ToolSearch 所有端点都开——
@@ -158,8 +158,25 @@ async fn a_local_gateway_gets_the_third_party_shape() {
         assert!(!text.contains(&format!("\"{field}\"")), "{field}: {text}");
     }
     let system = body["system"].as_array().unwrap();
-    assert_eq!(system.len(), 2, "{system:?}");
-    for block in system {
+    assert_eq!(system.len(), 3, "{system:?}");
+    assert_eq!(
+        system[0]["text"],
+        "You are ZCode, an interactive coding agent."
+    );
+    assert!(system[0].get("cache_control").is_none(), "{system:?}");
+    assert!(
+        system[1]["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("# Harness")),
+        "{system:?}"
+    );
+    assert!(
+        system[2]["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("# Context management")),
+        "{system:?}"
+    );
+    for block in &system[1..] {
         assert_eq!(
             block["cache_control"],
             serde_json::json!({"type": "ephemeral"})
@@ -198,8 +215,8 @@ async fn the_test_declaration_gets_the_first_party_shape() {
     assert!(offers_web_search(&body));
 }
 
-/// 工作线 F52b（model.md §6，用户决定 2026-10-22）：release 构建不读两个测试声明，设了也按网关发——第三方形状、本地
-/// ToolSearch（没有 `defer_loading` 与 `advanced-tool-use`，发布版不留在网关上发原生的后门；F84 之前是不开）。只在 release 下编译：在 packages/rust-cli 下
+/// 工作线 F52b（model.md §6，用户决定 2026-10-22）：release 构建不读两个测试声明，设了也按网关发——保留
+/// system 分段并去掉 scope、本地 ToolSearch（没有 `defer_loading` 与 `advanced-tool-use`，发布版不留在网关上发原生的后门；F84 之前是不开）。只在 release 下编译：在 packages/rust-cli 下
 /// `cargo test --release --locked -p rust-cli --test request_profiles`；debug 下的对照是上一项。
 #[cfg(not(debug_assertions))]
 #[tokio::test]
@@ -212,7 +229,15 @@ async fn a_release_build_ignores_the_test_declarations() {
     // 同 debug 下的网关形状：对话中间的 system 消息带来的 `mid-conversation-system`（工作线 F64）。
     assert_eq!(beta.as_deref(), Some("mid-conversation-system-2026-04-07"));
     assert!(body.get("diagnostics").is_none(), "{body}");
-    assert_eq!(body["system"].as_array().unwrap().len(), 2, "{body}");
+    let system = body["system"].as_array().unwrap();
+    assert_eq!(system.len(), 3, "{body}");
+    assert!(system[0].get("cache_control").is_none(), "{body}");
+    assert!(
+        system[1..]
+            .iter()
+            .all(|block| block["cache_control"] == serde_json::json!({"type": "ephemeral"})),
+        "{body}"
+    );
     assert!(!offers_web_search(&body), "{body}");
 }
 

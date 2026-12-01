@@ -87,6 +87,33 @@ afterEach(async () => {
 });
 
 describe("Memory provider-visible request body", () => {
+  it("preserves leading Anthropic system blocks and their cache boundaries", async () => {
+    const capture = await startProviderBodyCapture();
+    const adapter = createAdapter(capture.baseURL);
+
+    await sendStreamingRequest(adapter, [
+      systemMessage("identity"),
+      systemMessage("static", true),
+      systemMessage("session", true),
+      userMessage("request"),
+    ]);
+
+    expect(capture.bodies).toHaveLength(1);
+    expect(capture.bodies[0]!.system).toEqual([
+      { text: "identity", type: "text" },
+      {
+        cache_control: { type: "ephemeral" },
+        text: "static",
+        type: "text",
+      },
+      {
+        cache_control: { type: "ephemeral" },
+        text: "session",
+        type: "text",
+      },
+    ]);
+  });
+
   it("keeps default-index and semantic-recall provider bodies mutually exclusive", async () => {
     const capture = await startProviderBodyCapture();
     const adapter = createAdapter(capture.baseURL);
