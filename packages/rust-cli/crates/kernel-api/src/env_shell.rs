@@ -234,12 +234,12 @@ pub struct ShellNotice {
 /// completion notice back from the request that carries the result (specs/fork-rust-bash-notice-after-launch-ack.md).
 pub fn launched_task(text: &str) -> Option<ShellTaskId> {
     let rest = if let Some(rest) = text.strip_prefix("Command running in background with ID: ") {
-        // "...with ID: b1. Output is ..." (the id ends at the period).
-        rest.split('.').next()?
+        // "...with ID: b1. Output is ..." (the id ends at the delimiter; desktop ids can contain periods).
+        rest.split(". Output is being written to:").next()?
     } else if let Some(rest) =
         text.strip_prefix("Command was manually backgrounded by user with ID: ")
     {
-        rest.split('.').next()?
+        rest.split(". Output is being written to:").next()?
     } else {
         let (_, rest) = text.split_once("was moved to the background (ID: ")?;
         rest.split(')').next()?

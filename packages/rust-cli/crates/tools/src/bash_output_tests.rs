@@ -30,6 +30,20 @@ fn the_launch_texts_name_the_task_the_session_reads() {
         Some(task)
     );
     assert_eq!(launched_task("Command exited with code 0"), None);
+    // Desktop task ids are sanitized tool call ids and may contain periods.
+    let dotted = desktop_task_id("call.123.a");
+    assert_eq!(
+        launched_task(&backgrounded(&dotted, "/o/call.123.a-stdout.log")),
+        Some(dotted.clone())
+    );
+    assert_eq!(
+        launched_task(&backgrounded_by(
+            BackgroundReason::User,
+            &dotted,
+            "/o/x.log"
+        )),
+        Some(dotted)
+    );
 }
 
 #[test]
