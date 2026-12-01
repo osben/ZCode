@@ -29,6 +29,10 @@ Statistics (`getBranchComparison`):
 - An untracked path that also shows in the numstat (tracked in the base, deleted and then
   recreated untracked) is recomputed with `git diff --no-index --numstat -z` against a temp
   copy of the base blob. If the base blob is not readable text this throws.
+- Fork addition, not in 4.1.2 (it matches map keys only): when an untracked path is the source
+  of a detected rename (`old.txt -> new.txt` committed, `old.txt` recreated untracked), the rename
+  is split. `new.txt` becomes an addition (counted with `--no-renames`) and `old.txt` is compared
+  against the base blob like any restored file.
 - With no tracking branch the comparison is still computed; `comparisonLabel` stays `null`
   and `baseRef` is `null`. The old early return for a missing upstream is removed.
 

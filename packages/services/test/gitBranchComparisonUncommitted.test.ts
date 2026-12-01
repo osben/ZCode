@@ -126,6 +126,24 @@ describe("branch comparison with uncommitted work", () => {
     });
   });
 
+  it("reconciles a rename whose source path is recreated untracked", async () => {
+    const { workspacePath, git } = await createRepo();
+    await writeFile(join(workspacePath, "old.txt"), "one\ntwo\nthree\n");
+    await git(["add", "."]);
+    await git(["commit", "-m", "baseline"]);
+    await git(["remote", "add", "origin", "."]);
+    await git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    await git(["branch", "--set-upstream-to=origin/main", "main"]);
+    await git(["mv", "old.txt", "new.txt"]);
+    await git(["commit", "-m", "rename"]);
+    await writeFile(join(workspacePath, "old.txt"), "one\ntwo\nthree\nfour\n");
+
+    const comparison = await createGitCliRepo().getBranchComparison(workspacePath);
+    const changes = byPath(comparison.changes);
+    expect(changes.get("new.txt")).toMatchObject({ added: 3, removed: 0, kind: "added" });
+    expect(changes.get("old.txt")).toMatchObject({ added: 1, removed: 0 });
+  });
+
   it("previews an untracked file through the branch source", async () => {
     const { workspacePath, git } = await createRepo();
     await writeFile(join(workspacePath, "base.txt"), "b\n");

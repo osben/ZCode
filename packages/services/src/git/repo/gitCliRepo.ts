@@ -2099,10 +2099,36 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
       ensureGitCommandSucceeded("git diff --numstat merge-base", result);
 
       const stats = parseNumstat(result.stdout);
+      // Not in upstream 4.1.2 (it only matches map keys): rename detection can hide a base path that
+      // was recreated untracked as the source of a rename, so match rename sources as well.
+      const renameTargets = new Map<string, string>();
+      for (const [path, stat] of stats) {
+        if (stat.kind === "renamed" && stat.originalPath) {
+          renameTargets.set(stat.originalPath, path);
+        }
+      }
       for (const [path, untrackedStat] of status.untrackedStats) {
-        if (!stats.has(path)) {
+        const renamedTo = renameTargets.get(path);
+        if (!stats.has(path) && renamedTo === undefined) {
           stats.set(path, { ...untrackedStat, kind: "added" });
           continue;
+        }
+        if (renamedTo !== undefined) {
+          // Split the rename: the target becomes a plain addition and the source is compared below.
+          const added = await commandProvider.run({
+            cwd: repoRoot,
+            args: ["diff", "--numstat", "-z", "--no-renames", base, "--", renamedTo],
+            timeoutMs: DEFAULT_GIT_COMMAND_TIMEOUT_MS,
+            maxOutputBytes: DEFAULT_GIT_OUTPUT_BYTES,
+          });
+          ensureGitCommandSucceeded("git diff --numstat --no-renames", added);
+          const addedStat = parseNumstat(added.stdout).get(renamedTo);
+          stats.delete(renamedTo);
+          stats.set(renamedTo, {
+            added: addedStat?.added ?? 0,
+            removed: addedStat?.removed ?? 0,
+            kind: "added",
+          });
         }
         const baseContent = await readGitBlobPreviewContent({
           commandProvider,
