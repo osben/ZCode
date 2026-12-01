@@ -255,6 +255,7 @@ impl Pipeline {
                 hooks::event(HookEventName::PermissionRequest, &call.hooks, payload).await;
             if self.node_hooks {
                 hooks::with_risk(&mut event, tool, shown);
+                hooks::with_reason(&mut event, tool, &message);
             }
             let request = self.hooks.run(event, context.cancel.clone()).await;
             // Fork: the dispatch is kept even when the hook denies the call (HK-UP-01): its runs still ran.
@@ -673,7 +674,10 @@ impl Pipeline {
                     hooks::post_tool_use(tool.name(), &input, &output, &context),
                     machine,
                 );
-                let event = hooks::event(HookEventName::PostToolUse, &session, payload).await;
+                let mut event = hooks::event(HookEventName::PostToolUse, &session, payload).await;
+                if self.node_hooks {
+                    hooks::with_artifact_refs(&mut event, &output);
+                }
                 let mut post = self.hooks.run(event, context.cancel.clone()).await;
                 // Fork: the dispatch is kept with the call's runs (HK-UP-01).
                 self.record(

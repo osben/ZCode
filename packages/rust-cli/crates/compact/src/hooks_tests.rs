@@ -71,6 +71,16 @@ async fn session_start_runs_inside_every_compaction_before_post_compact() {
             json!({"source": "compact", "model": GLM_5_3})
         );
         assert_eq!(start.context.agent, Some(AgentId::new("agent_1")));
+        // Fork: the Node stdin names `<provider>/<model>`; the event carries no selection, which would also set the
+        // default model of its prompt hooks.
+        assert_eq!(start.context.selection, None);
+        assert_eq!(
+            start.context.node.session_model,
+            Some(format!(
+                "{}/{}",
+                request.selection.provider, request.selection.model
+            ))
+        );
         // hook 消息排在附件之后，与边界、摘要一起交给调用方提交。
         assert_eq!(
             result.restored.last().map(|message| message.id().as_str()),

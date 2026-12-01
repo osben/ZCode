@@ -558,6 +558,11 @@ impl Actor {
             return;
         };
         let (turn, prompt) = (running.turn.clone(), running.prompt.clone());
+        if matches!(event, QueryEvent::PromptBlocked { .. })
+            && let Some(running) = self.running.as_mut()
+        {
+            running.prompt_blocked = true;
+        }
         if let QueryEvent::ToolFinished { tool_use, output } = &event {
             self.ledger.tool_finished(tool_use, output);
         }
@@ -713,6 +718,7 @@ impl Actor {
         let running_run = running.run.clone();
         let turn = running.turn.clone();
         let anchor_turn = running.turn.clone();
+        let prompt_blocked = running.prompt_blocked;
         // Fork (D2): Node's appendBrowserTurnScreenshot runs after the loop completed and before TurnComplete, and
         // turnEnded follows the turn. Only a successful turn with a prompt gets the screenshot; the row goes before
         // TurnFinished so the protocol sink sends helper/turn/ended after it.
@@ -767,7 +773,12 @@ impl Actor {
         if self.continue_goal_after_set(completed).await {
             return;
         }
-        if !control && completed && self.verify_goal_after_turn(anchor_turn).await {
+        // Node's desktop prompt (`admitPrompt`) runs no post-turn goal loop, so a blocked prompt is not verified.
+        if !control
+            && completed
+            && !prompt_blocked
+            && self.verify_goal_after_turn(anchor_turn).await
+        {
             return;
         }
         self.start_next().await;

@@ -64,6 +64,9 @@ struct LoopState {
     /// Fork: the Host's automation create limit ended the tool recovery of this run: the requests carry no tools and
     /// the first reply ends the turn (specs/fork-rust-automations.md "Create limit").
     automation_limit: bool,
+    /// Fork: the tool calls the turn has run (Node `state.toolCallCount`), for the Stop hook's `toolCallCount`; a
+    /// `/goal` continuation is a new Node turn and counts from zero.
+    tool_calls: u32,
 }
 
 impl LoopState {
@@ -78,6 +81,7 @@ impl LoopState {
             stop_continuations,
             compaction: Compaction::default(),
             automation_limit: false,
+            tool_calls: 0,
         }
     }
 
@@ -108,6 +112,7 @@ impl LoopState {
         self.stop_hook_active = false;
         self.stop_blocks = 0;
         self.goal_blocks += 1;
+        self.tool_calls = 0;
         self.turn_count += 1;
         self.guards.after_stop_block();
     }
@@ -117,6 +122,7 @@ impl LoopState {
             active: self.stop_hook_active,
             blocked: self.stop_blocks,
             goals: self.goal_blocks,
+            tool_calls: self.tool_calls,
         }
     }
 }
@@ -472,14 +478,16 @@ pub(crate) async fn run(
             Responded::Aborted => Some(QueryStop::Aborted),
             // 工具的 hook 要求停止：不并入插话、不产生当步的 attachment、不做轮数检查（query.md §3，缺陷 D3）。
             Responded::HookStopped => Some(QueryStop::HookStopped),
-            Responded::AutomationLimit => {
+            Responded::AutomationLimit(calls) => {
+                state.tool_calls = state.tool_calls.saturating_add(calls);
                 automation_limit_round(&scope, &mut history, &inputs, &mut step, &mut state).await?
             }
             // Fork: the reply of a text-only continuation ends the turn: no Stop hooks, no steer drain, no recovery.
             Responded::Done(assistant, call) if state.automation_limit => {
                 conclude(&scope, &mut history, Outcome::Completed, assistant, call).await?
             }
-            Responded::ToolsFinished => {
+            Responded::ToolsFinished(calls) => {
+                state.tool_calls = state.tool_calls.saturating_add(calls);
                 tool_round(&scope, &mut history, &inputs, &mut step, &mut state).await?
             }
             Responded::Done(assistant, call) => {

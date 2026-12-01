@@ -126,6 +126,7 @@ impl Actor {
                 !self.pending.is_empty(),
             ),
             limits,
+            prompt_blocked: false,
         });
     }
 }

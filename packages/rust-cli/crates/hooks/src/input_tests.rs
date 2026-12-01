@@ -366,3 +366,167 @@ fn the_claude_code_input_has_none_of_the_node_only_fields() {
         assert!(!text.contains(key), "{key}: {text}");
     }
 }
+
+/// Fork: the inputs Node's stdin carries for Stop, PermissionRequest, UserPromptSubmit and SessionEnd
+/// (`runtime/methods/hooks.ts`, `tool/executor/hook-flow.ts`; specs/fork-rust-hook-blocked-prompt-inputs.md).
+#[test]
+fn node_input_carries_the_stop_count_the_permission_reason_and_the_attachments() {
+    use rust_cli_kernel_api::hooks::NodeHookFields;
+    let stop = node(
+        HookEventName::Stop,
+        HookContext {
+            node: NodeHookFields {
+                tool_calls: Some(3),
+                ..NodeHookFields::default()
+            },
+            ..HookContext::default()
+        },
+        json!({"stop_hook_active": false, "last_assistant_message": "done"}),
+    );
+    assert_eq!(stop["toolCallCount"], 3);
+    // Node's count is a plain number even when no tool ran.
+    let none = node(
+        HookEventName::Stop,
+        HookContext {
+            node: NodeHookFields {
+                tool_calls: Some(0),
+                ..NodeHookFields::default()
+            },
+            ..HookContext::default()
+        },
+        json!({"stop_hook_active": false}),
+    );
+    assert_eq!(none["toolCallCount"], 0);
+
+    let permission = node(
+        HookEventName::PermissionRequest,
+        HookContext {
+            node: NodeHookFields {
+                permission_reason: Some("Tool Bash requires approval".to_owned()),
+                ..NodeHookFields::default()
+            },
+            ..HookContext::default()
+        },
+        json!({"tool_name": "Bash", "tool_input": {}, "tool_use_id": "t1"}),
+    );
+    assert_eq!(permission["reason"], "Tool Bash requires approval");
+    // Rust has no request id when the hooks run, so the key is absent rather than invented.
+    assert!(permission.get("requestId").is_none());
+
+    let prompt = node(
+        HookEventName::UserPromptSubmit,
+        HookContext {
+            node: NodeHookFields {
+                attachments_summary: Some("1:file:/a.txt\n2:image:inline:12 chars".to_owned()),
+                ..NodeHookFields::default()
+            },
+            ..HookContext::default()
+        },
+        json!({"prompt": "hi"}),
+    );
+    assert_eq!(
+        prompt["attachmentsSummary"],
+        "1:file:/a.txt\n2:image:inline:12 chars"
+    );
+    // Node leaves the key out (`undefined`) for an input without files.
+    let plain = node(
+        HookEventName::UserPromptSubmit,
+        HookContext::default(),
+        json!({"prompt": "hi"}),
+    );
+    assert!(plain.get("attachmentsSummary").is_none());
+
+    let end = node(
+        HookEventName::SessionEnd,
+        HookContext::default(),
+        json!({"reason": "clear"}),
+    );
+    assert_eq!(end["reason"], "close");
+
+    let post = node(
+        HookEventName::PostToolUse,
+        HookContext {
+            node: NodeHookFields {
+                artifact_refs: vec!["/tmp/out.txt".to_owned()],
+                ..NodeHookFields::default()
+            },
+            ..HookContext::default()
+        },
+        json!({"tool_name": "Bash", "tool_input": {}, "tool_response": [], "tool_use_id": "t1"}),
+    );
+    assert_eq!(post["artifactRefs"], json!(["/tmp/out.txt"]));
+    // Node's `undefined` is an omitted key.
+    let bare = node(
+        HookEventName::PostToolUse,
+        HookContext::default(),
+        json!({"tool_name": "Bash", "tool_input": {}, "tool_response": [], "tool_use_id": "t1"}),
+    );
+    assert!(bare.get("artifactRefs").is_none());
+}
+
+/// The Node-only values are read by their own events only, and never in the Claude Code input.
+#[test]
+fn the_node_only_inputs_are_not_sent_on_other_events_or_in_the_claude_code_input() {
+    use rust_cli_kernel_api::hooks::NodeHookFields;
+    let context = HookContext {
+        node: NodeHookFields {
+            tool_calls: Some(2),
+            permission_reason: Some("r".to_owned()),
+            attachments_summary: Some("1:file".to_owned()),
+            ..NodeHookFields::default()
+        },
+        ..HookContext::default()
+    };
+    let other = node(
+        HookEventName::PreToolUse,
+        context.clone(),
+        json!({"tool_name": "Bash", "tool_input": {}, "tool_use_id": "t1"}),
+    );
+    for key in ["toolCallCount", "reason", "attachmentsSummary"] {
+        assert!(other.get(key).is_none(), "{key}");
+    }
+    let event = HookEvent {
+        context,
+        ..HookEvent::new(
+            HookEventName::Stop,
+            SessionId::new("sess_1"),
+            workspace(),
+            json!({"stop_hook_active": false}),
+        )
+    };
+    assert!(!build(&event, "/w").to_string().contains("toolCallCount"));
+    let end = HookEvent::new(
+        HookEventName::SessionEnd,
+        SessionId::new("sess_1"),
+        workspace(),
+        json!({"reason": "clear"}),
+    );
+    assert_eq!(build(&end, "/w")["reason"], "clear");
+}
+
+/// SessionStart names `<provider>/<model>` when the event carries the selection, compact included.
+#[test]
+fn node_session_start_names_the_provider_and_model() {
+    let start = node(
+        HookEventName::SessionStart,
+        HookContext {
+            selection: Some(ModelSelection::new("zhipu", "glm-5")),
+            ..HookContext::default()
+        },
+        json!({"source": "compact", "model": "glm-5"}),
+    );
+    assert_eq!(start["model"], "zhipu/glm-5");
+    // The compact event carries the model name instead of a selection.
+    let compact = node(
+        HookEventName::SessionStart,
+        HookContext {
+            node: rust_cli_kernel_api::hooks::NodeHookFields {
+                session_model: Some("zhipu/glm-5".to_owned()),
+                ..Default::default()
+            },
+            ..HookContext::default()
+        },
+        json!({"source": "compact", "model": "glm-5"}),
+    );
+    assert_eq!(compact["model"], "zhipu/glm-5");
+}

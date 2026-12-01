@@ -110,6 +110,22 @@ pub struct NodeHookFields {
     /// PostCompact: `postCompactTokenCount`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_compact_tokens: Option<u64>,
+    /// Stop: `toolCallCount`, the tool calls the turn has run so far (specs/fork-rust-hook-blocked-prompt-inputs.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<u32>,
+    /// PermissionRequest: `reason`, the text of the ask decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_reason: Option<String>,
+    /// SessionStart: `model` as `<provider>/<model>`, for an event that carries no selection (the compact one: a
+    /// selection would also change the default model of its prompt hooks).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_model: Option<String>,
+    /// PostToolUse: `artifactRefs`, the output file a result names (Node's `findArtifactPath`); empty is absent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifact_refs: Vec<String>,
+    /// UserPromptSubmit: `attachmentsSummary`, one line per attached file; absent for an input without files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments_summary: Option<String>,
 }
 
 /// hook 输入的公共字段与命令 hook 的执行上下文。全部可缺省。
