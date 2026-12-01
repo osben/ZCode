@@ -31,7 +31,11 @@ describe("Git refresh resilience", () => {
     await writeFile(join(workspacePath, "staged.txt"), "staged\n");
     await git(["add", "staged.txt"]);
     const service = createGitService();
-    const request = { workspacePath, includeIdentity: true, includeBranchComparison: true };
+    const request = {
+      workspacePath,
+      includeIdentity: true,
+      includeBranchComparison: true,
+    };
 
     const failedComparison = await service.refresh(request);
     expect(failedComparison.summary).toMatchObject({
@@ -50,7 +54,7 @@ describe("Git refresh resilience", () => {
     expect(failedComparison.branchComparison).toBeNull();
     expect(failedComparison).toHaveProperty(
       "branchComparisonError",
-      expect.stringContaining("bad revision"),
+      expect.stringContaining("Not a valid object name"),
     );
 
     await git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
@@ -84,13 +88,23 @@ describe("Git refresh resilience", () => {
       unstagedStats: new Map(),
       untrackedStats: new Map(),
     });
-    const identity = { userName: "Tester", userEmail: null, nameSource: null, emailSource: null };
+    const identity = {
+      userName: "Tester",
+      userEmail: null,
+      nameSource: null,
+      emailSource: null,
+    };
     const getIdentity = vi.fn().mockResolvedValue(identity);
     const getBranchComparison = vi
       .fn()
       .mockRejectedValue(new Error("unexpected comparison failure"));
     const service = createGitService({
-      repo: { ...createGitCliRepo(), getStatus, getIdentity, getBranchComparison },
+      repo: {
+        ...createGitCliRepo(),
+        getStatus,
+        getIdentity,
+        getBranchComparison,
+      },
     });
     const request = {
       workspacePath: summary.workspacePath,
