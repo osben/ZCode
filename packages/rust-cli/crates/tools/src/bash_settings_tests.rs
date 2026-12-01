@@ -54,7 +54,7 @@ fn each_setting_changes_only_its_own_text() {
     assert!(!description.contains("With it, `timeout`"));
     assert!(!description.contains("Avoid using this tool to run"));
     assert!(description.contains(&format!(
-        "re-invokes you when it exits. {MONITOR_ANCHOR}{}",
+        "re-invokes you when it exits. No `&` needed. You will be notified when it exits \u{2014} {MONITOR_ANCHOR}{}",
         rust_cli_prompts::monitor::bash_sentence()
     )));
     assert_eq!(

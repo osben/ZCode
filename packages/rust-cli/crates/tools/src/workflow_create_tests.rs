@@ -676,7 +676,7 @@ async fn a_clean_inline_script_is_drafted_asked_and_started_in_the_background() 
         "{text}"
     );
     assert!(
-        text.contains("Do not wait for it or poll it with TaskOutput"),
+        text.contains("Do not poll it; continue with other work, or end your turn if the user asked you to wait."),
         "{text}"
     );
     assert!(

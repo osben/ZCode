@@ -1236,7 +1236,7 @@ impl AmendWorkflowTool {
         };
         Ok(output_for(
             format!(
-                "{superseded_sentence} {started} It is still running — you will be notified with the final output when it completes. Do not wait for it or poll it with TaskOutput; continue with other work unless the user asked you to wait.{settings}{where_}"
+                "{superseded_sentence} {started} It is still running — you will be notified with the final output when it completes. Do not poll it; continue with other work, or end your turn if the user asked you to wait.{settings}{where_}"
             ),
             // The run id is in the text; the card has no graph here (the amend path draws no window display).
             crate::workflow_card::card(None, true, &[]),

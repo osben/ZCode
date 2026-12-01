@@ -369,7 +369,7 @@ impl Tool for FillWorkflowHoleTool {
                 };
                 Ok(output_for(
                     format!(
-                        "The fill joined run {} at hole \"{}\"; the branch parked there has resumed and the run keeps going in the background. {phases} Do not wait for the run.",
+                        "The fill joined run {} at hole \"{}\"; the branch parked there has resumed and the run keeps going in the background. {phases} Do not poll the run; you will be notified when it completes.",
                         input.run_id, input.hole_id
                     ),
                     crate::workflow_card::card_with_fill(

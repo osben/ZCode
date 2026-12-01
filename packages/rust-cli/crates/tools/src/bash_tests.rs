@@ -397,7 +397,7 @@ async fn interactive_sessions_have_no_background_deadline() {
     };
     let description = tool.description(&context);
     assert!(description.contains(
-        "- `run_in_background` runs the command detached: it keeps running across turns and re-invokes you when it exits. No `&` needed.\n"
+        "- `run_in_background` runs the command detached: it keeps running across turns and re-invokes you when it exits. No `&` needed. You will be notified when it exits \u{2014} do not poll its output file while waiting.\n"
     ));
     assert!(!description.contains("With it, `timeout`"));
     assert_eq!(

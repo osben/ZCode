@@ -50,7 +50,7 @@ const RESUME_UNAVAILABLE: &str = "workflow_resume_unavailable: this session cann
 const RESOLVE_UNAVAILABLE: &str = "workflow_question_answering_unavailable: this session cannot answer workflow escalations — workflow execution is not available here. This is a capability gap, not a bad question ID.";
 
 /// Node's backgrounded guidance for a resumed run (the executor's notification path follows it).
-const RESUMED_TEXT: &str = " has been resumed and is running in the background. It is still running — you will be notified with the final output when it completes. Do not wait for it or poll it with TaskOutput; continue with other work unless the user asked you to wait.";
+const RESUMED_TEXT: &str = " has been resumed and is running in the background. It is still running — you will be notified with the final output when it completes. Do not poll it; continue with other work, or end your turn if the user asked you to wait.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
