@@ -68,3 +68,42 @@ fn bfs_actions_and_flag_groups_follow_the_find_rules() {
         assert!(is_read_only(command, false), "{command}");
     }
 }
+
+/// specs/readonly-uniq-output-file.md: the same cases as
+/// apps/zcode-cli/packages/core/tests/uniq-readonly.test.ts.
+#[test]
+fn uniq_second_operand_or_unknown_option_is_not_read_only() {
+    for command in [
+        "uniq file",
+        "uniq -c file",
+        "sort x | uniq -c",
+        "uniq -f 2 file",
+        "uniq -s 1 -w 3 file",
+        "uniq --skip-fields=2 file",
+        "uniq --count --ignore-case file",
+        "uniq --all-repeated=prepend file",
+        "uniq -D file",
+        "uniq -- file",
+        "uniq",
+        "uniq -",
+        "uniq --version",
+        "uniq '*.txt'",
+    ] {
+        assert!(is_read_only(command, false), "{command}");
+    }
+    for command in [
+        "uniq in out",
+        "uniq -c in out",
+        "uniq -- in out",
+        "uniq file -c",
+        "uniq --output=x file",
+        "uniq -o x file",
+        "uniq -f x file",
+        "uniq -f",
+        "uniq *.txt",
+        "uniq a?",
+        "uniq in > out",
+    ] {
+        assert!(!is_read_only(command, false), "{command}");
+    }
+}
