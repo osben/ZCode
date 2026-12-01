@@ -48,8 +48,8 @@ Calls: `workspace/generateText` and `provider/testModelConnectivity` (Rust `prot
    is registered with that whole ref (`Context::register_requester`), so the `interaction/requestProviderRuntimeHeaders`
    request and its cancel notice carry it unchanged. Open sessions keep their path-only registration.
 2. **Usage row** (`generateText` only, not the probe). The row goes to the open session of the workspace: the session
-   registered under the identity key (`Context::open_session_in`, smallest id when several, as `workspace_config`
-   picks), through `Kernel::record_side_model_call` (the session actor's `RecordModelCall`, its own batch, no turn).
+   listed under the identity key in the live session bridge (smallest id when several, as `workspace_config` picks; a
+   closed session has left the bridge), through `Kernel::record_side_model_call` (the session actor's `RecordModelCall`, its own batch, no turn).
    - Skipped when no session is open, and when the store still holds the session as a draft (`StoreQueries::is_draft`):
      Node's insert fails the foreign key in both cases, and a Rust write would store a draft that Node never stores.
      A cold stored session is not opened for a row.
@@ -58,6 +58,12 @@ Calls: `workspace/generateText` and `provider/testModelConnectivity` (Rust `prot
      store's usual `ModelCalled` mapping.
    - Status: `completed` on a finished stream; every failure is `error`, a cancel and the 60 s timeout too (Node's
      `.catch`), with the model error kept when the port gave one (`ModelError::Cancelled` for a cancel).
+   - The row is anchored to no turn: `ModelCall.no_turn` makes the store write no `turn_id` and no
+     `parent_user_message_id` (without it the store infers the session's latest user turn). Additive field, no schema
+     change.
+   - A failure, cancel or timeout after partial output keeps the usage of the stream start and the first token time
+     (Node reads the first token from the streamed events and the usage of a failed request from its network event); the
+     stop reason and tool count only for an answered call.
    - `retry_count` counts the port's retry notices; `first_token_at` is the first non-empty text or reasoning delta.
 3. A failed row write only logs a warning (usage is an observation, as in Node); the call's answer is unchanged.
 

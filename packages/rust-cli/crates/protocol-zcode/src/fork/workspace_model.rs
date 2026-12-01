@@ -455,6 +455,28 @@ pub(super) struct Finished {
     retries: u32,
     started: u64,
     completed: u64,
+    /// What the stream delivered before it ended, kept for the usage row whatever the answer was: Node reads the
+    /// first token from the streamed events and the usage of a failed request from its network event.
+    metering: Metering,
+}
+
+#[derive(Default)]
+struct Metering {
+    usage: Usage,
+    first_token_at: Option<u64>,
+    stop: Option<StopReason>,
+    tool_calls: u32,
+}
+
+impl Metering {
+    fn of(collected: &Collected) -> Self {
+        Self {
+            usage: collected.usage,
+            first_token_at: collected.first_token_at,
+            stop: collected.stop,
+            tool_calls: u32::try_from(collected.tool_calls().len()).unwrap_or(u32::MAX),
+        }
+    }
 }
 
 /// The state of a request while its stream is read, kept outside the (possibly timed out) read.
@@ -494,12 +516,13 @@ async fn execute(
 ) -> Finished {
     let context = &server.context;
     let started = context.now();
-    let finish = |result, error, retries| Finished {
+    let finish = |result, error, retries, metering| Finished {
         result,
         error,
         retries,
         started,
         completed: context.now(),
+        metering,
     };
     let Some(port) = context.model_port() else {
         return finish(
@@ -509,6 +532,7 @@ async fn execute(
             )),
             None,
             0,
+            Metering::default(),
         );
     };
     if token.is_cancelled() {
@@ -516,6 +540,7 @@ async fn execute(
             Err(model_failure(&ModelError::Cancelled)),
             Some(ModelError::Cancelled),
             0,
+            Metering::default(),
         );
     }
     let mut stream = port.stream_with_notices(request, token.clone());
@@ -529,12 +554,13 @@ async fn execute(
         }
     };
     let retries = progress.retries;
+    let metering = Metering::of(&progress.collected);
     match outcome {
-        Some(Ok(())) => finish(Ok(progress.collected), None, retries),
-        Some(Err(error)) => finish(Err(model_failure(&error)), Some(error), retries),
+        Some(Ok(())) => finish(Ok(progress.collected), None, retries, metering),
+        Some(Err(error)) => finish(Err(model_failure(&error)), Some(error), retries, metering),
         None => {
             token.cancel();
-            finish(Err(timed_out()), None, retries)
+            finish(Err(timed_out()), None, retries, metering)
         }
     }
 }
@@ -574,10 +600,17 @@ async fn record_usage(
     finished: &Finished,
     answered: bool,
 ) {
-    let Some(session) = server.context.open_session_in(key) else {
+    // The live session bridge, as `Server::workspace_config` reads it: a closed session leaves it.
+    let Some(session) = server
+        .bridge
+        .sessions()
+        .into_iter()
+        .filter(|bridged| bridged.sink.listed_workspace() == key)
+        .map(|bridged| bridged.handle.id().clone())
+        .min_by(|a, b| a.as_str().cmp(b.as_str()))
+    else {
         return;
     };
-    let session = SessionId::new(session);
     match server.kernel.queries().is_draft(&session).await {
         Ok(false) => {}
         Ok(true) => return,
@@ -586,7 +619,7 @@ async fn record_usage(
             return;
         }
     }
-    let collected = finished.result.as_ref().ok();
+    let metering = &finished.metering;
     // Node's `.catch` writes `error` for every failure, an abort and the 60 s bound included.
     let status = if answered {
         CallStatus::Completed
@@ -601,15 +634,15 @@ async fn record_usage(
         finished.completed,
         status,
     );
-    call.first_token_at_ms = collected.and_then(|collected| collected.first_token_at);
-    call.stop_reason = collected.and_then(|collected| collected.stop);
-    call.tool_calls = collected.map_or(0, |collected| {
-        u32::try_from(collected.tool_calls().len()).unwrap_or(u32::MAX)
-    });
-    call.usage = collected
-        .map(|collected| collected.usage)
-        .filter(|usage| *usage != Usage::default());
+    call.first_token_at_ms = metering.first_token_at;
+    // Node has no result on a failure: no finish reason or tool count, but the usage and first token it saw.
+    if answered {
+        call.stop_reason = metering.stop;
+        call.tool_calls = metering.tool_calls;
+    }
+    call.usage = Some(metering.usage).filter(|usage| *usage != Usage::default());
     call.retries = finished.retries;
+    call.no_turn = true;
     call.error = finished.error.clone();
     if let Err(error) = server.kernel.record_side_model_call(&session, call).await {
         tracing::warn!(session = %session, %error, "the workspace model call usage was not stored");

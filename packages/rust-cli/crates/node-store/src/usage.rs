@@ -195,7 +195,10 @@ fn turn(ctx: &Commit<'_>) -> Result<Turn, StoreError> {
 /// `ModelCalled` → `model_usage`。assistant 消息排在同一批的前面：库里有这条消息时写
 /// `assistant_message_id`，没有提交消息（失败、丢弃的响应）时为 NULL（usage.md §2.2）。
 pub fn model_called(ctx: &Commit<'_>, call: &ModelCall) -> Result<(), StoreError> {
-    let turn = turn(ctx)?;
+    let mut turn = turn(ctx)?;
+    if call.no_turn {
+        turn.user = None;
+    }
     let stored = messages::exists(ctx.conn, call.message.as_str()).storage()?;
     // Node `querySourceForTask` 与旁路请求的名字。修 bug（F71）：以前旁路请求照写本工程的名字（标题
     // `generate_session_title`、WebFetch 摘要 `web_fetch_apply`），与 Node 的 `session_title`、`web_fetch_processing`

@@ -1,11 +1,15 @@
 //! Workspace model calls (specs/fork-rust-workspace-model-calls-offpeak.md): the workspace ref the requester session
 //! carries, and the `model_usage` row of `workspace/generateText` that goes to the open session of the workspace.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use futures_util::StreamExt;
+use futures_util::stream::{self, BoxStream};
 use rust_cli_base::TaskScope;
 use rust_cli_base::sync::LockUnpoisoned;
+use rust_cli_kernel_api::env::{EnvPath, WorkspaceRef};
 use rust_cli_kernel_api::ids::{EnvironmentId, SessionId};
 use rust_cli_kernel_api::message::{StopReason, Usage};
 use rust_cli_kernel_api::metering::{CallStatus, ModelCall};
@@ -14,10 +18,16 @@ use rust_cli_kernel_api::permission::PermissionMode;
 use rust_cli_kernel_api::provider::{
     CatalogModel, ModelCapabilities, ModelCatalog, ModelDirectory, WireProtocol,
 };
-use rust_cli_kernel_api::session_api::{CreateSession, Kernel, KernelError, SessionHandle};
+use rust_cli_kernel_api::session_api::{
+    Ack, CommandEnvelope, CreateSession, Kernel, KernelError, SequencedEvent, SessionHandle,
+    SessionView,
+};
 use rust_cli_kernel_api::side_request::SideSource;
 use rust_cli_kernel_api::store::{SessionFilter, SessionSummary, StoreQueries};
-use rust_cli_kernel_api::testing::{FixedClock, MemoryStore, ScriptedModel, selection};
+use rust_cli_kernel_api::store::{SessionKind, SessionMeta};
+use rust_cli_kernel_api::testing::{
+    FixedClock, HandleOverride, MemoryStore, ScriptedModel, selection,
+};
 use rust_cli_protocol_core::connection::{self, Options};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
@@ -32,6 +42,58 @@ struct RowKernel {
     rows: Mutex<Vec<(SessionId, ModelCall)>>,
     /// The store refuses the row, as a full disk would.
     refuse: bool,
+    handles: Mutex<HashMap<String, Arc<dyn SessionHandle>>>,
+}
+
+/// An idle open session.
+struct Idle {
+    id: SessionId,
+    view: SessionView,
+}
+
+#[async_trait]
+impl HandleOverride for Idle {
+    fn id(&self) -> &SessionId {
+        &self.id
+    }
+
+    async fn send(&self, _command: CommandEnvelope) -> Ack {
+        Ack::Duplicate
+    }
+
+    fn subscribe(&self, _after: Option<u64>) -> BoxStream<'static, SequencedEvent> {
+        stream::empty().boxed()
+    }
+
+    async fn view(&self) -> Result<SessionView, KernelError> {
+        Ok(self.view.clone())
+    }
+}
+
+/// Opens session `id` listed under `workspace` in the server's live bridge.
+async fn open(server: &Server, kernel: &RowKernel, id: &str, workspace: &str) {
+    let meta = SessionMeta {
+        id: SessionId::new(id),
+        kind: SessionKind::Interactive,
+        parent: None,
+        workspace: WorkspaceRef {
+            environment: EnvironmentId::new("local"),
+            root: EnvPath::new(workspace),
+        },
+        title: String::new(),
+        trace: rust_cli_kernel_api::ids::TraceId::new("trace"),
+        created_at_ms: 1000,
+        incognito: None,
+    };
+    let handle = Idle {
+        id: SessionId::new(id),
+        view: SessionView::new(meta, Vec::new(), selection(), PermissionMode::Default),
+    };
+    kernel
+        .handles
+        .lock_unpoisoned()
+        .insert(id.to_owned(), Arc::new(handle));
+    server.live(&SessionId::new(id)).await.unwrap();
 }
 
 #[async_trait]
@@ -48,11 +110,15 @@ impl Kernel for RowKernel {
 
     async fn open_session(
         &self,
-        _session: &SessionId,
+        session: &SessionId,
     ) -> Result<Arc<dyn SessionHandle>, KernelError> {
-        Err(KernelError::Unsupported {
-            what: "open".to_owned(),
-        })
+        self.handles
+            .lock_unpoisoned()
+            .get(session.as_str())
+            .cloned()
+            .ok_or_else(|| KernelError::NotFound {
+                session: session.clone(),
+            })
     }
 
     async fn list_sessions(
@@ -117,6 +183,7 @@ fn start(model: Arc<ScriptedModel>, refuse: bool) -> (TaskScope, Arc<Server>, Ar
         store: Arc::new(MemoryStore::default()),
         rows: Mutex::new(Vec::new()),
         refuse,
+        handles: Mutex::new(HashMap::new()),
     });
     let server = Arc::new(Server::new(
         context,
@@ -182,7 +249,7 @@ fn remote() -> Value {
 async fn an_open_session_of_the_workspace_gets_one_row() {
     let model = Arc::new(ScriptedModel::new(vec![finished("fix: a")]));
     let (_scope, server, kernel) = start(model, false);
-    server.context.register("s1", "/w");
+    open(&server, &kernel, "s1", "/w").await;
 
     let result = generate_text(&server, &params(local(), "git_commit_message"))
         .await
@@ -208,7 +275,7 @@ async fn an_open_session_of_the_workspace_gets_one_row() {
 async fn another_source_is_stored_as_workspace_generate_text() {
     let model = Arc::new(ScriptedModel::new(vec![finished("x")]));
     let (_scope, server, kernel) = start(model, false);
-    server.context.register("s1", "/w");
+    open(&server, &kernel, "s1", "/w").await;
     generate_text(&server, &params(local(), "test_sidecar_page"))
         .await
         .unwrap();
@@ -222,10 +289,8 @@ async fn another_source_is_stored_as_workspace_generate_text() {
 async fn the_row_goes_to_the_session_of_the_identity_key() {
     let model = Arc::new(ScriptedModel::new(vec![finished("x")]));
     let (_scope, server, kernel) = start(model, false);
-    server.context.register("local-s", "/srv/w");
-    server
-        .context
-        .register("remote-s", "remote:ssh:h:22:u:/srv/w");
+    open(&server, &kernel, "local-s", "/srv/w").await;
+    open(&server, &kernel, "remote-s", "remote:ssh:h:22:u:/srv/w").await;
     generate_text(&server, &params(remote(), "git_commit_message"))
         .await
         .unwrap();
@@ -245,7 +310,7 @@ async fn no_open_session_and_a_draft_store_no_row() {
         .unwrap();
     assert!(kernel.rows.lock_unpoisoned().is_empty());
 
-    server.context.register("s1", "/w");
+    open(&server, &kernel, "s1", "/w").await;
     kernel.store.mark_draft(&SessionId::new("s1"));
     generate_text(&server, &params(local(), "git_commit_message"))
         .await
@@ -257,7 +322,7 @@ async fn no_open_session_and_a_draft_store_no_row() {
 async fn the_connectivity_probe_stores_no_row() {
     let model = Arc::new(ScriptedModel::new(vec![finished("ok")]));
     let (_scope, server, kernel) = start(model, false);
-    server.context.register("s1", "/w");
+    open(&server, &kernel, "s1", "/w").await;
     let probe = json!({"workspace": local(), "selection": {"providerId": "p", "modelId": "small"}});
     test_connectivity(&server, &probe).await.unwrap();
     assert!(kernel.rows.lock_unpoisoned().is_empty());
@@ -269,7 +334,7 @@ async fn a_failed_call_stores_an_error_row() {
         message: "reset".to_owned(),
     })]]));
     let (_scope, server, kernel) = start(model, false);
-    server.context.register("s1", "/w");
+    open(&server, &kernel, "s1", "/w").await;
     let error = generate_text(&server, &params(local(), "git_commit_message"))
         .await
         .unwrap_err();
@@ -286,7 +351,7 @@ async fn a_cancelled_call_stores_an_error_row() {
     let gate = Arc::new(Notify::new());
     let model = Arc::new(ScriptedModel::new(vec![finished("never")]).gated(gate));
     let (_scope, server, kernel) = start(model.clone(), false);
-    server.context.register("s1", "/w");
+    open(&server, &kernel, "s1", "/w").await;
     let mut request = params(local(), "git_commit_message");
     request["operationId"] = json!("op-1");
     let running = tokio::spawn({
@@ -310,7 +375,7 @@ async fn a_cancelled_call_stores_an_error_row() {
 async fn a_refused_row_does_not_fail_the_call() {
     let model = Arc::new(ScriptedModel::new(vec![finished("kept")]));
     let (_scope, server, kernel) = start(model, true);
-    server.context.register("s1", "/w");
+    open(&server, &kernel, "s1", "/w").await;
     let result = generate_text(&server, &params(local(), "git_commit_message"))
         .await
         .unwrap();
@@ -355,10 +420,6 @@ async fn the_requester_carries_the_whole_workspace_ref() {
             server.context.workspace_of(session.as_str()).as_deref(),
             Some("/srv/w")
         );
-        assert_eq!(
-            server.context.open_session_in("remote:ssh:h:22:u:/srv/w"),
-            None
-        );
         gate.notify_one();
         running.await.unwrap().unwrap();
         assert_eq!(server.context.workspace_ref(session.as_str()), None);
@@ -386,4 +447,44 @@ fn the_workspace_ref_is_normalized() {
             "remoteSessionId": "r", "workspaceKey": "remote:docker:c:/srv/w"})
     );
     assert_eq!(key, "remote:docker:c:/srv/w");
+}
+
+/// A closed session leaves the live bridge, so the row goes to the next open one, never to the closed smallest id.
+#[tokio::test]
+async fn a_closed_session_is_not_picked() {
+    let model = Arc::new(ScriptedModel::new(vec![finished("x")]));
+    let (_scope, server, kernel) = start(model, false);
+    open(&server, &kernel, "a", "/w").await;
+    open(&server, &kernel, "b", "/w").await;
+    server.bridge.close(&SessionId::new("a"));
+    generate_text(&server, &params(local(), "git_commit_message"))
+        .await
+        .unwrap();
+    let rows = kernel.rows.lock_unpoisoned();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0.as_str(), "b");
+}
+
+/// A stream that fails after partial output keeps what it delivered: the usage of its start and the first token time
+/// (Node reads both from the streamed and network events, not from a result).
+#[tokio::test]
+async fn a_failure_after_partial_output_keeps_the_metering() {
+    let mut events = finished("par");
+    events.truncate(3);
+    events.push(Err(ModelError::Network {
+        message: "reset".to_owned(),
+    }));
+    let model = Arc::new(ScriptedModel::new(vec![events]));
+    let (_scope, server, kernel) = start(model, false);
+    open(&server, &kernel, "s1", "/w").await;
+    generate_text(&server, &params(local(), "git_commit_message"))
+        .await
+        .unwrap_err();
+    let rows = kernel.rows.lock_unpoisoned();
+    let call = &rows[0].1;
+    assert_eq!(call.status, CallStatus::Error);
+    assert_eq!(call.usage.unwrap().input_tokens, 7);
+    assert!(call.first_token_at_ms.is_some());
+    assert_eq!(call.stop_reason, None);
+    assert!(call.no_turn);
 }

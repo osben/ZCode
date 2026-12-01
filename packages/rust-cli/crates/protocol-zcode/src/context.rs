@@ -473,18 +473,6 @@ impl Context {
         )
     }
 
-    /// Fork: the open session of the workspace listed under `key` (Node finds the first open record whose
-    /// `workspaceKey` matches); with several, the smallest id, as `Server::workspace_config` picks. Requester sessions
-    /// of workspace calls are not open sessions and never match.
-    pub(crate) fn open_session_in(&self, key: &str) -> Option<String> {
-        self.sessions
-            .lock_unpoisoned()
-            .iter()
-            .filter(|(_, workspace)| workspace.as_str() == key)
-            .map(|(session, _)| session.clone())
-            .min()
-    }
-
     pub fn now(&self) -> u64 {
         self.clock.now_ms()
     }
