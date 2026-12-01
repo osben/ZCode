@@ -66,19 +66,34 @@ pub async fn apply(
     session: &SessionId,
     artifacts: &dyn ArtifactStore,
 ) -> ToolOutput {
+    apply_located(output, tool, declared, session, artifacts)
+        .await
+        .0
+}
+
+/// [`apply`] that also names the artifact it persisted (the `zcode-artifact://` URI), for the PostToolUse hook's
+/// `artifactRefs` (Node's budget artifact, `result-serialization.ts` `resolvedArtifactPath`).
+pub async fn apply_located(
+    output: ToolOutput,
+    tool: &str,
+    declared: Option<Limit>,
+    session: &SessionId,
+    artifacts: &dyn ArtifactStore,
+) -> (ToolOutput, Option<String>) {
     let Some(parts) = texts(&output) else {
-        return output;
+        return (output, None);
     };
     if parts.iter().all(|part| part.trim().is_empty()) {
-        return ToolOutput {
+        let placeholder = ToolOutput {
             content: vec![ToolResultContent::Text {
                 text: format!("({tool} completed with no output)"),
             }],
             ..output
         };
+        return (placeholder, None);
     }
     let Some(declared) = declared else {
-        return output;
+        return (output, None);
     };
     let within = match declared {
         Limit::Chars(limit) => {
@@ -89,16 +104,17 @@ pub async fn apply(
         }
     };
     if within {
-        return output;
+        return (output, None);
     }
     // Node `serializeToolResult` with strategy truncate: the cut is kept inline, nothing is persisted.
     if let Limit::Truncate(limit) = declared {
-        return ToolOutput {
+        let cut = ToolOutput {
             content: vec![ToolResultContent::Text {
                 text: truncate_to_budget(&parts, limit, "truncate"),
             }],
             ..output
         };
+        return (cut, None);
     }
     // 单段文本存原文；多段存 JSON（`JSON.stringify(blocks, null, 2)` 的写法）。
     let (body, media_type) = match parts.as_slice() {
@@ -113,24 +129,27 @@ pub async fn apply(
         }
     };
     let persisted = match declared {
-        Limit::Chars(_) => persisted_output::persist(artifacts, session, &body, media_type).await,
+        Limit::Chars(_) => {
+            persisted_output::persist_located(artifacts, session, &body, media_type).await
+        }
         Limit::Bytes(_) => {
-            persisted_output::persist_generic(artifacts, session, &body, media_type).await
+            persisted_output::persist_generic_located(artifacts, session, &body, media_type).await
         }
         // Returned above: a truncate budget never persists.
-        Limit::Truncate(_) => return output,
+        Limit::Truncate(_) => return (output, None),
     };
-    let text = match (persisted, declared) {
-        (Ok(text), _) => text,
+    let (text, location) = match (persisted, declared) {
+        (Ok((text, location)), _) => (text, Some(location)),
         // Node `serializeToolResult`: a byte budget that cannot persist falls back to its head truncation.
-        (Err(_), Limit::Bytes(limit)) => truncate_to_budget(&parts, limit, "artifact"),
+        (Err(_), Limit::Bytes(limit)) => (truncate_to_budget(&parts, limit, "artifact"), None),
         // 存不下时原样返回。
-        (Err(_), Limit::Chars(_) | Limit::Truncate(_)) => return output,
+        (Err(_), Limit::Chars(_) | Limit::Truncate(_)) => return (output, None),
     };
-    ToolOutput {
+    let persisted = ToolOutput {
         content: vec![ToolResultContent::Text { text }],
         ..output
-    }
+    };
+    (persisted, location)
 }
 
 /// Node `fitContentWithSuffix(content, maxModelBytes, suffix, "head")` over `modelMessageContentToText` (the non-empty

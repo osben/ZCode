@@ -59,6 +59,10 @@ pub struct Pipeline {
     /// Fork (node_desktop): the call's hook dispatches travel back in [`ToolExecution`] for the executor to report
     /// (specs/fork-rust-agent-parity.md HK-UP-01).
     hook_rows: bool,
+    /// Fork (node_desktop): the id source for the permission asks of this pipeline. The PermissionRequest hook input
+    /// carries Node's `requestId`, so the id is minted here, before the hooks, and travels on the request
+    /// (`InteractionRequest::Permission.interaction`) to the owner that registers the ask. Without it the owner mints.
+    interaction_ids: Option<Arc<dyn rust_cli_kernel_api::clock::Ids>>,
 }
 
 /// 子代理里的询问被拒时的结果文字（主线程是 [`REJECT_MESSAGE`]，docs/specs/rust-cli/agents.md §4.1.1）。
@@ -142,7 +146,16 @@ impl Pipeline {
             incognito: None,
             node_hooks: false,
             hook_rows: false,
+            interaction_ids: None,
         }
+    }
+
+    /// Fork (node_desktop): mint the id of a permission ask before its PermissionRequest hooks run (Node's `requestId`,
+    /// specs/fork-rust-hook-request-id-artifact-refs.md).
+    #[must_use]
+    pub fn with_interaction_ids(mut self, ids: Arc<dyn rust_cli_kernel_api::clock::Ids>) -> Self {
+        self.interaction_ids = Some(ids);
+        self
     }
 
     /// Fork: Node's hook semantics (the Node desktop agent): PreToolUse messages after the tool result, before the
@@ -244,6 +257,7 @@ impl Pipeline {
         // `resolveInput`, SaveWorkflow's destination facts); the call itself runs on the admitted input.
         let resolved = tool.ask_input(&context.tool_use);
         let shown = resolved.as_ref().unwrap_or(input);
+        let mut interaction = None;
         if !once {
             let mut payload = hooks::permission_request(tool.name(), shown, &suggestions);
             // Node's PermissionRequest input carries the call id (`toolCallId`, alias `tool_use_id`).
@@ -256,6 +270,9 @@ impl Pipeline {
             if self.node_hooks {
                 hooks::with_risk(&mut event, tool, shown);
                 hooks::with_reason(&mut event, tool, &message);
+                interaction = self.interaction_ids.as_ref().map(|ids| ids.interaction());
+                event.context.node.request_id =
+                    interaction.as_ref().map(|id| id.as_str().to_owned());
             }
             let request = self.hooks.run(event, context.cancel.clone()).await;
             // Fork: the dispatch is kept even when the hook denies the call (HK-UP-01): its runs still ran.
@@ -285,7 +302,8 @@ impl Pipeline {
             once,
             independent,
         };
-        self.prompt(tool, input, asking, call, messages).await
+        self.prompt(tool, input, asking, call, messages, interaction)
+            .await
     }
 
     /// Fork (project memory, specs/fork-rust-project-memory.md slice 3): Node's recheck of the input a PermissionRequest hook
@@ -322,7 +340,9 @@ impl Pipeline {
                     once,
                     independent,
                 };
-                let answered = self.prompt(tool, &updated, asking, call, messages).await?;
+                let answered = self
+                    .prompt(tool, &updated, asking, call, messages, None)
+                    .await?;
                 Ok(answered.unwrap_or(updated))
             }
             Some(PermissionDecision::Allow { .. } | PermissionDecision::Passthrough) | None => {
@@ -340,6 +360,7 @@ impl Pipeline {
         asking: Asking,
         call: &Routed,
         messages: &mut HookMessages,
+        interaction: Option<rust_cli_kernel_api::ids::InteractionId>,
     ) -> Result<Option<Value>, ToolOutput> {
         let context = &call.context;
         let Asking {
@@ -353,6 +374,7 @@ impl Pipeline {
         // “不再询问”一行的种子与建议规则出自同一套命令分析（shell-permissions.md §4.10）；前端不再自己算（F133）。
         let rule_seed = rust_cli_policy::ask_rule_seed(tool.name(), input, &suggestions);
         let request = InteractionRequest::Permission {
+            interaction,
             origin: None,
             tool_use: context.tool_use.clone(),
             tool: tool.name().to_owned(),
@@ -675,8 +697,21 @@ impl Pipeline {
                     machine,
                 );
                 let mut event = hooks::event(HookEventName::PostToolUse, &session, payload).await;
+                // Node serializes the result, the budget artifact included, before PostToolUse and hands the hook that
+                // artifact (`runPostToolUseHooks`). Under Node hooks the budget runs first for the same reason; the hook
+                // still sees the raw output.
+                let mut budgeted = None;
                 if self.node_hooks {
-                    hooks::with_artifact_refs(&mut event, &output);
+                    let (kept, artifact) = budget::apply_located(
+                        output.clone(),
+                        tool.name(),
+                        budget::Limit::of(tool),
+                        &context.session,
+                        context.artifacts.as_ref(),
+                    )
+                    .await;
+                    hooks::with_artifact_refs(&mut event, &output, artifact.as_deref());
+                    budgeted = Some(kept);
                 }
                 let mut post = self.hooks.run(event, context.cancel.clone()).await;
                 // Fork: the dispatch is kept with the call's runs (HK-UP-01).
@@ -691,18 +726,29 @@ impl Pipeline {
                 // 工具自己的后续消息（Skill 的正文）排在 PostToolUse 的消息之后
                 // （docs/specs/rust-cli/ext.md §2.4）。
                 messages.after.append(&mut new_messages);
+                // A hook that rewrites the output gets the budget applied to the rewrite, so the budget run for the
+                // hook's artifact reference is dropped (an artifact left unreferenced, only for a rewritten oversized
+                // result).
                 if let Some(replacement) = post.updated_tool_output.take() {
                     hooks::replace_output(&mut output, replacement);
+                    budgeted = None;
                 }
                 // hook 看到的是原始结果；给模型的结果再按预算落盘（在 hook 之后持久化）。
-                budget::apply(
-                    output,
-                    tool.name(),
-                    budget::Limit::of(tool),
-                    &context.session,
-                    context.artifacts.as_ref(),
-                )
-                .await
+                let mut settled = match budgeted {
+                    Some(kept) => kept,
+                    None => {
+                        budget::apply(
+                            output,
+                            tool.name(),
+                            budget::Limit::of(tool),
+                            &context.session,
+                            context.artifacts.as_ref(),
+                        )
+                        .await
+                    }
+                };
+                hooks::drop_hook_only_display(&mut settled);
+                settled
             }
             Err(failure) => {
                 // Fork: a call stopped on its own keeps its display and reaches the model as its own message (Node keeps

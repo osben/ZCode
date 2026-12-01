@@ -1002,6 +1002,7 @@ impl rust_cli_kernel_api::testing::HandleOverride for GrantHandle {
             .iter()
             .map(|id| {
                 let request = rust_cli_kernel_api::orchestration::InteractionRequest::Permission {
+                    interaction: None,
                     origin: None,
                     tool_use: ToolUseId::new("toolu_1"),
                     tool: "Bash".into(),
@@ -1197,6 +1198,7 @@ fn only_a_normal_ask_offers_always_allow() {
     use rust_cli_kernel_api::ids::ToolUseId;
     use rust_cli_kernel_api::orchestration::InteractionRequest;
     let ask = |once: bool, independent: bool| InteractionRequest::Permission {
+        interaction: None,
         origin: None,
         tool_use: ToolUseId::new("toolu_1"),
         tool: "Bash".into(),
@@ -1233,6 +1235,7 @@ fn allow_always_without_suggestions_remembers_nodes_default_rule() {
     const TOOL: &str = "mcp__plugin_e2e-mcp-mention_mention__mention_search";
     let ask = |input: serde_json::Value, suggestions: Vec<PermissionRule>| {
         InteractionRequest::Permission {
+            interaction: None,
             origin: None,
             tool_use: ToolUseId::new("toolu_1"),
             tool: TOOL.into(),
@@ -1318,6 +1321,7 @@ fn a_session_ask_offers_the_session_allow_in_place_of_the_project_option() {
     use rust_cli_kernel_api::ids::ToolUseId;
     use rust_cli_kernel_api::orchestration::{InteractionRequest, PermissionAnswer};
     let ask = |session_allow: bool| InteractionRequest::Permission {
+        interaction: None,
         origin: None,
         tool_use: ToolUseId::new("toolu_1"),
         tool: "app__search".into(),
@@ -1817,6 +1821,7 @@ fn a_workflow_window_answers_refine_and_carries_the_settings_with_an_approval() 
     use rust_cli_kernel_api::ids::ToolUseId;
     use rust_cli_kernel_api::orchestration::{InteractionRequest, PermissionAnswer};
     let ask = |tool: &str| InteractionRequest::Permission {
+        interaction: None,
         origin: None,
         tool_use: ToolUseId::new("toolu_1"),
         tool: tool.to_owned(),

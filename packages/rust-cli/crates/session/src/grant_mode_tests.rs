@@ -321,3 +321,19 @@ async fn a_grant_for_an_ask_no_longer_pending_changes_nothing() {
     );
     assert_eq!(session.view().await.unwrap().mode, PermissionMode::Default);
 }
+
+/// Fork: an ask that arrives with its id (the pipeline mints it before the PermissionRequest hooks, so the hook's
+/// `requestId` is the id the App answers) is registered under that id; the actor mints none of its own.
+#[tokio::test]
+async fn a_preset_id_is_the_id_the_ask_is_registered_under() {
+    let scope = TaskScope::root("test", |_| {});
+    let (session, _events, interaction) =
+        permission_session(&scope, serde_json::json!({"interaction": "perm_preset_1"})).await;
+    assert_eq!(interaction.as_str(), "perm_preset_1");
+    let view = session.view().await.unwrap();
+    assert!(
+        view.pending
+            .iter()
+            .any(|(id, _)| id.as_str() == "perm_preset_1")
+    );
+}

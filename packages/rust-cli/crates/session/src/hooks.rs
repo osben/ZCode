@@ -15,7 +15,6 @@ use rust_cli_kernel_api::message::{ContentBlock, Message};
 use rust_cli_kernel_api::model::ModelSelection;
 use rust_cli_kernel_api::orchestration::InteractionRequest;
 use rust_cli_kernel_api::permission::PermissionMode;
-use rust_cli_kernel_api::persisted_output::ARTIFACT_SCHEME;
 use rust_cli_kernel_api::session_api::{Delivery, EndReason, QueuedInput, StartSource};
 use rust_cli_kernel_api::store::{Fact, SessionMeta, StoreError};
 use serde_json::{Map, Value, json};
@@ -350,10 +349,23 @@ mod tests;
 mod early_interrupt_tests;
 
 /// Fork: Node's `attachmentsSummary` of the UserPromptSubmit input (`runtime/methods/hooks.ts`
-/// `summarizeTurnAttachments`): one line per attached file, `<n>:<type>:<path>` for a file with a path,
-/// `<n>:<type>:inline:<len> chars` for one held as stored content, else `<n>:<type>`; `None` without files. Node's
-/// `type` is `image`, `video`, `pdf` or `file`, read from the media type here.
+/// `summarizeTurnAttachments`): one line per attached file, `<n>:<type>:<path>` for an attachment with a path,
+/// `<n>:<type>:inline:<len> chars` for one with only content, else `<n>:<type>`; `None` without files. Node's `type` is
+/// `image`, `video`, `pdf` or `file`, read from the media type here.
+///
+/// The App's refs reach Node as `mapAttachmentRef` (`zcode-protocol-v4/commands/attachment-refs.ts`) maps them, and the
+/// line follows that attachment:
+/// - a local path ref is the `path`;
+/// - a URI ref (`zcode-artifact://`) of an image, video or PDF is `content` (the URI) with `path` set to the file name,
+///   so the line shows the file name;
+/// - a URI ref of a text material (topic history, clipboard text) is the `content` alone, typed `file`: the URI length;
+/// - any other URI ref is a text file read back up to 64 KiB, `content` (the decoded text) with `path` the file name; a
+///   larger one has neither (Node keeps only the display metadata), so the line is the type.
+///
+/// A file with no ref at all (not sent by the App) falls back to its stored copy's length.
 pub(crate) fn attachments_summary(content: &[ContentBlock]) -> Option<String> {
+    /// Node's `INLINE_TEXT_ATTACHMENT_MAX_BYTES`.
+    const INLINE_TEXT_MAX_BYTES: u64 = 64 * 1024;
     let lines: Vec<String> = content
         .iter()
         .filter_map(|block| match block {
@@ -362,27 +374,51 @@ pub(crate) fn attachments_summary(content: &[ContentBlock]) -> Option<String> {
         })
         .enumerate()
         .map(|(index, file)| {
+            let number = index + 1;
             let kind = match file.mime.as_str() {
                 mime if mime.starts_with("image/") => "image",
                 mime if mime.starts_with("video/") => "video",
                 "application/pdf" => "pdf",
                 _ => "file",
             };
-            let number = index + 1;
-            // A session artifact ref is stored content in Node (`content` holds the artifact URI), a local path is `path`.
-            let inline = |uri: &str| {
+            let inline = |kind: &str, uri: &str| {
                 format!(
                     "{number}:{kind}:inline:{} chars",
                     rust_cli_base::js::string::utf16_len(uri)
                 )
             };
             match (file.reference.as_deref(), file.stored.as_deref()) {
-                (Some(uri), _) if uri.starts_with(ARTIFACT_SCHEME) => inline(uri),
+                (Some(uri), _) if is_uri_ref(uri) => {
+                    if file.material.is_some() {
+                        inline("file", uri)
+                    } else if kind != "file" {
+                        match file.name.as_str() {
+                            "" => inline(kind, uri),
+                            name => format!("{number}:{kind}:{name}"),
+                        }
+                    } else if file.bytes > INLINE_TEXT_MAX_BYTES || file.name.is_empty() {
+                        format!("{number}:file")
+                    } else {
+                        format!("{number}:file:{}", file.name)
+                    }
+                }
                 (Some(path), _) if !path.is_empty() => format!("{number}:{kind}:{path}"),
-                (_, Some(uri)) if !uri.is_empty() => inline(uri),
+                (_, Some(uri)) if !uri.is_empty() => inline(kind, uri),
                 _ => format!("{number}:{kind}"),
             }
         })
         .collect();
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// Node's `isUriAttachmentRef`: `^[a-zA-Z][a-zA-Z\d+.-]*://`.
+fn is_uri_ref(reference: &str) -> bool {
+    let Some((scheme, _)) = reference.split_once("://") else {
+        return false;
+    };
+    let mut chars = scheme.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
 }

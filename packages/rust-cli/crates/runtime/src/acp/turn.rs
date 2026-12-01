@@ -809,6 +809,7 @@ impl Turn<'_> {
             input["detail"] = json!(detail);
         }
         let request = InteractionRequest::Permission {
+            interaction: None,
             tool_use,
             tool,
             input,

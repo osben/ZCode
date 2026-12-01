@@ -163,6 +163,9 @@ fn node_fields(input: &mut Map<String, Value>, event: &HookEvent) {
             if let Some(reason) = &node.permission_reason {
                 input.insert("reason".to_owned(), Value::from(reason.as_str()));
             }
+            if let Some(request_id) = &node.request_id {
+                input.insert("requestId".to_owned(), Value::from(request_id.as_str()));
+            }
         }
         HookEventName::UserPromptSubmit => {
             if let Some(summary) = &node.attachments_summary {

@@ -95,14 +95,27 @@ pub async fn persist_generic(
     body: &str,
     media_type: &str,
 ) -> Result<String, StoreError> {
+    persist_generic_located(artifacts, session, body, media_type)
+        .await
+        .map(|(text, _)| text)
+}
+
+/// [`persist_generic`] that also returns the artifact's location (the `zcode-artifact://` URI).
+pub async fn persist_generic_located(
+    artifacts: &dyn ArtifactStore,
+    session: &SessionId,
+    body: &str,
+    media_type: &str,
+) -> Result<(String, String), StoreError> {
     let location = store(artifacts, session, body, media_type).await?;
     let (shown, more) = preview(body);
-    Ok(format!(
+    let text = format!(
         "{OPEN}\nOutput too large ({}). Full output saved to: {location}\n\nPreview (first {}):\n{shown}{}{CLOSE}",
         format_decimal_bytes(u64::try_from(body.len()).unwrap_or(u64::MAX)),
         format_decimal_bytes(PREVIEW_UNITS as u64),
         if more { "\n...\n" } else { "\n" }
-    ))
+    );
+    Ok((text, location))
 }
 
 async fn store(
@@ -133,9 +146,22 @@ pub async fn persist(
     body: &str,
     media_type: &str,
 ) -> Result<String, StoreError> {
+    persist_located(artifacts, session, body, media_type)
+        .await
+        .map(|(text, _)| text)
+}
+
+/// [`persist`] that also returns the artifact's location (the `zcode-artifact://` URI).
+pub async fn persist_located(
+    artifacts: &dyn ArtifactStore,
+    session: &SessionId,
+    body: &str,
+    media_type: &str,
+) -> Result<(String, String), StoreError> {
     let location = store(artifacts, session, body, media_type).await?;
     let (shown, more) = preview(body);
-    Ok(message(&location, utf16_len(body), shown, more))
+    let text = message(&location, utf16_len(body), shown, more);
+    Ok((text, location))
 }
 
 #[cfg(test)]

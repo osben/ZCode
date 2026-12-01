@@ -84,8 +84,7 @@ JSON `undefined` is left out of Node's stdin, so "absent" below means the key is
 
 ### Known differences left
 
-- `requestId` is absent; `artifactRefs` misses the budget artifact and background Bash.
-- `attachmentsSummary` for a web-remote attachment uses the App's artifact URI length, not the length of the URI Node
-  would store the content under. Raw `Image` / `Video` blocks (TUI paste) are not summarized; the Node stdin is only
-  built for the desktop app-server, which sends `File` blocks. Node's `url` attachment type has no Rust source.
-- `reason` of PermissionRequest is Rust's decision text.
+Closed by `specs/fork-rust-hook-request-id-artifact-refs.md`: `requestId`, the budget and background Bash parts of
+`artifactRefs`, and the `attachmentsSummary` lines for URI refs (the table rows above for those three fields describe the
+state before it). Still open: the `url` attachment type and TUI pasted `Image` / `Video` blocks have no Rust source, and
+`reason` of PermissionRequest is Rust's decision text.

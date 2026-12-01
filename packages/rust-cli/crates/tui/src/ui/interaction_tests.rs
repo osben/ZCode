@@ -41,6 +41,7 @@ fn ask(app: &mut App, id: &str, request: InteractionRequest, now: Instant) {
 
 fn bash(command: &str, suggestions: &[&str]) -> InteractionRequest {
     InteractionRequest::Permission {
+        interaction: None,
         origin: None,
         machine: Default::default(),
         tool_use: ToolUseId::new("tu1"),

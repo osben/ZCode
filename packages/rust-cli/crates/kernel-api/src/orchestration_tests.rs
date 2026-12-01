@@ -139,6 +139,7 @@ fn the_ask_proxy_has_no_lasting_entry_unless_overridden() {
 #[tokio::test]
 async fn no_one_to_ask_answers_by_the_kind_of_question() {
     let permission = InteractionRequest::Permission {
+        interaction: None,
         origin: None,
         tool_use: ToolUseId::new("toolu_1"),
         tool: "Bash".to_owned(),

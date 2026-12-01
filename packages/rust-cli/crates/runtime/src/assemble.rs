@@ -392,15 +392,19 @@ pub(crate) fn pipeline(
     hooks: &Arc<HookEngine>,
     node_desktop: bool,
 ) -> Arc<Pipeline> {
-    Arc::new(
-        Pipeline::new(gate.clone(), hooks.clone())
-            .with_machines(ports.environments.clone())
-            .with_incognito(ext.incognito_tools())
-            // Fork (node_desktop): tool hook contexts after the tool result, like Node.
-            .with_node_hooks(node_desktop)
-            // Fork (node_desktop): the call's hook dispatches travel back for the executor to report (HK-UP-01).
-            .with_hook_rows(node_desktop),
-    )
+    let pipeline = Pipeline::new(gate.clone(), hooks.clone())
+        .with_machines(ports.environments.clone())
+        .with_incognito(ext.incognito_tools())
+        // Fork (node_desktop): tool hook contexts after the tool result, like Node.
+        .with_node_hooks(node_desktop)
+        // Fork (node_desktop): the call's hook dispatches travel back for the executor to report (HK-UP-01).
+        .with_hook_rows(node_desktop);
+    // Fork (node_desktop): a permission ask gets its id before its hooks run (Node's `requestId`).
+    Arc::new(if node_desktop {
+        pipeline.with_interaction_ids(ports.ids.clone())
+    } else {
+        pipeline
+    })
 }
 
 /// 主循环用到的能力。工具是 ext 的注册表外面去掉整个工具被 deny 的（tools-files.md §1.1.1，工作线 F69）：主线程、子代理、

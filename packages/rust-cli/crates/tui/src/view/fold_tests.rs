@@ -335,6 +335,7 @@ fn a_compaction_is_one_row_with_its_token_arrow() {
 fn permission_asks_mark_the_tool_and_resolve() {
     let mut feed = Feed::new();
     let ask = InteractionRequest::Permission {
+        interaction: None,
         origin: None,
         machine: Default::default(),
         tool_use: ToolUseId::new("tu1"),
@@ -380,6 +381,7 @@ fn permission_asks_mark_the_tool_and_resolve() {
 fn a_denied_permission_settles_the_card_cancelled_and_the_rejection_keeps_it() {
     let mut feed = Feed::new();
     let ask = InteractionRequest::Permission {
+        interaction: None,
         origin: None,
         machine: Default::default(),
         tool_use: ToolUseId::new("tu1"),

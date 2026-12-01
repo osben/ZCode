@@ -27,6 +27,7 @@ fn sink(parent: Option<Parent>, asks: Option<Asks>) -> ChildSink {
 
 fn permission(asked_by: Option<&str>) -> InteractionRequest {
     InteractionRequest::Permission {
+        interaction: None,
         origin: None,
         machine: Default::default(),
         tool_use: ToolUseId::new("toolu_1"),

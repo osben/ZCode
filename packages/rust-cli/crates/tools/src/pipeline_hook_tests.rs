@@ -683,6 +683,48 @@ async fn under_node_hooks_the_permission_request_carries_the_reason() {
     );
 }
 
+/// Fork: Node's PermissionRequest `requestId` is the id of the ask the App later answers. With an id source the
+/// pipeline mints it before the hooks run, hands it to them, and presets the same id on the request; a once-only
+/// ask (no hooks), a pipeline without the source and the Claude Code path carry none.
+#[tokio::test]
+async fn the_permission_request_hook_sees_the_id_of_the_ask_it_precedes() {
+    use rust_cli_kernel_api::testing::SequentialIds;
+    for (node_hooks, with_ids) in [(true, true), (true, false), (false, true)] {
+        let hooks = Arc::new(Hooks::default());
+        let asked = Arc::new(ScriptedInteractions::allowing());
+        let mut pipeline = Pipeline::new(ask_gate(), hooks.clone()).with_node_hooks(node_hooks);
+        if with_ids {
+            pipeline = pipeline.with_interaction_ids(Arc::new(SequentialIds::default()));
+        }
+        let (progress, _updates) = mpsc::channel(4);
+        pipeline
+            .execute(
+                Arc::new(Echo),
+                json!({"command": "ls"}),
+                context(asked.clone()),
+                progress,
+                no_tool_start(),
+            )
+            .await;
+        let seen = hooks.seen.lock().unwrap().clone();
+        let event = seen
+            .iter()
+            .find(|event| event.name == HookEventName::PermissionRequest)
+            .expect("the permission hook ran");
+        let preset = asked.asked().into_iter().find_map(|request| match request {
+            InteractionRequest::Permission { interaction, .. } => Some(interaction),
+            _ => None,
+        });
+        if node_hooks && with_ids {
+            let id = event.context.node.request_id.clone().expect("a request id");
+            assert_eq!(preset.flatten().map(|id| id.as_str().to_owned()), Some(id));
+        } else {
+            assert_eq!(event.context.node.request_id, None);
+            assert_eq!(preset, Some(None));
+        }
+    }
+}
+
 /// Fork: under Node hooks the PostToolUse event carries Node's `artifactRefs` when the result names an output file
 /// (`findArtifactPath`); a result without one, and the Claude Code path, carry none.
 #[tokio::test]
@@ -727,6 +769,146 @@ async fn under_node_hooks_the_post_tool_use_names_the_output_file() {
             expected.into_iter().collect::<Vec<_>>()
         );
     }
+}
+
+/// The context with a working artifact store (the default one refuses every write).
+fn stored(context: ToolUseContext) -> ToolUseContext {
+    ToolUseContext {
+        artifacts: Arc::new(rust_cli_kernel_api::testing::MemoryArtifacts::default()),
+        ..context
+    }
+}
+
+/// A tool with a 100-character result budget.
+struct Heavy {
+    len: usize,
+    display: Value,
+}
+
+#[async_trait]
+impl Tool for Heavy {
+    fn name(&self) -> &str {
+        "Grep"
+    }
+    fn input_schema(&self) -> Value {
+        json!({"type": "object"})
+    }
+    fn description(&self, _context: &PromptContext) -> String {
+        String::new()
+    }
+    fn max_result_size_chars(&self) -> Option<usize> {
+        Some(100)
+    }
+    async fn call(
+        &self,
+        _input: Value,
+        _context: ToolUseContext,
+        _progress: mpsc::Sender<ToolProgress>,
+    ) -> Result<ToolOutput, ToolError> {
+        Ok(ToolOutput {
+            content: vec![ToolResultContent::Text {
+                text: "x".repeat(self.len),
+            }],
+            is_error: false,
+            display: self.display.clone(),
+        })
+    }
+}
+
+/// Fork: Node serializes the result before PostToolUse and hands the hook the budget artifact (`artifactRefs`).
+/// Under Node hooks the budget runs first: the hook names the artifact the model's preview points at and still sees
+/// the raw output. The Claude Code path names nothing, and its result is budgeted as before.
+#[tokio::test]
+async fn under_node_hooks_the_post_tool_use_names_the_budget_artifact() {
+    for node_hooks in [true, false] {
+        let hooks = Arc::new(Hooks::default());
+        let asked = Arc::new(ScriptedInteractions::allowing());
+        let pipeline = Pipeline::new(
+            Gate::new(
+                PermissionDecision::Allow {
+                    updated_input: None,
+                },
+                None,
+            ),
+            hooks.clone(),
+        )
+        .with_node_hooks(node_hooks);
+        let (progress, _updates) = mpsc::channel(4);
+        let execution = pipeline
+            .execute(
+                Arc::new(Heavy {
+                    len: 500,
+                    display: Value::Null,
+                }),
+                json!({}),
+                stored(context(asked)),
+                progress,
+                no_tool_start(),
+            )
+            .await;
+        let seen = hooks.seen.lock().unwrap().clone();
+        let post = seen
+            .iter()
+            .find(|event| event.name == HookEventName::PostToolUse)
+            .expect("the post hook ran");
+        let shown = text(&execution.output);
+        assert!(shown.starts_with("<persisted-output>"), "{shown}");
+        // The hook still gets the raw output.
+        assert_eq!(
+            post.payload["tool_response"][0]["text"]
+                .as_str()
+                .map(str::len),
+            Some(500)
+        );
+        if node_hooks {
+            let [artifact] = post.context.node.artifact_refs.as_slice() else {
+                panic!("one artifact ref");
+            };
+            assert!(artifact.starts_with("zcode-artifact://"), "{artifact}");
+            assert!(shown.contains(artifact.as_str()), "{shown}");
+        } else {
+            assert!(post.context.node.artifact_refs.is_empty());
+        }
+    }
+}
+
+/// Fork: a backgrounded Bash result names its output file for the hook in a hook-only display (Node's
+/// `persistedOutputPath` of a backgrounded task). The pipeline drops that display after the hook, .
+#[tokio::test]
+async fn a_hook_only_display_reaches_the_hook_and_not_the_result() {
+    let hooks = Arc::new(Hooks::default());
+    let asked = Arc::new(ScriptedInteractions::allowing());
+    let pipeline = Pipeline::new(
+        Gate::new(
+            PermissionDecision::Allow {
+                updated_input: None,
+            },
+            None,
+        ),
+        hooks.clone(),
+    )
+    .with_node_hooks(true);
+    let (progress, _updates) = mpsc::channel(4);
+    let execution = pipeline
+        .execute(
+            Arc::new(Heavy {
+                len: 5,
+                display: json!({"kind": crate::pipeline_hooks::HOOK_ONLY_DISPLAY, "outputPath": "/t/b.output"}),
+            }),
+            json!({}),
+            stored(context(asked)),
+            progress,
+            no_tool_start(),
+        )
+        .await;
+    let seen = hooks.seen.lock().unwrap().clone();
+    let post = seen
+        .iter()
+        .find(|event| event.name == HookEventName::PostToolUse)
+        .expect("the post hook ran");
+    assert_eq!(post.context.node.artifact_refs, ["/t/b.output"]);
+    assert_eq!(text(&execution.output), "xxxxx");
+    assert_eq!(execution.output.display, Value::Null);
 }
 
 /// Fork: under Node hooks the failure input carries Node's `error_details` (`{message, type}`, the CoreError type);
