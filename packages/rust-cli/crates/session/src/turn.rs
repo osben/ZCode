@@ -29,6 +29,34 @@ struct NoticeBlock {
 }
 
 /// 工具请求的改动没能落库：原因是存储的原文。
+/// The background commands whose launch the tool results of `messages` report (`launched_task`).
+fn launched_in(
+    messages: &[Message],
+) -> impl Iterator<Item = rust_cli_kernel_api::ids::ShellTaskId> + '_ {
+    messages
+        .iter()
+        .filter_map(|message| match message {
+            Message::User(user) => Some(&user.content),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult {
+                content,
+                is_error: false,
+                ..
+            } => Some(content),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|item| match item {
+            rust_cli_kernel_api::message::ToolResultContent::Text { text } => {
+                rust_cli_kernel_api::env_shell::launched_task(text)
+            }
+            _ => None,
+        })
+}
+
 fn failed(error: StoreError) -> OrchestrationError {
     OrchestrationError::Failed {
         message: error.to_string(),
@@ -544,6 +572,10 @@ impl Actor {
         let command = messages
             .iter()
             .find_map(|message| self.command_of(message.id()));
+        // Fork: a launch result in this batch holds its command's notice back from the request that carries it.
+        if let Some(running) = self.running.as_mut() {
+            running.launched.extend(launched_in(&messages));
+        }
         match self.append(command, messages, usage).await {
             Ok(appended) => {
                 self.after_commit(appended).await;
