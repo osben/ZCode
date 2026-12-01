@@ -183,11 +183,11 @@ pub(crate) fn has_known_write_option(part: &Invocation) -> bool {
     }
 }
 
-/// Node `evaluateBashReadonlyPolicy`: `Some(true)` read-only, anything else not.
-/// `style` 是命令所在机器的路径风格（R3，remote-exec.md §20.8：以前是本机的 `cfg!(windows)`）。
 /// A glob expands into extra operands that could name an output file (Node `GLOB_SENSITIVE_READONLY_COMMANDS`).
 const GLOB_SENSITIVE: [&str; 1] = ["uniq"];
 
+/// Node `evaluateBashReadonlyPolicy`: `Some(true)` read-only, anything else not.
+/// `style` 是命令所在机器的路径风格（R3，remote-exec.md §20.8：以前是本机的 `cfg!(windows)`）。
 pub(crate) fn evaluate(part: &Invocation, style: PathStyle) -> Option<bool> {
     if !env_allowed(part) || !redirects_allowed(part) {
         return Some(false);
