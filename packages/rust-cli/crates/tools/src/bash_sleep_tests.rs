@@ -48,14 +48,14 @@ async fn the_bash_tool_follows_the_monitor_switch() {
     };
     let print = crate::bash::BashTool::new(monitor);
     assert!(print.description(&prompt).contains(&format!(
-        "at that limit it is stopped and you are re-invoked. No `&` needed.{sentence}"
+        "at that limit it is stopped and you are re-invoked. No `&` needed. You will be notified when it exits \u{2014} do not poll its output file while waiting.{sentence}"
     )));
     let session = crate::bash::BashTool::new(crate::BashSettings {
         background_deadline: false,
         ..monitor
     });
     assert!(session.description(&prompt).contains(&format!(
-        "re-invokes you when it exits. No `&` needed.{sentence}"
+        "re-invokes you when it exits. No `&` needed. You will be notified when it exits \u{2014} do not poll its output file while waiting.{sentence}"
     )));
     assert!(
         !crate::bash::BashTool::default()
