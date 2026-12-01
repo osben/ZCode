@@ -631,6 +631,7 @@ pub(super) async fn send_queued_now(
             keeps_session_state,
         });
     }
+    live.sink.remember_promotion(&part("send"), source);
     live.sink.remember_input(
         &part("send"),
         InputMeta {

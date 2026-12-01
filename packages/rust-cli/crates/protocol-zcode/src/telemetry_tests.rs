@@ -280,6 +280,29 @@ fn a_plain_turn_reports_its_request_usage_and_terminal() {
     assert_eq!(facts[6]["resultType"], "success");
 }
 
+/// A queued item promoted by `sendQueuedNow` restarts under a fresh kernel command id, but the Host's prompt seed
+/// (and so its lifecycle) is keyed by the queued item's own command id: Node starts the promoted turn with
+/// `inputId: queueItem.sourceCommandId` (`zcode-protocol-v4/commands/handlers/queue.ts`). Every fact of the turn
+/// must carry that source id, or the Host's telemetry never finds the lifecycle and reports no `message_completion`.
+#[test]
+fn a_promoted_turn_reports_the_queued_items_source_command() {
+    let mut run = Run::new("sess_main", Role::Main);
+    run.telemetry.alias_command("promote:send", "queued-1");
+    run.event(turn_started("turn_2", Some("promote:send")));
+    run.event(text_delta("turn_2", 0, "hello"));
+    run.event(assistant("msg_2", 128, 12));
+    run.event(finished("turn_2"));
+
+    let commands: Vec<&str> = run
+        .facts
+        .iter()
+        .filter_map(|fact| fact["sourceCommandId"].as_str())
+        .collect();
+    assert!(!commands.is_empty());
+    assert!(commands.iter().all(|command| *command == "queued-1"));
+    assert!(run.facts.iter().any(|fact| fact["kind"] == "turn.terminal"));
+}
+
 #[test]
 fn a_tool_turn_reports_the_tool_lifecycle() {
     let mut run = Run::new("sess_main", Role::Main);

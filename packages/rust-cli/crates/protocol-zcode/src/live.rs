@@ -577,6 +577,11 @@ impl Live {
         self.state().projection.remember_input(command, meta);
     }
 
+    /// Fork: see [`Projection::remember_promotion`].
+    pub fn remember_promotion(&self, fresh: &str, source: &str) {
+        self.state().projection.remember_promotion(fresh, source);
+    }
+
     /// Fork: see [`Projection::attachment_mime`].
     pub fn attachment_mime(&self, reference: &str) -> Option<(String, bool)> {
         self.state().projection.attachment_mime(reference)
@@ -1598,7 +1603,21 @@ impl SessionSink for Live {
             } => state.projection.input_automation(command.as_str()),
             _ => None,
         };
+        // A promoted queue item's turn is the queued item's own command for the Host's telemetry.
+        let promoted = match &event.event {
+            KernelEvent::TurnStarted {
+                command: Some(command),
+                ..
+            } => state
+                .projection
+                .promoted_source(command.as_str())
+                .map(|source| (command.as_str().to_owned(), source)),
+            _ => None,
+        };
         if let Some(telemetry) = &mut state.telemetry {
+            if let Some((fresh, source)) = &promoted {
+                telemetry.alias_command(fresh, source);
+            }
             let at = Observed {
                 scope: "",
                 seq: event.seq,

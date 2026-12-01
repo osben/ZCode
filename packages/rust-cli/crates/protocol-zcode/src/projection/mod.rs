@@ -186,6 +186,8 @@ pub struct Projection {
     pending: Vec<Value>,
     turn: Option<Turn>,
     inputs: HashMap<String, InputMeta>,
+    /// Fork: a promoted queue item's fresh command id to the queued item's own command id (`sendQueuedNow`).
+    promotions: HashMap<String, String>,
     /// 用户拒绝了的工具调用：结果投成 cancelled。
     /// LIVE-ONLY: 由 `deny()` 与实时的 `InteractionResolved{denied}` 填入；`rebuilt()` 复制它，但从快照（`from_view`）冷建时
     /// 它是空的，所以冷加载的已完成拒绝显示为 error（存的结果只是拒绝的文字）。持久化的拒绝记录是 specs/fork-rust-workflow-engine.md
@@ -433,6 +435,7 @@ impl Projection {
             pending: Vec::new(),
             turn: None,
             inputs: HashMap::new(),
+            promotions: HashMap::new(),
             denied: std::collections::HashSet::new(),
             created_at: view.meta.created_at_ms,
             compacting: false,
@@ -621,6 +624,17 @@ impl Projection {
     /// Fork: the automation the Host sent with a remembered input (see [`InputMeta::automation`]).
     pub fn input_automation(&self, command: &str) -> Option<String> {
         self.inputs.get(command)?.automation.clone()
+    }
+
+    /// Fork: `sendQueuedNow` restarts the promoted item under `fresh`; the Host's telemetry knows the turn by the queued
+    /// item's own command id `source`.
+    pub fn remember_promotion(&mut self, fresh: &str, source: &str) {
+        self.promotions.insert(fresh.to_owned(), source.to_owned());
+    }
+
+    /// Fork: the queued item's own command id when `command` is a promotion's fresh one.
+    pub fn promoted_source(&self, command: &str) -> Option<String> {
+        self.promotions.get(command).cloned()
     }
 
     /// 记下 sendText 的事实（行与队列项要用）。

@@ -106,6 +106,9 @@ pub struct Telemetry {
     subagents: HashMap<String, (String, Option<String>)>,
     /// Facts per kernel seq, for distinct event IDs when one event yields several facts.
     emitted: (u64, u32),
+    /// A promoted queue item's fresh kernel command id → the queued item's own command id, which the Host's prompt
+    /// seed is keyed by (see [`Telemetry::alias_command`]).
+    aliases: HashMap<String, String>,
 }
 
 impl Telemetry {
@@ -117,7 +120,15 @@ impl Telemetry {
             tools: HashMap::new(),
             subagents: HashMap::new(),
             emitted: (0, 0),
+            aliases: HashMap::new(),
         }
+    }
+
+    /// Fork: `sendQueuedNow` restarts the promoted item under a fresh kernel command id, while Node starts that turn
+    /// with the queued item's own id (`inputId: queueItem.sourceCommandId`, `commands/handlers/queue.ts`) and the
+    /// Host's prompt seed is keyed by it. The turn that starts under `fresh` reports `source` as its command.
+    pub fn alias_command(&mut self, fresh: &str, source: &str) {
+        self.aliases.insert(fresh.to_owned(), source.to_owned());
     }
 
     /// Fork: the turn the session is in (the debug record's trace id).
@@ -152,7 +163,11 @@ impl Telemetry {
                     id: turn.as_str().to_owned(),
                     command: command
                         .as_ref()
-                        .map_or_else(uuid_v7_now(at.now), |command| command.as_str().to_owned()),
+                        .map_or_else(uuid_v7_now(at.now), |command| {
+                            self.aliases
+                                .remove(command.as_str())
+                                .unwrap_or_else(|| command.as_str().to_owned())
+                        }),
                     started_at: at.now,
                     held: (command.is_none() && self.role == Role::Main)
                         .then_some((at.seq, at.now)),
