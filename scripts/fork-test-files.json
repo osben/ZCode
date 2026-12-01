@@ -27,6 +27,7 @@
   "apps/zcode-cli/packages/bootstrap/tests/fork-rust-helper/workflow-compile.test.ts",
   "apps/zcode-cli/packages/bootstrap/tests/session-tree.test.ts",
   "apps/zcode-cli/packages/core/tests/runtime-hooks.test.ts",
+  "apps/zcode-cli/packages/core/tests/uniq-readonly.test.ts",
   "packages/acp-agent-runtime/test/config-options.test.ts",
   "packages/acp-agent-runtime/test/frames.test.ts",
   "packages/acp-agent-runtime/test/fs.test.ts",
