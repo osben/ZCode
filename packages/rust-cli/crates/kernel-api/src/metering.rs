@@ -60,6 +60,10 @@ pub struct ModelCall {
     /// the App projection. The usage table does not read it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub context_breakdown: Vec<ContextBreakdownItem>,
+    /// Fork: the row is anchored to no turn (a workspace model call, Node's `turnId` is none): the store writes no
+    /// `turn_id` and no `parent_user_message_id` instead of inferring the latest user turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_turn: bool,
 }
 
 /// Fork: one coarse source of a request's context (Node `ContextUsageBreakdownItem`): `source` is one of the seven
@@ -96,6 +100,7 @@ impl ModelCall {
             retries: 0,
             error: None,
             context_breakdown: Vec::new(),
+            no_turn: false,
         }
     }
 }

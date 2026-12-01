@@ -572,3 +572,32 @@ async fn a_turn_longer_than_the_replace_window_is_still_rolled_up() {
     t.source.at(end + 120_000);
     assert_eq!(all_time(&t).await.turn_totals.total_turns, 1);
 }
+
+/// A workspace model call is anchored to no turn, even when the session has a user turn (Node's workspace call has no
+/// `turnId`); an ordinary call of the same batch shape keeps the latest turn.
+#[tokio::test]
+async fn an_unanchored_call_gets_no_turn_or_parent_message() {
+    let t = TestStore::new();
+    started(&t, "sess_1").await;
+    commit(&t, &sid(), vec![user("msg_u1", "hi")]).await;
+    let mut detached = call("msg_w1", CallStatus::Completed);
+    detached.no_turn = true;
+    commit(&t, &sid(), vec![Fact::ModelCalled { call: detached }]).await;
+    commit(
+        &t,
+        &sid(),
+        vec![Fact::ModelCalled {
+            call: call("msg_a1", CallStatus::Completed),
+        }],
+    )
+    .await;
+    let rows =
+        t.rows("select logical_request_id, turn_id, parent_user_message_id from model_usage");
+    let find = |id: &str| rows.iter().find(|row| row[0] == json!(id)).unwrap().clone();
+    let detached = find("msg_w1");
+    assert_eq!(detached[1], Value::Null);
+    assert_eq!(detached[2], Value::Null);
+    let ordinary = find("msg_a1");
+    assert_eq!(ordinary[2], json!("msg_u1"));
+    assert_ne!(ordinary[1], Value::Null);
+}

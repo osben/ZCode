@@ -2,7 +2,8 @@
 //! `withWorkspaceGenerateTextSignal` / `cancelWorkspaceGenerateText`; specs/fork-rust-agent-parity.md "Workspace model
 //! calls"): the Git commit message generator's `workspace/generateText`, its cancel, and the model settings
 //! connectivity probe `provider/testModelConnectivity`. Each call is one side request through the entry's model port;
-//! no session, row or usage fact is written.
+//! no session or row is written. `workspace/generateText` stores one `model_usage` row under the open session of the
+//! workspace, when there is a persisted one (specs/fork-rust-workspace-model-calls-offpeak.md).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
@@ -11,11 +12,12 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use rust_cli_base::sync::LockUnpoisoned;
-use rust_cli_kernel_api::ids::{SessionId, ToolUseId};
+use rust_cli_kernel_api::ids::{MessageId, SessionId, ToolUseId};
 use rust_cli_kernel_api::message::{ContentBlock, StopReason, ToolResultContent, Usage};
+use rust_cli_kernel_api::metering::{CallStatus, ModelCall};
 use rust_cli_kernel_api::model::{
-    ApiContent, ApiMessage, ApiRole, BlockDelta, ModelError, ModelEvent, ModelRequest,
-    ModelSelection, SystemBlock, ToolDefinition,
+    ApiContent, ApiMessage, ApiRole, BlockDelta, ModelError, ModelEvent, ModelNotice, ModelRequest,
+    ModelSelection, ModelStreamItem, QuerySource, SystemBlock, ToolDefinition,
 };
 use rust_cli_kernel_api::provider::CatalogModel;
 use rust_cli_kernel_api::side_request::{Requester, SideSource};
@@ -102,17 +104,18 @@ impl Drop for Operation<'_> {
     }
 }
 
-/// The call's requester session, registered with its workspace while the request runs: the Host's per-request account
-/// credentials are asked for with the requesting session's workspace.
+/// The call's requester session, registered with its workspace ref while the request runs: the Host's per-request
+/// account credentials are asked for with that ref as the Host sent it (`workspaceIdentity` and `remoteSessionId`
+/// included), as Node's `createProviderRuntimeHeadersPort(context, workspace)` does.
 struct Registered<'a> {
     context: &'a Context,
     session: SessionId,
 }
 
 impl<'a> Registered<'a> {
-    fn new(context: &'a Context, workspace: &str) -> Self {
+    fn new(context: &'a Context, workspace: &Value) -> Self {
         let session = SessionId::new(context.fresh("workspace-model"));
-        context.register(session.as_str(), workspace);
+        context.register_requester(session.as_str(), workspace.clone());
         Self { context, session }
     }
 }
@@ -307,6 +310,8 @@ pub(super) struct Collected {
     usage: Usage,
     stop: Option<StopReason>,
     pub(super) finished: bool,
+    /// When the first non-empty text or reasoning delta arrived (the usage row's `first_token_at`).
+    first_token_at: Option<u64>,
 }
 
 enum Block {
@@ -321,7 +326,15 @@ enum Block {
 }
 
 impl Collected {
-    fn push(&mut self, event: ModelEvent) {
+    fn push(&mut self, event: ModelEvent, now: u64) {
+        if let ModelEvent::BlockDelta {
+            delta: BlockDelta::Text(more) | BlockDelta::Thinking(more),
+            ..
+        } = &event
+            && !more.is_empty()
+        {
+            self.first_token_at.get_or_insert(now);
+        }
         match event {
             ModelEvent::MessageStart { usage, .. } => self.usage = usage,
             ModelEvent::BlockStart { index, block } => {
@@ -418,9 +431,9 @@ async fn run(
     server: &Server,
     request: ModelRequest,
     operation: Option<&Operation<'_>>,
-) -> Result<Collected, RpcError> {
+) -> Finished {
     let token = operation.map_or_else(CancellationToken::new, |operation| operation.token.clone());
-    run_cancellable(server, request, token, operation.is_none()).await
+    execute(server, request, token, operation.is_none()).await
 }
 
 /// One streamed side request that stops with `token`. `bounded` adds Node's 60 s limit for a caller that has no
@@ -431,51 +444,219 @@ pub(super) async fn run_cancellable(
     token: CancellationToken,
     bounded: bool,
 ) -> Result<Collected, RpcError> {
-    let port = server
-        .context
-        .model_port()
-        .ok_or_else(|| protocol_error("model_request_failed", "Model request failed."))?;
-    if token.is_cancelled() {
-        return Err(model_failure(&ModelError::Cancelled));
-    }
-    let mut stream = port.stream(request, token.clone());
-    let collect = async {
-        let mut collected = Collected::default();
-        while let Some(event) = stream.next().await {
-            if token.is_cancelled() {
-                return Err(model_failure(&ModelError::Cancelled));
-            }
-            collected.push(event.map_err(|error| model_failure(&error))?);
-        }
-        if token.is_cancelled() {
-            return Err(model_failure(&ModelError::Cancelled));
-        }
-        Ok(collected)
-    };
-    if !bounded {
-        return collect.await;
-    }
-    match tokio::time::timeout(TIMEOUT, collect).await {
-        Ok(result) => result,
-        Err(_) => {
-            token.cancel();
-            Err(timed_out())
+    execute(server, request, token, bounded).await.result
+}
+
+/// What one request left: the answer, the model error behind a failure (none for the 60 s bound), the retry notices
+/// and when it started and ended (the usage row's facts).
+pub(super) struct Finished {
+    pub(super) result: Result<Collected, RpcError>,
+    error: Option<ModelError>,
+    retries: u32,
+    started: u64,
+    completed: u64,
+    /// What the stream delivered before it ended, kept for the usage row whatever the answer was: Node reads the
+    /// first token from the streamed events and the usage of a failed request from its network event.
+    metering: Metering,
+}
+
+#[derive(Default)]
+struct Metering {
+    usage: Usage,
+    first_token_at: Option<u64>,
+    stop: Option<StopReason>,
+    tool_calls: u32,
+}
+
+impl Metering {
+    fn of(collected: &Collected) -> Self {
+        Self {
+            usage: collected.usage,
+            first_token_at: collected.first_token_at,
+            stop: collected.stop,
+            tool_calls: u32::try_from(collected.tool_calls().len()).unwrap_or(u32::MAX),
         }
     }
 }
 
-fn workspace_path(params: &Value) -> Result<&str, RpcError> {
-    required(&params["workspace"], "workspacePath")
+/// The state of a request while its stream is read, kept outside the (possibly timed out) read.
+#[derive(Default)]
+struct Progress {
+    collected: Collected,
+    retries: u32,
+}
+
+async fn drain(
+    stream: &mut futures_util::stream::BoxStream<'static, Result<ModelStreamItem, ModelError>>,
+    token: &CancellationToken,
+    context: &Context,
+    progress: &mut Progress,
+) -> Result<(), ModelError> {
+    while let Some(item) = stream.next().await {
+        if token.is_cancelled() {
+            return Err(ModelError::Cancelled);
+        }
+        match item? {
+            ModelStreamItem::Notice(ModelNotice::Retrying { .. }) => progress.retries += 1,
+            ModelStreamItem::Notice(_) => {}
+            ModelStreamItem::Event(event) => progress.collected.push(event, context.now()),
+        }
+    }
+    if token.is_cancelled() {
+        return Err(ModelError::Cancelled);
+    }
+    Ok(())
+}
+
+async fn execute(
+    server: &Server,
+    request: ModelRequest,
+    token: CancellationToken,
+    bounded: bool,
+) -> Finished {
+    let context = &server.context;
+    let started = context.now();
+    let finish = |result, error, retries, metering| Finished {
+        result,
+        error,
+        retries,
+        started,
+        completed: context.now(),
+        metering,
+    };
+    let Some(port) = context.model_port() else {
+        return finish(
+            Err(protocol_error(
+                "model_request_failed",
+                "Model request failed.",
+            )),
+            None,
+            0,
+            Metering::default(),
+        );
+    };
+    if token.is_cancelled() {
+        return finish(
+            Err(model_failure(&ModelError::Cancelled)),
+            Some(ModelError::Cancelled),
+            0,
+            Metering::default(),
+        );
+    }
+    let mut stream = port.stream_with_notices(request, token.clone());
+    let mut progress = Progress::default();
+    let outcome = {
+        let collect = drain(&mut stream, &token, context, &mut progress);
+        if bounded {
+            tokio::time::timeout(TIMEOUT, collect).await.ok()
+        } else {
+            Some(collect.await)
+        }
+    };
+    let retries = progress.retries;
+    let metering = Metering::of(&progress.collected);
+    match outcome {
+        Some(Ok(())) => finish(Ok(progress.collected), None, retries, metering),
+        Some(Err(error)) => finish(Err(model_failure(&error)), Some(error), retries, metering),
+        None => {
+            token.cancel();
+            finish(Err(timed_out()), None, retries, metering)
+        }
+    }
+}
+
+/// The workspace ref of a call as `zcodeWorkspaceRefSchema` has it, and the identity key
+/// (`workspaceIdentity?.trim() || workspacePath`). `workspaceKey` is the Host's when given, else the identity key; a
+/// blank `workspaceIdentity` is dropped.
+fn workspace_ref(params: &Value) -> Result<(Value, String), RpcError> {
+    let workspace = &params["workspace"];
+    let path = required(workspace, "workspacePath")?;
+    let identity = workspace
+        .get("workspaceIdentity")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|identity| !identity.is_empty());
+    let key = identity.unwrap_or(path).to_owned();
+    let mut reference = json!({"workspacePath": path});
+    if let Some(identity) = identity {
+        reference["workspaceIdentity"] = json!(identity);
+    }
+    if let Some(remote) = trimmed(workspace, "remoteSessionId")? {
+        reference["remoteSessionId"] = json!(remote);
+    }
+    reference["workspaceKey"] = json!(trimmed(workspace, "workspaceKey")?.unwrap_or(&key));
+    Ok((reference, key))
+}
+
+/// Node `recordModelUsageFact` for `generateText` on the open session of the workspace (`session` is the one listed
+/// under the identity `key`). Node's insert has a foreign key on `session(id)`, which the temporary runtime of a
+/// workspace with no open session never satisfies, and neither does a draft: no row in those cases. A failed write
+/// only logs, as usage is an observation.
+async fn record_usage(
+    server: &Server,
+    key: &str,
+    source: SideSource,
+    selection: ModelSelection,
+    finished: &Finished,
+    answered: bool,
+) {
+    // The live session bridge, as `Server::workspace_config` reads it: a closed session leaves it.
+    let Some(session) = server
+        .bridge
+        .sessions()
+        .into_iter()
+        .filter(|bridged| bridged.sink.listed_workspace() == key)
+        .map(|bridged| bridged.handle.id().clone())
+        .min_by(|a, b| a.as_str().cmp(b.as_str()))
+    else {
+        return;
+    };
+    match server.kernel.queries().is_draft(&session).await {
+        Ok(false) => {}
+        Ok(true) => return,
+        Err(error) => {
+            tracing::warn!(session = %session, %error, "the workspace model call usage was not stored");
+            return;
+        }
+    }
+    let metering = &finished.metering;
+    // Node's `.catch` writes `error` for every failure, an abort and the 60 s bound included.
+    let status = if answered {
+        CallStatus::Completed
+    } else {
+        CallStatus::Error
+    };
+    let mut call = ModelCall::new(
+        MessageId::new(server.context.fresh("workspace-model-message")),
+        QuerySource::Side(source),
+        selection,
+        finished.started,
+        finished.completed,
+        status,
+    );
+    call.first_token_at_ms = metering.first_token_at;
+    // Node has no result on a failure: no finish reason or tool count, but the usage and first token it saw.
+    if answered {
+        call.stop_reason = metering.stop;
+        call.tool_calls = metering.tool_calls;
+    }
+    call.usage = Some(metering.usage).filter(|usage| *usage != Usage::default());
+    call.retries = finished.retries;
+    call.no_turn = true;
+    call.error = finished.error.clone();
+    if let Err(error) = server.kernel.record_side_model_call(&session, call).await {
+        tracing::warn!(session = %session, %error, "the workspace model call usage was not stored");
+    }
 }
 
 /// `provider/testModelConnectivity` (Node `testModelConnectivity`).
 pub(super) async fn test_connectivity(server: &Server, params: &Value) -> Result<Value, RpcError> {
     let wanted = Wanted::parse(params)?;
-    let workspace = workspace_path(params)?;
+    let (workspace, _) = workspace_ref(params)?;
     let entry = entry(&server.context, &wanted).await?;
     // Node `completeAuxiliaryRegistryModelSelection`: the lowest listed level, whatever the selection asked for.
     let selection = selection(&entry, entry.reasoning_levels.first().cloned());
-    let registered = Registered::new(&server.context, workspace);
+    let registered = Registered::new(&server.context, &workspace);
     let request = ModelRequest::side(
         selection,
         SideSource::ConnectivityProbe,
@@ -492,7 +673,7 @@ pub(super) async fn test_connectivity(server: &Server, params: &Value) -> Result
         },
     );
     let request = budgeted(request, Some(capped(&entry, PROBE_MAX_OUTPUT)));
-    let collected = run(server, request, None).await?;
+    let collected = run(server, request, None).await.result?;
     if !collected.finished {
         return Err(RpcError::new(codes::INTERNAL_ERROR, PROBE_UNFINISHED)
             .with_data(json!({"name": "Error"})));
@@ -513,7 +694,7 @@ pub(super) async fn generate_text(server: &Server, params: &Value) -> Result<Val
     let query_source = required(params, "querySource")?;
     let operation_id = trimmed(params, "operationId")?;
     let wanted = Wanted::parse(params)?;
-    let workspace = workspace_path(params)?;
+    let (workspace, key) = workspace_ref(params)?;
     // Node registers the operation before any await, so a cancel sent right after the call is never missed.
     let operation = operation_id
         .map(|id| server.workspace_operations.start(id))
@@ -565,9 +746,10 @@ pub(super) async fn generate_text(server: &Server, params: &Value) -> Result<Val
         SideSource::WorkspaceText
     };
 
-    let registered = Registered::new(&server.context, workspace);
+    let registered = Registered::new(&server.context, &workspace);
+    let selected = selection(&entry, level);
     let mut request = ModelRequest::side(
-        selection(&entry, level),
+        selected.clone(),
         source,
         system,
         messages,
@@ -580,14 +762,28 @@ pub(super) async fn generate_text(server: &Server, params: &Value) -> Result<Val
     );
     request.tools = tools;
     let request = budgeted(request, budget);
-    let collected = run(server, request, operation.as_ref()).await?;
+    let mut finished = run(server, request, operation.as_ref()).await;
     // A stream that ended without `message_stop` and without an error is a truncated reply, not a result.
-    if !collected.finished {
-        return Err(protocol_error(
+    if finished
+        .result
+        .as_ref()
+        .is_ok_and(|collected| !collected.finished)
+    {
+        finished.result = Err(protocol_error(
             "invalid_model_response",
             "Model returned an invalid response.",
         ));
     }
+    record_usage(
+        server,
+        &key,
+        source,
+        selected,
+        &finished,
+        finished.result.is_ok(),
+    )
+    .await;
+    let collected = finished.result?;
 
     let mut result = json!({
         "text": collected.text(),
@@ -711,3 +907,7 @@ fn tools(value: &Value) -> Vec<ToolDefinition> {
 #[cfg(test)]
 #[path = "workspace_model_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "workspace_model_usage_tests.rs"]
+mod usage_tests;

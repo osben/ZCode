@@ -905,6 +905,19 @@ pub trait Kernel: Send + Sync {
         .into())
     }
 
+    /// Fork: the usage row of a workspace model call (`workspace/generateText`, Node `generateWorkspaceText` on the open
+    /// session of the workspace; specs/fork-rust-workspace-model-calls-offpeak.md): stored under `session`, anchored to
+    /// no turn. The session must be open; a kernel without it refuses.
+    async fn record_side_model_call(
+        &self,
+        _session: &SessionId,
+        _call: crate::metering::ModelCall,
+    ) -> Result<(), KernelError> {
+        Err(KernelError::Unsupported {
+            what: "workspace model call usage".to_owned(),
+        })
+    }
+
     /// Fork: opens a stored session whose prepared execution worktree is not active yet (an agent restart before the
     /// activation): SessionStart waits for `Command::SetExecutionRoot`, as after [`Kernel::create_prepared_session`],
     /// so the hook never runs in the parent checkout. A session already open keeps its state. A kernel without it
