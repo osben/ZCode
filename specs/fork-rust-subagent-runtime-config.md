@@ -78,6 +78,8 @@ parent run R2 of S starts ──▶ a new read; cache[S] = (R2, snapshot')
      1. the built-ins, with the Settings overrides applied;
      2. the plugin agents;
      3. the snapshot's profiles, in the Host's order.
+   - Under `node_desktop`, the built-in `general-purpose` and `Explore` system prompts are Node's
+     provider-visible prompts. The TUI and headless surfaces keep the lean zcode-rs prompts.
    - The files in `~/.zcode/agents` and the project directories are not read. The Host's project scope is `<workspace>/.zcode/agents` plus the session's additional directories, so Rust's walk from the cwd up to the git root no longer applies on this path.
 6. **Catalog from `built-in-fallback`.** The built-ins only, without overrides and without plugin agents (Node `create-app.ts`).
 7. **Built-in overrides.** `builtInModelSelectionOverrides.Explore` and `["general-purpose"]` set the full model selection of that built-in before the merge. A user or project profile with the same name still replaces the built-in outright.
@@ -132,6 +134,11 @@ parent run R2 of S starts ──▶ a new read; cache[S] = (R2, snapshot')
     - It applies on both surfaces (the TUI as well), as in Node.
     - The child's auto-compaction follows it too. In Node the child runtime's context builder has no user instructions at all, compaction included. In zcode-rs the child run carries the flag (`QueryRequest::inject_agents_md`) into its compaction request and the summary run, so the summary request does not re-announce the rule files or the session context.
     - Git status: Node gives no child the git status (the child's `createSubagentContextBuilder`, core `runtime/methods/context.ts`, has no project context). On the desktop (`node_desktop`, `ContextConfig::subagent_git_status` off) no zcode-rs subagent gets it either, whatever its `injectAgentsMd`, and neither does a child's summary request; the main thread keeps it. The TUI keeps it for a child with the flag on.
+    - The desktop child model announcement uses Node's provider-qualified form:
+      `You are powered by the model named <providerId>/<modelId>.` The TUI and headless surfaces keep the lean
+      zcode-rs model-card announcement.
+    - A desktop child gets no separate zcode-rs attribution reminder. Node's child context does not append one, so the
+      date reminder remains immediately before the child task on the non-MCS path.
 
 ## Cache breakpoint on a mid-conversation system message
 

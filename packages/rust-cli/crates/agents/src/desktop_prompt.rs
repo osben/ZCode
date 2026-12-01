@@ -5,11 +5,27 @@
 
 use serde_json::{Value, json};
 
+const GENERAL_PURPOSE: &str = "general-purpose";
+const EXPLORE: &str = "Explore";
+
 /// The zcode-rs description line about the default (prompts/tools/Agent.json).
 const BACKGROUND_DEFAULT_LINE: &str = "- Subagents run in the background by default;";
 
+/// The packaged continuation line allows name addressing, which Node does not support.
+const UPSTREAM_CONTINUATION_LINE: &str = "- Use SendMessage with the agent's ID or name to continue a previously spawned agent with its context intact; a new Agent call starts fresh.";
+
+/// Node's continuation line (core `tool/handlers/agent.ts`).
+const NODE_CONTINUATION_LINE: &str = "- Use SendMessage with the agent's ID to continue a previously spawned agent with its context intact; a new Agent call starts fresh.";
+
 /// Node's description line (core `tool/handlers/agent.ts`).
 const NODE_BACKGROUND_LINE: &str = "- `run_in_background: true` runs the agent asynchronously; you'll be notified when it completes. Never fabricate or predict a pending agent's results — the notification is never something you write yourself; if the user asks before it arrives, say it's still running.";
+
+const GENERAL_PURPOSE_PREFIX: &str = "You are an agent for ZCode.";
+const NODE_GENERAL_PURPOSE_PREFIX: &str = "You are an agent for ZCode CLI.";
+const GENERAL_PURPOSE_REDELEGATION_LINE: &str = "\n- You are already the dedicated agent for this task. Do the work directly — do not re-delegate your entire assignment to another single subagent.";
+
+const EXPLORE_PREFIX: &str = "You are a file search specialist for ZCode. You excel at thoroughly navigating and exploring codebases.";
+const NODE_EXPLORE_PREFIX: &str = "You are ZCode Explore, a file search and codebase research specialist for ZCode CLI. You excel at thoroughly navigating and exploring codebases.";
 
 /// Node's last description line while the workflow tools are registered (core `tool/handlers/agent.ts`,
 /// `buildAgentProviderDescription`; W9h, 9.64).
@@ -26,12 +42,25 @@ pub(crate) fn description(description: &str) -> String {
         .map(|line| {
             if line.starts_with(BACKGROUND_DEFAULT_LINE) {
                 NODE_BACKGROUND_LINE
+            } else if line == UPSTREAM_CONTINUATION_LINE {
+                NODE_CONTINUATION_LINE
             } else {
                 line
             }
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The desktop built-ins use Node's provider-visible prompt copy; other surfaces keep the lean prompts.
+pub(crate) fn built_in_prompt(agent_type: &str, prompt: &str) -> String {
+    match agent_type {
+        GENERAL_PURPOSE => prompt
+            .replacen(GENERAL_PURPOSE_PREFIX, NODE_GENERAL_PURPOSE_PREFIX, 1)
+            .replace(GENERAL_PURPOSE_REDELEGATION_LINE, ""),
+        EXPLORE => prompt.replacen(EXPLORE_PREFIX, NODE_EXPLORE_PREFIX, 1),
+        _ => prompt.to_owned(),
+    }
 }
 
 /// Node's SendMessage description (core `tool/handlers/send-message.ts`): no ListAgents anywhere

@@ -537,9 +537,13 @@ impl PromptAssembler {
             );
         }
         out.extend(
-            announce::model(history, &request.selection)
-                .filter(|_| environment)
-                .map(|found| self.attachment(announce::MODEL, found)),
+            announce::model(
+                history,
+                &request.selection,
+                self.config.communication == CommunicationPrompt::Node,
+            )
+            .filter(|_| environment)
+            .map(|found| self.attachment(announce::MODEL, found)),
         );
         // Fork (specs/fork-rust-reply-language.md): the Host's reply language, read on every collection of the main thread;
         // right after the model identity (Node: environment, model, output style, language). Not behind the environment
@@ -676,6 +680,7 @@ impl PromptAssembler {
         boundary: Option<MessageId>,
     ) -> Vec<AttachmentMessage> {
         let has_tool = |name: &str| request.tool_names.iter().any(|tool| tool == name);
+        let child = request.agent.is_some() || matches!(request.source, QuerySource::Subagent(_));
         let mut out = Vec::new();
         let facts = self.facts(request).await;
         // Fork: a subagent with `injectAgentsMd: false` gets neither (rule 15 of the runtime-config spec).
@@ -696,7 +701,6 @@ impl PromptAssembler {
             );
             // `--system-prompt` 时 systemContext 为空：不发 git 状态（cli-args.md §4.2）。Fork: nor without `environment`.
             // Fork: on the desktop no subagent gets it (Node's child context has no project context, rule 15).
-            let child = matches!(request.source, QuerySource::Subagent(_));
             if self.prompt_overrides(request).0.is_none()
                 && !self.excludes(request, IncognitoKey::Environment)
                 && (self.config.subagent_git_status || !child)
@@ -715,6 +719,7 @@ impl PromptAssembler {
         );
         out.extend(
             announce::attribution(history, &self.config.attribution, has_tool(BASH_TOOL))
+                .filter(|_| !(child && self.config.communication == CommunicationPrompt::Node))
                 .map(|found| self.attachment(announce::ATTRIBUTION, found)),
         );
         out
@@ -787,8 +792,12 @@ impl ContextBuilder for PromptAssembler {
         {
             return Ok(None);
         }
-        Ok(announce::model(history, &request.selection)
-            .map(|found| self.attachment(announce::MODEL, found)))
+        Ok(announce::model(
+            history,
+            &request.selection,
+            self.config.communication == CommunicationPrompt::Node,
+        )
+        .map(|found| self.attachment(announce::MODEL, found)))
     }
 
     /// 当步的 attachment（query.md §1.1）：主线程与子代理的工具轮结束时（子代理见 agents.md

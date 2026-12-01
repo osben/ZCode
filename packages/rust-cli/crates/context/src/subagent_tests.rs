@@ -246,6 +246,7 @@ async fn inject_agents_md_false_omits_the_rule_files_and_the_git_status() {
 async fn without_subagent_git_status_no_child_gets_the_git_status() {
     let config = ContextConfig {
         subagent_git_status: false,
+        communication: crate::CommunicationPrompt::Node,
         ..ContextConfig::new(Surface::Print)
     };
     let assembler = assembler_with(None, config.clone());
@@ -255,10 +256,7 @@ async fn without_subagent_git_status_no_child_gets_the_git_status() {
         vec![user("p", "Go.")],
     )
     .await;
-    assert_eq!(
-        sources(&announced),
-        ["instructions", "date", "remote_session_change"]
-    );
+    assert_eq!(sources(&announced), ["instructions", "date"]);
     let assembler = assembler_with(None, config);
     let main = ContextRequest {
         agent: None,
@@ -269,6 +267,11 @@ async fn without_subagent_git_status_no_child_gets_the_git_status() {
     let built = assembler.build(main, &[user("p", "Go.")]).await.unwrap();
     assert!(
         sources(&built.attachments).contains(&"session_context"),
+        "{:?}",
+        sources(&built.attachments)
+    );
+    assert!(
+        sources(&built.attachments).contains(&"remote_session_change"),
         "{:?}",
         sources(&built.attachments)
     );
