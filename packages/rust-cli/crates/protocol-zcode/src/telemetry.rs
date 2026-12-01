@@ -22,6 +22,16 @@ pub const FACT: &str = "v4/telemetry/event";
 /// The notification method of one completed model request (Node `V4_NOTIFICATIONS.modelRequestMetrics`). Its own
 /// method, not a `FACT`: the App ignores it when it does not know it.
 pub const METRICS: &str = "v4/telemetry/model-request-metrics";
+/// The notification method of a fact in the ordered facts channel: a turn admission has its own method but keeps its
+/// place after the turn's `turn.started`.
+pub fn fact_method(fact: &Value) -> &'static str {
+    if fact["kind"] == "turn.admission" {
+        ADMISSION
+    } else {
+        FACT
+    }
+}
+
 /// Fork: Node `normalizeTurnAdmission` (`v4/telemetry/turn-admission`): the first-message and send-mode attribution of a
 /// turn, a notification of its own after the turn's `turn.started` fact.
 pub const ADMISSION: &str = "v4/telemetry/turn-admission";

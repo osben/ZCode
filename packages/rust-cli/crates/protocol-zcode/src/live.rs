@@ -1355,16 +1355,14 @@ impl Live {
         for fact in facts {
             self.context
                 .peer
-                .notify(crate::telemetry::FACT, &fact)
+                .notify(crate::telemetry::fact_method(&fact), &fact)
                 .await;
         }
         for metric in metrics {
-            let method = if metric["kind"] == "turn.admission" {
-                crate::telemetry::ADMISSION
-            } else {
-                crate::telemetry::METRICS
-            };
-            self.context.peer.notify(method, &metric).await;
+            self.context
+                .peer
+                .notify(crate::telemetry::METRICS, &metric)
+                .await;
         }
     }
 
@@ -1703,8 +1701,9 @@ impl SessionSink for Live {
             }
             state.facts.extend(facts);
             state.metrics.extend(metric);
-            // Sent on the metrics channel: its own method, picked by the value's kind when written.
-            state.metrics.extend(admission);
+            // Queued right after the turn's facts, in the facts channel: the Host engine reports `message_completion`
+            // on `turn.terminal`, so the admission must not trail a terminal of the same write.
+            state.facts.extend(admission);
         }
         let spawned = Self::subagent_facts(&mut state, "", event.seq, now);
         drop(state);

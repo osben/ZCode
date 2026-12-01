@@ -346,6 +346,25 @@ fn a_turn_admission_names_first_message_and_send_mode() {
     assert!(reopened.admission(None).unwrap().get("sendMode").is_none());
 }
 
+/// The Host reports `message_completion` on `turn.terminal`, so the admission of a turn that starts and ends in one write
+/// must come before its terminal: it is sent in the facts channel, ahead of the turn's later facts.
+#[test]
+fn an_admission_keeps_its_place_before_the_turn_terminal() {
+    let mut run = Run::new("sess_main", Role::Main);
+    run.event(turn_started("turn_1", Some("cmd-1")));
+    let admission = run.admission(Some("startNow")).unwrap();
+    run.facts.push(admission);
+    run.event(finished("turn_1"));
+    let kinds: Vec<&str> = run
+        .facts
+        .iter()
+        .filter_map(|f| f["kind"].as_str())
+        .collect();
+    assert_eq!(kinds, ["turn.started", "turn.admission", "turn.terminal"]);
+    assert_eq!(super::fact_method(&run.facts[1]), super::ADMISSION);
+    assert_eq!(super::fact_method(&run.facts[0]), super::FACT);
+}
+
 #[test]
 fn a_tool_turn_reports_the_tool_lifecycle() {
     let mut run = Run::new("sess_main", Role::Main);
