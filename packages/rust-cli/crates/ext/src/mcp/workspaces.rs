@@ -43,6 +43,8 @@ pub(crate) struct WorkspaceMcp {
     pins: RwLock<HashMap<SessionId, Arc<McpManager>>>,
     /// Fork: print mode is process-wide; groups created later inherit it.
     print: std::sync::atomic::AtomicBool,
+    /// Fork (`specs/fork-rust-mcp-isolation.md`): the connections that sessions of one workspace share.
+    hub: Arc<super::shared::SharedConnections>,
 }
 
 impl WorkspaceMcp {
@@ -55,6 +57,7 @@ impl WorkspaceMcp {
         process: Arc<McpManager>,
     ) -> Self {
         Self {
+            hub: super::shared::SharedConnections::new(spawner.clone()),
             transport,
             spawner,
             settings,
@@ -72,7 +75,15 @@ impl WorkspaceMcp {
     pub(crate) async fn wait_for_print_all(&self) {
         let groups: Vec<Arc<McpManager>> = {
             let mut all = vec![self.process.clone()];
-            all.extend(self.groups.read_unpoisoned().values().cloned());
+            // A template group connects nothing; its sessions' managers do.
+            all.extend(
+                self.groups
+                    .read_unpoisoned()
+                    .values()
+                    .filter(|group| !group.is_passive())
+                    .cloned(),
+            );
+            all.extend(self.pins.read_unpoisoned().values().cloned());
             all
         };
         for manager in groups {
@@ -140,8 +151,14 @@ impl WorkspaceMcp {
         }
         match self.group(&key) {
             Some(group) if !Arc::ptr_eq(&group, &self.process) => {
-                pins.insert(session.clone(), group.clone());
-                group
+                // A template group forks the session its own manager (Node: one app, one pool lease per session).
+                let manager = if group.is_passive() {
+                    self.fork_for_session(&group, &key)
+                } else {
+                    group
+                };
+                pins.insert(session.clone(), manager.clone());
+                manager
             }
             _ => self.process.clone(),
         }
@@ -154,6 +171,12 @@ impl WorkspaceMcp {
         let Some(group) = pins.remove(session) else {
             return;
         };
+        if group.is_session_owned() {
+            // Its own connections end now; a shared one stays while another session holds it.
+            drop(pins);
+            group.shutdown();
+            return;
+        }
         let current = self
             .groups
             .read_unpoisoned()
@@ -164,6 +187,40 @@ impl WorkspaceMcp {
         if !current && !held {
             group.shutdown();
         }
+    }
+
+    /// Fork: a manager for one session, started with the servers of `group` (the template of its workspace key).
+    fn fork_for_session(&self, group: &Arc<McpManager>, key: &str) -> Arc<McpManager> {
+        let (workspace, servers, plugin_ids) = group.template();
+        let manager = self.new_manager();
+        manager.set_shared(self.hub.clone(), key.to_owned());
+        manager.note_plugin_ids(plugin_ids);
+        if let Some(workspace) = workspace {
+            let (disabled, enabled): (Vec<_>, Vec<_>) =
+                servers.into_iter().partition(|(_, disabled)| *disabled);
+            manager.start(
+                workspace,
+                enabled.into_iter().map(|(server, _)| server).collect(),
+            );
+            manager.register_disabled(disabled.into_iter().map(|(server, _)| server).collect());
+        }
+        Arc::new(manager)
+    }
+
+    fn new_manager(&self) -> McpManager {
+        let manager = McpManager::new(
+            self.transport.clone(),
+            self.spawner.clone(),
+            self.settings.clone(),
+            self.clock.clone(),
+        );
+        if let Some(machines) = self.machines.clone() {
+            manager.set_machines(machines);
+        }
+        if self.print.load(std::sync::atomic::Ordering::Relaxed) {
+            manager.set_print_session(true);
+        }
+        manager
     }
 
     /// A group that is no longer current for its key: it shuts down unless an open session holds it (that
@@ -201,17 +258,11 @@ impl WorkspaceMcp {
             self.process.start(workspace, servers);
             return;
         }
-        let manager = McpManager::new(
-            self.transport.clone(),
-            self.spawner.clone(),
-            self.settings.clone(),
-            self.clock.clone(),
-        );
-        if let Some(machines) = self.machines.clone() {
-            manager.set_machines(machines);
-        }
-        if self.print.load(std::sync::atomic::Ordering::Relaxed) {
-            manager.set_print_session(true);
+        let manager = self.new_manager();
+        // A print run has one session, so its group connects itself and nothing forks. Otherwise the group is a
+        // template, and every session connects through a manager of its own.
+        if !self.print.load(std::sync::atomic::Ordering::Relaxed) {
+            manager.set_passive();
         }
         manager.note_plugin_ids(plugin_ids);
         manager.start(workspace, servers);
@@ -245,3 +296,7 @@ impl WorkspaceMcp {
 #[cfg(test)]
 #[path = "workspaces_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "workspaces_isolation_tests.rs"]
+mod isolation_tests;

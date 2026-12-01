@@ -1,0 +1,241 @@
+//! `isolation` of a Node server config (`specs/fork-rust-mcp-isolation.md`): which sessions share a connection.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use rust_cli_base::TaskScope;
+use rust_cli_kernel_api::workspace_key::SessionWorkspaces;
+use serde_json::json;
+
+use super::*;
+use crate::mcp::{McpIsolation, McpScope, McpServerOptions};
+use crate::test_support::{FakeMcp, server, workspace};
+use rust_cli_kernel_api::env::EnvPath;
+use rust_cli_kernel_api::ids::SessionId;
+use rust_cli_kernel_api::mcp::McpTransportConfig;
+
+fn config(name: &str, isolation: McpIsolation) -> McpServer {
+    McpServer {
+        name: name.to_owned(),
+        scope: McpScope::Project,
+        transport: McpTransportConfig::stdio("node".to_owned(), Vec::new()),
+        options: McpServerOptions {
+            isolation,
+            ..Default::default()
+        },
+        oauth: None,
+        machine: Default::default(),
+    }
+}
+
+fn tool_list(count: usize) -> serde_json::Value {
+    let tools: Vec<_> = (0..count)
+        .map(|n| json!({"name": format!("t{n}"), "inputSchema": {"type": "object"}}))
+        .collect();
+    json!({ "tools": tools })
+}
+
+fn fake_with(count: Arc<AtomicUsize>) -> Arc<FakeMcp> {
+    Arc::new(FakeMcp::default().with(
+        "srv",
+        server(json!({"tools": {}}), None, move |method, _| match method {
+            "tools/list" => Some(Ok(tool_list(count.load(Ordering::SeqCst)))),
+            _ => None,
+        }),
+    ))
+}
+
+fn fake() -> Arc<FakeMcp> {
+    fake_with(Arc::new(AtomicUsize::new(1)))
+}
+
+fn groups(fake: &Arc<FakeMcp>, scope: &TaskScope) -> WorkspaceMcp {
+    let process = Arc::new(McpManager::new(
+        fake.clone(),
+        scope.spawner(),
+        McpSettings::default(),
+        crate::clock_tests::clock(),
+    ));
+    WorkspaceMcp::new(
+        fake.clone(),
+        scope.spawner(),
+        McpSettings::default(),
+        crate::clock_tests::clock(),
+        None,
+        process,
+    )
+}
+
+fn session_in(sessions: &SessionWorkspaces, id: &str, root: &str) -> SessionId {
+    let session = SessionId::new(id);
+    sessions.record(
+        &session,
+        WorkspaceRef {
+            root: EnvPath::new(root),
+            ..workspace()
+        },
+    );
+    session
+}
+
+fn connects(fake: &FakeMcp) -> usize {
+    fake.roots()
+        .iter()
+        .filter(|(server, _)| server == "srv")
+        .count()
+}
+
+async fn open(
+    mcp: &WorkspaceMcp,
+    sessions: &SessionWorkspaces,
+    id: &str,
+    root: &str,
+) -> Arc<McpManager> {
+    let session = session_in(sessions, id, root);
+    let manager = mcp.for_session(sessions, &session);
+    manager.wait_ready().await;
+    manager
+}
+
+fn tools(manager: &McpManager) -> usize {
+    manager.server_infos().iter().map(|info| info.tools).sum()
+}
+
+async fn settle() {
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+}
+
+async fn until(mut done: impl FnMut() -> bool) {
+    for _ in 0..300 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
+fn started(isolation: McpIsolation) -> (Arc<FakeMcp>, WorkspaceMcp, SessionWorkspaces, TaskScope) {
+    let scope = TaskScope::root("test", |_| {});
+    let fake = fake();
+    let mcp = groups(&fake, &scope);
+    mcp.start("/work/a", workspace(), vec![config("srv", isolation)]);
+    (fake, mcp, SessionWorkspaces::default(), scope)
+}
+
+#[tokio::test]
+async fn the_default_gives_every_session_its_own_connection() {
+    let (fake, mcp, sessions, _scope) = started(McpIsolation::default());
+
+    let a = open(&mcp, &sessions, "a", "/work/a").await;
+    let b = open(&mcp, &sessions, "b", "/work/a").await;
+
+    assert!(!Arc::ptr_eq(&a, &b));
+    assert_eq!(connects(&fake), 2);
+    assert_eq!((tools(&a), tools(&b)), (1, 1));
+}
+
+#[tokio::test]
+async fn workspace_isolation_shares_one_connection_in_a_workspace() {
+    let (fake, mcp, sessions, _scope) = started(McpIsolation::Workspace);
+
+    let a = open(&mcp, &sessions, "a", "/work/a").await;
+    let b = open(&mcp, &sessions, "b", "/work/a").await;
+
+    assert_eq!(connects(&fake), 1, "one server process for both sessions");
+    assert_eq!((tools(&a), tools(&b)), (1, 1));
+    assert_eq!(mcp.hub.live(), 1);
+}
+
+#[tokio::test]
+async fn different_workspaces_never_share() {
+    let (fake, mcp, sessions, _scope) = started(McpIsolation::Workspace);
+    mcp.start(
+        "/work/b",
+        workspace(),
+        vec![config("srv", McpIsolation::Workspace)],
+    );
+
+    open(&mcp, &sessions, "a", "/work/a").await;
+    open(&mcp, &sessions, "b", "/work/b").await;
+    open(&mcp, &sessions, "c", "/work/b").await;
+
+    assert_eq!(connects(&fake), 2);
+    assert_eq!(mcp.hub.live(), 2);
+}
+
+#[tokio::test]
+async fn closing_one_session_keeps_the_shared_connection_for_the_other() {
+    let (fake, mcp, sessions, _scope) = started(McpIsolation::Workspace);
+    let a = session_in(&sessions, "a", "/work/a");
+    open(&mcp, &sessions, "a", "/work/a").await;
+    let b = open(&mcp, &sessions, "b", "/work/a").await;
+
+    mcp.release(&a);
+    settle().await;
+    assert!(fake.closed().is_empty(), "b still uses the connection");
+    assert_eq!(tools(&b), 1);
+
+    mcp.release(&session_in(&sessions, "b", "/work/a"));
+    settle().await;
+    assert_eq!(fake.closed(), ["srv"], "the last session closed it");
+    assert_eq!(mcp.hub.live(), 0);
+
+    // A later session opens a fresh connection.
+    open(&mcp, &sessions, "c", "/work/a").await;
+    assert_eq!(connects(&fake), 2);
+}
+
+#[tokio::test]
+async fn closing_a_session_isolated_session_leaves_the_other_connected() {
+    let (fake, mcp, sessions, _scope) = started(McpIsolation::Session);
+    let a = session_in(&sessions, "a", "/work/a");
+    open(&mcp, &sessions, "a", "/work/a").await;
+    let b = open(&mcp, &sessions, "b", "/work/a").await;
+
+    mcp.release(&a);
+    settle().await;
+
+    assert_eq!(tools(&b), 1);
+    assert_eq!(connects(&fake), 2);
+}
+
+#[tokio::test]
+async fn a_list_change_reaches_every_session_of_a_shared_connection() {
+    let scope = TaskScope::root("test", |_| {});
+    let count = Arc::new(AtomicUsize::new(1));
+    let fake = fake_with(count.clone());
+    let mcp = groups(&fake, &scope);
+    let sessions = SessionWorkspaces::default();
+    mcp.start(
+        "/work/a",
+        workspace(),
+        vec![config("srv", McpIsolation::Workspace)],
+    );
+    let a = open(&mcp, &sessions, "a", "/work/a").await;
+    let b = open(&mcp, &sessions, "b", "/work/a").await;
+
+    count.store(3, Ordering::SeqCst);
+    fake.push(
+        "srv",
+        json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}),
+    );
+    until(|| tools(&a) == 3 && tools(&b) == 3).await;
+
+    assert_eq!((tools(&a), tools(&b)), (3, 3));
+}
+
+#[tokio::test]
+async fn a_closed_shared_connection_is_reopened_by_the_next_session() {
+    let (fake, mcp, sessions, _scope) = started(McpIsolation::Workspace);
+    open(&mcp, &sessions, "a", "/work/a").await;
+
+    fake.drop_server("srv", false);
+    until(|| mcp.hub.live() == 0).await;
+    assert_eq!(mcp.hub.live(), 0, "the dead connection left the table");
+
+    let b = open(&mcp, &sessions, "b", "/work/a").await;
+    assert_eq!(connects(&fake), 2);
+    assert_eq!(tools(&b), 1);
+}

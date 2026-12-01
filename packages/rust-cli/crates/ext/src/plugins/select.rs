@@ -458,6 +458,8 @@ fn attach_node_repl(plugins: &mut [Plugin]) {
         options: McpServerOptions {
             timeout_ms: Some(NODE_REPL_TIMEOUT_MS),
             always_load: false,
+            // Node registers node_repl with `isolation: "workspace"` (docs/mcp-stateless-node-repl.md).
+            isolation: crate::mcp::McpIsolation::Workspace,
         },
         machine: MachineName::primary(),
         // Plugin rows carry no OAuth config yet (PR2 spec, follow-up #501).

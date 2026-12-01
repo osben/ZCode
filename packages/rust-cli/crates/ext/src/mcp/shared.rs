@@ -1,0 +1,244 @@
+//! Fork (`specs/fork-rust-mcp-isolation.md`): the MCP connections that sessions of one workspace share.
+//!
+//! Node's pool keys a connection by server name, config and, for `isolation: "workspace"`, the workspace key; a
+//! session-isolated connection is keyed by its own lease. Here every session owns an [`super::McpManager`], and a
+//! server that declares workspace isolation opens its connection through this table instead of directly: the first
+//! session spawns it, later sessions of the same workspace join it. Each session gets its own handle (a
+//! [`super::rpc::Client`] with a [`Lease`]) and its own notice queue, so every manager keeps its generations,
+//! reconnects and tool snapshots to itself.
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use rust_cli_base::Spawner;
+use rust_cli_base::sync::LockUnpoisoned;
+use serde_json::Value;
+
+use super::connection::{ConnectFailure, Session};
+use super::notices::{self, NoticeSender};
+use super::rpc::{Client, Notice};
+
+/// Workspace key, server name, fingerprint of the connection-relevant config.
+pub(crate) type Key = (String, String, String);
+
+struct Entry {
+    /// Bumped whenever an opener finishes: a second session waits for the first one's handshake and joins it.
+    settled: tokio::sync::watch::Sender<u64>,
+    state: Mutex<State>,
+}
+
+impl Default for Entry {
+    fn default() -> Self {
+        Self {
+            settled: tokio::sync::watch::channel(0).0,
+            state: Mutex::default(),
+        }
+    }
+}
+
+/// Marks the key as being opened; dropping it (finished or cancelled) wakes the waiters.
+struct Opening(Arc<Entry>);
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        self.0.state.lock_unpoisoned().opening = false;
+        self.0.settled.send_modify(|version| *version += 1);
+    }
+}
+
+#[derive(Default)]
+struct State {
+    opening: bool,
+    live: Option<Live>,
+    /// Counts the connections this key has opened, so a lease of a closed one cannot touch the next.
+    generation: u64,
+}
+
+struct Live {
+    generation: u64,
+    /// The connection itself; the hub closes it when the last lease goes.
+    base: Arc<Client>,
+    capabilities: Value,
+    instructions: Option<String>,
+    subscribers: Vec<(u64, NoticeSender)>,
+    next_subscriber: u64,
+}
+
+pub(crate) struct SharedConnections {
+    spawner: Spawner,
+    entries: Mutex<HashMap<Key, Arc<Entry>>>,
+}
+
+/// One session's claim on a shared connection. Releasing it (or dropping it) leaves the connection; the last release
+/// closes the connection.
+pub(crate) struct Lease {
+    entry: Arc<Entry>,
+    spawner: Spawner,
+    generation: u64,
+    subscriber: u64,
+    released: AtomicBool,
+}
+
+impl Lease {
+    pub(crate) fn release(&self) {
+        if self.released.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let base = {
+            let mut state = self.entry.state.lock_unpoisoned();
+            let Some(live) = state
+                .live
+                .as_mut()
+                .filter(|live| live.generation == self.generation)
+            else {
+                return;
+            };
+            live.subscribers.retain(|(id, _)| *id != self.subscriber);
+            if !live.subscribers.is_empty() {
+                return;
+            }
+            state.live.take().map(|live| live.base)
+        };
+        if let Some(base) = base {
+            self.spawner
+                .spawn_resident("mcp-shared-close", async move { base.close().await });
+        }
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+impl SharedConnections {
+    pub(crate) fn new(spawner: Spawner) -> Arc<Self> {
+        Arc::new(Self {
+            spawner,
+            entries: Mutex::default(),
+        })
+    }
+
+    /// The live connections now (tests).
+    #[cfg(test)]
+    pub(crate) fn live(&self) -> usize {
+        self.entries
+            .lock_unpoisoned()
+            .values()
+            .filter(|entry| entry.state.lock_unpoisoned().live.is_some())
+            .count()
+    }
+
+    /// Joins the live connection of `key`, or opens it with `open` when there is none.
+    pub(crate) async fn acquire(
+        self: &Arc<Self>,
+        key: Key,
+        open: impl Future<Output = Result<Session, ConnectFailure>>,
+    ) -> Result<Session, ConnectFailure> {
+        let entry = self
+            .entries
+            .lock_unpoisoned()
+            .entry(key)
+            .or_default()
+            .clone();
+        let _opening = loop {
+            let mut settled = entry.settled.subscribe();
+            {
+                let mut state = entry.state.lock_unpoisoned();
+                if let Some(session) = self.join(&entry, &mut state) {
+                    return Ok(session);
+                }
+                if !state.opening {
+                    state.opening = true;
+                    break Opening(entry.clone());
+                }
+            }
+            let _ = settled.changed().await;
+        };
+        let opened = open.await?;
+        let Session {
+            client,
+            notices,
+            capabilities,
+            instructions,
+        } = opened;
+        let (generation, session) = {
+            let mut state = entry.state.lock_unpoisoned();
+            state.generation += 1;
+            state.live = Some(Live {
+                generation: state.generation,
+                base: client,
+                capabilities,
+                instructions,
+                subscribers: Vec::new(),
+                next_subscriber: 0,
+            });
+            let generation = state.generation;
+            let Some(session) = self.join(&entry, &mut state) else {
+                return Err("the shared MCP connection closed while it was opened"
+                    .to_owned()
+                    .into());
+            };
+            (generation, session)
+        };
+        let pump = {
+            let entry = entry.clone();
+            async move {
+                let mut notices = notices;
+                loop {
+                    let notice = notices.recv().await.unwrap_or(Notice::Closed {
+                        reason: None,
+                        session_expired: false,
+                    });
+                    let closed = matches!(notice, Notice::Closed { .. });
+                    let mut state = entry.state.lock_unpoisoned();
+                    let Some(live) = state
+                        .live
+                        .as_mut()
+                        .filter(|live| live.generation == generation)
+                    else {
+                        return;
+                    };
+                    for (_, subscriber) in &live.subscribers {
+                        subscriber.send(notice.clone());
+                    }
+                    if closed {
+                        // A reconnect of a session opens a new connection instead of joining a dead one.
+                        state.live = None;
+                        return;
+                    }
+                }
+            }
+        };
+        self.spawner.spawn_resident("mcp-shared-notices", pump);
+        Ok(session)
+    }
+
+    fn join(&self, entry: &Arc<Entry>, state: &mut State) -> Option<Session> {
+        let live = state.live.as_mut()?;
+        if live.base.is_closed() {
+            state.live = None;
+            return None;
+        }
+        let (sender, receiver) = notices::channel();
+        let subscriber = live.next_subscriber;
+        live.next_subscriber += 1;
+        live.subscribers.push((subscriber, sender));
+        let lease = Lease {
+            entry: entry.clone(),
+            spawner: self.spawner.clone(),
+            generation: live.generation,
+            subscriber,
+            released: AtomicBool::new(false),
+        };
+        Some(Session {
+            client: live.base.share(lease),
+            notices: receiver,
+            capabilities: live.capabilities.clone(),
+            instructions: live.instructions.clone(),
+        })
+    }
+}

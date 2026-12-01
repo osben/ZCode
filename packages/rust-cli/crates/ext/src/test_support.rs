@@ -65,6 +65,8 @@ pub(crate) struct FakeMcp {
     challenged: Mutex<Vec<String>>,
     /// Each connect attempt: server name and the transport headers it was given.
     connect_headers: Mutex<Vec<(String, std::collections::BTreeMap<String, String>)>>,
+    /// The server name of each connection `close` was called on.
+    closed: Mutex<Vec<String>>,
 }
 
 /// 一个能握手、有给定能力与 instructions 的服务器；其余请求交给 `rest`。
@@ -159,6 +161,11 @@ impl FakeMcp {
             .filter(|(server, _)| server == name)
             .map(|(_, headers)| headers.clone())
             .collect()
+    }
+
+    /// The server name of each connection that was closed, in order.
+    pub(crate) fn closed(&self) -> Vec<String> {
+        self.closed.lock_unpoisoned().clone()
     }
 
     pub(crate) fn received(&self) -> Vec<(String, Value)> {
@@ -294,6 +301,7 @@ impl McpTransport for FakeMcp {
 
     async fn close(&self, connection: &McpConnectionId) -> Result<(), McpError> {
         if let Some(found) = self.connections.lock_unpoisoned().get(connection.as_str()) {
+            self.closed.lock_unpoisoned().push(found.server.clone());
             let _ = found.sender.send(McpTransportEvent::Closed {
                 reason: None,
                 session_expired: false,

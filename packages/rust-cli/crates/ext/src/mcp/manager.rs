@@ -176,6 +176,11 @@ pub(crate) struct Inner {
     /// Fork (specs/fork-rust-plugin-ui-tool-result.md): the owning plugin's id of each plugin-declared server, for the
     /// `ui.pluginId` of a tool result's display. Only grows: a server name is `plugin:<plugin>:<server>`.
     plugin_ids: Mutex<BTreeMap<String, String>>,
+    /// Fork (`specs/fork-rust-mcp-isolation.md`): the table of shared connections and the workspace key of the session
+    /// this manager serves. Set once on a session manager; the process manager opens every connection itself.
+    shared: OnceLock<(Arc<super::shared::SharedConnections>, String)>,
+    /// Fork: a template group records its servers and connects none (its sessions fork their own managers).
+    passive: AtomicBool,
 }
 
 impl Inner {
@@ -472,6 +477,31 @@ impl Inner {
         }
     }
 
+    /// Fork (`specs/fork-rust-mcp-isolation.md`): opens the connection of `attempt` (`config` with the OAuth bearer applied).
+    /// A workspace-isolated server of a session manager joins the shared connection of its workspace; any other server
+    /// opens its own.
+    async fn open_connection(
+        &self,
+        pipe: &connection::Pipe<'_>,
+        config: &McpServer,
+        attempt: &McpServer,
+        timeout: Duration,
+    ) -> Result<Session, connection::ConnectFailure> {
+        let open = connection::open(
+            pipe,
+            &self.spawner,
+            attempt,
+            timeout,
+            &self.settings.client_version,
+        );
+        match self.shared.get() {
+            Some((hub, workspace)) if shares_connection(config) => {
+                hub.acquire(shared_key(workspace, config), open).await
+            }
+            _ => open.await,
+        }
+    }
+
     /// 连接与重连（ext.md §3.3）：首次连接失败即失败；连上后断开时 stdio 失败，HTTP / SSE 退避重连。
     async fn connect(self: Arc<Self>, workspace: WorkspaceRef, config: McpServer, generation: u64) {
         // Fork (F3): a NodeHelper server reconnects like a remote one, so a helper crash or reclaim is retried with backoff
@@ -489,14 +519,9 @@ impl Inner {
                 workspace: &workspace,
             };
             let attempt = self.with_oauth_bearer(&config).await;
-            let reason = match connection::open(
-                &pipe,
-                &self.spawner,
-                &attempt,
-                timeout,
-                &self.settings.client_version,
-            )
-            .await
+            let reason = match self
+                .open_connection(&pipe, &config, &attempt, timeout)
+                .await
             {
                 Ok(session) => {
                     connected_once = true;
@@ -576,6 +601,28 @@ impl Inner {
     }
 }
 
+/// Fork: whether sessions of one workspace share the connection of `config`. A helper-hosted server is shared as it was
+/// when a workspace held one group: the helper is the one that partitions its servers by session.
+fn shares_connection(config: &McpServer) -> bool {
+    config.options.isolation == super::config::McpIsolation::Workspace
+        || config.transport == McpTransportConfig::NodeHelper
+}
+
+/// Fork: the pool key of Node (`connectionKey`): server name, workspace key and the config that decides the connection.
+/// The transport is serialized in full (its `Debug` hides the secrets that make two configs differ).
+fn shared_key(workspace: &str, config: &McpServer) -> super::shared::Key {
+    let fingerprint =
+        serde_json::to_string(&(&config.transport, config.machine.remote())).unwrap_or_default();
+    (workspace.to_owned(), config.name.clone(), fingerprint)
+}
+
+/// The workspace, the servers (each with whether it is registered disabled) and the plugin ids of a template.
+pub(crate) type Template = (
+    Option<WorkspaceRef>,
+    Vec<(McpServer, bool)>,
+    Vec<(String, String)>,
+);
+
 /// MCP 连接管理。
 pub struct McpManager(pub(super) Arc<Inner>);
 
@@ -615,6 +662,8 @@ impl McpManager {
             print: AtomicBool::new(false),
             resources_seen: AtomicBool::new(false),
             deferred: AtomicBool::new(false),
+            shared: OnceLock::new(),
+            passive: AtomicBool::new(false),
         }))
     }
 
@@ -661,6 +710,9 @@ impl McpManager {
                 server.deferred = config.transport == McpTransportConfig::NodeHelper;
                 let deferred = server.deferred;
                 known.insert(config.name.clone(), server);
+                if self.0.passive.load(Ordering::Acquire) {
+                    continue;
+                }
                 if deferred {
                     self.0.deferred.store(true, Ordering::Release);
                     continue;
@@ -671,6 +723,45 @@ impl McpManager {
             self.0.spawner.spawn_resident("mcp-connection", task);
         }
         self.0.changed.send_modify(|version| *version += 1);
+    }
+
+    /// Fork (`specs/fork-rust-mcp-isolation.md`): makes this manager a template: `start` records its servers and
+    /// connects none. A session of the workspace gets a manager of its own, forked from the template.
+    pub(crate) fn set_passive(&self) {
+        self.0.passive.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn is_passive(&self) -> bool {
+        self.0.passive.load(Ordering::Acquire)
+    }
+
+    /// Fork: this manager serves one session and shares workspace-isolated connections through `hub`.
+    pub(crate) fn set_shared(&self, hub: Arc<super::shared::SharedConnections>, workspace: String) {
+        let _ = self.0.shared.set((hub, workspace));
+    }
+
+    /// Fork: a manager that serves one session (shut down when the session closes).
+    pub(crate) fn is_session_owned(&self) -> bool {
+        self.0.shared.get().is_some()
+    }
+
+    /// Fork: the servers this manager was started with (the template of a session fork): each config and whether it is
+    /// registered disabled, with the workspace and the plugin ids.
+    pub(crate) fn template(&self) -> Template {
+        let servers = self
+            .0
+            .servers()
+            .values()
+            .map(|server| (server.config.clone(), server.status == McpStatus::Disabled))
+            .collect();
+        let plugins = self
+            .0
+            .plugin_ids
+            .lock_unpoisoned()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        (self.0.workspace.lock_unpoisoned().clone(), servers, plugins)
     }
 
     /// 有 resources 能力的服务器时先是三个资源工具，然后是已连接的服务器的工具（按名字排序）。

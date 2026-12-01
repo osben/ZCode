@@ -153,21 +153,17 @@ async fn a_retired_group_shuts_down_after_its_last_session_closes() {
     mcp.for_session(&sessions, &b);
     mcp.start("/work/a", workspace(), vec![server_config("new")]);
 
+    // Every session owns a manager (specs/fork-rust-mcp-isolation.md): a's closes with a, b keeps its own.
+    let old_b = mcp.for_session(&sessions, &b);
+    assert!(!Arc::ptr_eq(&old, &old_b));
     mcp.release(&a);
-    assert_eq!(names(&old), ["old"], "b still holds the old group");
+    assert!(names(&old).is_empty(), "a's manager went with a");
+    assert_eq!(names(&old_b), ["old"], "b keeps what it started with");
     mcp.release(&b);
-    assert!(
-        names(&old).is_empty(),
-        "the last pin shut the old group down"
-    );
+    assert!(names(&old_b).is_empty());
 
-    // The current group never shuts down on a release.
-    let c = session_in(&sessions, "c", "/work/a");
-    let current = mcp.for_session(&sessions, &c);
-    mcp.release(&c);
-    assert_eq!(names(&current), ["new"]);
-    // A reopened session pins the group that is current then.
-    assert!(Arc::ptr_eq(&mcp.for_session(&sessions, &a), &current));
+    // A reopened session gets a manager of the group that is current then.
+    assert_eq!(names(&mcp.for_session(&sessions, &a)), ["new"]);
 }
 
 #[tokio::test]
