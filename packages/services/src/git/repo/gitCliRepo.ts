@@ -1,18 +1,6 @@
 /* eslint-disable max-lines */
-import {
-  appendFile,
-  lstat,
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
-import { execFile } from "node:child_process";
+import { appendFile, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { promisify } from "node:util";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
   GitBranchMergeStatus,
@@ -46,7 +34,6 @@ import {
   DEFAULT_GIT_OUTPUT_BYTES,
   DEFAULT_GIT_PUSH_OUTPUT_BYTES,
   DEFAULT_GIT_PUSH_TIMEOUT_MS,
-  getGitCommandEnv,
   getGitNullDevicePath,
   normalizeGitPath,
   normalizeWorkspaceInRepoPath,
@@ -140,7 +127,6 @@ const MAX_GIT_GRAPH_MAX_COUNT = 200;
 const GIT_GRAPH_RECORD_SEPARATOR = "\x1e";
 const GIT_GRAPH_FIELD_SEPARATOR = "\x00";
 const log = createServiceLogger("git-repo");
-const execFileAsync = promisify(execFile);
 // branch-merge-status routinely lands on unknown (no origin/HEAD, ref missing
 // locally); a warn about a real command failure must fire once per cause, not
 // on every sidebar refresh.
@@ -298,59 +284,37 @@ async function resolveBranchComparisonBase(
   return mergeBase.stdout.trim();
 }
 
-// The command provider decodes stdout as UTF-8, which corrupts non-UTF-8 blobs; the temp copy
-// must hold the exact blob bytes, so this reads them directly (raw `cat-file blob`, no filters).
-async function readGitBlobBytes(
-  commandProvider: GitCommandProvider,
-  repoRoot: string,
-  ref: string,
-  path: string,
-): Promise<Buffer> {
-  const gitBinary = await commandProvider.resolveGitBinary();
-  if (!gitBinary) {
-    throw new Error("Git binary is not available.");
-  }
-  const { stdout } = await execFileAsync(
-    gitBinary,
-    ["-c", "core.fsmonitor=", "cat-file", "blob", `${ref}:${path}`],
-    {
-      cwd: repoRoot,
-      env: getGitCommandEnv(),
-      encoding: "buffer",
-      maxBuffer: DEFAULT_GIT_DIFF_BYTES,
-      timeout: DEFAULT_GIT_DIFF_TIMEOUT_MS,
-    },
-  );
-  return stdout;
-}
-
-// An untracked path that exists in the base shows up as deleted in `git diff <base>`; compare the
-// working file with a temp copy of the base content instead.
+// An untracked path that exists in the base shows up as deleted in `git diff <base>`. Compare it
+// with the index-vs-working-tree diff against a throwaway index loaded from the base, so the
+// base keeps its real mode and symlink type and the working file goes through the repo's
+// attributes. The user's index is never touched.
 async function compareRestoredBranchFile(
   commandProvider: GitCommandProvider,
   repoRoot: string,
-  absolutePath: string,
   base: string,
   repoRelativePath: string,
   numstat: boolean,
 ): Promise<GitCommandExecutionResult> {
   const tempDir = await mkdtemp(join(tmpdir(), "git-branch-diff-"));
   try {
-    const beforePath = join(tempDir, "before");
-    await writeFile(
-      beforePath,
-      await readGitBlobBytes(commandProvider, repoRoot, base, repoRelativePath),
-    );
+    const env = { GIT_INDEX_FILE: join(tempDir, "index") };
+    const readTree = await commandProvider.run({
+      cwd: repoRoot,
+      args: ["read-tree", base],
+      env,
+      timeoutMs: DEFAULT_GIT_COMMAND_TIMEOUT_MS,
+      maxOutputBytes: DEFAULT_GIT_OUTPUT_BYTES,
+    });
+    ensureGitCommandSucceeded("git read-tree base", readTree);
     return await commandProvider.run({
       cwd: repoRoot,
       args: [
         "diff",
-        "--no-index",
         ...(numstat ? ["--numstat", "-z"] : ["--no-color", "--binary"]),
         "--",
-        beforePath,
-        absolutePath,
+        repoRelativePath,
       ],
+      env,
       timeoutMs: DEFAULT_GIT_DIFF_TIMEOUT_MS,
       maxOutputBytes: DEFAULT_GIT_DIFF_BYTES,
     });
@@ -2031,7 +1995,6 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
           const restored = await compareRestoredBranchFile(
             commandProvider,
             resolution.repoRoot,
-            absolutePath,
             base,
             repoRelativePath,
             false,
@@ -2167,24 +2130,14 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
             kind: "added",
           });
         }
-        const baseContent = await readGitBlobPreviewContent({
-          commandProvider,
-          repoRoot,
-          ref: base,
-          repoRelativePath: path,
-        });
-        if (baseContent === null) {
-          throw new Error("Cannot compare a restored file with unreadable branch base content.");
-        }
         const compared = await compareRestoredBranchFile(
           commandProvider,
           repoRoot,
-          resolve(repoRoot, ...path.split("/")),
           base,
           path,
           true,
         );
-        ensureGitCommandSucceeded("git diff --no-index --numstat", compared, [0, 1]);
+        ensureGitCommandSucceeded("git diff --numstat restored file", compared);
         stats.delete(path);
         const restoredStat = parseNumstat(compared.stdout).values().next().value;
         if (restoredStat) {

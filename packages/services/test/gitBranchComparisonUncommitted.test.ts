@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -159,6 +159,105 @@ describe("branch comparison with uncommitted work", () => {
 
     const comparison = await createGitCliRepo().getBranchComparison(workspacePath);
     expect(byPath(comparison.changes).has("latin1.txt")).toBe(false);
+  });
+
+  async function createRestoredRepo(
+    prepare: (workspacePath: string, git: (args: string[]) => Promise<unknown>) => Promise<void>,
+    removePath: string,
+    restore: (workspacePath: string) => Promise<void>,
+  ) {
+    const { workspacePath, git } = await createRepo();
+    await prepare(workspacePath, git);
+    await git(["add", "."]);
+    await git(["commit", "-m", "baseline"]);
+    await git(["remote", "add", "origin", "."]);
+    await git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    await git(["branch", "--set-upstream-to=origin/main", "main"]);
+    await git(["rm", "-q", removePath]);
+    await git(["commit", "-m", "remove"]);
+    await restore(workspacePath);
+    return workspacePath;
+  }
+
+  it.skipIf(process.platform === "win32")(
+    "reports no change for a restored executable with identical content and mode",
+    async () => {
+      const workspacePath = await createRestoredRepo(
+        async (dir) => {
+          await writeFile(join(dir, "run.sh"), "#!/bin/sh\necho hi\n", { mode: 0o755 });
+        },
+        "run.sh",
+        async (dir) => {
+          await writeFile(join(dir, "run.sh"), "#!/bin/sh\necho hi\n", { mode: 0o755 });
+        },
+      );
+      const comparison = await createGitCliRepo().getBranchComparison(workspacePath);
+      expect(byPath(comparison.changes).has("run.sh")).toBe(false);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "reports no change for a restored symlink with an identical target",
+    async () => {
+      const workspacePath = await createRestoredRepo(
+        async (dir) => {
+          await writeFile(join(dir, "target.txt"), "t\n");
+          await symlink("target.txt", join(dir, "link.txt"));
+        },
+        "link.txt",
+        async (dir) => {
+          await symlink("target.txt", join(dir, "link.txt"));
+        },
+      );
+      const comparison = await createGitCliRepo().getBranchComparison(workspacePath);
+      expect(byPath(comparison.changes).has("link.txt")).toBe(false);
+    },
+  );
+
+  it("reports no change for a restored file with a UTF-16LE working-tree-encoding", async () => {
+    const { workspacePath, git } = await createRepo();
+    await writeFile(
+      join(workspacePath, ".gitattributes"),
+      "*.u16 working-tree-encoding=UTF-16LE\n",
+    );
+    // UTF-16LE forbids a BOM, so the working file is raw little-endian code units.
+    const utf16 = (text: string) => Buffer.from(text, "utf16le");
+    await writeFile(join(workspacePath, "doc.u16"), utf16("hello\n"));
+    try {
+      await git(["add", "."]);
+      await git(["commit", "-m", "baseline"]);
+    } catch {
+      return; // git without iconv support
+    }
+    await git(["remote", "add", "origin", "."]);
+    await git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    await git(["branch", "--set-upstream-to=origin/main", "main"]);
+    await git(["rm", "-q", "doc.u16"]);
+    await git(["commit", "-m", "remove"]);
+    await writeFile(join(workspacePath, "doc.u16"), utf16("hello\n"));
+
+    const comparison = await createGitCliRepo().getBranchComparison(workspacePath);
+    expect(byPath(comparison.changes).has("doc.u16")).toBe(false);
+  });
+
+  it("never writes the user's index while comparing restored files", async () => {
+    const workspacePath = await createRestoredRepo(
+      async (dir) => {
+        await writeFile(join(dir, "r.txt"), "one\n");
+      },
+      "r.txt",
+      async (dir) => {
+        await writeFile(join(dir, "r.txt"), "one\ntwo\n");
+      },
+    );
+    const indexPath = join(workspacePath, ".git", "index");
+    const before = await readFile(indexPath);
+    const repo = createGitCliRepo();
+    const comparison = await repo.getBranchComparison(workspacePath);
+    expect(byPath(comparison.changes).get("r.txt")).toMatchObject({ added: 1, removed: 0 });
+    const diff = await repo.getDiff({ workspacePath, path: "r.txt", sourceId: "branch" });
+    expect(diff.patch).toContain("+two");
+    expect((await readFile(indexPath)).equals(before)).toBe(true);
   });
 
   it.skipIf(process.platform === "win32")(
