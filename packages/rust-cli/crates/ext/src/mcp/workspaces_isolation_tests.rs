@@ -251,6 +251,48 @@ async fn a_leaving_sessions_only_subscription_is_unsubscribed_on_the_surviving_c
 }
 
 #[tokio::test]
+async fn a_new_subscriber_is_ordered_after_a_pending_cleanup_unsubscribe() {
+    let scope = TaskScope::root("test", |_| {});
+    let fake = subscribing_fake();
+    let mcp = groups(&fake, &scope);
+    let sessions = SessionWorkspaces::default();
+    mcp.start(
+        "/work/a",
+        workspace(),
+        vec![config("srv", McpIsolation::Workspace)],
+    );
+    let a = session_in(&sessions, "a", "/work/a");
+    let manager_a = open(&mcp, &sessions, "a", "/work/a").await;
+    let b = open(&mcp, &sessions, "b", "/work/a").await;
+    let never = tokio_util::sync::CancellationToken::new();
+    let connection = manager_a.app_connection("srv").expect("connected");
+    manager_a
+        .app_subscribe("srv", &connection, "file:///r", "a|x|1", &never)
+        .await
+        .expect("subscribed");
+
+    // A leaves (the cleanup unsubscribe is queued) and B subscribes the same uri right away.
+    mcp.release(&a);
+    let connection = b.app_connection("srv").expect("connected");
+    b.app_subscribe("srv", &connection, "file:///r", "b|x|1", &never)
+        .await
+        .expect("subscribed");
+    settle().await;
+
+    let order: Vec<String> = fake
+        .received()
+        .iter()
+        .filter_map(|(_, message)| message["method"].as_str().map(str::to_owned))
+        .filter(|method| method.starts_with("resources/"))
+        .collect();
+    assert_eq!(
+        order.last().map(String::as_str),
+        Some("resources/subscribe"),
+        "B's subscription is the last word on the wire: {order:?}"
+    );
+}
+
+#[tokio::test]
 async fn the_default_gives_every_session_its_own_connection() {
     let (fake, mcp, sessions, _scope) = started(McpIsolation::default());
 

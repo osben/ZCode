@@ -24,6 +24,7 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use super::{Inner, McpManager, Server};
+use crate::mcp::shared::WireJoin;
 
 /// A resource notification callback of one server (the owner of the subscriptions it names).
 pub(crate) type ResourceListener = McpResourceCallback;
@@ -291,15 +292,17 @@ async fn send_unsubscribe(inner: Arc<Inner>, name: String, uri: String, generati
     if !client.wire_leave(&uri) {
         return;
     }
-    match client
+    let answer = client
         .request(
             "resources/unsubscribe",
             json!({"uri": uri}),
             timeout,
             &CancellationToken::new(),
         )
-        .await
-    {
+        .await;
+    // A session that subscribes the uri meanwhile waits for this answer before it sends its own request.
+    client.wire_unsubscribed(&uri);
+    match answer {
         Ok(_) => tracing::info!(server = %name, %uri, "MCP resource unsubscribed"),
         Err(error) => {
             tracing::warn!(server = %name, %uri, %error, "MCP resource unsubscribe failed");
@@ -489,10 +492,18 @@ impl McpManager {
                     .servers()
                     .get(name)
                     .and_then(|server| server.client.clone());
-                let result = if client.as_ref().is_some_and(|client| client.wire_join(uri)) {
+                let join = client.as_ref().map(|client| client.wire_join(uri));
+                let result = if matches!(join, Some(WireJoin::Held)) {
                     // Another session of the shared connection holds the server's subscription already.
                     Ok(())
                 } else {
+                    if let Some(WireJoin::Ask(Some(mut done))) = join {
+                        // An unsubscribe of this uri is on its way: ours must come after it.
+                        tokio::select! {
+                            _ = done.changed() => {}
+                            () = cancel.cancelled() => {}
+                        }
+                    }
                     let result = self
                         .app_request(
                             name,

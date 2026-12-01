@@ -181,6 +181,8 @@ pub(crate) struct Inner {
     shared: OnceLock<(Arc<super::shared::SharedConnections>, String)>,
     /// Fork: a template group records its servers and connects none (its sessions fork their own managers).
     passive: AtomicBool,
+    /// Fork: ends the background tasks that hold this manager (the machines watcher) when it shuts down.
+    stop: CancellationToken,
 }
 
 impl Inner {
@@ -664,6 +666,7 @@ impl McpManager {
             deferred: AtomicBool::new(false),
             shared: OnceLock::new(),
             passive: AtomicBool::new(false),
+            stop: CancellationToken::new(),
         }))
     }
 
@@ -674,8 +677,12 @@ impl McpManager {
             return;
         }
         let manager = McpManager(self.0.clone());
+        let stop = self.0.stop.clone();
         self.0.spawner.spawn_resident("mcp-machines", async move {
-            manager.follow_machines(machines).await;
+            tokio::select! {
+                () = stop.cancelled() => {}
+                () = manager.follow_machines(machines) => {}
+            }
         });
     }
 

@@ -67,6 +67,9 @@ struct Live {
     /// The sessions that hold a wire-level `resources/subscribe` of each uri. The server has one subscription per
     /// connection, so it is asked once and unsubscribed when the last holder leaves.
     wire: std::collections::HashMap<String, std::collections::BTreeSet<u64>>,
+    /// The uris whose `resources/unsubscribe` is on its way. A session that subscribes such a uri waits for it to
+    /// finish (the sender is dropped then), so the late unsubscribe cannot cancel the new subscription.
+    unsubscribing: std::collections::HashMap<String, tokio::sync::watch::Sender<()>>,
 }
 
 pub(crate) struct SharedConnections {
@@ -110,7 +113,12 @@ impl Lease {
                 .collect();
             if !live.subscribers.is_empty() {
                 for uri in abandoned {
+                    if !begin_unsubscribe(live, &uri) {
+                        continue;
+                    }
                     let base = live.base.clone();
+                    let entry = self.entry.clone();
+                    let generation = self.generation;
                     self.spawner
                         .spawn_resident("mcp-shared-unsubscribe", async move {
                             let never = tokio_util::sync::CancellationToken::new();
@@ -126,6 +134,7 @@ impl Lease {
                             {
                                 tracing::warn!(%uri, %error, "MCP resource unsubscribe failed");
                             }
+                            end_unsubscribe(&entry, generation, &uri);
                         });
                 }
                 return;
@@ -149,17 +158,22 @@ impl Lease {
         Some(change(live))
     }
 
-    /// Another session already holds the server's subscription of `uri`: this one joins it and sends nothing.
-    pub(crate) fn wire_join(&self, uri: &str) -> bool {
+    /// Another session already holds the server's subscription of `uri`: this one joins it and sends nothing. Otherwise
+    /// it must subscribe, after the unsubscribe of `uri` that is in flight (when there is one).
+    pub(crate) fn wire_join(&self, uri: &str) -> WireJoin {
         self.with_live(|live| {
             let holders = live.wire.entry(uri.to_owned()).or_default();
-            if holders.is_empty() {
-                return false;
+            if !holders.is_empty() {
+                holders.insert(self.subscriber);
+                return WireJoin::Held;
             }
-            holders.insert(self.subscriber);
-            true
+            WireJoin::Ask(
+                live.unsubscribing
+                    .get(uri)
+                    .map(tokio::sync::watch::Sender::subscribe),
+            )
         })
-        .unwrap_or(false)
+        .unwrap_or(WireJoin::Ask(None))
     }
 
     /// This session's `resources/subscribe` of `uri` reached the server.
@@ -172,14 +186,49 @@ impl Lease {
         });
     }
 
-    /// This session leaves `uri`; true when no session holds it any more (the server is unsubscribed then).
+    /// This session leaves `uri`; true when no session holds it any more and the caller must send the unsubscribe, then
+    /// call [`Self::wire_unsubscribed`].
     pub(crate) fn wire_leave(&self, uri: &str) -> bool {
         self.with_live(|live| {
             let holders = live.wire.entry(uri.to_owned()).or_default();
             holders.remove(&self.subscriber);
-            holders.is_empty()
+            holders.is_empty() && begin_unsubscribe(live, uri)
         })
         .unwrap_or(true)
+    }
+
+    /// The unsubscribe that [`Self::wire_leave`] asked for is done.
+    pub(crate) fn wire_unsubscribed(&self, uri: &str) {
+        end_unsubscribe(&self.entry, self.generation, uri);
+    }
+}
+
+/// What a session does to subscribe a uri on a shared connection.
+pub(crate) enum WireJoin {
+    /// Another session holds the subscription already.
+    Held,
+    /// Send `resources/subscribe`, after the receiver says an unsubscribe in flight is done.
+    Ask(Option<tokio::sync::watch::Receiver<()>>),
+}
+
+/// Marks an unsubscribe of `uri` as in flight; false when one already is (it serves this one too).
+fn begin_unsubscribe(live: &mut Live, uri: &str) -> bool {
+    if live.unsubscribing.contains_key(uri) {
+        return false;
+    }
+    live.unsubscribing
+        .insert(uri.to_owned(), tokio::sync::watch::channel(()).0);
+    true
+}
+
+fn end_unsubscribe(entry: &Entry, generation: u64, uri: &str) {
+    let mut state = entry.state.lock_unpoisoned();
+    if let Some(live) = state
+        .live
+        .as_mut()
+        .filter(|live| live.generation == generation)
+    {
+        live.unsubscribing.remove(uri);
     }
 }
 
@@ -251,6 +300,7 @@ impl SharedConnections {
                 subscribers: Vec::new(),
                 next_subscriber: 0,
                 wire: Default::default(),
+                unsubscribing: Default::default(),
             });
             let generation = state.generation;
             let Some(session) = self.join(&entry, &mut state) else {

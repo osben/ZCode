@@ -322,10 +322,17 @@ impl Client {
     }
 
     /// Fork: see [`super::shared::Lease::wire_join`]; an unshared connection has no other holder.
-    pub(crate) fn wire_join(&self, uri: &str) -> bool {
-        self.lease
-            .as_ref()
-            .is_some_and(|lease| lease.wire_join(uri))
+    pub(crate) fn wire_join(&self, uri: &str) -> super::shared::WireJoin {
+        match &self.lease {
+            Some(lease) => lease.wire_join(uri),
+            None => super::shared::WireJoin::Ask(None),
+        }
+    }
+
+    pub(crate) fn wire_unsubscribed(&self, uri: &str) {
+        if let Some(lease) = &self.lease {
+            lease.wire_unsubscribed(uri);
+        }
     }
 
     pub(crate) fn wire_add(&self, uri: &str) {

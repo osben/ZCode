@@ -118,6 +118,32 @@ fn manager(local: Arc<FakeMcp>, machines: Arc<Machines>, scope: &TaskScope) -> M
     manager
 }
 
+/// A shut down manager must not stay alive through its machines watcher (a closed session would leak it).
+#[tokio::test]
+async fn shutdown_ends_the_machines_watcher_so_the_manager_is_dropped() {
+    let scope = TaskScope::root("test", |_| {});
+    let machines = Machines::new(Arc::new(FakeMcp::default()), true);
+    let manager = manager(Arc::new(FakeMcp::default()), machines, &scope);
+    let weak = Arc::downgrade(&manager.0);
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+
+    manager.shutdown();
+    drop(manager);
+    for _ in 0..200 {
+        if weak.upgrade().is_none() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    assert!(
+        weak.upgrade().is_none(),
+        "the watcher still holds the manager"
+    );
+}
+
 #[tokio::test]
 async fn a_bound_server_uses_the_pipe_and_workspace_of_its_machine() {
     let local = Arc::new(FakeMcp::default().with("here", browser()));
