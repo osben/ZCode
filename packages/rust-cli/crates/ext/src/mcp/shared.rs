@@ -92,6 +92,9 @@ impl Lease {
         if self.released.swap(true, Ordering::AcqRel) {
             return;
         }
+        // The spawns happen after the lock is released: a spawner that is already closed drops the task at once, and
+        // dropping an `UnsubscribeMarker` takes this lock.
+        let mut unsubscribes = Vec::new();
         let base = {
             let mut state = self.entry.state.lock_unpoisoned();
             let Some(live) = state
@@ -111,35 +114,37 @@ impl Lease {
                     (holders.remove(&self.subscriber) && holders.is_empty()).then(|| uri.clone())
                 })
                 .collect();
-            if !live.subscribers.is_empty() {
+            if live.subscribers.is_empty() {
+                state.live.take().map(|live| live.base)
+            } else {
                 for uri in abandoned {
-                    if !begin_unsubscribe(live, &uri) {
-                        continue;
+                    if begin_unsubscribe(live, &uri) {
+                        let marker = self.marker(&uri);
+                        unsubscribes.push((live.base.clone(), uri, marker));
                     }
-                    let base = live.base.clone();
-                    let marker = self.marker(&uri);
-                    self.spawner
-                        .spawn_resident("mcp-shared-unsubscribe", async move {
-                            let never = tokio_util::sync::CancellationToken::new();
-                            let timeout = std::time::Duration::from_secs(30);
-                            if let Err(error) = base
-                                .request(
-                                    "resources/unsubscribe",
-                                    serde_json::json!({"uri": uri}),
-                                    timeout,
-                                    &never,
-                                )
-                                .await
-                            {
-                                tracing::warn!(%uri, %error, "MCP resource unsubscribe failed");
-                            }
-                            drop(marker);
-                        });
                 }
-                return;
+                None
             }
-            state.live.take().map(|live| live.base)
         };
+        for (base, uri, marker) in unsubscribes {
+            self.spawner
+                .spawn_resident("mcp-shared-unsubscribe", async move {
+                    let never = tokio_util::sync::CancellationToken::new();
+                    let timeout = std::time::Duration::from_secs(30);
+                    if let Err(error) = base
+                        .request(
+                            "resources/unsubscribe",
+                            serde_json::json!({"uri": uri}),
+                            timeout,
+                            &never,
+                        )
+                        .await
+                    {
+                        tracing::warn!(%uri, %error, "MCP resource unsubscribe failed");
+                    }
+                    drop(marker);
+                });
+        }
         if let Some(base) = base {
             self.spawner
                 .spawn_resident("mcp-shared-close", async move { base.close().await });
