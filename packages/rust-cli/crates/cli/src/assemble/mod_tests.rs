@@ -86,11 +86,12 @@ impl rust_cli_kernel_api::project_memory::ProjectMemorySource for Unused {
     }
 }
 
-/// Node's desktop agent sends the `<total_tokens>` budget: the system prompt's "Token budget" section and the
-/// per-step `total_tokens_reminder` (`apps/zcode-cli/packages/core/src/context/builder.ts`, `runtime/methods/turn-loop.ts`).
-/// The app-server composition must therefore keep the budget on.
+/// Node 4.0.0 sends the `<total_tokens>` budget only when the Host setting is on (default off): no "Token budget" system
+/// section and no per-step `total_tokens_reminder` (`context/builder.ts`, `runtime/methods/turn-loop.ts`). With the budget on,
+/// the reminder folds into the provider-visible `tool_result` (desktop E2E v4-permission, bash-direct-output). The
+/// app-server composition therefore turns it off (specs/fork-rust-desktop-token-reminder.md).
 #[test]
-fn the_desktop_composition_keeps_the_total_tokens_budget() {
+fn the_desktop_composition_sends_no_total_tokens_budget() {
     let port = Arc::new(Unused);
     let spec = Controller::app(
         port.clone(),
@@ -107,7 +108,7 @@ fn the_desktop_composition_keeps_the_total_tokens_budget() {
         ),
         true,
     );
-    assert!(spec.token_budget);
+    assert!(!spec.token_budget);
     // The Host's per-session tool-search mode is installed under the desktop app-server only.
     assert!(spec.tool_search_modes.is_some());
     // The Host's memory switch likewise (specs/fork-rust-project-memory.md, slice 1).

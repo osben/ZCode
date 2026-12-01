@@ -174,7 +174,8 @@ pub(crate) struct Controller {
     /// 组装时等不等缺省模型定下（工作线 F140，performance.md §12.3）：交互界面不等（第一帧不等模型目录），`-p` 与
     /// app-server 当场等。
     pub(crate) wait_model: bool,
-    /// Fork: [`ContextConfig::token_budget`]; the app-server keeps it on, as the Node desktop agent does.
+    /// Fork: [`ContextConfig::token_budget`]; the app-server turns it off: Node (4.0.0) sends no `<total_tokens>`
+    /// unless the Host setting is on (specs/fork-rust-desktop-token-reminder.md).
     pub(crate) token_budget: bool,
     /// Fork: the Node desktop agent's semantics where they differ from this CLI's (plan mode boundary, queue
     /// drain); only the app-server turns it on ([`rust_cli_runtime::Extensions::node_desktop`]).
@@ -301,7 +302,7 @@ impl Controller {
             reply_language: None,
             root_bypass: RootBypass::Allow,
             wait_model: true,
-            token_budget: true,
+            token_budget: false,
             node_desktop: true,
             desktop_context,
             automation: Some(automation),
