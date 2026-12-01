@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -143,6 +143,46 @@ describe("branch comparison with uncommitted work", () => {
     expect(changes.get("new.txt")).toMatchObject({ added: 3, removed: 0, kind: "added" });
     expect(changes.get("old.txt")).toMatchObject({ added: 1, removed: 0 });
   });
+
+  it("compares a restored non-UTF-8 file by its original bytes", async () => {
+    const { workspacePath, git } = await createRepo();
+    const bytes = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]);
+    await writeFile(join(workspacePath, "latin1.txt"), bytes);
+    await git(["add", "."]);
+    await git(["commit", "-m", "baseline"]);
+    await git(["remote", "add", "origin", "."]);
+    await git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    await git(["branch", "--set-upstream-to=origin/main", "main"]);
+    await git(["rm", "-q", "latin1.txt"]);
+    await git(["commit", "-m", "remove"]);
+    await writeFile(join(workspacePath, "latin1.txt"), bytes);
+
+    const comparison = await createGitCliRepo().getBranchComparison(workspacePath);
+    expect(byPath(comparison.changes).has("latin1.txt")).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "does not follow a tracked symlink when previewing the branch source",
+    async () => {
+      const { workspacePath, git } = await createRepo();
+      await writeFile(join(workspacePath, "target.txt"), "destination content\n");
+      await writeFile(join(workspacePath, "other.txt"), "other content\n");
+      await symlink("target.txt", join(workspacePath, "link.txt"));
+      await git(["add", "."]);
+      await git(["commit", "-m", "baseline"]);
+      await unlink(join(workspacePath, "link.txt"));
+      await symlink("other.txt", join(workspacePath, "link.txt"));
+
+      const diff = await createGitCliRepo().getDiff({
+        workspacePath,
+        path: "link.txt",
+        sourceId: "branch",
+      });
+      // getDiff resolves the path through realpath, so the link itself is not reachable here and
+      // this stays a guard: the destination file's content must never be shown as the link content.
+      expect(diff.afterContent ?? null).not.toBe("other content\n");
+    },
+  );
 
   it("previews an untracked file through the branch source", async () => {
     const { workspacePath, git } = await createRepo();

@@ -1,6 +1,7 @@
 /* eslint-disable max-lines */
 import {
   appendFile,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -9,7 +10,9 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
+import { promisify } from "node:util";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
   GitBranchMergeStatus,
@@ -43,6 +46,7 @@ import {
   DEFAULT_GIT_OUTPUT_BYTES,
   DEFAULT_GIT_PUSH_OUTPUT_BYTES,
   DEFAULT_GIT_PUSH_TIMEOUT_MS,
+  getGitCommandEnv,
   getGitNullDevicePath,
   normalizeGitPath,
   normalizeWorkspaceInRepoPath,
@@ -136,6 +140,7 @@ const MAX_GIT_GRAPH_MAX_COUNT = 200;
 const GIT_GRAPH_RECORD_SEPARATOR = "\x1e";
 const GIT_GRAPH_FIELD_SEPARATOR = "\x00";
 const log = createServiceLogger("git-repo");
+const execFileAsync = promisify(execFile);
 // branch-merge-status routinely lands on unknown (no origin/HEAD, ref missing
 // locally); a warn about a real command failure must fire once per cause, not
 // on every sidebar refresh.
@@ -214,7 +219,8 @@ function isPreviewableText(content: string): boolean {
 
 async function readWorkingTreePreviewContent(absolutePath: string): Promise<string | null> {
   try {
-    const fileStat = await stat(absolutePath);
+    // lstat: a symlink must not preview the destination file, git stores the link target instead.
+    const fileStat = await lstat(absolutePath);
     if (!fileStat.isFile() || fileStat.size > DEFAULT_GIT_DIFF_BYTES) {
       return null;
     }
@@ -292,19 +298,37 @@ async function resolveBranchComparisonBase(
   return mergeBase.stdout.trim();
 }
 
+// The command provider decodes stdout as UTF-8, which corrupts non-UTF-8 blobs; the temp copy
+// must hold the exact blob bytes, so this reads them directly (raw `cat-file blob`, no filters).
+async function readGitBlobBytes(repoRoot: string, ref: string, path: string): Promise<Buffer> {
+  const { stdout } = await execFileAsync(
+    "git",
+    ["-c", "core.fsmonitor=", "cat-file", "blob", `${ref}:${path}`],
+    {
+      cwd: repoRoot,
+      env: getGitCommandEnv(),
+      encoding: "buffer",
+      maxBuffer: DEFAULT_GIT_DIFF_BYTES,
+      timeout: DEFAULT_GIT_DIFF_TIMEOUT_MS,
+    },
+  );
+  return stdout;
+}
+
 // An untracked path that exists in the base shows up as deleted in `git diff <base>`; compare the
 // working file with a temp copy of the base content instead.
 async function compareRestoredBranchFile(
   commandProvider: GitCommandProvider,
   repoRoot: string,
   absolutePath: string,
-  baseContent: string,
+  base: string,
+  repoRelativePath: string,
   numstat: boolean,
 ): Promise<GitCommandExecutionResult> {
   const tempDir = await mkdtemp(join(tmpdir(), "git-branch-diff-"));
   try {
     const beforePath = join(tempDir, "before");
-    await writeFile(beforePath, baseContent);
+    await writeFile(beforePath, await readGitBlobBytes(repoRoot, base, repoRelativePath));
     return await commandProvider.run({
       cwd: repoRoot,
       args: [
@@ -1996,7 +2020,8 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
             commandProvider,
             resolution.repoRoot,
             absolutePath,
-            baseContent,
+            base,
+            repoRelativePath,
             false,
           );
           return withDiffContents(
@@ -2143,7 +2168,8 @@ export function createGitCliRepo(options?: { commandProvider?: GitCommandProvide
           commandProvider,
           repoRoot,
           resolve(repoRoot, ...path.split("/")),
-          baseContent,
+          base,
+          path,
           true,
         );
         ensureGitCommandSucceeded("git diff --no-index --numstat", compared, [0, 1]);

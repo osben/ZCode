@@ -33,6 +33,11 @@ Statistics (`getBranchComparison`):
   of a detected rename (`old.txt -> new.txt` committed, `old.txt` recreated untracked), the rename
   is split. `new.txt` becomes an addition (counted with `--no-renames`) and `old.txt` is compared
   against the base blob like any restored file.
+- The temp copy of the base holds the exact blob bytes (raw `git cat-file blob`, read in
+  `gitCliRepo.ts` because the command provider decodes stdout as UTF-8 and would corrupt
+  non-UTF-8 content). An identical restored file therefore reports no change.
+- `readWorkingTreePreviewContent` uses `lstat`, so a symlink is never previewed as its
+  destination file's content.
 - With no tracking branch the comparison is still computed; `comparisonLabel` stays `null`
   and `baseRef` is `null`. The old early return for a missing upstream is removed.
 
