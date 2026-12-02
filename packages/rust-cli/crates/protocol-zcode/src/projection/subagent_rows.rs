@@ -451,6 +451,8 @@ impl Projection {
         let mut child_session_ids: Vec<String> = Vec::new();
         let mut running = Vec::new();
         let mut ended = Vec::new();
+        // The latest row of each child (Node `latestRowByChildId`): the children a row owns.
+        let mut with_row: HashSet<&str> = HashSet::new();
         for row in &self.rows {
             if RowKind::of(row) != Some(RowKind::Subagent) {
                 continue;
@@ -462,6 +464,7 @@ impl Projection {
                 continue;
             }
             child_session_ids.push(child.to_owned());
+            with_row.insert(child);
             if field(row, "status") != "running" {
                 // Node builds `ended` from the latest row of each child that is not running.
                 if let Some(item) = ended_preview(row, child, previous) {
@@ -518,6 +521,34 @@ impl Projection {
                     .cmp(&left["childSessionId"].as_str())
             })
         });
+        // Node `materializeSubagentProjection`: a child the previous manifest knew stays in the directory without a
+        // row, and so does its ended preview (the cold seed puts persisted children there; a row that left the
+        // window must not drop them). A newer previous end beats an older row's (a cold seed may be later than
+        // the parent's first Agent row).
+        for item in &mut ended {
+            let prior = previous
+                .ended
+                .iter()
+                .find(|prior| prior["childSessionId"] == item["childSessionId"]);
+            if let Some(prior) = prior
+                && prior["endedAt"].as_u64().unwrap_or(0) > item["endedAt"].as_u64().unwrap_or(0)
+            {
+                *item = prior.clone();
+            }
+        }
+        for prior in &previous.ended {
+            if prior["childSessionId"]
+                .as_str()
+                .is_some_and(|child| !with_row.contains(child))
+            {
+                ended.push(prior.clone());
+            }
+        }
+        for child in &previous.child_session_ids {
+            if !child_session_ids.contains(child) {
+                child_session_ids.push(child.clone());
+            }
+        }
         let ended_total = child_session_ids.len() - running.len();
         let ended = bound_ended_previews(ended);
         if child_session_ids == previous.child_session_ids
@@ -531,6 +562,69 @@ impl Projection {
             revision: previous.revision + 1,
             child_session_ids,
             running,
+            ended_total,
+            ended,
+        };
+        Some(self.subagents.manifest.to_value())
+    }
+}
+
+impl Projection {
+    /// Node `seedSubagents` (cold hydration): the children the session store persists, and the ended previews of
+    /// those that ended, enter the manifest before a row of theirs exists, so a restarted session shows its ended
+    /// agents. `children` are the persisted children that are not running (a running one is the table's, and its
+    /// row follows the table). An entry the manifest already holds is replaced only by a later end. Returns the
+    /// manifest when it changed.
+    pub(crate) fn seed_subagents(
+        &mut self,
+        children: &[String],
+        ended: Vec<Value>,
+    ) -> Option<Value> {
+        let previous = &self.subagents.manifest;
+        let running: HashSet<&str> = previous
+            .running
+            .iter()
+            .filter_map(|item| item["childSessionId"].as_str())
+            .collect();
+        let mut child_session_ids = previous.child_session_ids.clone();
+        for child in children {
+            if !child_session_ids.contains(child) {
+                child_session_ids.push(child.clone());
+            }
+        }
+        let mut merged = previous.ended.clone();
+        for item in ended {
+            let Some(child) = item["childSessionId"].as_str() else {
+                continue;
+            };
+            if running.contains(child) {
+                continue;
+            }
+            let end = item["endedAt"].as_u64().unwrap_or(0);
+            match merged
+                .iter_mut()
+                .find(|prior| prior["childSessionId"] == item["childSessionId"])
+            {
+                Some(prior) => {
+                    if end > prior["endedAt"].as_u64().unwrap_or(0) {
+                        *prior = item;
+                    }
+                }
+                None => merged.push(item),
+            }
+        }
+        let ended_total = child_session_ids.len() - running.len();
+        let ended = bound_ended_previews(merged);
+        if child_session_ids == previous.child_session_ids
+            && ended_total == previous.ended_total
+            && ended == previous.ended
+        {
+            return None;
+        }
+        self.subagents.manifest = Manifest {
+            revision: previous.revision + 1,
+            child_session_ids,
+            running: previous.running.clone(),
             ended_total,
             ended,
         };

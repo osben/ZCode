@@ -1114,3 +1114,72 @@ async fn ended_outcomes_fail_when_the_store_cannot_answer() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn settled_children_leave_out_a_running_child() {
+    let queries = HistoryQueries {
+        saved: true,
+        parts: json!([
+            agent_part("c_kept", "completed"),
+            agent_part("c_live", "running")
+        ]),
+        children: json!([child_row("c_kept"), child_row("c_live")]),
+    };
+    let live = [entry(
+        SubagentStatus::Running,
+        "c_live",
+        false,
+        false,
+        10,
+        None,
+    )];
+    let outcomes = ended_outcomes(&queries, &SessionId::new("ses_p"), &live, 10_000, false)
+        .await
+        .expect("readable");
+    assert_eq!(outcomes.settled, ["c_kept"]);
+    let kept = outcomes
+        .ended
+        .iter()
+        .find(|item| item.child == "c_kept")
+        .expect("the kept child");
+    assert_eq!(kept.item["childSessionId"], "c_kept");
+    assert_eq!(kept.item["status"], "success");
+}
+
+#[tokio::test]
+async fn settled_children_leave_out_a_launch_a_rewind_cut() {
+    let queries = HistoryQueries {
+        saved: true,
+        parts: json!([agent_part("c_kept", "completed")]),
+        children: json!([child_row("c_kept"), child_row("c_cut")]),
+    };
+    let live = [
+        entry(
+            SubagentStatus::Completed,
+            "c_kept",
+            false,
+            false,
+            10,
+            Some(3),
+        ),
+        entry(
+            SubagentStatus::Completed,
+            "c_cut",
+            false,
+            false,
+            10,
+            Some(3),
+        ),
+    ];
+    let session = SessionId::new("ses_p");
+    let plain = ended_outcomes(&queries, &session, &live, 10_000, false)
+        .await
+        .expect("readable");
+    assert!(plain.settled.contains(&"c_cut".to_owned()));
+    // The rebuilt projection after a rewind is seeded without the cut child.
+    let rewritten = ended_outcomes(&queries, &session, &live, 10_000, true)
+        .await
+        .expect("readable");
+    assert_eq!(rewritten.settled, ["c_kept"]);
+    assert!(rewritten.ended.iter().all(|item| item.child != "c_cut"));
+}

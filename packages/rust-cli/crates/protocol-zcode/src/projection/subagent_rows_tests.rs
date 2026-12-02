@@ -519,3 +519,175 @@ fn a_run_missed_between_reads_is_closed_before_the_next_one_opens() {
         Some(json!({"taskId": "agent_1", "executionId": "run_1"}))
     );
 }
+
+fn ended_item(child: &str, status: &str, ended_at: u64) -> Value {
+    json!({
+        "childSessionId": child,
+        "subagentType": "general-purpose",
+        "title": "persisted",
+        "summary": "done",
+        "status": status,
+        "endedAt": ended_at,
+    })
+}
+
+/// Node `seedSubagents`: a cold open has no subagent rows, so the persisted children seed the manifest and the
+/// Activity capsule has an ended agent to draw.
+#[test]
+fn a_cold_seed_puts_the_persisted_ended_children_in_the_manifest() {
+    let mut feed = Feed::new();
+    start(&mut feed);
+    let seeded = feed
+        .projection
+        .seed_subagents(
+            &["sess_subagent_a".to_owned(), "sess_lost".to_owned()],
+            vec![ended_item("sess_subagent_a", "success", 500)],
+        )
+        .unwrap();
+    assert_eq!(
+        seeded["childSessionIds"],
+        json!(["sess_subagent_a", "sess_lost"])
+    );
+    assert_eq!(seeded["endedTotal"], 2);
+    assert_eq!(seeded["running"], json!([]));
+    assert_eq!(seeded["ended"].as_array().unwrap().len(), 1);
+    assert_eq!(seeded["ended"][0]["status"], "success");
+    assert_eq!(seeded["revision"], 1);
+    // The same seed again changes nothing.
+    assert!(
+        feed.projection
+            .seed_subagents(
+                &["sess_subagent_a".to_owned(), "sess_lost".to_owned()],
+                vec![ended_item("sess_subagent_a", "success", 500)],
+            )
+            .is_none()
+    );
+}
+
+/// A running child is the table's: a seeded end for it is ignored, and its row keeps it out of `ended`.
+#[test]
+fn a_cold_seed_leaves_running_children_out() {
+    let mut feed = Feed::new();
+    start(&mut feed);
+    let tool = agent_call(&mut feed, 1);
+    progress(&mut feed, &tool, 1);
+    done(&mut feed, &tool, 1, "async_launched");
+    let deltas = feed
+        .projection
+        .subagent_table(&[entry(1, SubagentStatus::Running, false)], 1000);
+    assert_eq!(
+        manifest(&deltas).unwrap()["running"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    feed.projection.seed_subagents(
+        &["sess_subagent_agent_1".to_owned()],
+        vec![ended_item("sess_subagent_agent_1", "success", 900)],
+    );
+    let value = feed.projection.snapshot(feed.seq, "e")["subagents"].clone();
+    assert_eq!(value["ended"], json!([]));
+    assert_eq!(value["running"].as_array().unwrap().len(), 1);
+    assert_eq!(value["endedTotal"], 0);
+}
+
+/// A later end beats an earlier one in the seed, and the row's older end does not take it back at the next
+/// materialization (Node: a newer previous end beats the row's). A row that runs again owns the child.
+#[test]
+fn a_seeded_end_that_is_newer_than_the_row_wins_and_a_row_owns_its_child() {
+    let mut feed = Feed::new();
+    start(&mut feed);
+    let first = agent_call(&mut feed, 1);
+    done(&mut feed, &first, 1, "async_launched");
+    let deltas = feed
+        .projection
+        .subagent_table(&[entry(1, SubagentStatus::Completed, false)], 2000);
+    assert_eq!(manifest(&deltas).unwrap()["ended"][0]["endedAt"], 2000);
+    let seeded = feed
+        .projection
+        .seed_subagents(
+            &["sess_subagent_agent_1".to_owned()],
+            vec![ended_item("sess_subagent_agent_1", "success", 99_000)],
+        )
+        .unwrap();
+    assert_eq!(seeded["ended"][0]["endedAt"], 99_000);
+    // Another child's row changes the manifest; the older row end must not replace the newer seeded one.
+    let second = agent_call(&mut feed, 2);
+    progress(&mut feed, &second, 2);
+    done(&mut feed, &second, 2, "async_launched");
+    let deltas = feed.projection.subagent_table(
+        &[
+            entry(1, SubagentStatus::Completed, false),
+            entry(2, SubagentStatus::Running, false),
+        ],
+        2500,
+    );
+    let value = manifest(&deltas).unwrap();
+    let one = value["ended"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["childSessionId"] == "sess_subagent_agent_1")
+        .unwrap();
+    assert_eq!(one["endedAt"], 99_000);
+    // The child runs again: it is running, not ended, and counted once.
+    let deltas = feed.projection.subagent_table(
+        &[
+            entry(1, SubagentStatus::Running, true),
+            entry(2, SubagentStatus::Running, false),
+        ],
+        3000,
+    );
+    let value = manifest(&deltas).unwrap();
+    assert_eq!(value["ended"], json!([]));
+    assert_eq!(value["running"].as_array().unwrap().len(), 2);
+    assert_eq!(value["endedTotal"], 0);
+}
+
+/// Node `retainedEnded`: a seeded child no row owns survives the rows changing around it.
+#[test]
+fn a_retained_ended_preview_survives_row_changes() {
+    let mut feed = Feed::new();
+    start(&mut feed);
+    feed.projection.seed_subagents(
+        &["sess_old".to_owned()],
+        vec![ended_item("sess_old", "failed", 400)],
+    );
+    let tool = agent_call(&mut feed, 2);
+    progress(&mut feed, &tool, 2);
+    let deltas = done(&mut feed, &tool, 2, "success");
+    let value = manifest(&deltas).unwrap();
+    assert!(
+        value["ended"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["childSessionId"] == "sess_old"),
+        "{value}"
+    );
+    assert!(
+        value["childSessionIds"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("sess_old"))
+    );
+}
+
+/// A rewind rebuilds the projection: its manifest starts empty and the re-read seed (cut children left out, see
+/// `settled_children_leave_out_a_launch_a_rewind_cut`) is all it gets, so a cut child stays gone.
+#[test]
+fn a_rebuilt_projection_does_not_bring_back_a_cut_child() {
+    let mut rebuilt = Feed::new();
+    start(&mut rebuilt);
+    let value = rebuilt
+        .projection
+        .seed_subagents(
+            &["sess_kept".to_owned()],
+            vec![ended_item("sess_kept", "success", 300)],
+        )
+        .unwrap();
+    assert_eq!(value["childSessionIds"], json!(["sess_kept"]));
+    assert_eq!(value["ended"].as_array().unwrap().len(), 1);
+    assert_eq!(value["endedTotal"], 1);
+}

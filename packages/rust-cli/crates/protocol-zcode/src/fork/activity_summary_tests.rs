@@ -111,6 +111,7 @@ fn ended(child: &str, ended_at: u64) -> crate::fork::subagents::EndedOutcome {
         status: "success".to_owned(),
         ended_at,
         completed_at: None,
+        item: serde_json::Value::Null,
     }
 }
 
