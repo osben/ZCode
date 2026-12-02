@@ -186,9 +186,13 @@ pub(crate) async fn accounts(
             .get(&slot(&key, "scopes"))
             .await?
             .is_some_and(|scopes| scopes.expose().split_whitespace().any(|s| s == PLAN_SCOPE));
+        // Rule 14: an unreadable record (including one that cannot be decrypted) counts as absent, so it never
+        // freezes the account snapshot the way an unreadable token does.
         let models = credentials
             .get(&catalog_key(&key))
-            .await?
+            .await
+            .ok()
+            .flatten()
             .and_then(|raw| catalog(raw.expose()));
         accounts.push(ChatGptAccount {
             key,

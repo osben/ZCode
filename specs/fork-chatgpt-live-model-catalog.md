@@ -64,6 +64,8 @@ per-account catalog refresh"). Runtime side: [fork-rust-chatgpt-plan.md](fork-ru
     `timeout`, `invalid-shape`, `empty`). It never blocks or fails the provider registry.
 11. Every successful fetch logs `info` once per Host process with the model count and the sorted union of field
     names seen on model objects (names only, never values). This is how the real response shape is confirmed.
+    A response that fails the parse (`invalid-shape`, `empty`) logs the sorted top-level key names, the field names
+    of its first 5 model entries and their distinct `visibility` strings (32 characters at most), nothing else.
 12. Sign-out of an account (the account index record removed) deletes its catalog record. A terminal refresh
     failure leaves the record; the account is not listed without tokens, so the record is inert.
 13. After a write the Host calls `accountProviderConfigSource.refresh("chatgpt-plan-catalog-changed")`.
@@ -71,11 +73,12 @@ per-account catalog refresh"). Runtime side: [fork-rust-chatgpt-plan.md](fork-ru
 ### Derivation (Node and Rust, same rules)
 
 14. Input per account: the record from rule 9, parsed with the same checks as rule 8 (unknown fields ignored, an
-    unreadable or invalid record counts as absent).
+    unreadable, undecryptable or invalid record counts as absent).
 15. Without a record the account's entry is the template, exactly as before.
 16. With a record: - `builtinModelIds` of that account's provider rule = the record's slugs, in order; - one model rule per slug: the template model rule for that slug when it exists (cloned), else
     `{enabled: true, properties: {contextWindow: 272000}}`; - `properties.contextWindow` = the record's `contextWindow` when present; - when the record has `reasoningLevels`: `optionSpecs.reasoningLevel` = `{values: reasoningLevels,
-default: defaultReasoningLevel (omitted when absent), map: the template map}`; otherwise the cloned
+default: defaultReasoningLevel, else the template default when it is one of the levels, else none (Node `null`,
+Rust omits the key; both fall back to the last level), map: the template map}`; otherwise the cloned
     template spec stays; - template model rules for slugs the record does not list are not cloned for that account.
 17. Revision: the record's normalized JSON enters the account's revision input (Node `revisionKey` HMAC input,
     Rust `ChatGptAccount::to_json`), so a changed catalog republishes. `zcodeBuiltinRevision` is unchanged.

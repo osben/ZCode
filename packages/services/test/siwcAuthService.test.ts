@@ -18,6 +18,11 @@ import { withFileLock } from "@zcode/shared/node";
 import { SiwcAuthService, createSiwcAccountKey } from "../src/oauth/siwc/siwcAuthService.js";
 import { SIWC_ISSUER } from "../src/oauth/siwc/siwcOAuth.js";
 
+const logWarn = vi.hoisted(() => vi.fn());
+vi.mock("../src/logger/serviceLogger.js", () => ({
+  createServiceLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: logWarn, error: vi.fn() }),
+}));
+
 const ISSUED_CLIENT_ID = "oaiapp_host_test_client";
 const FULL_SCOPE = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
 const NOW_SECONDS = Math.floor(Date.now() / 1000);
@@ -801,6 +806,45 @@ describe("SiwcAuthService live model catalog (fork)", () => {
       expect(await fixture.service.refreshModelCatalogs()).toEqual({ changed: false });
     }
     expect(fixture.credentials.dump()[CATALOG_KEY]).toBe(stored);
+  });
+
+  it("logs the key names of a body it cannot parse, never the values", async () => {
+    const fixture = await signedInWithModels([
+      () =>
+        Response.json({
+          data: [{ id: "secret-id", object: "model" }],
+          object: "list",
+        }),
+      () =>
+        Response.json({
+          models: [
+            { slug: "a", visibility: "listed", owner: "someone" },
+            { slug: "b", visibility: "x".repeat(40) },
+          ],
+        }),
+    ]);
+    logWarn.mockClear();
+    await fixture.service.refreshModelCatalogs();
+    await fixture.service.refreshModelCatalogs();
+    const failures = logWarn.mock.calls.filter(
+      ([message]) => message === "ChatGPT plan model catalog fetch failed",
+    );
+    expect(failures.map(([, data]) => data)).toEqual([
+      {
+        reason: "invalid-shape",
+        shape: { topLevel: ["data", "object"], modelFields: [], visibility: [] },
+      },
+      {
+        reason: "empty",
+        shape: {
+          topLevel: ["models"],
+          modelFields: ["owner", "slug", "visibility"],
+          visibility: ["listed"],
+        },
+      },
+    ]);
+    expect(JSON.stringify(failures)).not.toContain("secret-id");
+    expect(JSON.stringify(failures)).not.toContain("someone");
   });
 
   it("deletes the record when the account signs out", async () => {

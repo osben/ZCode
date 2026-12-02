@@ -132,6 +132,26 @@ export interface SiwcAuthServiceDependencies {
  * account. Independent of the zai/bigmodel pending-state machine: the loopback listener
  * lives in the host process; `oauth:active_provider` and `zcodejwttoken` are never touched.
  */
+/** Key names of the body and its first model entries, plus distinct short `visibility` strings. Never other values. */
+function describeShape(body: unknown) {
+  const record = typeof body === "object" && body !== null && !Array.isArray(body) ? body : {};
+  const entries = (record as { models?: unknown }).models;
+  const sample = Array.isArray(entries) ? entries.slice(0, 5) : [];
+  const fields = new Set<string>();
+  const visibility = new Set<string>();
+  for (const entry of sample) {
+    if (typeof entry !== "object" || entry === null) continue;
+    for (const field of Object.keys(entry)) fields.add(field);
+    const value = (entry as { visibility?: unknown }).visibility;
+    if (typeof value === "string" && value.length <= 32) visibility.add(value);
+  }
+  return {
+    topLevel: Object.keys(record).sort(),
+    modelFields: [...fields].sort(),
+    visibility: [...visibility].sort(),
+  };
+}
+
 export class SiwcAuthService {
   private pending: SiwcPendingLogin | null = null;
   private readonly now: () => number;
@@ -224,6 +244,9 @@ export class SiwcAuthService {
         reason = Array.isArray((body as { models?: unknown } | undefined)?.models)
           ? "empty"
           : "invalid-shape";
+        // Names only (and the enum-like visibility values), so a shape this parser does not expect can be fixed.
+        log.warn("ChatGPT plan model catalog fetch failed", { reason, shape: describeShape(body) });
+        return undefined;
       } else {
         reason = `http-${response.status}`;
       }
