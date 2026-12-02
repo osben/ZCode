@@ -627,8 +627,9 @@ impl Tool for LaunchingTool {
         String::new()
     }
 
+    // Not read-only: like Bash it runs in call order, so its result is committed before a later tool's.
     fn is_read_only(&self, _input: &serde_json::Value) -> bool {
-        true
+        false
     }
 
     async fn check_permissions(
@@ -660,9 +661,79 @@ impl Tool for LaunchingTool {
     }
 }
 
-/// Node starts watching a background command only after its launch result is delivered, so the completion notice is
-/// never in the request that carries that result. A notice of another command still joins it. The held notice opens
-/// its own turn when the reply ends the turn (specs/fork-rust-bash-notice-after-launch-ack.md).
+/// A tool that runs after the launching one in the same round and reports no launch.
+struct PlainTool;
+
+#[async_trait::async_trait]
+impl Tool for PlainTool {
+    fn name(&self) -> &str {
+        "PlainProbe"
+    }
+
+    fn input_schema(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object"})
+    }
+
+    fn description(&self, _context: &rust_cli_kernel_api::tool::PromptContext) -> String {
+        String::new()
+    }
+
+    fn is_read_only(&self, _input: &serde_json::Value) -> bool {
+        false
+    }
+
+    async fn check_permissions(
+        &self,
+        _input: &serde_json::Value,
+        _context: &rust_cli_kernel_api::tool::ToolUseContext,
+    ) -> rust_cli_kernel_api::permission::PermissionDecision {
+        rust_cli_kernel_api::permission::PermissionDecision::Allow {
+            updated_input: None,
+        }
+    }
+
+    async fn call(
+        &self,
+        _input: serde_json::Value,
+        _context: rust_cli_kernel_api::tool::ToolUseContext,
+        _progress: tokio::sync::mpsc::Sender<rust_cli_kernel_api::tool::ToolProgress>,
+    ) -> Result<rust_cli_kernel_api::tool::ToolOutput, rust_cli_kernel_api::tool::ToolError> {
+        Ok(rust_cli_kernel_api::tool::ToolOutput {
+            content: vec![rust_cli_kernel_api::message::ToolResultContent::Text {
+                text: "waited".to_owned(),
+            }],
+            is_error: false,
+            display: serde_json::Value::Null,
+        })
+    }
+}
+
+/// One model response that calls two tools in a round (the second response's block moves to index 1).
+fn two_tool_uses(first: (&str, &str), second: (&str, &str)) -> Vec<Result<ModelEvent, ModelError>> {
+    let mut one = tool_use_response(first.0, first.1, &serde_json::json!({}));
+    let mut two = tool_use_response(second.0, second.1, &serde_json::json!({}));
+    let tail = one.split_off(one.len() - 2);
+    drop(two.remove(0));
+    two.truncate(two.len() - 2);
+    for event in &mut two {
+        if let Ok(
+            ModelEvent::BlockStart { index, .. }
+            | ModelEvent::BlockDelta { index, .. }
+            | ModelEvent::BlockStop { index },
+        ) = event
+        {
+            *index = 1;
+        }
+    }
+    one.extend(two);
+    one.extend(tail);
+    one
+}
+
+/// Node's tracker starts when the launching tool call ends and the next request drains the queue right after the
+/// round's last tool call. A command launched by that last tool is enqueued after the drain, so its completion notice is
+/// not in the request that carries the launch result. A notice of another command still joins it. The held notice
+/// opens its own turn when the reply ends the turn (specs/fork-rust-bash-notice-after-launch-ack.md).
 #[tokio::test]
 async fn a_notice_waits_for_the_request_after_its_launch_result() {
     let scope = TaskScope::root("test", |_| {});
@@ -693,6 +764,51 @@ async fn a_notice_waits_for_the_request_after_its_launch_result() {
     assert_eq!(third.matches("<task-id>b1</task-id>").count(), 1, "{third}");
     let view = session.view().await.unwrap();
     assert_eq!(absorbed(&view.messages), ["notice:b2"]);
+    assert_eq!(env.acked().len(), 2);
+    assert!(view.background.is_empty() && !view.running);
+}
+
+/// The model launches a background command and, in the same round, calls another tool. The command can end while that
+/// tool runs, so Node's drain finds its notice in the queue and it joins the request after the round (the desktop E2E case
+/// "background notification ... active tool-loop").
+#[tokio::test]
+async fn a_notice_of_a_command_launched_before_another_tool_joins_the_round() {
+    let scope = TaskScope::root("test", |_| {});
+    let env = Arc::new(NoticeEnvironment::default());
+    let gate = Arc::new(Notify::new());
+    let model = Arc::new(ScriptedModel::new(vec![
+        two_tool_uses(("toolu_1", "LaunchProbe"), ("toolu_2", "PlainProbe")),
+        text_response(&["finished"]),
+    ]));
+    let tools: Vec<Arc<dyn Tool>> = vec![
+        Arc::new(LaunchingTool {
+            env: env.clone(),
+            gate: gate.clone(),
+        }),
+        Arc::new(PlainTool),
+    ];
+    let session = session(&scope, env.clone(), model.clone(), tools, Vec::new()).await;
+    let mut events = session.subscribe(Some(0));
+    session.send(submit("c1", "run it")).await;
+    queued(&mut events, "b1").await;
+    queued(&mut events, "b2").await;
+    gate.notify_one();
+    until_finished(&mut events, 1).await;
+    let requests = model.requests();
+    assert_eq!(requests.len(), 2);
+    let second = format!("{:?}", requests[1].messages);
+    assert_eq!(
+        second.matches("<task-id>b1</task-id>").count(),
+        1,
+        "{second}"
+    );
+    assert_eq!(
+        second.matches("<task-id>b2</task-id>").count(),
+        1,
+        "{second}"
+    );
+    let view = session.view().await.unwrap();
+    assert_eq!(absorbed(&view.messages), ["notice:b1", "notice:b2"]);
     assert_eq!(env.acked().len(), 2);
     assert!(view.background.is_empty() && !view.running);
 }

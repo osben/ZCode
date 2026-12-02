@@ -73,10 +73,12 @@ impl Actor {
         if running.abort.is_aborted() {
             return None;
         }
-        // Fork: Node starts watching a background command only after its launch result is delivered, so the completion
-        // notice never rides the request that carries that result. A claim for notices holds back the notice of every
-        // command launched since the last one, and the next claim (or the turn's end, which opens a turn for it) takes it
-        // (specs/fork-rust-bash-notice-after-launch-ack.md).
+        // Fork: Node's tracker starts when the launching tool call ends and the next request drains the queue right after
+        // the round's last tool call, so a command launched by the last tool of the round is enqueued after the drain
+        // (its exit takes longer than that gap) and its notice never rides the next request. A command launched earlier
+        // in the round, with a tool running after it, can end inside the round and joins. The actor tracks the first kind
+        // (`Running::launched`); a claim for notices holds those back, and the next claim (or the turn's end, which opens
+        // a turn for it) takes them (specs/fork-rust-bash-notice-after-launch-ack.md).
         let launched = if prompts_only {
             Vec::new()
         } else {

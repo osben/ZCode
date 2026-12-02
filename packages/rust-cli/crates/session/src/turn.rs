@@ -29,11 +29,12 @@ struct NoticeBlock {
 }
 
 /// 工具请求的改动没能落库：原因是存储的原文。
-/// The background commands whose launch the tool results of `messages` report (`launched_task`).
-fn launched_in(
-    messages: &[Message],
-) -> impl Iterator<Item = rust_cli_kernel_api::ids::ShellTaskId> + '_ {
-    messages
+/// Folds the tool results of `messages` (committed in order) into `launched`, the background commands whose notice waits
+/// for the request after the launch result: a result that reports a launch (`launched_task`) adds its command; any other
+/// tool result clears the set, because a tool ran after the launch and so the command had time to end inside the round
+/// (specs/fork-rust-bash-notice-after-launch-ack.md).
+fn note_launches(launched: &mut Vec<rust_cli_kernel_api::ids::ShellTaskId>, messages: &[Message]) {
+    let results = messages
         .iter()
         .filter_map(|message| match message {
             Message::User(user) => Some(&user.content),
@@ -42,19 +43,26 @@ fn launched_in(
         .flatten()
         .filter_map(|block| match block {
             ContentBlock::ToolResult {
-                content,
-                is_error: false,
-                ..
-            } => Some(content),
+                content, is_error, ..
+            } => Some((content, *is_error)),
             _ => None,
-        })
-        .flatten()
-        .filter_map(|item| match item {
-            rust_cli_kernel_api::message::ToolResultContent::Text { text } => {
-                rust_cli_kernel_api::env_shell::launched_task(text)
-            }
-            _ => None,
-        })
+        });
+    for (content, is_error) in results {
+        let task = (!is_error)
+            .then(|| {
+                content.iter().find_map(|item| match item {
+                    rust_cli_kernel_api::message::ToolResultContent::Text { text } => {
+                        rust_cli_kernel_api::env_shell::launched_task(text)
+                    }
+                    _ => None,
+                })
+            })
+            .flatten();
+        match task {
+            Some(task) => launched.push(task),
+            None => launched.clear(),
+        }
+    }
 }
 
 fn failed(error: StoreError) -> OrchestrationError {
@@ -572,9 +580,9 @@ impl Actor {
         let command = messages
             .iter()
             .find_map(|message| self.command_of(message.id()));
-        // Fork: a launch result in this batch holds its command's notice back from the request that carries it.
+        // Fork: a launch result that no tool result follows in the round holds its command's notice back from the request after it.
         if let Some(running) = self.running.as_mut() {
-            running.launched.extend(launched_in(&messages));
+            note_launches(&mut running.launched, &messages);
         }
         match self.append(command, messages, usage).await {
             Ok(appended) => {
