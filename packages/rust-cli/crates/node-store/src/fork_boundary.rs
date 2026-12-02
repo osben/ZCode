@@ -119,10 +119,17 @@ fn goal_boundary(
     conn: &Connection,
     session: &str,
     prefix: &[WithParts],
+    now: i64,
 ) -> Result<Value, StoreError> {
-    let Some(target) = sessions::target(conn, session).storage()? else {
+    let Some(stored) = sessions::stored_target(conn, session).storage()? else {
         return Ok(json!({"kind": "none"}));
     };
+    // Node settles the running stretch (`finishTargetRun`, `accountTargetTurnCompletion`) before the snapshot, so the
+    // snapshot's time includes the stretch up to the completion; its active-run fields are cleared after that.
+    let mut target = stored.target;
+    if let Some((started, _)) = stored.active_run {
+        target.time_used_seconds += now.saturating_sub(started).max(0) / 1000;
+    }
     let ids: std::collections::HashSet<&str> = prefix.iter().map(WithParts::id).collect();
     let verification: Vec<Value> = entries::list(conn, session, Some(VERIFICATION_ENTRY))
         .storage()?
@@ -140,6 +147,26 @@ fn goal_boundary(
         json!({"kind": "snapshot", "target": goal_snapshot(session, &target),
         "verificationEntryIds": verification}),
     )
+}
+
+/// The messages of the conversation: a rewind keeps the rows past its cursor and excludes them through
+/// `session.revert`, and a fork copies the same branch (Node `forkSourceMessagesForSession`).
+pub(crate) fn active_branch(
+    conn: &Connection,
+    session: &str,
+    records: Vec<WithParts>,
+) -> Result<Vec<WithParts>, StoreError> {
+    let revert = sessions::fork_parent(conn, session)
+        .storage()?
+        .and_then(|parent| parent.revert);
+    let branch = rust_cli_node_records::branch::Branch::from_revert(revert.as_ref());
+    Ok(rust_cli_node_records::branch::select_branch(
+        records.iter().map(std::borrow::Cow::Borrowed).collect(),
+        &branch,
+    )
+    .into_iter()
+    .map(std::borrow::Cow::into_owned)
+    .collect())
 }
 
 /// [`write`] as an observation (the usage rule, usage.md §2.5): a failed write rolls back only itself and is logged, so
@@ -160,7 +187,11 @@ pub(crate) fn observe(ctx: &Commit<'_>) -> Result<(), StoreError> {
 /// Writes the boundary anchor on the final assistant of the turn that just completed. Nothing is written when the
 /// store cannot tell the turn's segment exactly (Node does the same: a fake anchor is worse than none).
 fn write(ctx: &Commit<'_>) -> Result<(), StoreError> {
-    let records = messages::messages(ctx.conn, ctx.session).storage()?;
+    let records = active_branch(
+        ctx.conn,
+        ctx.session,
+        messages::messages(ctx.conn, ctx.session).storage()?,
+    )?;
     let Some(boundary) = records.iter().rposition(is_boundary_candidate) else {
         return Ok(());
     };
@@ -195,7 +226,7 @@ fn write(ctx: &Commit<'_>) -> Result<(), StoreError> {
     anchor.insert("boundaryMessageId".into(), records[boundary].id().into());
     anchor.insert(
         "goalBoundary".into(),
-        goal_boundary(ctx.conn, ctx.session, &records[..=boundary])?,
+        goal_boundary(ctx.conn, ctx.session, &records[..=boundary], ctx.now as i64)?,
     );
     let mut info = records[boundary].info.clone();
     info["anchor"] = Value::Object(anchor);

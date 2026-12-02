@@ -239,7 +239,7 @@ pub(crate) fn fork(
         && let Some(through) = fork.through.as_ref()
         && crate::fork_boundary::backfill_product_turn(
             &tx,
-            &records,
+            &crate::fork_boundary::active_branch(&tx, fork.parent.as_str(), records.clone())?,
             through.as_str(),
             ids.now_ms() as i64,
         )?
