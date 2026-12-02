@@ -5,6 +5,7 @@ import {
   createWebRemoteControlV2Http,
   deleteOfflineWebRemoteControlDevices,
   deleteWebRemoteControlLegacyCredential,
+  webRemoteControlRelayFailureDetail,
   WEB_REMOTE_CONTROL_DEVICE_KEY_DEVICE_RECORD_CREDENTIAL,
 } from "#src/main/web-remote-relay/index.js";
 
@@ -135,5 +136,21 @@ describe("orphan device cleanup", () => {
       'POST /api/v1/remote/device/delete {"device_sid":"old-1"}',
       'POST /api/v1/remote/device/delete {"device_sid":"old-2"}',
     ]);
+  });
+});
+
+describe("relay failure detail", () => {
+  it("names the call, status and relay code without the body", async () => {
+    const fetcher = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ code: 4029, msg: "too many devices" }), { status: 429 }),
+    );
+    const http = createWebRemoteControlV2Http("https://relay.example", fetcher as typeof fetch);
+    const error = await http
+      .register("mid-a", "relay-jwt", new AbortController().signal)
+      .catch((caught: unknown) => caught);
+    expect((error as Error).message).toBe("relay-unavailable");
+    expect((error as { retryable: boolean }).retryable).toBe(false);
+    expect(webRemoteControlRelayFailureDetail(error)).toBe("register status=429 code=4029");
   });
 });

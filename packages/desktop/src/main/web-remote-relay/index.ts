@@ -9,6 +9,7 @@ export {
   buildWebRemoteControlClientLanguageHeader,
   createWebRemoteControlV2Http,
   deleteOfflineWebRemoteControlDevices,
+  webRemoteControlRelayFailureDetail,
 } from "#src/main/web-remote-relay/webRemoteControlV2Http.js";
 export {
   respondToWebRemoteControlActionRequest,

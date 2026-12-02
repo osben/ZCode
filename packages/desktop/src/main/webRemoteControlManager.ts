@@ -58,6 +58,7 @@ import {
   buildWebRemoteControlClientLanguageHeader,
   createWebRemoteControlV2Http,
   deleteOfflineWebRemoteControlDevices,
+  webRemoteControlRelayFailureDetail,
   type WebRemoteControlLogin,
   createMobileLogPullCoordinator,
   MobileLogPullError,
@@ -2177,6 +2178,11 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
             },
             onError: (error) => {
               if (runtimes.get(windowId) !== runtime) return;
+              const relayCall = webRemoteControlRelayFailureDetail(error);
+              if (relayCall)
+                dependencies.logger.warn("[web-remote-control] V2 relay call failed", {
+                  relayCall,
+                });
               const failure = createFailure(
                 error instanceof WebRemoteControlV2ConnectionError
                   ? error.reason
