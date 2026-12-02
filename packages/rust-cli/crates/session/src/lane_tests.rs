@@ -156,6 +156,45 @@ async fn notices_left_at_the_end_share_one_turn_before_queued_input() {
     assert_eq!(env.acked(), [1, 2]);
 }
 
+/// Fork (Node `turn-loop.ts`, `text_guide`): a reply without tool calls that takes a pending steer continues the turn, and
+/// the same request also drains the notices waiting in the queue, after the steer. The turn finishes once; the notice
+/// does not open a second turn.
+#[tokio::test]
+async fn a_notice_waiting_with_a_text_reply_steer_joins_the_same_request() {
+    let gate = Arc::new(Notify::new());
+    let scope = TaskScope::root("test", |_| {});
+    let env = Arc::new(NoticeEnvironment::default());
+    let model = Arc::new(
+        ScriptedModel::new(vec![
+            text_response(&["first reply"]),
+            text_response(&["both seen"]),
+        ])
+        .gated_at(0, gate.clone()),
+    );
+    let session = session(&scope, env.clone(), model.clone(), Vec::new(), Vec::new()).await;
+    let mut events = session.subscribe(Some(0));
+    session.send(submit("c1", "first")).await;
+    session.send(steer("c2", "also b")).await;
+    env.finish(shell_notice(1, "b1"));
+    queued(&mut events, "b1").await;
+    gate.notify_one();
+    until_finished(&mut events, 1).await;
+    let requests = model.requests();
+    assert_eq!(requests.len(), 2, "no turn of its own for the notice");
+    let second = format!("{:?}", requests[1].messages);
+    assert!(second.contains("also b"), "{second}");
+    assert_eq!(
+        second.matches("<task-id>b1</task-id>").count(),
+        1,
+        "{second}"
+    );
+    let view = session.view().await.unwrap();
+    assert_eq!(absorbed(&view.messages), ["prompt:also b", "notice:b1"]);
+    assert!(notices_in(&view.messages).is_empty());
+    assert_eq!(env.acked(), [1]);
+    assert!(view.queue.is_empty() && view.background.is_empty() && !view.running);
+}
+
 /// Fork: with the Node desktop drain, the notices that open a turn are one meta user message with a
 /// text block per notification (Node `persistBackgroundTaskNotificationBatch`); a notification
 /// delivered again is found in that message and only acked.
