@@ -31,17 +31,14 @@ pub fn hydrate(active: &[Cow<'_, WithParts>]) -> Vec<Message> {
     let ahead: HashSet<&str> = active.iter().map(|record| record.id()).collect();
     let mut waiting: HashMap<String, Vec<Message>> = HashMap::new();
     let mut passed: HashSet<&str> = HashSet::new();
+    let mut boundaries = boundaries(active);
     for record in active {
         passed.insert(record.id());
+        // 压缩边界（docs/specs/rust-cli/compact.md §6）：在摘要之前，摘要声明的前置公告（`compactLeadingMessageIds`）
+        // 之前，与 live 的 `[边界, 前置公告, 摘要]` 同序。
+        out.extend(boundaries.remove(record.id()));
         match record.info["role"].as_str() {
             Some("user") => {
-                // 压缩摘要之前还原边界（docs/specs/rust-cli/compact.md §6）。
-                if truthy(record.info.get("summary")) {
-                    out.extend(crate::compaction::hydrate_boundary(
-                        &record.parts,
-                        record.id(),
-                    ));
-                }
                 out.extend(crate::notices::hydrate(record).or_else(|| user(record)));
             }
             Some("assistant") => {
@@ -62,6 +59,27 @@ pub fn hydrate(active: &[Cow<'_, WithParts>]) -> Vec<Message> {
             _ => {}
         }
         out.extend(waiting.remove(record.id()).unwrap_or_default());
+    }
+    out
+}
+
+/// Each summary's boundary, keyed by the row it goes before: the first announcement the summary declares, else the
+/// summary itself.
+fn boundaries<'a>(active: &'a [Cow<'_, WithParts>]) -> HashMap<&'a str, Message> {
+    let mut out = HashMap::new();
+    for (at, record) in active.iter().enumerate() {
+        if record.info["role"] != "user" || !truthy(record.info.get("summary")) {
+            continue;
+        }
+        let Some(boundary) = crate::compaction::hydrate_boundary(&record.parts, record.id()) else {
+            continue;
+        };
+        let declared = crate::compaction::leading_ids(&record.parts);
+        let first = active[..at]
+            .iter()
+            .find(|row| declared.contains(&row.id()))
+            .map_or(record.id(), |row| row.id());
+        out.insert(first, boundary);
     }
     out
 }

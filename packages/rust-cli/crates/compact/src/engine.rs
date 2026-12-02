@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use rust_cli_kernel_api::history;
 use rust_cli_kernel_api::hooks::is_session_start_context;
+use rust_cli_kernel_api::ids::MessageId;
 use rust_cli_kernel_api::message::{
     CompactBoundary, ContentBlock, Message, PreservedSegment, UserMessage, UserOrigin,
 };
@@ -411,6 +412,28 @@ impl Engine<'_> {
             .collect()
     }
 
+    /// The announcements placed before the summary (main thread, non-empty kept tail only). A failure drops them: the
+    /// next step announces whatever is missing, after the kept tail.
+    async fn leading(
+        &self,
+        request: &CompactRequest,
+        kept: &[&Message],
+        boundary: &MessageId,
+    ) -> Vec<Message> {
+        if request.agent.is_some() || kept.is_empty() {
+            return Vec::new();
+        }
+        let kept: Vec<Message> = kept.iter().map(|message| (*message).clone()).collect();
+        self.ports
+            .context
+            .leading(self.context_request(request), &kept, boundary)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(Message::Attachment)
+            .collect()
+    }
+
     async fn finalize(
         &self,
         request: &CompactRequest,
@@ -464,6 +487,9 @@ impl Engine<'_> {
             .context
             .restore_exclusions(&self.context_request(request))
             .await;
+        // Fork (specs/fork-rust-compaction-context-order.md): with a kept tail, the announcements the next step would add
+        // after it go before the summary, like Node's `buildCompactLeadingAnnouncements`.
+        let leading = self.leading(request, &split.keep, &boundary_id).await;
         let mut restored: Vec<Message> = restore
             .files(request, &recent, &split.keep, &excluded, cancel)
             .await
@@ -500,6 +526,7 @@ impl Engine<'_> {
         )
         .await;
         Ok(CompactResult {
+            leading,
             boundary: CompactBoundary {
                 id: boundary_id,
                 trigger: request.trigger,

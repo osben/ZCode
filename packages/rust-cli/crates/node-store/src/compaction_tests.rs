@@ -331,3 +331,70 @@ async fn the_tools_loaded_before_compaction_are_stored_beside_the_strict_payload
     let loaded = t.store.load(&sid()).await.unwrap();
     assert_eq!(loaded.messages[0], with_tools);
 }
+
+fn rules_attachment(id: &str, source: &str) -> Message {
+    Message::Attachment(AttachmentMessage {
+        id: MessageId::new(id),
+        source: source.to_owned(),
+        text: format!("<system-reminder>\n{source}\n</system-reminder>"),
+        data: json!({"files": []}),
+    })
+}
+
+/// Fork (specs/fork-rust-compaction-context-order.md): the announcements committed between the boundary and the summary
+/// are stored ahead of the summary row and declared on its `compaction` part (Node `compactLeadingMessageIds`), next to
+/// the tools metadata. A cold read gives them back in the live order: boundary, announcements, summary, kept tail.
+#[tokio::test]
+async fn announcements_before_the_summary_are_declared_and_read_back_in_order() {
+    let t = TestStore::new();
+    started(&t, "sess_1").await;
+    for fact in [
+        user("msg_u1", "first"),
+        assistant("msg_a1", vec![text("one")], None),
+        user("msg_u2", "second"),
+        assistant("msg_a2", vec![text("two")], None),
+    ] {
+        t.store
+            .commit(&sid(), batch(None, vec![fact]))
+            .await
+            .unwrap();
+    }
+    let mut with_tools = boundary(Some(("msg_a2", "msg_a2")));
+    if let Message::System(SystemMessage::CompactBoundary(inner)) = &mut with_tools {
+        inner.discovered_tools = vec!["WebFetch".to_owned()];
+    }
+    let facts = vec![
+        appended(with_tools.clone()),
+        appended(rules_attachment("msg_rules", "instructions")),
+        appended(rules_attachment("msg_git", "session_context")),
+        appended(summary()),
+        appended(file_attachment()),
+    ];
+    t.store.commit(&sid(), batch(None, facts)).await.unwrap();
+
+    let parts = json_rows(
+        &t,
+        "select data from part where message_id = 'msg_s' and json_extract(data, '$.type') = 'compaction'",
+    );
+    assert_eq!(
+        parts[0]["metadata"]["compactLeadingMessageIds"],
+        json!(["msg_rules", "msg_git"])
+    );
+    assert_eq!(
+        parts[0]["metadata"]["rustCli"]["preCompactDiscoveredTools"],
+        json!(["WebFetch"])
+    );
+    // The announcements are stored rows, not summarized ones: four messages before the kept one, minus nothing else.
+    assert_eq!(parts[0]["compactBoundary"]["summarizedMessageCount"], 3);
+
+    let loaded = t.store.load(&sid()).await.unwrap();
+    let ids: Vec<&str> = loaded.messages.iter().map(|m| m.id().as_str()).collect();
+    assert_eq!(
+        ids,
+        ["msg_b", "msg_rules", "msg_git", "msg_s", "msg_a2", "msg_f"]
+    );
+    assert_eq!(loaded.messages[0], with_tools);
+    // The window still opens at the boundary, so the announcements are inside it and the display-only rows are not.
+    let earlier: Vec<&str> = loaded.earlier.iter().map(|m| m.id().as_str()).collect();
+    assert_eq!(earlier, ["msg_u1", "msg_a1", "msg_u2"]);
+}

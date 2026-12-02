@@ -67,17 +67,12 @@ fn request(
 async fn commit(
     scope: &RunScope,
     history: &mut Vec<Message>,
-    result: CompactResult,
+    mut result: CompactResult,
 ) -> Result<(), QueryError> {
     // Node: a compaction makes the next request different, so the last measured request is no longer its composition.
     scope.parts.compositions.invalidate(&scope.session);
-    let CompactResult {
-        boundary,
-        summary,
-        restored,
-        session_start_context,
-        hook_invocations,
-    } = result;
+    let session_start_context = result.session_start_context;
+    let hook_invocations = std::mem::take(&mut result.hook_invocations);
     // Fork: report the compaction's hook dispatches in the running turn (HK-UP-01), before the committed batch; the
     // engine has no sink, so they travelled in the result.
     if scope.parts.limits.hook_rows {
@@ -88,11 +83,7 @@ async fn commit(
                 .await;
         }
     }
-    let mut messages = vec![
-        Message::System(rust_cli_kernel_api::message::SystemMessage::CompactBoundary(boundary)),
-        Message::User(summary),
-    ];
-    messages.extend(restored);
+    let messages = result.into_messages();
     scope
         .sink
         .commit_compaction(messages.clone(), session_start_context)

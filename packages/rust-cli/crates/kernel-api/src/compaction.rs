@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::env::WorkspaceRef;
-use crate::ids::{AgentId, SessionId};
+use crate::ids::{AgentId, MessageId, SessionId};
 use crate::message::{
     AttachmentMessage, CompactBoundary, CompactTrigger, ContentBlock, ImageSource, Message,
     SystemMessage, ToolResultContent, Usage, UserMessage,
@@ -441,11 +441,28 @@ pub trait PostCompactContext: Send + Sync {
     async fn restore_exclusions(&self, _request: &ContextRequest) -> Vec<String> {
         Vec::new()
     }
+
+    /// Fork (specs/fork-rust-compaction-context-order.md): the announcements a compaction with a non-empty kept tail
+    /// places before the summary (Node `buildCompactLeadingAnnouncements`): the rule files, git status, date and
+    /// attribution the next step would otherwise add after the kept tail. `boundary` is the id the compaction commits,
+    /// so the rule files read here are cached for the step that follows. Default: none.
+    async fn leading(
+        &self,
+        _request: ContextRequest,
+        _kept: &[Message],
+        _boundary: &MessageId,
+    ) -> Result<Vec<AttachmentMessage>, OrchestrationError> {
+        Ok(Vec::new())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CompactResult {
     pub boundary: CompactBoundary,
+    /// Fork: announcements committed between the boundary and the summary (see [`PostCompactContext::leading`]); empty
+    /// when the compaction keeps no tail.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leading: Vec<Message>,
     pub summary: UserMessage,
     /// 压缩后重新注入的内容（最近读过的文件、计划、已调用的 skill 等）。
     pub restored: Vec<Message>,
@@ -460,6 +477,21 @@ pub struct CompactResult {
     /// blocked returns no result, so that dispatch is not reported.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hook_invocations: Vec<crate::hooks::HookInvocation>,
+}
+
+impl CompactResult {
+    /// The one commit order of a compaction, shared by the main loop and `/compact`: boundary, the announcements before
+    /// the summary, the summary, then what the compaction restores (Node `buildPostCompactRuntimeEntries`).
+    pub fn into_messages(self) -> Vec<Message> {
+        let mut messages = Vec::with_capacity(2 + self.leading.len() + self.restored.len());
+        messages.push(Message::System(SystemMessage::CompactBoundary(
+            self.boundary,
+        )));
+        messages.extend(self.leading);
+        messages.push(Message::User(self.summary));
+        messages.extend(self.restored);
+        messages
+    }
 }
 
 #[cfg(test)]
