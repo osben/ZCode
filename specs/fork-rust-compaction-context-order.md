@@ -36,11 +36,9 @@ that message was an anchor and the steer was folded. The E2E asserts the wrapped
 - `PostCompactContext::leading(request, kept, boundary)` (kernel-api) returns the group. The context crate builds it with
   the same code as the per-step announcements (`announce_group`), with the three rules above. The id of the boundary
   being committed keys the rule-file cache, so the step that follows hits it and sends nothing again.
-- Rust also puts the attribution reminder in the group, because Rust announces it with the same group at every step
-  (Node has no such reminder). It is compared against the kept tail like before. Without this the attribution would be the
-  first message after the kept text and anchor the steer again.
-- The compaction engine asks for it when the tail is non-empty and the compaction is not a subagent's (as the other
-  attachments of the compaction are main-thread only). A failure drops the group and the next step announces it.
+- The attribution reminder is not part of the group on the desktop. See "Attribution reminder" below.
+- The compaction engine asks for it when the tail is non-empty, for a subagent too (see "Subagent compaction"). A failure
+  drops the group and the next step announces it.
 - `CompactResult.leading` holds it. `CompactResult::into_messages` is the one commit order for the main loop and for
   `/compact`: boundary, leading, summary, restored. This covers the TUI and `-p`.
 - node-store: the leading rows are saved before the summary, `metadata.compactLeadingMessageIds` is written beside
@@ -49,19 +47,63 @@ that message was an anchor and the steer was folded. The E2E asserts the wrapped
   skips every declared row, and hydration puts the boundary before the first declared row so that the cold history has the
   same order as the live one. This also reads Node-written sessions with the declaration, which the cold read used to drop.
 
-## Not in this change
+## Forked session
 
-- A forked session: node-store `fork_clone` does not remap `compactLeadingMessageIds` (Node `steering.ts:257` does). The
-  ids of a fork then point at rows of the parent, the declaration finds nothing and the fork loses the announcements on a
-  cold read, which is what Node documents for older forks. Left to the fork persistence work.
-- A subagent's compaction still announces after the kept tail.
+Node remaps the declaration when it copies a session (`runtime/helpers/steering.ts:257`, in the `compaction` branch of
+the part clone): each id in `metadata.compactLeadingMessageIds` goes through the message id map, and an id with no child
+copy is dropped, not kept and not an error ("older forks copied metadata verbatim and may leave parent session IDs").
+The leading rows are saved before the summary, so they are already in the map when the compaction part is cloned.
+
+node-store `fork_clone` does the same in its `compaction` branch (`part`). The rest of the part metadata, `rustCli`
+included, stays where it was. The fork boundary anchors (`fork_boundary.rs`, `productTurnId`) are not touched.
+
+## Subagent compaction
+
+`compact-active.ts:603` has no subagent gate: Node runs `buildCompactLeadingAnnouncements` for a child with a non-empty
+kept tail too, and the child's own context decides what the group holds. For a desktop child that is the date (compared
+against the tail by source) and the rule files when its profile has `injectAgentsMd`; never the git status, because
+`resolveSessionContextAnnouncement` only reads it for the main thread (`context-refresh.ts:152`, `:672`).
+
+Rust drops the gate in the compaction engine. The engine carries the child's `inject_agents_md` into the context request, so
+a child with the flag off gets no rule files before the summary, as in a step. The git status keeps following
+`ContextConfig::subagent_git_status`. The other attachments of a compaction (listings, plan, restored files) stay
+main-thread only.
+
+## Attribution reminder
+
+Node has no attribution reminder: core has no such source and no attribution setting, and it never re-announces one after a
+compaction. zcode-rs had one (source `remote_session_change`) on every surface. Under the desktop communication prompt
+(`CommunicationPrompt::Node`, the app-server) it is now left out on every thread, the main thread too (a child was already
+excluded), so neither the group before the summary nor a step carries it. The TUI and `-p` keep it. The commit and pull
+request lines still reach the model through the Bash tool text.
+
+## Run log events
+
+The E2E case `subagent-compact-delivery` orders compactions and deliveries from the agent's JSONL log (Node
+`runtime/methods/compact.ts:67,138,252,291,466,507`, `subagent-messages.ts:66`, `runtime-command-queue.ts:48`). The case
+reads them from `ZCODE_LOG_DIR` for Node. zcode-rs writes the same line shape to `<storage>/rust-cli/log` and had no such
+events, so all 43 scenarios failed with "runtime compact started event missing" (also before the group change above).
+
+- `compact.started` / `compact.completed` (manual), `compact.auto.*`, `compact.reactive.*`, at info level, with the
+  session id and status. The engine writes them: `started` when the compaction has enough history to run, `completed`
+  when the summary is built.
+- `background_task.notification.runtime_enqueued` when a finished child's notice goes to the session's channel, and
+  `subagent.response.runtime_enqueued` when a RespondToCoordinator message does. Both carry `commandId` (unique per
+  enqueue) and, when the child came from an Agent tool call, `parentToolCallId`. Level info: the release build writes no
+  debug lines.
+- The case reads `<storage>/rust-cli/log` when `ZCODE_E2E_AGENT_RUNTIME` is `rust`, the way
+  `conversation-session-background-bash-output` already branches on it.
 
 ## Acceptance
 
 - Context: a tail with no announcements gets instructions, session context and date in that order, and the next step adds
   none of them. Sources already in the tail are skipped, a stale date included.
-- Compact engine: the group is asked for with a non-empty tail and the committed boundary id; not for an empty tail or a
-  subagent. `into_messages` orders boundary, leading, summary, restored.
+- Compact engine: the group is asked for with a non-empty tail and the committed boundary id, for a subagent too and with
+  its `inject_agents_md`; not for an empty tail. `into_messages` orders boundary, leading, summary, restored.
+- Context: a child's group follows the child rules (no rule files with the flag off, no git status on the desktop). Under the
+  Node communication prompt no thread announces the attribution reminder; the lean surfaces keep it.
+- node-store `fork_clone`: the declared ids are remapped, an unmapped id is dropped, other part metadata is kept.
+- Run log: the compact and enqueue events above, each with the fields the case reads.
 - node-store: the leading rows are declared, `summarizedMessageCount` leaves them out, and a cold read returns boundary,
   leading, summary, kept tail.
 - Desktop E2E `conversation-session/subagents/conversation-session-subagent-respond-to-coordinator` passes on Rust.
