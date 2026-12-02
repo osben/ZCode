@@ -1,6 +1,6 @@
 # Agent runtime selection (Node / Rust)
 
-Status: draft. Phase 1 (selection, Host resolver, storage preparation, hello overrides and command gate) implemented; phase 2 (UI switch) waits for the fork features below to be covered on the Rust side; phase 3 (packaged binary) is implemented: release builds ship `zcode-rs` while the default runtime stays `node`.
+Status: draft. Phase 1 (selection, Host resolver, storage preparation, hello overrides and command gate) implemented; phase 2 (UI switch) waits for the fork features below to be covered on the Rust side; phase 3 (packaged binary) is implemented: release builds ship `zcode-rs`. Since 2026-12-02 the default runtime of both desktop apps is `rust` (see Default runtime below).
 
 ## Problem
 
@@ -8,12 +8,12 @@ The desktop Host always runs the Node agent (`zcode.cjs app-server --stdio`), wh
 
 ## Product rules
 
-1. **Two runtimes, one choice per app process.** `node` (default) or `rust`. The choice is fixed when Main starts. Every Host that process spawns gets the same value. Changing the setting takes effect after an app restart. Windows never mix runtimes.
+1. **Two runtimes, one choice per app process.** `rust` (default) or `node`. The choice is fixed when Main starts. Every Host that process spawns gets the same value. Changing the setting takes effect after an app restart. Windows never mix runtimes.
 2. **Sources, highest first:**
    1. `ZCODE_AGENT_SERVER_COMMAND`: the upstream custom-command override, unchanged. It bypasses this feature entirely.
    2. `ZCODE_FORK_AGENT_RUNTIME=node|rust`: the shell env override. Invalid values are ignored with a `warn`. It is read from Main's own `process.env` at launch; the login-shell env patch that runs later does not change the latched choice.
    3. The fork setting `agentRuntime`.
-   4. The default, `node`.
+   4. The build default, `rust` in both ZCode Preview and ZCode Preview RS. Without a usable `zcode-rs` binary the effective runtime is `node` (rule on the binary below).
 3. **Storage preparation always stays on Node.** The Rust agent is spawned only as the conversation process. Database preparation and migrations, including fork `9001_fork_*`, keep running in the Host Worker from the bundled `zcode.cjs` (`storagePreparationEntry`). If no Node bundle is available, Rust is not selectable, because a Rust agent without prepared storage would open an unmigrated database.
    - **The same step seeds the official plugins in Rust mode.** `zcode-rs` only reads the official plugin store (`platform/src/local/plugin_inventory.rs`: `cache/zcode-plugins-official/<name>/<version>` and `marketplaces/zcode-plugins-official/bundled-marketplace.json`) and has no copy of the plugin sources. Node's agent seeds that store itself on its first plugin resolution (`bundled-plugins.ts` `resolveOfficialPluginRoots`). With Rust effective no Node agent runs, so on a fresh home Rust would list no official plugin skill. The storage Worker already ships the plugin sources, so when its env has `ZCODE_FORK_AGENT_RUNTIME=rust` it runs the same `resolveOfficialPluginRoots` once the database is prepared (`bootstrap/src/fork-agent-runtime/`, called from the `prepareStorageOnly` branch of `runZCodeProtocolAgent`).
      - **Rust only.** With Node effective it does nothing, and the Node agent stays the only seeder. Measured on the dev bundle (Apple M-series, 17 plugins, 66 MB): a cold seed adds ~230 ms to the Worker, a warm one ~70 ms, because each Worker re-hashes every bundled plugin file (the hash memo is per process). Doing it in Node mode would add the warm cost to every default start for nothing.
@@ -248,9 +248,17 @@ Acceptance:
 - A raw row written before any recompute is counted by the first read.
 - A turn longer than 7 days that ends after a read is still counted by the next read.
 
+## Default runtime (2026-12-02)
+
+Both desktop apps default to `rust`. The decision followed the Rust desktop E2E gate at fork 259b24863 (63 of 64 specs pass on Rust; the one failure, `v4-queue` B09g, fails the same way on Node) and release v4.0.0-fork.7.
+
+- What changes: a profile with no stored `agentRuntime` and no env override now runs `zcode-rs` in ZCode Preview too. ZCode Preview RS already did.
+- What stays: a stored `agentRuntime: "node"` and `ZCODE_FORK_AGENT_RUNTIME=node` still select Node. A missing binary still falls back to Node with one `warn`. Storage preparation stays on Node.
+- Out of scope: the web server Host has no Main and no selection; it keeps the Node agent.
+
 ## State owners
 
-- **Setting:** the fork settings sidecar `~/.zcode/v2/fork-settings.json`. The key `agentRuntime: "node" | "rust"` goes in `FORK_SETTING_KEYS`. The default `node` is materialised by `forkAppSettingsSchema` and never written back. It must not go into `setting.json`, because upstream writes strip unknown keys.
+- **Setting:** the fork settings sidecar `~/.zcode/v2/fork-settings.json`. The key `agentRuntime: "node" | "rust"` goes in `FORK_SETTING_KEYS`. The default `rust` is materialised by `forkAppSettingsSchema` and never written back. Main does not read that view: it reads the raw stored value and applies the build default (`specs/fork-preview-rs-identity.md`). It must not go into `setting.json`, because upstream writes strip unknown keys.
 - **Selection:** the managed Main module `desktop-fork-agent-runtime` (`packages/desktop/src/main/fork-agent-runtime/`).
   - It resolves selected → effective runtime once, before the first Host fork. It does this inside the existing `awaitFirstHostSpawnDecision` latch, reading `mainSettingService.get()` asynchronously.
   - `mainSettingService.get()` returns effective settings, with the `node` default materialised. So the logged `source` is `setting` whenever the env does not override, including on a fresh profile; `default` appears only when the read fails. Precedence is unaffected.
@@ -316,7 +324,7 @@ The Rust agent lives in this repository at `packages/rust-cli`, the same path it
 
 ## Acceptance scenarios
 
-1. Fresh profile, no env: `forkAppSettingsSchema.parse({}).agentRuntime === "node"`, logged with `source: "setting"` (see State owners). The Host env has `ZCODE_FORK_AGENT_RUNTIME=node` and no Rust path. The agent is `zcode.cjs`.
+1. Fresh profile, no env, binary present: `forkAppSettingsSchema.parse({}).agentRuntime === "rust"`; Main logs `selected=rust`, `source: "default"`. The Host env has `ZCODE_FORK_AGENT_RUNTIME=rust` and the binary path. The agent is `zcode-rs`. With `agentRuntime: "node"` stored, or `ZCODE_FORK_AGENT_RUNTIME=node`, the agent is `zcode.cjs`.
 2. `agentRuntime: "rust"` stored and the binary present: the Host env has `effective=rust` and the path. `resolveDefaultZCodeAgentCommand` returns `zcode-rs` with `supportsStorageStartup: true` and `storagePreparationEntry` pointing at the Node bundle. `prepareSessionStorage` runs the Node Worker.
 3. `rust` selected, binary missing: effective is `node`, logged once at `warn`, and the agent is `zcode.cjs`.
 4. Database path agreement: with Rust effective and `ZCODE_DATA_BASE_DIR` set, the database the Rust agent opens has the fork migration ledger rows `9001`–`9005` written by the Node Worker. No second `db.sqlite` is created.
@@ -345,4 +353,4 @@ Fork unit tests go in `scripts/fork-test-files.json`:
 
 Acceptance scenario 12 is the desktop E2E case `conversation-session-fork-official-plugins-fresh-home`, run on both runtimes. It checks the plugin store and the first request's skill listing (`visualize:visualize`, `skill-creator:skill-creator`), and it covers the call in the entrypoint.
 
-Desktop E2E stays on Node. `wdio.conf.ts` already removes `ZCODE_AGENT_SERVER_COMMAND`, and it should also remove `ZCODE_FORK_AGENT_RUNTIME` unless an explicit opt-in is set.
+Desktop E2E runs the Node agent unless a run opts into Rust (`ZCODE_E2E_AGENT_RUNTIME=rust`). `wdio.conf.ts` removes `ZCODE_AGENT_SERVER_COMMAND` and the inherited Rust path, and in Node mode sets `ZCODE_FORK_AGENT_RUNTIME=node` explicitly, because the build default is now `rust`.

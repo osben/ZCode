@@ -1328,8 +1328,9 @@ function configureZCodeAgentServerEnv() {
   delete process.env.ZCODE_AGENT_SERVER_CWD;
   // Fork: desktop E2E runs the Node agent unless a run opts into the Rust agent explicitly
   // (specs/fork-agent-runtime-selection.md).
+  // The build default is rust, so Node mode has to ask for node explicitly.
   if (process.env.ZCODE_E2E_AGENT_RUNTIME !== "rust") {
-    delete process.env.ZCODE_FORK_AGENT_RUNTIME;
+    process.env.ZCODE_FORK_AGENT_RUNTIME = "node";
     delete process.env.ZCODE_FORK_RUST_AGENT_PATH;
   } else {
     process.env.ZCODE_FORK_AGENT_RUNTIME = "rust";

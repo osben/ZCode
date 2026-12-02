@@ -439,7 +439,7 @@ export interface AppSettings {
    *  Fork-only: stored in fork-settings.json. Default false. */
   resourceTelemetryEnabled?: boolean;
   /** Agent conversation runtime (specs/fork-agent-runtime-selection.md). Fork-only: stored in
-   *  fork-settings.json. Default "node"; read once at app start. */
+   *  fork-settings.json. Default "rust" (falls back to node without the zcode-rs binary); read once at app start. */
   agentRuntime?: "node" | "rust";
   /** Agent reply language (free text; follows the conversation language when unset); written by Main only, see docs/i18n/agent-reply-language.md. */
   replyLanguage?: string;

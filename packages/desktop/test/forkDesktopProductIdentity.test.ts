@@ -36,7 +36,7 @@ describe("fork desktop product identity (ZCode Preview RS)", () => {
     ).toBe(FORK_PREVIEW_RS_IDENTITY);
   });
 
-  it("returns the upstream identity with node as default without the flag", () => {
+  it("returns the upstream identity with rust as default without the flag", () => {
     for (const flag of [undefined, "", "0"]) {
       const identity = resolveForkDesktopProductIdentity({
         ...PREVIEW_RELEASE_ENV,
@@ -45,7 +45,7 @@ describe("fork desktop product identity (ZCode Preview RS)", () => {
       expect(identity).toEqual({
         ...desktopProductIdentities.preview,
         forkVariant: null,
-        defaultAgentRuntime: "node",
+        defaultAgentRuntime: "rust",
       });
     }
     expect(resolveForkDesktopProductIdentity({ ZCODE_ENV: "production" })).toMatchObject({
