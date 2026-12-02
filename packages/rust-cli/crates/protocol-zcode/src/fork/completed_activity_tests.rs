@@ -219,3 +219,24 @@ fn a_cold_open_with_history_is_null_until_seeded_and_an_empty_one_is_zero() {
     assert_eq!(CompletedActivity::opened(true).count(), None);
     assert_eq!(CompletedActivity::opened(false).count(), Some(0));
 }
+
+#[test]
+fn a_lost_child_is_a_directory_entry_and_not_an_ended_preview() {
+    use crate::fork::subagents::{EndedOutcome, Outcomes};
+    let outcome = |child: &str, status: &str| EndedOutcome {
+        child: child.to_owned(),
+        status: status.to_owned(),
+        ended_at: 5,
+        completed_at: None,
+        item: serde_json::json!({"childSessionId": child, "status": status}),
+    };
+    let outcomes = Outcomes {
+        ended: vec![outcome("c_ok", "success"), outcome("c_lost", "lost")],
+        cut: Vec::new(),
+        settled: vec!["c_ok".to_owned(), "c_lost".to_owned()],
+    };
+    let (children, ended) = manifest_seed(&outcomes);
+    assert_eq!(children, ["c_ok", "c_lost"]);
+    assert_eq!(ended.len(), 1);
+    assert_eq!(ended[0]["childSessionId"], "c_ok");
+}

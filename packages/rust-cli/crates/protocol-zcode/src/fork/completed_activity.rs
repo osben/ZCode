@@ -186,6 +186,22 @@ pub(crate) struct History {
     pub(crate) manifest: (Vec<String>, Vec<serde_json::Value>),
 }
 
+/// Node seeds the manifest from the unfiltered `listSessionSubagents`: every persisted child that is not running is a
+/// directory entry, and a child with no confirmed end (`lost`) is not an ended preview.
+pub(crate) fn manifest_seed(
+    outcomes: &crate::fork::subagents::Outcomes,
+) -> (Vec<String>, Vec<serde_json::Value>) {
+    (
+        outcomes.settled.clone(),
+        outcomes
+            .ended
+            .iter()
+            .filter(|item| item.status != "lost")
+            .map(|item| item.item.clone())
+            .collect(),
+    )
+}
+
 /// The full-history read (rule 2 of the spec): the journal's Activity index and the store's ended children. `runs` is
 /// `None` when the host keeps no run service (no runs at all). `rewritten` is a read after a rewind: the kernel table
 /// entries of cut children are left out and listed in the seed's `cut`. `None` when any read failed: the count is then
@@ -219,17 +235,7 @@ pub(crate) async fn read_seed(
             return None;
         }
     };
-    // Node seeds the manifest from the unfiltered `listSessionSubagents`; a child with no confirmed end (`lost`) is a
-    // directory entry, not an ended preview.
-    let manifest = (
-        outcomes.settled.clone(),
-        outcomes
-            .ended
-            .iter()
-            .filter(|item| item.status != "lost")
-            .map(|item| item.item.clone())
-            .collect(),
-    );
+    let manifest = manifest_seed(&outcomes);
     let workflow_children: HashSet<&str> = history
         .child_session_ids
         .iter()

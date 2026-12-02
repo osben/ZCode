@@ -57,6 +57,9 @@ After: the stopped child is listed with status `cancelled` and the capsule shows
 
 - `projection/subagent_rows_tests.rs` `ended_children_are_previewed_in_the_manifest`,
   `a_cold_seed_puts_the_persisted_ended_children_in_the_manifest`,
-  `a_seeded_end_that_is_newer_than_the_row_wins_and_a_row_owns_its_child`.
+  `a_cold_seed_leaves_running_children_out`, `a_seeded_end_that_is_newer_than_the_row_wins_and_a_row_owns_its_child`,
+  `a_retained_ended_preview_survives_row_changes`, `a_rebuilt_projection_does_not_bring_back_a_cut_child`.
+- `fork/subagents_tests.rs` `settled_children_leave_out_a_running_child`, `settled_children_leave_out_a_launch_a_rewind_cut`;
+  `fork/completed_activity_tests.rs` `a_lost_child_is_a_directory_entry_and_not_an_ended_preview`.
 - Desktop E2E `execution/send-message-resume-stop` and `conversation-session/subagents/activity-subagent-retention`
   on the Rust runtime (the latter restarts the app and expects the ended child in the capsule).
