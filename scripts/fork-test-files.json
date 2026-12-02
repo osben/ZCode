@@ -87,6 +87,7 @@
   "packages/provider-node/test/fork-acp-agent-catalog-store.test.ts",
   "packages/provider-node/test/fork-acp-agent-model-visibility-store.test.ts",
   "packages/provider-node/test/fork-acp-agent-store.test.ts",
+  "packages/provider-node/test/fork-chatgpt-plan-catalog.test.ts",
   "packages/provider-node/test/fork-shared-file-upstream-compat.test.ts",
   "packages/provider-node/test/zcode-builtin-map-formatting.test.ts",
   "packages/provider/test/acp-agent-derivation.test.ts",
