@@ -217,6 +217,18 @@ fn part(ctx: &Commit<'_>, part: &Value, map: &Mapping, next: &str) -> Value {
             if let Some(value) = part.get("compactBoundary").filter(|v| truthy(Some(v))) {
                 out.insert("compactBoundary".into(), boundary(value, map));
             }
+            // Node `steering.ts:257`: the announcement rows stored before the summary. An id with no child copy
+            // (an older fork that kept the parent's ids) is dropped, not kept and not an error.
+            if let Some(ids) = part["metadata"]["compactLeadingMessageIds"].as_array() {
+                let kept: Vec<Value> = ids
+                    .iter()
+                    .filter_map(|id| id.as_str().and_then(|id| map.get(id)))
+                    .map(|id| Value::from(id.as_str()))
+                    .collect();
+                let mut metadata = object(&part["metadata"]);
+                metadata.insert("compactLeadingMessageIds".into(), Value::Array(kept));
+                out.insert("metadata".into(), Value::Object(metadata));
+            }
         }
         Some("tool") if part["state"]["status"] == "completed" => {
             if let Some(attachments) = part["state"]["attachments"].as_array() {

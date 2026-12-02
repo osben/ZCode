@@ -226,20 +226,22 @@ impl Hub {
     }
 
     /// 子代理的消息进了父会话的信号通道（RespondToCoordinator 的“已排队”）。不进 `pending`：不算后台工作，也不 ack；
-    /// 会话的 actor 交出时取走它。
+    /// 会话的 actor 交出时取走它。返回它在通道里的顺序号。
     pub(crate) fn subagent_message(
         &self,
         session: &SessionId,
         text: String,
         off_peak_execution: Option<String>,
-    ) {
-        {
+    ) -> u64 {
+        let order = {
             let mut channels = self.channels();
             let channel = channels.entry(session.clone()).or_default();
             let order = channel.order();
             channel.messages.push((order, text, off_peak_execution));
-        }
+            order
+        };
         self.wake();
+        order
     }
 
     /// 工作流 run 的模型可见通知（9.38，W7-7c；run 结束时的终态通知，9.51）：进 `workflows`，不进 `pending`：不算后台工作，也不要求 ack；交出时取走。

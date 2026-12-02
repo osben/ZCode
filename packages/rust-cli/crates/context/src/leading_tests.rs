@@ -38,6 +38,10 @@ fn environment() -> MemoryEnvironment {
 }
 
 fn assembler() -> PromptAssembler {
+    assembler_with(ContextConfig::new(Surface::Print))
+}
+
+fn assembler_with(config: ContextConfig) -> PromptAssembler {
     let env = Arc::new(environment());
     PromptAssembler::new(
         ContextPorts {
@@ -49,7 +53,7 @@ fn assembler() -> PromptAssembler {
             ids: Arc::new(SequentialIds::default()),
             listings: Arc::new(NoListings),
         },
-        ContextConfig::new(Surface::Print),
+        config,
     )
 }
 
@@ -185,4 +189,78 @@ async fn sources_in_the_kept_tail_are_not_announced_again() {
         .await
         .unwrap();
     assert_eq!(sources(&leading), ["instructions", "session_context"]);
+}
+
+/// Node announces no attribution reminder anywhere (there is no such source in core), so under the desktop's Node
+/// communication prompt neither the group before the summary nor any step carries one. The TUI and `-p` keep it.
+#[tokio::test]
+async fn the_attribution_is_left_out_under_the_node_communication_prompt() {
+    let with_bash = ContextRequest {
+        tool_names: vec!["Bash".to_owned()],
+        ..request()
+    };
+    let kept = vec![assistant("msg_kept")];
+    let lean = assembler();
+    let leading = lean
+        .leading(with_bash.clone(), &kept, &MessageId::new("msg_boundary"))
+        .await
+        .unwrap();
+    assert_eq!(
+        sources(&leading),
+        [
+            "instructions",
+            "session_context",
+            "date",
+            "remote_session_change"
+        ]
+    );
+    let node = assembler_with(ContextConfig {
+        communication: crate::CommunicationPrompt::Node,
+        ..ContextConfig::new(Surface::Print)
+    });
+    let leading = node
+        .leading(with_bash.clone(), &kept, &MessageId::new("msg_boundary"))
+        .await
+        .unwrap();
+    assert_eq!(
+        sources(&leading),
+        ["instructions", "session_context", "date"]
+    );
+    let first = node.build(with_bash, &[]).await.unwrap();
+    assert!(
+        !sources(&first.attachments).contains(&"remote_session_change"),
+        "{:?}",
+        sources(&first.attachments)
+    );
+}
+
+/// Node runs `buildCompactLeadingAnnouncements` for a subagent too (`compact-active.ts:603` has no subagent gate). The
+/// child's own rules decide what it gets: no rule files with `injectAgentsMd: false`, and no repository status on the
+/// desktop (Node's child context has no project context). The date is announced like for any runtime.
+#[tokio::test]
+async fn a_subagent_group_follows_the_child_rules() {
+    let kept = vec![assistant("msg_kept")];
+    let child = ContextRequest {
+        agent: Some(rust_cli_kernel_api::ids::AgentId::new("agent_1")),
+        ..request()
+    };
+    let desktop = assembler_with(ContextConfig {
+        subagent_git_status: false,
+        communication: crate::CommunicationPrompt::Node,
+        ..ContextConfig::new(Surface::Print)
+    });
+    let leading = desktop
+        .leading(child.clone(), &kept, &MessageId::new("msg_boundary"))
+        .await
+        .unwrap();
+    assert_eq!(sources(&leading), ["instructions", "date"]);
+    let no_rules = ContextRequest {
+        inject_agents_md: false,
+        ..child
+    };
+    let leading = desktop
+        .leading(no_rules, &kept, &MessageId::new("msg_boundary"))
+        .await
+        .unwrap();
+    assert_eq!(sources(&leading), ["date"]);
 }

@@ -71,9 +71,25 @@ fn execution_of(agents: &Agents, agent: &AgentId) -> Option<String> {
         .and_then(|entry| entry.off_peak_execution.clone())
 }
 
-fn to_root(hub: &Hub, execution: Option<String>, root: &SessionId, notice: Notice) {
+/// The Agent call the ended agent came from (Node's `parentToolCallId` on the notification command).
+fn tool_use_of(agents: &Agents, agent: &AgentId) -> Option<String> {
+    agents
+        .get(agent)
+        .and_then(|entry| entry.tool_use.as_ref())
+        .map(|id| id.as_str().to_owned())
+}
+
+fn to_root(
+    hub: &Hub,
+    execution: Option<String>,
+    tool_use: Option<String>,
+    root: &SessionId,
+    notice: Notice,
+) {
     let text = texts::notification_wrap(&notice.envelope);
-    hub.notify(root, notice.from, notice.status, text, execution);
+    let agent = notice.from.clone();
+    let seq = hub.notify(root, notice.from, notice.status, text, execution);
+    crate::enqueue_log::notice(root, &agent, tool_use.as_deref(), seq);
 }
 
 /// 把通知送给 owner（§5.1 第 2 条）：在跑进邮箱；停放就续跑；已结束、不存在或没有 owner 时送顶层会话。
@@ -86,8 +102,9 @@ pub(crate) fn deliver(
     notice: Notice,
 ) -> Option<Wake> {
     let execution = execution_of(agents, &notice.from);
+    let tool_use = tool_use_of(agents, &notice.from);
     let Some(entry) = owner.and_then(|owner| agents.get_mut(owner)) else {
-        to_root(hub, execution, root, notice);
+        to_root(hub, execution, tool_use, root, notice);
         return None;
     };
     match &mut entry.state {
@@ -106,7 +123,7 @@ pub(crate) fn deliver(
             })
         }
         AgentState::Finished(_) => {
-            to_root(hub, execution, root, notice);
+            to_root(hub, execution, tool_use, root, notice);
             None
         }
     }
@@ -277,7 +294,8 @@ pub(crate) async fn settle(core: &Core, id: &AgentId, finished: &Finished) -> Se
         // 结束：没来得及并入的通知送顶层会话，再送出自己的通知。
         for notice in leftover {
             let execution = execution_of(agents, &notice.from);
-            to_root(&core.hub, execution, &entry.root, notice);
+            let tool_use = tool_use_of(agents, &notice.from);
+            to_root(&core.hub, execution, tool_use, &entry.root, notice);
         }
         if let Some(slot) = agents.get_mut(id) {
             slot.state = AgentState::Finished(ending);

@@ -86,6 +86,34 @@ fn parts_remap_timeline_compaction_and_tool_attachments() {
     );
 }
 
+/// Node `cloneMessagePartForFork` (`steering.ts:257`): the declared announcement rows are remapped, an id with no child
+/// copy is dropped, and the rest of the part metadata stays where it was.
+#[test]
+fn compact_leading_ids_follow_the_child_copies() {
+    let conn = Connection::open_in_memory().unwrap();
+    let uuid = || "u".to_owned();
+    let ctx = Commit::new(&conn, "sess_2", (36, &uuid), None, &[], None);
+    let compaction = json!({"type": "compaction", "summaryMessageId": "msg_a",
+        "metadata": {"rustCli": {"k": 1}, "compactLeadingMessageIds": ["msg_a", "msg_parent_only"]}});
+    let cloned = part(&ctx, &compaction, &map(), "msg_y");
+    assert_eq!(
+        cloned["metadata"],
+        json!({"rustCli": {"k": 1}, "compactLeadingMessageIds": ["msg_x"]})
+    );
+    let none =
+        json!({"type": "compaction", "metadata": {"compactLeadingMessageIds": ["msg_gone"]}});
+    assert_eq!(
+        part(&ctx, &none, &map(), "msg_y")["metadata"]["compactLeadingMessageIds"],
+        json!([])
+    );
+    let plain = json!({"type": "compaction", "metadata": {"rustCli": {}}});
+    assert!(
+        part(&ctx, &plain, &map(), "msg_y")["metadata"]
+            .get("compactLeadingMessageIds")
+            .is_none()
+    );
+}
+
 #[test]
 fn the_forked_goal_status_follows_node() {
     let passed = json!({"status": "completed", "verification": {"passed": true}});
