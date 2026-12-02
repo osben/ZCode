@@ -156,6 +156,7 @@ import { readBootstrapApplicationLocale } from "./desktopApplicationLocaleBootst
 import {
   createMobileLogSink,
   createWebRemoteControlDeviceStorage,
+  deleteWebRemoteControlLegacyCredential,
   createWebRemoteControlDeviceKeyBearer,
   createWebRemoteControlDeviceKeyIdentity,
   createWebRemoteControlRelayBearer,
@@ -1222,15 +1223,16 @@ const webRemoteControlManager = createWebRemoteControlManager({
       }
     : {}),
   deviceStorage: createWebRemoteControlDeviceStorage({
-    deleteLegacyCredential: async () => {
-      const key = "web-remote-control:external-relay:pass_hash";
-      const hadCredential = (await webRemoteControlCredentialService.load(key)) !== undefined;
-      await webRemoteControlCredentialService.delete(key);
-      return hadCredential;
-    },
+    deleteLegacyCredential: () =>
+      deleteWebRemoteControlLegacyCredential(webRemoteControlCredentialService),
     loadSettings: () => mainSettingService.get(),
     patchSettings: (patch) => mainSettingService.update(patch),
+    // The shared setting.json key belongs to the upstream app's zai-jwt relay.
+    ...(webRemoteControlDeviceKeyIdentity
+      ? { deviceRecordStore: webRemoteControlCredentialService }
+      : {}),
   }),
+  pruneOfflineDevicesBeforeRegister: webRemoteControlDeviceKeyIdentity !== undefined,
   startupRestoreStorageProvider: {
     load: async () => (await mainSettingService.get()).webRemoteControlLastEnabledContext,
     save: async (context) => {

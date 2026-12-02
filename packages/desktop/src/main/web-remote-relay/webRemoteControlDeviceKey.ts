@@ -1,3 +1,4 @@
+import { webRemoteControlRelayFailure } from "#src/main/web-remote-relay/webRemoteControlV2Http.js";
 import {
   createHash,
   createPrivateKey,
@@ -227,7 +228,14 @@ export function createWebRemoteControlDeviceKeyBearer(options: {
       throw new WebRemoteControlV2ConnectionError("auth-required");
     }
     if (!response.ok) {
-      throw new WebRemoteControlV2ConnectionError("relay-unavailable", response.status >= 500);
+      const code = (
+        (await response.json().catch(() => undefined)) as { code?: unknown } | undefined
+      )?.code;
+      throw webRemoteControlRelayFailure(
+        "relay-unavailable",
+        { operation: "session", status: response.status, code },
+        response.status >= 500,
+      );
     }
     const envelope = (await response.json().catch(() => undefined)) as
       | { code?: unknown; data?: { jwt?: unknown; expires_in?: unknown } }
