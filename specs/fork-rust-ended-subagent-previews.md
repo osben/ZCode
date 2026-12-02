@@ -21,8 +21,28 @@ Node `apps/zcode-cli/packages/bootstrap/src/zcode-protocol-v4/product-projection
 `packages/shared/src/zcode-protocol-v4/snapshot.ts` (`subagentProjectionStateSchema`). UI consumer:
 `SessionPane.tsx` (`endedSubagents={subagents.ended}`) and `ConversationStatusPanel.tsx` (`endedAgents`).
 
-Not ported here: Node's retention of an ended entry whose row left the window, and its cold-seed merge from the
-persisted child directory. The Rust manifest is rebuilt from the rows it holds.
+## Cold seed and retention
+
+A cold open has no subagent rows, so the manifest would stay empty and the capsule would hide. Node seeds it from the
+session store (`v4-bridge.ts` builds `subagentsSeed` from `listSessionSubagents`; `product-projection.ts`
+`seedSubagents` merges it) and keeps what the previous manifest held when a child has no row
+(`materializeSubagentProjection`: `retainedEnded`, the union of `previous.childSessionIds`, and "a newer previous end
+beats the row's").
+
+Rust does the same:
+
+- The Live pump's full-history read (`completed_activity::read_seed`, the same `ended_outcomes` classification
+  `session/subagents` uses) also returns the persisted children that are not running and their ended previews.
+  `Projection::seed_subagents` merges them into the manifest and the delta goes out as `state.updated.subagents`.
+  A child with no confirmed end (`lost`) is a directory entry only, not an ended preview. A running child is left to
+  the kernel table and its row.
+- An entry the manifest already holds is replaced only by a later `endedAt`.
+- `materialize_subagents` keeps a previous ended preview and a previous child id that no row owns, and a previous
+  ended preview with a later `endedAt` than its row's stays.
+- A rewind rebuilds the projection (the manifest starts empty) and reads the history again with the cut children
+  left out, so a revoked child does not come back.
+
+Not ported: Node's marking of rows whose child the store does not know as invalid (`invalidSubagentChildSessionIds`).
 
 ## Before and after
 
@@ -35,8 +55,8 @@ After: the stopped child is listed with status `cancelled` and the capsule shows
 
 ## Acceptance
 
-- `projection/subagent_rows_tests.rs` `ended_children_are_previewed_in_the_manifest`.
-- Desktop E2E `execution/send-message-resume-stop` on the Rust runtime.
-
-`subagents/activity-subagent-retention` also fails on the Rust runtime, earlier, because `[data-status-capsule="activity"]`
-never shows. That is a separate cause and this change does not cover it.
+- `projection/subagent_rows_tests.rs` `ended_children_are_previewed_in_the_manifest`,
+  `a_cold_seed_puts_the_persisted_ended_children_in_the_manifest`,
+  `a_seeded_end_that_is_newer_than_the_row_wins_and_a_row_owns_its_child`.
+- Desktop E2E `execution/send-message-resume-stop` and `conversation-session/subagents/activity-subagent-retention`
+  on the Rust runtime (the latter restarts the app and expects the ended child in the capsule).

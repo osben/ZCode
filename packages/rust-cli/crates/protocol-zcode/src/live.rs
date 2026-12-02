@@ -1025,10 +1025,23 @@ impl Live {
         };
         let outgoing = {
             let mut state = self.state();
-            let (seed, facts) = match history {
-                Some(history) => (Some(history.seed), Some((history.ended, history.run_times))),
-                None => (None, None),
+            let (seed, facts, manifest) = match history {
+                Some(history) => (
+                    Some(history.seed),
+                    Some((history.ended, history.run_times)),
+                    Some(history.manifest),
+                ),
+                None => (None, None, None),
             };
+            // Fork (specs/fork-rust-ended-subagent-previews.md): a cold open has no subagent rows, so the ended
+            // previews of the persisted children seed the manifest (Node `seedSubagents`).
+            if let Some((children, ended)) = manifest
+                && let Some(manifest) = state.projection.seed_subagents(&children, ended)
+            {
+                state.log.record(vec![
+                    json!({"op": "state.updated", "patch": {"subagents": manifest}}),
+                ]);
+            }
             state.completed_activity.seed(seed);
             if let Some((ended, _)) = &facts {
                 state.settled_children = ended.iter().map(|item| item.child.clone()).collect();

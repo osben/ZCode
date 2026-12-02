@@ -181,6 +181,9 @@ pub(crate) struct History {
     pub(crate) ended: Vec<crate::fork::subagents::EndedOutcome>,
     /// Every journaled run: `(runId, physical status, last event or update time in ms)`.
     pub(crate) run_times: Vec<(String, String, i64)>,
+    /// The persisted children and ended previews the snapshot manifest is seeded with at a cold open (Node
+    /// `subagentsSeed`; specs/fork-rust-ended-subagent-previews.md).
+    pub(crate) manifest: (Vec<String>, Vec<serde_json::Value>),
 }
 
 /// The full-history read (rule 2 of the spec): the journal's Activity index and the store's ended children. `runs` is
@@ -216,6 +219,17 @@ pub(crate) async fn read_seed(
             return None;
         }
     };
+    // Node seeds the manifest from the unfiltered `listSessionSubagents`; a child with no confirmed end (`lost`) is a
+    // directory entry, not an ended preview.
+    let manifest = (
+        outcomes.settled.clone(),
+        outcomes
+            .ended
+            .iter()
+            .filter(|item| item.status != "lost")
+            .map(|item| item.item.clone())
+            .collect(),
+    );
     let workflow_children: HashSet<&str> = history
         .child_session_ids
         .iter()
@@ -249,6 +263,7 @@ pub(crate) async fn read_seed(
         },
         ended,
         run_times,
+        manifest,
     })
 }
 

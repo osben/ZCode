@@ -711,6 +711,8 @@ pub(crate) struct EndedOutcome {
     /// The child's own last completion time. `ended_at` prefers the Agent tool part's end, which for a background
     /// launch is the launch acknowledgement, so the cold Activity boundary reads this one.
     pub(crate) completed_at: Option<u64>,
+    /// The wire item of `session/subagents` `ended.items`: the manifest preview of a cold open.
+    pub(crate) item: Value,
 }
 
 /// [`ended_outcomes`]: the ended children, and the kernel table entries a rewritten history cut.
@@ -718,6 +720,9 @@ pub(crate) struct EndedOutcome {
 pub(crate) struct Outcomes {
     pub(crate) ended: Vec<EndedOutcome>,
     pub(crate) cut: Vec<(String, u64)>,
+    /// Every persisted child of the branch that is not running, ended or lost (Node `childSessionIds` less
+    /// `running`): the directory a cold open seeds.
+    pub(crate) settled: Vec<String>,
 }
 
 /// Fork (specs/fork-rust-completed-activity-count.md, specs/fork-rust-activity-summary.md): every ended child of the
@@ -806,6 +811,17 @@ pub(crate) async fn ended_outcomes(
         parent_live: true,
         now_ms,
     });
+    let running: HashSet<&str> = projection
+        .running
+        .iter()
+        .filter_map(|item| item["childSessionId"].as_str())
+        .collect();
+    let settled = projection
+        .child_session_ids
+        .iter()
+        .filter(|id| !running.contains(id.as_str()))
+        .cloned()
+        .collect();
     let ended = projection
         .ended
         .into_iter()
@@ -814,9 +830,14 @@ pub(crate) async fn ended_outcomes(
             child: item.child_session_id,
             ended_at: item.ended_at,
             completed_at: item.completed_at,
+            item: item.value,
         })
         .collect();
-    Ok(Outcomes { ended, cut })
+    Ok(Outcomes {
+        ended,
+        cut,
+        settled,
+    })
 }
 
 /// `session/subagents` (Node `listSessionSubagents`): params validated like the zod schema,
