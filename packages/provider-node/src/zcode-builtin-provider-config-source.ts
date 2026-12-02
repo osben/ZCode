@@ -9,6 +9,7 @@ import {
   encodeZCodeBuiltinRelease,
   serializeZCodeBuiltinRelease,
   type ZCodeBuiltinRelease,
+  lacksForkChatGptPlanEntries,
 } from "./zcode-builtin-release.js";
 
 export interface NodeZCodeBuiltinProviderConfigSourceOptions {
@@ -110,7 +111,11 @@ export class NodeZCodeBuiltinProviderConfigSource implements ProviderSource<Prov
     const selected = selectReleaseCandidate(bundled, active);
     if (this.#activeFilePath !== this.#bundledFilePath) {
       const activeSignature = active?.release ? signatureOf(active.release) : null;
-      if (activeSignature !== signatureOf(selected)) await this.#writeActiveLocked(selected);
+      // Fork: also rewrite an Active file that lacked the ChatGPT plan entries, so zcode-rs and the
+      // agent, which read the file itself, see what the registry publishes.
+      if (activeSignature !== signatureOf(selected) || active?.missingForkEntries) {
+        await this.#writeActiveLocked(selected);
+      }
     }
     return selected;
   }
@@ -169,6 +174,8 @@ export function createNodeZCodeBuiltinProviderConfigSource(
 interface ReleaseCandidate {
   readonly release?: ZCodeBuiltinRelease;
   readonly error?: unknown;
+  /** Fork: the file itself has no ChatGPT plan entries (decoding added them). */
+  readonly missingForkEntries?: boolean;
 }
 
 /**
@@ -199,7 +206,9 @@ async function readBundledReleaseCandidate(filePath: string): Promise<ReleaseCan
 
 async function readReleaseCandidate(filePath: string): Promise<ReleaseCandidate> {
   try {
-    return { release: decodeZCodeBuiltinRelease(JSON.parse(await readFile(filePath, "utf8"))) };
+    const raw: unknown = JSON.parse(await readFile(filePath, "utf8"));
+    const release = decodeZCodeBuiltinRelease(raw);
+    return { release, missingForkEntries: lacksForkChatGptPlanEntries(raw) };
   } catch (error) {
     // Bug cause: ENOENT used to return null directly; with both files missing the AggregateError's error
     // list was empty and the log showed only "both unavailable" without paths. Missing is an invalid

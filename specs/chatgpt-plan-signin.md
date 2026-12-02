@@ -290,6 +290,22 @@ diagnostic text; preserve HTTP status, body shape, code, and request id.
 - Phase 3: dynamic per-account catalog refresh (`GET /v1/models`), refresh on account switch; "pro"
   reasoning modes are not plan-eligible; no effort-update advertising (`supportsEffortUpdates:
 false`); native `/responses/compact` is unavailable — summary-style compaction only.
+- **Fork entries survive a newer remote catalog (2026-12-02).** The ChatGPT entries are fork-owned:
+  the provider rule `account:chatgpt-plan` and its `builtinProviderModelRules` (one per model id).
+  The Host downloads the upstream catalog from the ZCode control plane and keeps the highest
+  revision. Since upstream revision 48 the remote catalog is newer than the fork's bundled one and
+  has no ChatGPT entries, so the registry derived no ChatGPT provider: signed-in accounts showed in
+  Settings but no GPT model reached the picker, on Node and Rust alike (fork releases from
+  3.18.2-fork.6 on).
+  - Rule: every decoded catalog release (bundled, Active cache, remote download) gets the missing
+    fork entries added (`packages/provider-node/src/fork-chatgpt-plan-catalog.ts`). An entry the
+    release already has is kept as is, so a future upstream ChatGPT rule wins. The revision is not
+    changed.
+  - The Active cache file is rewritten with the entries when it lacks them, so every reader of
+    `ZCODE_BUILTIN_PROVIDER_CONFIG_FILE` (the Node agent, `zcode-rs`) sees the same catalog as the
+    Host registry.
+  - The fork entries are a copy of `config/provider/zcode-builtin.json`; a unit test keeps the two
+    equal.
 
 ### Usage limits
 
