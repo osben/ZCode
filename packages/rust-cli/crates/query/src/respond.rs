@@ -461,7 +461,11 @@ async fn stream(
                         };
                         let _ = scope.sink.emit(started).await;
                     }
-                    if let ModelEvent::BlockDelta { index, delta } = &event {
+                    // Fork: the OpenAI reasoning item is model-only data (its ciphertext), not a display delta
+                    // (specs/fork-rust-responses-reasoning-replay.md rule 3).
+                    if let ModelEvent::BlockDelta { index, delta } = &event
+                        && !matches!(delta, BlockDelta::OpenAiReasoning(_))
+                    {
                         deltas += 1;
                         let delta = QueryEvent::Delta {
                             message: response,
@@ -672,17 +676,20 @@ fn finish(
         ),
         error_of_call,
     );
+    let mut content: Vec<ContentBlock> = assembled
+        .content
+        .into_iter()
+        .map(|mut block| {
+            defaults::apply(scope.parts.tools.as_ref(), &scope.session, &mut block);
+            block
+        })
+        .collect();
+    // Fork: the reply's reasoning items belong to this request's model (specs/fork-rust-responses-reasoning-replay.md).
+    crate::reasoning_origin::bind(&mut content, &call.selection);
     let assistant = AssistantMessage {
         id: assistant_id,
         // 回放用的输入与执行用的一致：整理工具输入（defaults.rs）。
-        content: assembled
-            .content
-            .into_iter()
-            .map(|mut block| {
-                defaults::apply(scope.parts.tools.as_ref(), &scope.session, &mut block);
-                block
-            })
-            .collect(),
+        content,
         model: assembled.model,
         stop_reason: assembled.stop_reason,
         usage: Some(assembled.usage),
@@ -719,8 +726,9 @@ fn partial(
     // 只交出了 thinking：交给主循环决定重发（F113，provider-errors.md §3.3）。以前同下面的部分收尾，只结束了
     // thinking 时提交它、以错误结束，thinking 没结束时直接以模型错误结束。
     if assembler.thinking_only() && crate::recovery::resends_after_thinking(&error) {
-        let partial = assembler.finish();
+        let mut partial = assembler.finish();
         let call = failed_call(partial.usage);
+        crate::reasoning_origin::bind(&mut partial.content, &call.selection);
         let assistant = AssistantMessage {
             id: assistant_id.clone(),
             content: partial.content,
@@ -753,6 +761,7 @@ fn partial(
         return Partial::WithTools(partial, error);
     }
     let call = failed_call(partial.usage);
+    crate::reasoning_origin::bind(&mut partial.content, &call.selection);
     let assistant = AssistantMessage {
         id: assistant_id.clone(),
         content: partial.content,

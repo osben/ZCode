@@ -210,6 +210,7 @@ async fn a_text_turn_reads_back_as_committed() {
             ContentBlock::Thinking {
                 thinking: "hmm".into(),
                 signature: Some("sig".into()),
+                openai: None,
             },
             ContentBlock::RedactedThinking { data: "x".into() },
             text("Hi"),

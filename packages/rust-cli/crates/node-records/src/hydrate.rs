@@ -16,8 +16,9 @@ use std::collections::{HashMap, HashSet};
 
 use rust_cli_kernel_api::ids::MessageId;
 use rust_cli_kernel_api::message::{
-    AssistantMessage, ContentBlock, Message, NO_RESPONSE_REQUESTED, SYNTHETIC_MODEL, StopReason,
-    ToolResultContent, Usage, UserMessage, UserOrigin,
+    AssistantMessage, ContentBlock, Message, NO_RESPONSE_REQUESTED, OpenAiReasoning,
+    ReasoningOrigin, SYNTHETIC_MODEL, StopReason, ToolResultContent, Usage, UserMessage,
+    UserOrigin,
 };
 use serde_json::Value;
 
@@ -179,7 +180,7 @@ fn epilogue_start_of(info: &Value) -> Option<usize> {
         .and_then(|start| usize::try_from(start).ok())
 }
 
-fn thinking(part: &Value) -> ContentBlock {
+fn thinking(part: &Value, info: &Value) -> ContentBlock {
     let anthropic = &part["metadata"]["anthropic"];
     if let Some(data) = anthropic["redactedData"].as_str() {
         return ContentBlock::RedactedThinking {
@@ -189,7 +190,32 @@ fn thinking(part: &Value) -> ContentBlock {
     ContentBlock::Thinking {
         thinking: part["text"].as_str().unwrap_or("").to_owned(),
         signature: anthropic["signature"].as_str().map(str::to_owned),
+        openai: openai_reasoning(part, info),
     }
+}
+
+/// Fork: the OpenAI Responses reasoning item of a reasoning part (`metadata.openai.itemId`, non-empty, and
+/// `reasoningEncryptedContent`), bound to the record's provider and model (specs/fork-rust-responses-reasoning-replay.md
+/// rule 2).
+fn openai_reasoning(part: &Value, info: &Value) -> Option<Box<OpenAiReasoning>> {
+    let openai = &part["metadata"]["openai"];
+    let item_id = openai["itemId"].as_str().filter(|id| !id.is_empty())?;
+    let origin = match (info["providerId"].as_str(), info["modelId"].as_str()) {
+        (Some(provider), Some(model)) if !provider.is_empty() && !model.is_empty() => {
+            Some(ReasoningOrigin {
+                provider: provider.to_owned(),
+                model: model.to_owned(),
+            })
+        }
+        _ => None,
+    };
+    Some(Box::new(OpenAiReasoning {
+        item_id: item_id.to_owned(),
+        encrypted_content: openai["reasoningEncryptedContent"]
+            .as_str()
+            .map(str::to_owned),
+        origin,
+    }))
 }
 
 /// assistant：推理与文本块按 part 顺序，tool_use 块排在后面（Node `addAssistant` 把工具调用单独放在
@@ -199,7 +225,7 @@ fn assistant(record: &WithParts, tools: &[&Value]) -> Option<Message> {
         .parts
         .iter()
         .filter_map(|part| match part["type"].as_str() {
-            Some("reasoning") => Some(thinking(part)),
+            Some("reasoning") => Some(thinking(part, &record.info)),
             // Fork: ACP rows in part order (specs/fork-rust-agent-parity.md "ACP external agents", rule 5).
             Some("tool") if crate::external_tools::is_external(part) => {
                 Some(crate::external_tools::block(part))

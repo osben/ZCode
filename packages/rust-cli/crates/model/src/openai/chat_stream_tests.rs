@@ -137,6 +137,7 @@ fn reasoning_text_and_tool_calls_become_blocks() {
                 block: ContentBlock::Thinking {
                     thinking: String::new(),
                     signature: None,
+                    openai: None,
                 },
             },
             ModelEvent::BlockDelta {

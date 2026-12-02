@@ -26,6 +26,7 @@ fn text_thinking_and_tool_use_blocks_assemble_in_order() {
             block: ContentBlock::Thinking {
                 thinking: String::new(),
                 signature: None,
+                openai: None,
             },
         },
         ModelEvent::BlockDelta {
@@ -93,6 +94,7 @@ fn text_thinking_and_tool_use_blocks_assemble_in_order() {
             ContentBlock::Thinking {
                 thinking: "plan".to_owned(),
                 signature: Some("sig".to_owned()),
+                openai: None,
             },
             ContentBlock::Text {
                 text: "hello".to_owned()
@@ -263,6 +265,7 @@ fn an_aborted_stream_keeps_the_unfinished_text_only() {
             block: ContentBlock::Thinking {
                 thinking: String::new(),
                 signature: None,
+                openai: None,
             },
         },
         ModelEvent::BlockDelta {
@@ -490,4 +493,43 @@ fn without_a_message_delta_the_start_usage_stays() {
     }];
     events.extend(text_block(0, "partial"));
     assert_eq!(assembled(events).finish_aborted().usage, started);
+}
+
+/// Fork: the Responses reasoning item reaches the thinking block (specs/fork-rust-responses-reasoning-replay.md rule 6).
+#[test]
+fn the_reasoning_item_delta_lands_on_its_thinking_block() {
+    let item = rust_cli_kernel_api::message::OpenAiReasoning {
+        item_id: "rs_1".to_owned(),
+        encrypted_content: Some("gAAA".to_owned()),
+        origin: None,
+    };
+    let assembler = assembled(vec![
+        start(),
+        ModelEvent::BlockStart {
+            index: 0,
+            block: ContentBlock::Thinking {
+                thinking: String::new(),
+                signature: None,
+                openai: None,
+            },
+        },
+        ModelEvent::BlockDelta {
+            index: 0,
+            delta: BlockDelta::Thinking("plan".to_owned()),
+        },
+        ModelEvent::BlockDelta {
+            index: 0,
+            delta: BlockDelta::OpenAiReasoning(Box::new(item.clone())),
+        },
+        ModelEvent::BlockStop { index: 0 },
+        ModelEvent::MessageStop,
+    ]);
+    assert_eq!(
+        assembler.finish().content,
+        vec![ContentBlock::Thinking {
+            thinking: "plan".to_owned(),
+            signature: None,
+            openai: Some(Box::new(item)),
+        }]
+    );
 }

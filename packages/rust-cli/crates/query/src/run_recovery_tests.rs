@@ -33,6 +33,7 @@ fn thinking_only() -> Response {
                 *block = ContentBlock::Thinking {
                     thinking: String::new(),
                     signature: None,
+                    openai: None,
                 };
             }
             Ok(ModelEvent::BlockStop { index }) => {

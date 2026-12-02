@@ -25,6 +25,7 @@ fn thinking() -> ContentBlock {
     ContentBlock::Thinking {
         thinking: "hm".to_owned(),
         signature: None,
+        openai: None,
     }
 }
 

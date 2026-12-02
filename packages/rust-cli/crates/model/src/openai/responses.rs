@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 
 use crate::endpoint::responses_url;
 use crate::errors::Vendor;
-use crate::openai::lower::{Item, Part, items};
+use crate::openai::lower::{Item, Part, Segment, items};
 use crate::openai::responses_stream::ResponsesStream;
 use crate::patch;
 use crate::protocol::{Protocol, StreamDecoder};
@@ -118,8 +118,15 @@ fn lower(item: Item, system_role: &str, input: &mut Vec<Value>) -> Result<(), Mo
                 .collect::<Result<Vec<Value>, ModelError>>()?;
             input.push(json!({"role": "user", "content": content}));
         }
-        // 推理正文不回放：Responses 的推理项要有 item ID 与加密内容，canonical 的 thinking 块没有。
-        Item::Assistant { text, calls, .. } => {
+        // 推理项按 item ID 带着密文回放（fork：specs/fork-rust-responses-reasoning-replay.md rules 8 and 9）；没有 item ID
+        // 或密文的 thinking 不回放。
+        Item::Assistant {
+            text,
+            calls,
+            segments,
+            ..
+        } => {
+            input.extend(replay(segments));
             if !text.is_empty() {
                 input.push(json!({
                     "role": "assistant",
@@ -144,6 +151,53 @@ fn lower(item: Item, system_role: &str, input: &mut Vec<Value>) -> Result<(), Mo
     Ok(())
 }
 
+/// Fork: the reasoning items of one assistant message, as `@ai-sdk/openai` 3.0.65 writes them with `store: false`
+/// after Node's `toOpenAiResponsesReplayContent` filter (specs/fork-rust-responses-reasoning-replay.md rules 8 and 9).
+fn replay(segments: Vec<Segment>) -> Vec<Value> {
+    // (item id, summary texts, last non-empty ciphertext), in first-seen order.
+    let mut items: Vec<(String, Vec<String>, Option<String>)> = Vec::new();
+    for segment in segments {
+        // Reasoning with nothing after it in the message has no following output item: a 400 on every later request.
+        if !segment.followed {
+            continue;
+        }
+        let Some(item) = segment.item else {
+            continue;
+        };
+        let ciphertext = item.ciphertext().map(str::to_owned);
+        let index = match items.iter().position(|(id, ..)| *id == item.item_id) {
+            Some(index) => index,
+            None => {
+                items.push((item.item_id, Vec::new(), None));
+                items.len() - 1
+            }
+        };
+        let (_, summary, encrypted) = &mut items[index];
+        if !segment.text.is_empty() {
+            summary.push(segment.text);
+        }
+        if ciphertext.is_some() {
+            *encrypted = ciphertext;
+        }
+    }
+    items
+        .into_iter()
+        .filter_map(|(id, summary, encrypted)| {
+            let encrypted = encrypted?;
+            let summary: Vec<Value> = summary
+                .into_iter()
+                .map(|text| json!({"type": "summary_text", "text": text}))
+                .collect();
+            let mut item = Map::new();
+            item.insert("type".into(), Value::String("reasoning".to_owned()));
+            item.insert("id".into(), Value::String(id));
+            item.insert("encrypted_content".into(), Value::String(encrypted));
+            item.insert("summary".into(), Value::Array(summary));
+            Some(Value::Object(item))
+        })
+        .collect()
+}
+
 fn tool(tool: ToolDefinition) -> Value {
     let mut value = Map::new();
     value.insert("type".into(), Value::String("function".to_owned()));
@@ -166,3 +220,7 @@ fn choice(choice: ToolChoice) -> Value {
 #[cfg(test)]
 #[path = "responses_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "responses_replay_tests.rs"]
+mod replay_tests;

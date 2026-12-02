@@ -2,7 +2,7 @@
 
 use rust_cli_base::models;
 use rust_cli_kernel_api::ids::ToolUseId;
-use rust_cli_kernel_api::message::ContentBlock;
+use rust_cli_kernel_api::message::{ContentBlock, OpenAiReasoning};
 use rust_cli_kernel_api::model::{BlockDelta, ModelError};
 use serde_json::{Map, json};
 
@@ -145,11 +145,16 @@ fn reasoning_text_and_calls_become_blocks() {
                 block: ContentBlock::Thinking {
                     thinking: String::new(),
                     signature: None,
+                    openai: None,
                 },
             },
             ModelEvent::BlockDelta {
                 index: 0,
                 delta: BlockDelta::Thinking("plan".to_owned()),
+            },
+            ModelEvent::BlockDelta {
+                index: 0,
+                delta: item("rs_1", None),
             },
             ModelEvent::BlockStop { index: 0 },
             ModelEvent::BlockStart {
@@ -427,4 +432,106 @@ fn a_call_done_twice_is_a_protocol_error() {
         decode(turn(vec![events])),
         Err(ModelError::Protocol { .. })
     ));
+}
+
+// Fork: reasoning items carry their id and ciphertext to the assistant message
+// (specs/fork-rust-responses-reasoning-replay.md rules 4 and 5).
+
+fn item(id: &str, ciphertext: Option<&str>) -> BlockDelta {
+    BlockDelta::OpenAiReasoning(Box::new(OpenAiReasoning {
+        item_id: id.to_owned(),
+        encrypted_content: ciphertext.map(str::to_owned),
+        origin: None,
+    }))
+}
+
+fn empty_thinking(index: usize) -> ModelEvent {
+    ModelEvent::BlockStart {
+        index,
+        block: ContentBlock::Thinking {
+            thinking: String::new(),
+            signature: None,
+            openai: None,
+        },
+    }
+}
+
+#[test]
+fn a_reasoning_item_without_summary_still_yields_its_ciphertext() {
+    let events = decode(vec![
+        created(),
+        json!({"type": "response.output_item.added", "output_index": 0, "item": {"id": "rs_1", "type": "reasoning", "summary": []}}),
+        json!({"type": "response.output_item.done", "output_index": 0, "item": {"id": "rs_1", "type": "reasoning", "summary": [], "encrypted_content": "gAAA"}}),
+        completed("completed", None),
+    ])
+    .unwrap();
+    assert_eq!(
+        events[1..4],
+        [
+            empty_thinking(0),
+            ModelEvent::BlockDelta {
+                index: 0,
+                delta: item("rs_1", Some("gAAA")),
+            },
+            ModelEvent::BlockStop { index: 0 },
+        ]
+    );
+}
+
+#[test]
+fn a_streamed_summary_and_its_ciphertext_share_one_block() {
+    let events = decode(vec![
+        created(),
+        json!({"type": "response.output_item.added", "output_index": 0, "item": {"id": "rs_1", "type": "reasoning"}}),
+        json!({"type": "response.reasoning_summary_text.delta", "output_index": 0, "item_id": "rs_1", "delta": "plan"}),
+        json!({"type": "response.output_item.done", "output_index": 0, "item": {"id": "rs_1", "type": "reasoning",
+            "summary": [{"type": "summary_text", "text": "plan"}], "encrypted_content": "gAAA"}}),
+        json!({"type": "response.output_item.added", "output_index": 1, "item": {"id": "rs_2", "type": "reasoning"}}),
+        json!({"type": "response.output_item.done", "output_index": 1, "item": {"id": "rs_2", "type": "reasoning", "encrypted_content": "gBBB"}}),
+        completed("completed", None),
+    ])
+    .unwrap();
+    assert_eq!(
+        events[1..8],
+        [
+            empty_thinking(0),
+            ModelEvent::BlockDelta {
+                index: 0,
+                delta: BlockDelta::Thinking("plan".to_owned()),
+            },
+            ModelEvent::BlockDelta {
+                index: 0,
+                delta: item("rs_1", Some("gAAA")),
+            },
+            ModelEvent::BlockStop { index: 0 },
+            empty_thinking(1),
+            ModelEvent::BlockDelta {
+                index: 1,
+                delta: item("rs_2", Some("gBBB")),
+            },
+            ModelEvent::BlockStop { index: 1 },
+        ]
+    );
+}
+
+#[test]
+fn a_whole_response_keeps_the_ciphertext() {
+    let reasoning =
+        json!({"id": "rs_1", "type": "reasoning", "summary": [], "encrypted_content": "gAAA"});
+    let message = json!({"id": "msg_1", "type": "message", "role": "assistant",
+        "content": [{"type": "output_text", "text": "Hello."}]});
+    let events = whole(json!({"id": "resp_1", "object": "response", "model": models::GPT_5_4,
+        "status": "completed", "output": [reasoning, message], "usage": {"input_tokens": 1, "output_tokens": 1}}))
+    .unwrap();
+    assert_eq!(
+        events[1..4],
+        [
+            empty_thinking(0),
+            ModelEvent::BlockDelta {
+                index: 0,
+                delta: item("rs_1", Some("gAAA")),
+            },
+            ModelEvent::BlockStop { index: 0 },
+        ]
+    );
 }

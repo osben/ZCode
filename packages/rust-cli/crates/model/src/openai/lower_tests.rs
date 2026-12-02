@@ -56,6 +56,7 @@ pub(crate) fn conversation() -> Vec<ApiMessage> {
                 ContentBlock::Thinking {
                     thinking: "need the file".to_owned(),
                     signature: Some("sig".to_owned()),
+                    openai: None,
                 },
                 ContentBlock::RedactedThinking {
                     data: "opaque".to_owned(),
@@ -125,6 +126,11 @@ fn messages_lower_to_protocol_neutral_items() {
                     name: "Read".to_owned(),
                     arguments: r#"{"file_path":"a.png"}"#.to_owned(),
                 }],
+                segments: vec![Segment {
+                    text: "need the file".to_owned(),
+                    item: None,
+                    followed: true,
+                }],
             },
             // 工具结果紧跟调用；之后才是提醒、结果里的图片与这条 user 消息的其余内容。
             Item::ToolResult {
@@ -140,6 +146,7 @@ fn messages_lower_to_protocol_neutral_items() {
                 text: "It is a cat.".to_owned(),
                 reasoning: String::new(),
                 calls: Vec::new(),
+                segments: Vec::new(),
             },
         ]
     );

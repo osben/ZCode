@@ -42,6 +42,7 @@ fn history() -> Vec<Message> {
                 ContentBlock::Thinking {
                     thinking: "plan".into(),
                     signature: None,
+                    openai: None,
                 },
                 ContentBlock::Text {
                     text: "Checking".into(),

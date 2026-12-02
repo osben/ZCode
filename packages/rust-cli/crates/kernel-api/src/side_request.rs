@@ -326,7 +326,11 @@ impl SideReply {
                 self.usage = usage;
             }
             ModelEvent::BlockDelta {
-                delta: BlockDelta::Thinking(_) | BlockDelta::Signature(_) | BlockDelta::InputJson(_),
+                delta:
+                    BlockDelta::Thinking(_)
+                    | BlockDelta::Signature(_)
+                    | BlockDelta::InputJson(_)
+                    | BlockDelta::OpenAiReasoning(_),
                 ..
             }
             | ModelEvent::BlockStop { .. }

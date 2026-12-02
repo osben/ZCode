@@ -63,6 +63,7 @@ async fn replay(t: &TestStore) {
     let thinking = ContentBlock::Thinking {
         thinking: "Let me think".into(),
         signature: Some("sig-1".into()),
+        openai: None,
     };
     let redacted = ContentBlock::RedactedThinking { data: "abc".into() };
     let usage = Usage {
@@ -150,6 +151,7 @@ async fn the_node_records_read_back_as_kernel_messages() {
         ContentBlock::Thinking {
             thinking: "Let me think".into(),
             signature: Some("sig-1".into()),
+            openai: None,
         },
         ContentBlock::RedactedThinking { data: "abc".into() },
         text("Hi there, done."),

@@ -178,6 +178,9 @@ pub fn assemble(events: &[Result<ModelEvent, ModelError>]) -> Vec<ContentBlock> 
                     (ContentBlock::Thinking { signature, .. }, BlockDelta::Signature(value)) => {
                         *signature = Some(value.clone());
                     }
+                    (ContentBlock::Thinking { openai, .. }, BlockDelta::OpenAiReasoning(item)) => {
+                        *openai = Some(item.clone());
+                    }
                     (ContentBlock::ToolUse { .. }, BlockDelta::InputJson(more)) => {
                         json.push_str(more)
                     }

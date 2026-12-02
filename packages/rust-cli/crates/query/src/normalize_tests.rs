@@ -339,6 +339,7 @@ fn a_summary_request_marks_the_message_before_the_last() {
     let thinking = ContentBlock::Thinking {
         thinking: "t".to_owned(),
         signature: None,
+        openai: None,
     };
     let messages = [
         human("u0", "a"),

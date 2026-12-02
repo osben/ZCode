@@ -74,6 +74,7 @@ fn a_full_request_has_the_fixed_field_order() {
                 plain(ContentBlock::Thinking {
                     thinking: "plan".to_owned(),
                     signature: Some("sig".to_owned()),
+                    openai: None,
                 }),
                 plain(ContentBlock::RedactedThinking {
                     data: "opaque".to_owned(),

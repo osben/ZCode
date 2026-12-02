@@ -73,6 +73,7 @@ impl ProviderModel {
                 endpoints,
                 clock,
                 options,
+                rejected_reasoning: transport::RejectedReasoning::default(),
             },
             late: Arc::default(),
         }

@@ -331,12 +331,8 @@ fn append_assistant(ctx: &Commit<'_>, assistant: &AssistantMessage) -> Result<()
             ContentBlock::Thinking {
                 thinking,
                 signature,
-            } => (
-                thinking.as_str(),
-                signature
-                    .as_ref()
-                    .map(|signature| json!({"anthropic": {"signature": signature}})),
-            ),
+                openai,
+            } => (thinking.as_str(), reasoning_metadata(signature, openai)),
             ContentBlock::RedactedThinking { data } => {
                 ("", Some(json!({"anthropic": {"redactedData": data}})))
             }
@@ -397,4 +393,23 @@ fn append_assistant(ctx: &Commit<'_>, assistant: &AssistantMessage) -> Result<()
 /// `metadata.modelInput`, not in the bubble.
 fn display_input(text: &str) -> String {
     rust_cli_kernel_api::title::shown_input(text)
+}
+
+/// The reasoning part's `metadata`: Node stores the AI SDK `providerMetadata` of the part, `anthropic.signature` or
+/// (fork, specs/fork-rust-responses-reasoning-replay.md rule 2) `openai.itemId` / `openai.reasoningEncryptedContent`.
+fn reasoning_metadata(
+    signature: &Option<String>,
+    openai: &Option<Box<rust_cli_kernel_api::message::OpenAiReasoning>>,
+) -> Option<serde_json::Value> {
+    let mut metadata = serde_json::Map::new();
+    if let Some(signature) = signature {
+        metadata.insert("anthropic".into(), json!({"signature": signature}));
+    }
+    if let Some(item) = openai {
+        metadata.insert(
+            "openai".into(),
+            json!({"itemId": item.item_id, "reasoningEncryptedContent": item.encrypted_content}),
+        );
+    }
+    (!metadata.is_empty()).then_some(serde_json::Value::Object(metadata))
 }

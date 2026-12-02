@@ -200,6 +200,7 @@ async fn write(dir: &str) -> Result<()> {
     let thinking = ContentBlock::Thinking {
         thinking: "Thinking it over".into(),
         signature: Some("sig-interop".into()),
+        openai: None,
     };
     let answer = vec![thinking, text("Hi! "), text("I am rust-cli.")];
     store
@@ -327,6 +328,7 @@ async fn tools(store: &NodeStore) -> Result<SessionId> {
     let thinking = ContentBlock::Thinking {
         thinking: "Look around".into(),
         signature: Some("sig-tools".into()),
+        openai: None,
     };
     let image = ToolResultContent::Image {
         source: ImageSource::Base64 {

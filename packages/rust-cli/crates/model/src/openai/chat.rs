@@ -110,6 +110,7 @@ fn message(item: Item) -> Value {
             text,
             reasoning,
             calls,
+            ..
         } => {
             let mut value = Map::new();
             value.insert("role".into(), Value::String("assistant".to_owned()));

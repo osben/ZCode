@@ -6,12 +6,13 @@
 //!   开到协议说它结束（Responses）或整条消息结束（Chat）；
 //! - 块号按打开的先后从 0 递增，与 Anthropic 的 `index` 含义相同。
 //!
-//! 推理块的 signature 为空（`None`）：OpenAI 协议没有 Anthropic 的 thinking 签名。
+//! 推理块的 signature 为空（`None`）：OpenAI 协议没有 Anthropic 的 thinking 签名。Fork: a Responses reasoning block
+//! carries its item id and ciphertext instead ([`Blocks::reasoning_item`]).
 
 use std::collections::VecDeque;
 
 use rust_cli_kernel_api::ids::ToolUseId;
-use rust_cli_kernel_api::message::{ContentBlock, StopReason, Usage};
+use rust_cli_kernel_api::message::{ContentBlock, OpenAiReasoning, StopReason, Usage};
 use rust_cli_kernel_api::model::{BlockDelta, ModelEvent};
 use serde_json::{Map, Value};
 
@@ -54,7 +55,27 @@ impl Blocks {
         if text.is_empty() {
             return;
         }
-        let index = match self.current {
+        let index = self.open_flow(flow, out);
+        let delta = match flow {
+            Flow::Text => BlockDelta::Text(text),
+            Flow::Thinking => BlockDelta::Thinking(text),
+        };
+        out.push_back(ModelEvent::BlockDelta { index, delta });
+    }
+
+    /// Fork: the Responses reasoning item of the current reasoning block, opening an empty one when no summary text
+    /// arrived (specs/fork-rust-responses-reasoning-replay.md rule 4).
+    pub fn reasoning_item(&mut self, item: OpenAiReasoning, out: &mut VecDeque<ModelEvent>) {
+        let index = self.open_flow(Flow::Thinking, out);
+        out.push_back(ModelEvent::BlockDelta {
+            index,
+            delta: BlockDelta::OpenAiReasoning(Box::new(item)),
+        });
+    }
+
+    /// The block of `flow`: the current one, or a new one after ending the other kind.
+    fn open_flow(&mut self, flow: Flow, out: &mut VecDeque<ModelEvent>) -> usize {
+        match self.current {
             Some((index, current)) if current == flow => index,
             _ => {
                 self.end_flow(out);
@@ -65,18 +86,14 @@ impl Blocks {
                     Flow::Thinking => ContentBlock::Thinking {
                         thinking: String::new(),
                         signature: None,
+                        openai: None,
                     },
                 };
                 let index = self.open(block, out);
                 self.current = Some((index, flow));
                 index
             }
-        };
-        let delta = match flow {
-            Flow::Text => BlockDelta::Text(text),
-            Flow::Thinking => BlockDelta::Thinking(text),
-        };
-        out.push_back(ModelEvent::BlockDelta { index, delta });
+        }
     }
 
     /// 结束当前的正文或推理块。

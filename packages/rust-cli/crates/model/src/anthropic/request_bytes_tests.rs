@@ -171,6 +171,7 @@ mod reference {
             ContentBlock::Thinking {
                 thinking,
                 signature,
+                ..
             } => {
                 let mut block = object([
                     ("type", text("thinking")),
@@ -430,6 +431,7 @@ fn shapes() -> Vec<ApiMessage> {
                     ContentBlock::Thinking {
                         thinking: "hmm\u{1}".into(),
                         signature: Some("sig==".into()),
+                        openai: None,
                     },
                     None,
                 ),
@@ -437,6 +439,7 @@ fn shapes() -> Vec<ApiMessage> {
                     ContentBlock::Thinking {
                         thinking: String::new(),
                         signature: None,
+                        openai: None,
                     },
                     None,
                 ),

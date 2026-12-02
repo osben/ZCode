@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use rust_cli_kernel_api::message::{StopReason, Usage};
+use rust_cli_kernel_api::message::{OpenAiReasoning, StopReason, Usage};
 use rust_cli_kernel_api::model::ModelEvent;
 use rust_cli_kernel_api::provider::WireProtocol;
 use rust_cli_net::sse::SseEvent;
@@ -33,6 +33,8 @@ struct Output {
     streamed: bool,
     /// 函数调用攒下的参数（`added` 里的与增量），还没写出。
     arguments: String,
+    /// Fork: a reasoning item's id from `added` (specs/fork-rust-responses-reasoning-replay.md rule 4).
+    item_id: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -108,9 +110,13 @@ impl ResponsesStream {
         }
         let mut item = event.get_mut("item").map(Value::take).unwrap_or_default();
         let mut arguments = String::new();
+        let mut item_id = None;
         let kind = match item.get("type").and_then(Value::as_str) {
             Some("message") => Kind::Message,
-            Some("reasoning") => Kind::Reasoning,
+            Some("reasoning") => {
+                item_id = take_str(&mut item, "id");
+                Kind::Reasoning
+            }
             Some("function_call") => {
                 let id = take_str(&mut item, "call_id").unwrap_or_default();
                 let name = take_str(&mut item, "name").unwrap_or_default();
@@ -129,6 +135,7 @@ impl ResponsesStream {
                 kind,
                 streamed: false,
                 arguments,
+                item_id,
             },
         );
         Ok(())
@@ -188,6 +195,22 @@ impl ResponsesStream {
                 };
                 if !output.streamed {
                     self.blocks.flow(flow, item_text(item, field), out);
+                }
+                // Fork: the reasoning item's id and ciphertext go to its block, which opens when no summary text
+                // arrived (specs/fork-rust-responses-reasoning-replay.md rule 4).
+                if output.kind == Kind::Reasoning
+                    && let Some(item_id) = item["id"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .or_else(|| output.item_id.take())
+                        .filter(|id| !id.is_empty())
+                {
+                    let reasoning = OpenAiReasoning {
+                        item_id,
+                        encrypted_content: item["encrypted_content"].as_str().map(str::to_owned),
+                        origin: None,
+                    };
+                    self.blocks.reasoning_item(reasoning, out);
                 }
                 self.blocks.end_flow(out);
             }

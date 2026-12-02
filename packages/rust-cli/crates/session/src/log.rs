@@ -50,13 +50,15 @@ enum DeltaKind {
 }
 
 impl DeltaKind {
-    fn split(delta: &BlockDelta) -> (Self, &str) {
-        match delta {
+    /// None for a delta that carries no text (fork: the OpenAI reasoning item, which query does not emit; kept plain).
+    fn split(delta: &BlockDelta) -> Option<(Self, &str)> {
+        Some(match delta {
             BlockDelta::Text(text) => (Self::Text, text),
             BlockDelta::Thinking(text) => (Self::Thinking, text),
             BlockDelta::Signature(text) => (Self::Signature, text),
             BlockDelta::InputJson(text) => (Self::InputJson, text),
-        }
+            BlockDelta::OpenAiReasoning(_) => return None,
+        })
     }
 
     fn join(self, text: String) -> BlockDelta {
@@ -207,7 +209,9 @@ fn shape(event: &KernelEvent) -> Shape<'_> {
             index,
             delta,
         } => {
-            let (kind, text) = DeltaKind::split(delta);
+            let Some((kind, text)) = DeltaKind::split(delta) else {
+                return Shape::Plain;
+            };
             let block = Block::Stream {
                 turn: turn.clone(),
                 response: *response,
@@ -250,7 +254,9 @@ fn progress_shape<'a>(tool_use: &'a ToolUseId, data: &'a Value) -> Shape<'a> {
                 index,
                 delta,
             }) => {
-                let kind = DeltaKind::split(&delta).0;
+                let Some((kind, _)) = DeltaKind::split(&delta) else {
+                    return Shape::Plain;
+                };
                 let text = match event.pointer("/delta/value").and_then(Value::as_str) {
                     Some(text) => text,
                     None => return Shape::Plain,

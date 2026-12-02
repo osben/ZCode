@@ -68,6 +68,7 @@ fn response(parts: Vec<Part>) -> Events {
                     block: ContentBlock::Thinking {
                         thinking: String::new(),
                         signature: None,
+                        openai: None,
                     },
                 }));
                 events.extend((0..n).map(|i| {

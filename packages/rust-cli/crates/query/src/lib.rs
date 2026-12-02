@@ -28,6 +28,7 @@ mod mcp_wait;
 mod normalize;
 mod output_budget;
 mod pairing;
+mod reasoning_origin;
 mod recovery;
 mod request;
 mod respond;

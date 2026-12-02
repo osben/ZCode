@@ -55,6 +55,7 @@ fn whole_block(index: usize, block: &ContentBlock) -> Vec<Value> {
         ContentBlock::Thinking {
             thinking,
             signature,
+            ..
         } => {
             let mut out = vec![
                 block_start(
@@ -109,7 +110,7 @@ impl Partial {
                 json!({"type": "thinking", "thinking": "", "signature": ""}),
                 json!({"type": "signature_delta", "signature": signature}),
             ),
-            BlockDelta::InputJson(_) => return out,
+            BlockDelta::InputJson(_) | BlockDelta::OpenAiReasoning(_) => return out,
         };
         if self.blocks.insert(index) {
             out.push(block_start(index, start));
