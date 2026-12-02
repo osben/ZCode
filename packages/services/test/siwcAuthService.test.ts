@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  buildChatGptPlanModelCatalogCredentialKey,
   buildSiwcAccountCredentialKeys,
   buildSiwcAccountProviderAuthSourceKey,
   buildSiwcAccountProviderIdentityKey,
@@ -16,6 +17,11 @@ import type { ICredentialService } from "../src/credential/credential.js";
 import { withFileLock } from "@zcode/shared/node";
 import { SiwcAuthService, createSiwcAccountKey } from "../src/oauth/siwc/siwcAuthService.js";
 import { SIWC_ISSUER } from "../src/oauth/siwc/siwcOAuth.js";
+
+const logWarn = vi.hoisted(() => vi.fn());
+vi.mock("../src/logger/serviceLogger.js", () => ({
+  createServiceLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: logWarn, error: vi.fn() }),
+}));
 
 const ISSUED_CLIENT_ID = "oaiapp_host_test_client";
 const FULL_SCOPE = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
@@ -715,5 +721,146 @@ describe("SiwcAuthService (host side, multi-account)", () => {
     await fixture.service.cancelLogin();
     await expect(fixture.service.pollLogin()).resolves.toBeNull();
     expect((await fixture.service.getStatus()).accounts).toHaveLength(0);
+  });
+});
+
+describe("SiwcAuthService live model catalog (fork)", () => {
+  const MODELS_URL = "https://api.openai.com/v1/models";
+  const CATALOG_KEY = buildChatGptPlanModelCatalogCredentialKey(ACCOUNT_KEY);
+
+  async function signedInWithModels(responses: Array<() => Response>) {
+    const fixture = await createFixture();
+    const modelCalls: string[] = [];
+    const fetchFn: typeof fetch = async (input, init) => {
+      if (String(input) === MODELS_URL) {
+        modelCalls.push(new Headers(init?.headers).get("authorization") ?? "");
+        const next = responses.shift();
+        if (!next) throw new Error("no more /models responses");
+        return next();
+      }
+      return fixture.backend.fetchFn(input, init);
+    };
+    const service = new SiwcAuthService(fixture.credentials, {
+      configDir: fixture.dir,
+      fetchFn,
+      now: () => NOW_SECONDS * 1000,
+    });
+    await fixture.credentials.save(ACCOUNT_KEYS.clientId, ISSUED_CLIENT_ID);
+    await fixture.credentials.save(ACCOUNT_KEYS.accessToken, "host-access-1");
+    await fixture.credentials.save(ACCOUNT_KEYS.refreshToken, "host-refresh-1");
+    await fixture.credentials.save(ACCOUNT_KEYS.scopes, FULL_SCOPE);
+    await fixture.credentials.save(ACCOUNT_KEYS.accessExpiresAt, String(NOW_SECONDS + 3600));
+    await fixture.credentials.save(
+      SIWC_ACCOUNT_INDEX_CREDENTIAL_KEY,
+      JSON.stringify([{ accountKey: ACCOUNT_KEY, sub: SUB, addedAt: "2026-12-02T00:00:00.000Z" }]),
+    );
+    return { ...fixture, service, modelCalls };
+  }
+
+  const listed = () =>
+    Response.json({
+      models: [
+        {
+          slug: "gpt-6.2-sol",
+          visibility: "list",
+          supported_reasoning_levels: [{ effort: "low" }, { effort: "max" }],
+        },
+        { slug: "gpt-reserve", visibility: "hide" },
+      ],
+    });
+
+  it("stores the listed models once and writes nothing when they did not change", async () => {
+    const fixture = await signedInWithModels([listed, listed]);
+    expect(await fixture.service.refreshModelCatalogs()).toEqual({ changed: true });
+    expect(fixture.modelCalls).toEqual(["Bearer host-access-1"]);
+    expect(JSON.parse(fixture.credentials.dump()[CATALOG_KEY] ?? "")).toEqual({
+      version: 1,
+      models: [{ slug: "gpt-6.2-sol", reasoningLevels: ["low", "max"] }],
+    });
+    expect(await fixture.service.readModelCatalog(ACCOUNT_KEY)).toEqual([
+      { slug: "gpt-6.2-sol", reasoningLevels: ["low", "max"] },
+    ]);
+
+    fixture.credentials.writes.length = 0;
+    expect(await fixture.service.refreshModelCatalogs()).toEqual({ changed: false });
+    expect(fixture.credentials.writes.map(([key]) => key)).not.toContain(CATALOG_KEY);
+  });
+
+  it("retries a 401 once with a refreshed token", async () => {
+    const fixture = await signedInWithModels([() => new Response(null, { status: 401 }), listed]);
+    expect(await fixture.service.refreshModelCatalogs()).toEqual({ changed: true });
+    expect(fixture.modelCalls).toEqual(["Bearer host-access-1", "Bearer host-access-2"]);
+    expect(fixture.backend.refreshCalls).toContain("host-refresh-1");
+  });
+
+  it("keeps the previous record when a fetch fails or lists nothing", async () => {
+    const fixture = await signedInWithModels([
+      listed,
+      () => new Response("down", { status: 503 }),
+      () => Response.json({ models: [{ slug: "x", visibility: "hide" }] }),
+      () => new Response("not json", { status: 200 }),
+    ]);
+    await fixture.service.refreshModelCatalogs();
+    const stored = fixture.credentials.dump()[CATALOG_KEY];
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      expect(await fixture.service.refreshModelCatalogs()).toEqual({ changed: false });
+    }
+    expect(fixture.credentials.dump()[CATALOG_KEY]).toBe(stored);
+  });
+
+  it("logs the key names of a body it cannot parse, never the values", async () => {
+    const fixture = await signedInWithModels([
+      () =>
+        Response.json({
+          data: [{ id: "secret-id", object: "model" }],
+          object: "list",
+        }),
+      () =>
+        Response.json({
+          models: [
+            { slug: "a", visibility: "listed", owner: "someone" },
+            { slug: "b", visibility: "x".repeat(40) },
+          ],
+        }),
+    ]);
+    logWarn.mockClear();
+    await fixture.service.refreshModelCatalogs();
+    await fixture.service.refreshModelCatalogs();
+    const failures = logWarn.mock.calls.filter(
+      ([message]) => message === "ChatGPT plan model catalog fetch failed",
+    );
+    expect(failures.map(([, data]) => data)).toEqual([
+      {
+        reason: "invalid-shape",
+        shape: { topLevel: ["data", "object"], modelFields: [], visibility: [] },
+      },
+      {
+        reason: "empty",
+        shape: {
+          topLevel: ["models"],
+          modelFields: ["owner", "slug", "visibility"],
+          visibility: ["listed"],
+        },
+      },
+    ]);
+    expect(JSON.stringify(failures)).not.toContain("secret-id");
+    expect(JSON.stringify(failures)).not.toContain("someone");
+  });
+
+  it("reads an unreadable record as absent", async () => {
+    const fixture = await signedInWithModels([]);
+    const load = fixture.credentials.load.bind(fixture.credentials);
+    fixture.credentials.load = async (key: string) => {
+      if (key === CATALOG_KEY) throw new Error("decrypt failed");
+      return load(key);
+    };
+    await expect(fixture.service.readModelCatalog(ACCOUNT_KEY)).resolves.toBeUndefined();
+  });
+
+  it("deletes the record when the account signs out", async () => {
+    const fixture = await signedInWithModels([listed]);
+    await fixture.service.refreshModelCatalogs();
+    await fixture.service.logout(ACCOUNT_KEY);
+    expect(fixture.credentials.dump()[CATALOG_KEY]).toBeUndefined();
   });
 });

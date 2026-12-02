@@ -17,11 +17,15 @@ import { getAppConfigDir } from "../../paths.js";
 import { SiwcCodexGrantPurge } from "./siwcCodexGrantPurge.js";
 import {
   buildChatGptPlanAccountProviderId,
+  buildChatGptPlanModelCatalogCredentialKey,
   buildSiwcAccountCredentialKeys,
   buildSiwcAccountProviderAuthSourceKey,
   buildSiwcAccountProviderIdentityKey,
   buildSiwcAccountRefreshLockFileName,
   isChatGptPlanAccountKey,
+  parseChatGptPlanModelCatalogRecord,
+  parseChatGptPlanModelsResponse,
+  serializeChatGptPlanModelCatalog,
   SIWC_ACCOUNT_INDEX_CREDENTIAL_KEY,
   SIWC_ACCOUNTS_LOCK_FILE_NAME,
   SIWC_LEGACY_CREDENTIAL_KEYS,
@@ -30,9 +34,11 @@ import {
   type SiwcPlanReconnectAccount,
   type SiwcPlanUserSummary,
   type SiwcStoredAccountRecord,
+  type ChatGptPlanCatalogModel,
 } from "@zcode/shared";
 import {
   SIWC_CALLBACK_PATH,
+  SIWC_RESOURCE,
   SIWC_TERMINAL_REFRESH_ERROR_CODES,
   buildSiwcAuthorizeUrl,
   createSiwcJwksVerifier,
@@ -52,6 +58,7 @@ const SIWC_LOGIN_TIMEOUT_MS = 5 * 60_000;
 const SIWC_REFRESH_LOCK_MAX_WAIT_MS = 45_000;
 const SIWC_PROACTIVE_REFRESH_MARGIN_SECONDS = 120;
 const REVOKE_RETRY_DELAYS_MS = [1_000, 3_000] as const;
+const MODEL_CATALOG_TIMEOUT_MS = 15_000;
 
 /**
  * Stable per-account slot key: sha256(sub) prefix — no PII in ids, keys, or logs. Mirrors the
@@ -125,6 +132,26 @@ export interface SiwcAuthServiceDependencies {
  * account. Independent of the zai/bigmodel pending-state machine: the loopback listener
  * lives in the host process; `oauth:active_provider` and `zcodejwttoken` are never touched.
  */
+/** Key names of the body and its first model entries, plus distinct short `visibility` strings. Never other values. */
+function describeShape(body: unknown) {
+  const record = typeof body === "object" && body !== null && !Array.isArray(body) ? body : {};
+  const entries = (record as { models?: unknown }).models;
+  const sample = Array.isArray(entries) ? entries.slice(0, 5) : [];
+  const fields = new Set<string>();
+  const visibility = new Set<string>();
+  for (const entry of sample) {
+    if (typeof entry !== "object" || entry === null) continue;
+    for (const field of Object.keys(entry)) fields.add(field);
+    const value = (entry as { visibility?: unknown }).visibility;
+    if (typeof value === "string" && value.length <= 32) visibility.add(value);
+  }
+  return {
+    topLevel: Object.keys(record).sort(),
+    modelFields: [...fields].sort(),
+    visibility: [...visibility].sort(),
+  };
+}
+
 export class SiwcAuthService {
   private pending: SiwcPendingLogin | null = null;
   private readonly now: () => number;
@@ -145,6 +172,118 @@ export class SiwcAuthService {
   /** Removes usage grants left by builds that shipped "Link usage"; runs once per service instance. */
   private readonly codexGrantPurge: SiwcCodexGrantPurge;
   private leftoverGrantsPurged = false;
+  /** Fork live model catalog: one run at a time, later triggers coalesce into one follow-up run. */
+  private modelCatalogRun: Promise<{ changed: boolean }> | null = null;
+  private modelCatalogRerun: Promise<{ changed: boolean }> | null = null;
+  private modelCatalogShapeLogged = false;
+
+  /**
+   * Fork (specs/fork-chatgpt-live-model-catalog.md rules 5-13): fetch `GET /v1/models` for every
+   * signed-in account and store the listed models under the account's fork_ catalog key. Writes only
+   * changed records; a failed fetch keeps the previous record. `changed` tells the caller to republish.
+   */
+  refreshModelCatalogs(): Promise<{ changed: boolean }> {
+    if (!this.modelCatalogRun) {
+      this.modelCatalogRun = this.refreshModelCatalogsOnce().finally(() => {
+        this.modelCatalogRun = null;
+      });
+      return this.modelCatalogRun;
+    }
+    this.modelCatalogRerun ??= this.modelCatalogRun
+      .catch(() => ({ changed: false }))
+      .then(() => {
+        this.modelCatalogRerun = null;
+        return this.refreshModelCatalogs();
+      });
+    return this.modelCatalogRerun;
+  }
+
+  /** The stored live catalog of one account; undefined when absent or unreadable. */
+  async readModelCatalog(
+    accountKey: string,
+  ): Promise<readonly ChatGptPlanCatalogModel[] | undefined> {
+    if (!isChatGptPlanAccountKey(accountKey)) return undefined;
+    // Rule 14: an unreadable record counts as absent; it must not fail the account provider snapshot.
+    try {
+      return parseChatGptPlanModelCatalogRecord(
+        await this.credentialService.load(buildChatGptPlanModelCatalogCredentialKey(accountKey)),
+      );
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async refreshModelCatalogsOnce(): Promise<{ changed: boolean }> {
+    const { accounts } = await this.getStatus();
+    let changed = false;
+    for (const account of accounts) {
+      const models = await this.fetchModelCatalog(account.accountKey);
+      if (!models) continue;
+      const key = buildChatGptPlanModelCatalogCredentialKey(account.accountKey);
+      const next = serializeChatGptPlanModelCatalog(models);
+      if ((await this.credentialService.load(key)) === next) continue;
+      await this.credentialService.save(key, next);
+      changed = true;
+    }
+    return { changed };
+  }
+
+  private async fetchModelCatalog(
+    accountKey: string,
+  ): Promise<readonly ChatGptPlanCatalogModel[] | undefined> {
+    let reason: string;
+    try {
+      let response = await this.requestModels(await this.resolveAccessToken(accountKey));
+      if (response.status === 401) {
+        response = await this.requestModels(
+          await this.resolveAccessToken(accountKey, { forceRefresh: true }),
+        );
+      }
+      if (response.ok) {
+        const body: unknown = await response.json().catch(() => undefined);
+        const models = parseChatGptPlanModelsResponse(body);
+        if (models) {
+          this.logModelCatalogShape(body, models.length);
+          return models;
+        }
+        reason = Array.isArray((body as { models?: unknown } | undefined)?.models)
+          ? "empty"
+          : "invalid-shape";
+        // Names only (and the enum-like visibility values), so a shape this parser does not expect can be fixed.
+        log.warn("ChatGPT plan model catalog fetch failed", { reason, shape: describeShape(body) });
+        return undefined;
+      } else {
+        reason = `http-${response.status}`;
+      }
+    } catch (error) {
+      reason = error instanceof Error && error.name === "TimeoutError" ? "timeout" : "error";
+    }
+    log.warn("ChatGPT plan model catalog fetch failed", { reason });
+    return undefined;
+  }
+
+  private requestModels(accessToken: string): Promise<Response> {
+    return this.fetchFn(`${SIWC_RESOURCE}/models`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(MODEL_CATALOG_TIMEOUT_MS),
+    });
+  }
+
+  /** Field names only, once per process: confirms the real response shape without logging values. */
+  private logModelCatalogShape(body: unknown, modelCount: number): void {
+    if (this.modelCatalogShapeLogged) return;
+    this.modelCatalogShapeLogged = true;
+    const fields = new Set<string>();
+    for (const model of (body as { models: unknown[] }).models) {
+      if (typeof model === "object" && model !== null) {
+        for (const field of Object.keys(model)) fields.add(field);
+      }
+    }
+    log.info("ChatGPT plan model catalog fetched", {
+      modelCount,
+      fields: [...fields].sort(),
+    });
+  }
 
   /**
    * Start a login: loopback listener + PKCE + authorize URL. Default mode adds an account
@@ -728,6 +867,7 @@ export class SiwcAuthService {
       );
       await this.writeAccountIndex(next);
     });
+    await this.credentialService.delete(buildChatGptPlanModelCatalogCredentialKey(accountKey));
   }
 
   /**

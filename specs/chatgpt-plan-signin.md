@@ -287,7 +287,8 @@ diagnostic text; preserve HTTP status, body shape, code, and request id.
   `gpt-6.1-sol`, `gpt-6.1-sol-fast`. To be confirmed against a real `GET /v1/models` dump
   (`visibility == "list"`, `supported_in_api`) when a test account is available; the list stays in
   the builtin JSON so it is trivially editable.
-- Phase 3: dynamic per-account catalog refresh (`GET /v1/models`), refresh on account switch; "pro"
+- Phase 3 (implemented 2026-12-02, [fork-chatgpt-live-model-catalog.md](fork-chatgpt-live-model-catalog.md)):
+  dynamic per-account catalog refresh (`GET /v1/models`), refresh on account switch; "pro"
   reasoning modes are not plan-eligible; no effort-update advertising (`supportsEffortUpdates:
 false`); native `/responses/compact` is unavailable — summary-style compaction only.
 - **Fork entries survive a newer remote catalog (2026-12-02).** The ChatGPT entries are fork-owned:
@@ -297,11 +298,11 @@ false`); native `/responses/compact` is unavailable — summary-style compaction
   has no ChatGPT entries, so the registry derived no ChatGPT provider: signed-in accounts showed in
   Settings but no GPT model reached the picker, on Node and Rust alike (fork releases from
   3.18.2-fork.6 on).
-  - Rule: every decoded catalog release (bundled, Active cache, remote download) gets the missing
-    fork entries added (`packages/provider-node/src/fork-chatgpt-plan-catalog.ts`). An entry the
-    release already has is kept as is, so a future upstream ChatGPT rule wins. The revision is not
-    changed.
-  - The Active cache file is rewritten with the entries when it lacks them, so every reader of
+  - Rule: every decoded catalog release (bundled, Active cache, remote download) gets its ChatGPT
+    entries replaced by the fork table when they differ (`packages/provider-node/src/zcode-builtin-release.ts`;
+    since 2026-12-02 the fork table wins, see fork-chatgpt-live-model-catalog.md rule 4). The revision
+    is not changed.
+  - The Active cache file is rewritten with the entries when they differ, so every reader of
     `ZCODE_BUILTIN_PROVIDER_CONFIG_FILE` (the Node agent, `zcode-rs`) sees the same catalog as the
     Host registry.
   - The fork entries are a copy of `config/provider/zcode-builtin.json`; a unit test keeps the two
@@ -447,7 +448,7 @@ Acceptance:
   `zcode://` deep link is unusable). Web (packages/web) OAuth stays out of scope.
 - Phase 3 (CURRENT): multi-account profiles (parallel per-account provider entries, per-session
   binding, per-account login/logout/entitlement — see "Multi-account profiles"). Deferred from the
-  original Phase 3 scope: dynamic catalog refresh, telemetry polish.
+  original Phase 3 scope: telemetry polish (dynamic catalog refresh landed 2026-12-02).
 
 ## State Owners and Event Order
 

@@ -426,7 +426,10 @@ impl ModelEndpoints for Platform {
         let mut body_patches = template.patches(selection.reasoning.as_deref(), max_output)?;
         let chatgpt = template.access == Access::ChatGpt;
         if chatgpt {
-            body_patches.push(chatgpt::request_patch(&template.model));
+            let reasoning_written = body_patches
+                .iter()
+                .any(|patch| patch.get("reasoning").is_some_and(|value| !value.is_null()));
+            body_patches.push(chatgpt::request_patch(&template.model, reasoning_written));
         }
         let previous = match rejected.map(|endpoint| &endpoint.credential) {
             Some(Credential::ApiKey(previous)) => Some(previous),

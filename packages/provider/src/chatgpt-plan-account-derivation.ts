@@ -1,9 +1,15 @@
 import {
   BUILTIN_MODEL_PROVIDER_IDS,
+  type ChatGptPlanCatalogModel,
   buildChatGptPlanAccountProviderId,
   isChatGptPlanAccountKey,
 } from "@zcode/shared/model-provider-types";
-import { ModelConfigRules, ProviderConfigMap } from "./config/index.js";
+import {
+  ModelConfig,
+  ModelConfigRules,
+  ProviderConfigMap,
+  type ModelConfigRule,
+} from "./config/index.js";
 import type { ProviderConfigSnapshot, ProviderSource } from "./sources.js";
 
 /** One signed-in ChatGPT plan account to expose as a derived provider entry. */
@@ -18,7 +24,16 @@ export interface DerivedChatGptPlanAccount {
    * derived snapshot without exposing identifiers or display names.
    */
   readonly revisionKey: string;
+  /**
+   * The account's live model catalog (specs/fork-chatgpt-live-model-catalog.md rule 16); absent means the
+   * template's list. Callers fold it into `revisionKey` so a changed catalog republishes.
+   */
+  readonly models?: readonly ChatGptPlanCatalogModel[];
 }
+
+/** Context window of a live model the template does not know (the plan's common window). */
+const FALLBACK_CONTEXT_WINDOW = 272_000;
+const FALLBACK_REASONING_MAP = '{\n  "reasoning": {\n    "effort": reasoningLevel\n  }\n}';
 
 /**
  * Derive per-account ChatGPT plan provider entries from the builtin catalog template rule.
@@ -60,21 +75,37 @@ export function deriveChatGptPlanAccountConfigSnapshot(
           providerName: account.providerName,
           ...(rule.templateId !== undefined ? { templateId: rule.templateId } : {}),
           ...(rule.enabled !== undefined ? { enabled: rule.enabled } : {}),
-          config: rule.config,
+          config: account.models?.length
+            ? rule.config.withBuiltinModelIds(account.models.map((model) => model.slug))
+            : rule.config,
         },
       ]);
     }),
   );
 
-  const modelRules = new ModelConfigRules(
-    snapshot.zcodeBuiltinModelRules.rules().flatMap((rule) => {
-      // Only exact provider-model rules carry a providerId; template/match rules keep as-is.
-      if (!("providerId" in rule) || rule.providerId !== baseId) return [rule];
-      return validAccounts.flatMap((account) => [
-        { ...rule, providerId: buildChatGptPlanAccountProviderId(account.accountKey) },
-      ]);
+  const builtinRules = snapshot.zcodeBuiltinModelRules.rules();
+  const isTemplateModelRule = (
+    rule: ModelConfigRule,
+  ): rule is Extract<ModelConfigRule, { type: "provider-model" }> =>
+    rule.type === "provider-model" && rule.providerId === baseId;
+  const templateModelRules = builtinRules.filter(isTemplateModelRule);
+  const modelRules = new ModelConfigRules([
+    // Only exact provider-model rules carry a providerId; template/match rules keep as-is.
+    ...builtinRules.filter((rule) => !isTemplateModelRule(rule)),
+    ...validAccounts.flatMap((account) => {
+      const providerId = buildChatGptPlanAccountProviderId(account.accountKey);
+      if (!account.models?.length) {
+        return templateModelRules.map((rule) => ({ ...rule, providerId }));
+      }
+      return account.models.map((model) =>
+        liveModelRule(
+          providerId,
+          model,
+          templateModelRules.find((rule) => rule.modelId === model.slug),
+        ),
+      );
     }),
-  );
+  ]);
 
   return Object.freeze({
     ...snapshot,
@@ -82,6 +113,44 @@ export function deriveChatGptPlanAccountConfigSnapshot(
     zcodeBuiltinProviders: providers,
     zcodeBuiltinModelRules: modelRules,
   });
+}
+
+/** One model rule of an account with a live catalog: the template rule for the slug, overlaid with the catalog. */
+function liveModelRule(
+  providerId: string,
+  model: ChatGptPlanCatalogModel,
+  template: ModelConfigRule | undefined,
+): ModelConfigRule {
+  const base =
+    template?.config ??
+    ModelConfig.fromData({ enabled: true, properties: { contextWindow: FALLBACK_CONTEXT_WINDOW } });
+  const levels = model.reasoningLevels;
+  const templateSpec = base.optionSpecs?.reasoningLevel?.toJSON();
+  const templateDefault =
+    typeof templateSpec?.default === "string" && levels?.includes(templateSpec.default)
+      ? templateSpec.default
+      : null;
+  const live = ModelConfig.fromData({
+    ...(model.contextWindow ? { properties: { contextWindow: model.contextWindow } } : {}),
+    ...(levels?.length
+      ? {
+          optionSpecs: {
+            reasoningLevel: {
+              values: [...levels],
+              // null clears a template default the live levels do not offer.
+              default: model.defaultReasoningLevel ?? templateDefault,
+              map: templateSpec?.map ?? FALLBACK_REASONING_MAP,
+            },
+          },
+        }
+      : {}),
+  });
+  return {
+    type: "provider-model",
+    providerId,
+    modelId: model.slug,
+    config: base.overlay(live),
+  };
 }
 
 function dedupeByAccountKey(

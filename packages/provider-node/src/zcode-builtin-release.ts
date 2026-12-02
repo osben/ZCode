@@ -81,48 +81,60 @@ export function serializeZCodeBuiltinRelease(release: ZCodeBuiltinRelease): stri
  *
  * The upstream control plane serves a catalog with a higher revision than the fork's bundled one and
  * without these entries. The Host keeps the highest revision, so without this step no ChatGPT plan
- * provider is derived. Every decoded release gets the missing entries; entries already present win.
+ * provider is derived. Every decoded release gets the fork table in place of whatever ChatGPT entries it had.
  * The data mirrors config/provider/zcode-builtin.json (a unit test keeps them equal).
  */
 
 const CHATGPT_PLAN_PROVIDER_ID = "account:chatgpt-plan";
+
+const FORK_CHATGPT_PLAN_MODELS = [
+  // [slug, context window, default reasoning level], in the server's order (2026-12-02).
+  ["gpt-6.2-sol", 500_000, "low"],
+  ["gpt-6.2-astra", 272_000, "low"],
+  ["gpt-6.1-terra", 500_000, "low"],
+  ["gpt-6.1-sol", 500_000, "low"],
+  ["gpt-6-astra", 272_000, "low"],
+  ["gpt-6-sol", 272_000, "medium"],
+  ["gpt-6-luna", 272_000, "medium"],
+  ["gpt-5.6-sol", 272_000, "low"],
+  ["gpt-5.6-terra", 272_000, "medium"],
+  ["gpt-5.6-luna", 272_000, "medium"],
+] as const;
+
+/** Levels every plan model accepts; `max` / `ultra` come only from the live catalog (fork-chatgpt-live-model-catalog.md rule 2). */
+export const FORK_CHATGPT_PLAN_REASONING_LEVELS = ["low", "medium", "high", "xhigh"] as const;
+export const FORK_CHATGPT_PLAN_REASONING_MAP =
+  '{\n  "reasoning": {\n    "effort": reasoningLevel\n  }\n}';
 
 export const FORK_CHATGPT_PLAN_PROVIDER_RULE = {
   providerId: CHATGPT_PLAN_PROVIDER_ID,
   providerName: "ChatGPT Plan",
   config: {
     group: "chatgpt-family",
-    builtinModelIds: [
-      "gpt-6.1-sol",
-      "gpt-6-astra",
-      "gpt-6-sol",
-      "gpt-6-luna",
-      "gpt-5.6-sol",
-      "gpt-5.6-terra",
-      "gpt-5.6-luna",
-    ],
+    builtinModelIds: FORK_CHATGPT_PLAN_MODELS.map(([modelId]) => modelId),
     access: { type: "chatgpt-account" },
     api: { type: "openai-responses", baseUrl: "https://api.openai.com/v1" },
     logo: { type: "builtin", key: "openai" },
   },
 } as const;
 
-const modelRule = (modelId: string, contextWindow: number) =>
-  ({
+export const FORK_CHATGPT_PLAN_MODEL_RULES = FORK_CHATGPT_PLAN_MODELS.map(
+  ([modelId, contextWindow, defaultLevel]) => ({
     providerId: CHATGPT_PLAN_PROVIDER_ID,
     modelId,
-    config: { enabled: true, properties: { contextWindow } },
-  }) as const;
-
-export const FORK_CHATGPT_PLAN_MODEL_RULES = [
-  modelRule("gpt-6.1-sol", 500_000),
-  modelRule("gpt-6-astra", 272_000),
-  modelRule("gpt-6-sol", 272_000),
-  modelRule("gpt-6-luna", 272_000),
-  modelRule("gpt-5.6-sol", 272_000),
-  modelRule("gpt-5.6-terra", 272_000),
-  modelRule("gpt-5.6-luna", 272_000),
-] as const;
+    config: {
+      enabled: true,
+      properties: { contextWindow },
+      optionSpecs: {
+        reasoningLevel: {
+          values: [...FORK_CHATGPT_PLAN_REASONING_LEVELS],
+          default: defaultLevel,
+          map: FORK_CHATGPT_PLAN_REASONING_MAP,
+        },
+      },
+    },
+  }),
+);
 
 export interface RawCatalogConfig {
   readonly providerConfigRules: unknown;
@@ -130,7 +142,9 @@ export interface RawCatalogConfig {
 }
 
 /**
- * Returns the config with the missing ChatGPT plan entries added, and whether anything was added.
+ * Returns the config with its ChatGPT plan entries replaced by the fork table, and whether that changed
+ * anything. The entries are fork-owned: upstream never ships them, and an Active cache written by an older
+ * fork build carries a stale list, so they are replaced rather than merged.
  * Shapes it does not recognize are returned unchanged; the release decoder reports them.
  */
 export function withForkChatGptPlanEntries<T extends RawCatalogConfig>(
@@ -145,22 +159,10 @@ export function withForkChatGptPlanEntries<T extends RawCatalogConfig>(
   const modelRules = Array.isArray(modelConfigRules.builtinProviderModelRules)
     ? modelConfigRules.builtinProviderModelRules
     : [];
-
-  const missingProvider = !providerRules.some(
-    (rule) => asRecord(rule)?.providerId === CHATGPT_PLAN_PROVIDER_ID,
-  );
-  const presentModels = new Set(
-    modelRules.flatMap((rule) => {
-      const record = asRecord(rule);
-      return record?.providerId === CHATGPT_PLAN_PROVIDER_ID && typeof record.modelId === "string"
-        ? [record.modelId]
-        : [];
-    }),
-  );
-  const missingModels = FORK_CHATGPT_PLAN_MODEL_RULES.filter(
-    (rule) => !presentModels.has(rule.modelId),
-  );
-  if (!missingProvider && missingModels.length === 0) return { config, added: false };
+  const isChatGpt = (rule: unknown) => asRecord(rule)?.providerId === CHATGPT_PLAN_PROVIDER_ID;
+  const current = JSON.stringify([providerRules.filter(isChatGpt), modelRules.filter(isChatGpt)]);
+  const wanted = JSON.stringify([[FORK_CHATGPT_PLAN_PROVIDER_RULE], FORK_CHATGPT_PLAN_MODEL_RULES]);
+  if (current === wanted) return { config, added: false };
 
   return {
     added: true,
@@ -168,22 +170,23 @@ export function withForkChatGptPlanEntries<T extends RawCatalogConfig>(
       ...config,
       providerConfigRules: {
         ...providerConfigRules,
-        providerRules: missingProvider
-          ? [...providerRules, structuredClone(FORK_CHATGPT_PLAN_PROVIDER_RULE)]
-          : providerRules,
+        providerRules: [
+          ...providerRules.filter((rule) => !isChatGpt(rule)),
+          structuredClone(FORK_CHATGPT_PLAN_PROVIDER_RULE),
+        ],
       },
       modelConfigRules: {
         ...modelConfigRules,
         builtinProviderModelRules: [
-          ...modelRules,
-          ...missingModels.map((rule) => structuredClone(rule)),
+          ...modelRules.filter((rule) => !isChatGpt(rule)),
+          ...FORK_CHATGPT_PLAN_MODEL_RULES.map((rule) => structuredClone(rule)),
         ],
       },
     } as T,
   };
 }
 
-/** True when a raw release file has a config without every ChatGPT plan entry. */
+/** True when a raw release file has ChatGPT plan entries that differ from the fork table. */
 export function lacksForkChatGptPlanEntries(raw: unknown): boolean {
   const config = asRecord(asRecord(raw)?.config);
   if (!config) return false;

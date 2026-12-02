@@ -70,14 +70,58 @@ describe("fork ChatGPT plan catalog entries", () => {
     expect(result.config).toBe(raw.config);
   });
 
-  it("keeps an upstream ChatGPT rule instead of the fork copy", async () => {
+  it("replaces stale ChatGPT rules with the fork table", async () => {
     const raw = await upstreamLikeCatalog(49);
-    const upstreamRule = { ...FORK_CHATGPT_PLAN_PROVIDER_RULE, providerName: "Upstream ChatGPT" };
-    raw.config.providerConfigRules.providerRules.push(upstreamRule);
-    const { config } = withForkChatGptPlanEntries(raw.config);
-    const rules = (config.providerConfigRules as RawRelease["config"]["providerConfigRules"])
-      .providerRules;
-    expect(rules.filter((rule) => rule.providerId === CHATGPT)).toEqual([upstreamRule]);
+    // An Active cache written by an earlier fork build: old model list, no reasoning specs.
+    raw.config.providerConfigRules.providerRules.push({
+      ...FORK_CHATGPT_PLAN_PROVIDER_RULE,
+      providerName: "Old",
+    });
+    raw.config.modelConfigRules.builtinProviderModelRules.push({
+      providerId: CHATGPT,
+      modelId: "gpt-5.5",
+    });
+    const result = withForkChatGptPlanEntries(raw.config);
+    expect(result.added).toBe(true);
+    const config = result.config as RawRelease["config"];
+    expect(
+      config.providerConfigRules.providerRules.filter((rule) => rule.providerId === CHATGPT),
+    ).toEqual([FORK_CHATGPT_PLAN_PROVIDER_RULE]);
+    expect(
+      config.modelConfigRules.builtinProviderModelRules.filter(
+        (rule) => rule.providerId === CHATGPT,
+      ),
+    ).toEqual(FORK_CHATGPT_PLAN_MODEL_RULES);
+  });
+
+  it("lists the server's models with reasoning levels", () => {
+    expect(FORK_CHATGPT_PLAN_PROVIDER_RULE.config.builtinModelIds).toEqual([
+      "gpt-6.2-sol",
+      "gpt-6.2-astra",
+      "gpt-6.1-terra",
+      "gpt-6.1-sol",
+      "gpt-6-astra",
+      "gpt-6-sol",
+      "gpt-6-luna",
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+      "gpt-5.6-luna",
+    ]);
+    expect(FORK_CHATGPT_PLAN_MODEL_RULES.map((rule) => rule.modelId)).toEqual(
+      FORK_CHATGPT_PLAN_PROVIDER_RULE.config.builtinModelIds,
+    );
+    const mediumDefault = new Set(["gpt-6-sol", "gpt-6-luna", "gpt-5.6-terra", "gpt-5.6-luna"]);
+    const longContext = new Set(["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol"]);
+    for (const rule of FORK_CHATGPT_PLAN_MODEL_RULES) {
+      expect(rule.config.optionSpecs.reasoningLevel).toEqual({
+        values: ["low", "medium", "high", "xhigh"],
+        default: mediumDefault.has(rule.modelId) ? "medium" : "low",
+        map: '{\n  "reasoning": {\n    "effort": reasoningLevel\n  }\n}',
+      });
+      expect(rule.config.properties.contextWindow).toBe(
+        longContext.has(rule.modelId) ? 500_000 : 272_000,
+      );
+    }
   });
 
   it("publishes ChatGPT from a newer Active cache without it and rewrites the cache", async () => {

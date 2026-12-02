@@ -1,4 +1,5 @@
 import type { ProviderFamilyDomain } from "./model-provider-family.js";
+import type { ChatGptPlanCatalogModel } from "./model-provider-types.js";
 
 /**
  * OAuth domain type definitions.
@@ -330,6 +331,134 @@ export function buildSiwcAccountProviderIdentityKey(accountKey: string): string 
 /** Account-provider auth-source key of one ChatGPT plan account slot. */
 export function buildSiwcAccountProviderAuthSourceKey(accountKey: string): string {
   return `account-provider:${buildChatGptPlanAccountProviderId(accountKey)}:auth-source`;
+}
+
+/**
+ * Fork: live ChatGPT plan model catalog (specs/fork-chatgpt-live-model-catalog.md). The Host fetches
+ * `GET /v1/models` per account and stores the normalized list under this fork-owned credential key; the Node
+ * derivation and zcode-rs read the same record.
+ */
+export function buildChatGptPlanModelCatalogCredentialKey(accountKey: string): string {
+  return `fork_chatgpt-plan:${requireValidSiwcAccountKey(accountKey)}:models`;
+}
+
+const CHATGPT_PLAN_MODEL_CATALOG_VERSION = 1;
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function normalizeCatalogModel(input: {
+  slug: unknown;
+  displayName: unknown;
+  contextWindow: unknown;
+  reasoningLevels: readonly unknown[] | undefined;
+  defaultReasoningLevel: unknown;
+}): ChatGptPlanCatalogModel | undefined {
+  const slug = nonEmptyString(input.slug);
+  if (!slug) return undefined;
+  const displayName = nonEmptyString(input.displayName);
+  const contextWindow =
+    typeof input.contextWindow === "number" &&
+    Number.isInteger(input.contextWindow) &&
+    input.contextWindow > 0
+      ? input.contextWindow
+      : undefined;
+  const levels: string[] = [];
+  for (const level of input.reasoningLevels ?? []) {
+    const value = nonEmptyString(level);
+    if (value && !levels.includes(value)) levels.push(value);
+  }
+  const defaultLevel = nonEmptyString(input.defaultReasoningLevel);
+  return {
+    slug,
+    ...(displayName ? { displayName } : {}),
+    ...(contextWindow ? { contextWindow } : {}),
+    ...(levels.length > 0 ? { reasoningLevels: levels } : {}),
+    ...(defaultLevel && levels.includes(defaultLevel)
+      ? { defaultReasoningLevel: defaultLevel }
+      : {}),
+  };
+}
+
+function asObject(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function uniqueBySlug(models: readonly (ChatGptPlanCatalogModel | undefined)[]) {
+  const result: ChatGptPlanCatalogModel[] = [];
+  for (const model of models) {
+    if (model && !result.some((existing) => existing.slug === model.slug)) result.push(model);
+  }
+  return result;
+}
+
+/**
+ * Parse a `GET /v1/models` body: entries with `visibility == "list"`, in server order, first slug wins.
+ * Returns undefined when the body has no `models` array or no listed model.
+ */
+export function parseChatGptPlanModelsResponse(
+  body: unknown,
+): readonly ChatGptPlanCatalogModel[] | undefined {
+  const entries = asObject(body)?.models;
+  if (!Array.isArray(entries)) return undefined;
+  const models = uniqueBySlug(
+    entries.map((entry) => {
+      const model = asObject(entry);
+      if (!model || model.visibility !== "list") return undefined;
+      const levels = Array.isArray(model.supported_reasoning_levels)
+        ? model.supported_reasoning_levels.map((level) => asObject(level)?.effort)
+        : undefined;
+      return normalizeCatalogModel({
+        slug: model.slug,
+        displayName: model.display_name,
+        contextWindow: model.context_window,
+        reasoningLevels: levels,
+        defaultReasoningLevel: model.default_reasoning_level,
+      });
+    }),
+  );
+  return models.length > 0 ? models : undefined;
+}
+
+/** The stored record; no timestamps, so an unchanged catalog serializes to the same string. */
+export function serializeChatGptPlanModelCatalog(
+  models: readonly ChatGptPlanCatalogModel[],
+): string {
+  return JSON.stringify({ version: CHATGPT_PLAN_MODEL_CATALOG_VERSION, models });
+}
+
+/** Parse a stored record; an unreadable, other-version or empty record counts as absent. */
+export function parseChatGptPlanModelCatalogRecord(
+  raw: string | null | undefined,
+): readonly ChatGptPlanCatalogModel[] | undefined {
+  if (!raw?.trim()) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  const record = asObject(parsed);
+  if (record?.version !== CHATGPT_PLAN_MODEL_CATALOG_VERSION || !Array.isArray(record.models)) {
+    return undefined;
+  }
+  const models = uniqueBySlug(
+    record.models.map((entry) => {
+      const model = asObject(entry);
+      if (!model) return undefined;
+      return normalizeCatalogModel({
+        slug: model.slug,
+        displayName: model.displayName,
+        contextWindow: model.contextWindow,
+        reasoningLevels: Array.isArray(model.reasoningLevels) ? model.reasoningLevels : undefined,
+        defaultReasoningLevel: model.defaultReasoningLevel,
+      });
+    }),
+  );
+  return models.length > 0 ? models : undefined;
 }
 
 /** Cross-process refresh lock file name of one ChatGPT plan account (host and CLI must match). */

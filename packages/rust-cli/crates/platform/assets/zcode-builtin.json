@@ -1270,6 +1270,9 @@
           "config": {
             "group": "chatgpt-family",
             "builtinModelIds": [
+              "gpt-6.2-sol",
+              "gpt-6.2-astra",
+              "gpt-6.1-terra",
               "gpt-6.1-sol",
               "gpt-6-astra",
               "gpt-6-sol",
@@ -8521,11 +8524,69 @@
         },
         {
           "providerId": "account:chatgpt-plan",
+          "modelId": "gpt-6.2-sol",
+          "config": {
+            "enabled": true,
+            "properties": {
+              "contextWindow": 500000
+            },
+            "optionSpecs": {
+              "reasoningLevel": {
+                "values": ["low", "medium", "high", "xhigh"],
+                "default": "low",
+                "map": "{\n  \"reasoning\": {\n    \"effort\": reasoningLevel\n  }\n}"
+              }
+            }
+          }
+        },
+        {
+          "providerId": "account:chatgpt-plan",
+          "modelId": "gpt-6.2-astra",
+          "config": {
+            "enabled": true,
+            "properties": {
+              "contextWindow": 272000
+            },
+            "optionSpecs": {
+              "reasoningLevel": {
+                "values": ["low", "medium", "high", "xhigh"],
+                "default": "low",
+                "map": "{\n  \"reasoning\": {\n    \"effort\": reasoningLevel\n  }\n}"
+              }
+            }
+          }
+        },
+        {
+          "providerId": "account:chatgpt-plan",
+          "modelId": "gpt-6.1-terra",
+          "config": {
+            "enabled": true,
+            "properties": {
+              "contextWindow": 500000
+            },
+            "optionSpecs": {
+              "reasoningLevel": {
+                "values": ["low", "medium", "high", "xhigh"],
+                "default": "low",
+                "map": "{\n  \"reasoning\": {\n    \"effort\": reasoningLevel\n  }\n}"
+              }
+            }
+          }
+        },
+        {
+          "providerId": "account:chatgpt-plan",
           "modelId": "gpt-6.1-sol",
           "config": {
             "enabled": true,
             "properties": {
               "contextWindow": 500000
+            },
+            "optionSpecs": {
+              "reasoningLevel": {
+                "values": ["low", "medium", "high", "xhigh"],
+                "default": "low",
+                "map": "{\n  \"reasoning\": {\n    \"effort\": reasoningLevel\n  }\n}"
+              }
             }
           }
         },
@@ -8536,6 +8597,13 @@
             "enabled": true,
             "properties": {
               "contextWindow": 272000
+            },
+            "optionSpecs": {
+              "reasoningLevel": {
+                "values": ["low", "medium", "high", "xhigh"],
+                "default": "low",
+                "map": "{\n  \"reasoning\": {\n    \"effort\": reasoningLevel\n  }\n}"
+              }
             }
           }
         },
@@ -8546,6 +8614,13 @@
             "enabled": true,
             "properties": {
               "contextWindow": 272000
+            },
+            "optionSpecs": {
+              "reasoningLevel": {
+                "values": ["low", "medium", "high", "xhigh"],
+                "default": "medium",
+                "map": "{\n  \"reasoning\": {\n    \"effort\": reasoningLevel\n  }\n}"
+              }
             }
           }
         },
@@ -8556,6 +8631,13 @@
             "enabled": true,
             "properties": {
               "contextWindow": 272000
+            },
+            "optionSpecs": {
+              "reasoningLevel": {
+                "values": ["low", "medium", "high", "xhigh"],
+                "default": "medium",
+                "map": "{\n  \"reasoning\": {\n    \"effort\": reasoningLevel\n  }\n}"
+              }
             }
           }
         },
@@ -8566,6 +8648,13 @@
             "enabled": true,
             "properties": {
               "contextWindow": 272000
+            },
+            "optionSpecs": {
+              "reasoningLevel": {
+                "values": ["low", "medium", "high", "xhigh"],
+                "default": "low",
+                "map": "{\n  \"reasoning\": {\n    \"effort\": reasoningLevel\n  }\n}"
+              }
             }
           }
         },
@@ -8576,6 +8665,13 @@
             "enabled": true,
             "properties": {
               "contextWindow": 272000
+            },
+            "optionSpecs": {
+              "reasoningLevel": {
+                "values": ["low", "medium", "high", "xhigh"],
+                "default": "medium",
+                "map": "{\n  \"reasoning\": {\n    \"effort\": reasoningLevel\n  }\n}"
+              }
             }
           }
         },
@@ -8586,6 +8682,13 @@
             "enabled": true,
             "properties": {
               "contextWindow": 272000
+            },
+            "optionSpecs": {
+              "reasoningLevel": {
+                "values": ["low", "medium", "high", "xhigh"],
+                "default": "medium",
+                "map": "{\n  \"reasoning\": {\n    \"effort\": reasoningLevel\n  }\n}"
+              }
             }
           }
         }
