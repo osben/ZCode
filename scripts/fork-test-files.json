@@ -77,6 +77,7 @@
   "packages/desktop/test/stdioTapCredentialRedaction.test.ts",
   "packages/desktop/test/wdioNode26Session.test.ts",
   "packages/desktop/test/webRemoteControlDeviceKey.test.ts",
+  "packages/desktop/test/webRemoteControlDeviceKeyDeviceRecord.test.ts",
   "packages/desktop/test/webRemoteControlEnrollmentPow.test.ts",
   "packages/desktop/test/webRemoteControlRelayBearer.test.ts",
   "packages/desktop/test/webRemoteControlWorkspaceOpen.test.ts",

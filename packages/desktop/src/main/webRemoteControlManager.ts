@@ -57,6 +57,7 @@ import {
   type WebRemoteControlDeviceTransportState,
   buildWebRemoteControlClientLanguageHeader,
   createWebRemoteControlV2Http,
+  deleteOfflineWebRemoteControlDevices,
   type WebRemoteControlLogin,
   createMobileLogPullCoordinator,
   MobileLogPullError,
@@ -203,6 +204,11 @@ interface WebRemoteControlManagerDependencies {
     issueCode(input: { relayOrigin: string; signal: AbortSignal }): Promise<string | undefined>;
   };
   deviceStorage: WebRemoteControlDeviceStorage;
+  /**
+   * Fork device-key mode: before registering a new device, delete this user's offline devices with the
+   * same device_mid. Each install has its own relay user, so they are orphans of earlier starts.
+   */
+  pruneOfflineDevicesBeforeRegister?: boolean;
   startupRestoreStorageProvider: {
     load(): Promise<WebRemoteControlStartupRestoreContext | undefined>;
     save(context: WebRemoteControlStartupRestoreContext): Promise<void>;
@@ -465,6 +471,20 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
         }
       }
       registrationSignal.throwIfAborted();
+      if (dependencies.pruneOfflineDevicesBeforeRegister) {
+        try {
+          const deleted = await deleteOfflineWebRemoteControlDevices(http, {
+            deviceMid: dependencies.deviceMid,
+            jwt: current.jwt,
+            signal: registrationSignal,
+          });
+          if (deleted > 0)
+            dependencies.logger.info("[web-remote-control] V2 orphan devices deleted", { deleted });
+        } catch {
+          dependencies.logger.warn("[web-remote-control] V2 orphan device cleanup failed");
+        }
+        registrationSignal.throwIfAborted();
+      }
       const deviceSid = await retryIfJwtReplaced(currentLogin, current, () =>
         http.register(dependencies.deviceMid, current.jwt, registrationSignal),
       );

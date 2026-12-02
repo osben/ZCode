@@ -107,10 +107,34 @@ export function createWebRemoteControlV2Http(
       if (!result.data) throw new WebRemoteControlV2ConnectionError("relay-unavailable");
       return result.data.token;
     },
+    async list(jwt: string, signal: AbortSignal) {
+      const result = await request("list", {}, jwt, signal);
+      if (!result.data) throw new WebRemoteControlV2ConnectionError("relay-unavailable");
+      return result.data;
+    },
     async delete(deviceSid: string, jwt: string, signal: AbortSignal) {
       await request("delete", { device_sid: deviceSid }, jwt, signal);
     },
   };
+}
+
+/**
+ * Fork device-key mode: deletes this relay user's offline devices registered with `deviceMid`. Each
+ * install is its own relay user, so they are orphans of earlier starts that would otherwise fill the
+ * per-user device cap (specs/relay-v2-migration.md section 15.4). Returns how many were deleted.
+ */
+export async function deleteOfflineWebRemoteControlDevices(
+  http: Pick<ReturnType<typeof createWebRemoteControlV2Http>, "list" | "delete">,
+  input: { deviceMid: string; jwt: string; signal: AbortSignal },
+): Promise<number> {
+  const devices = await http.list(input.jwt, input.signal);
+  let deleted = 0;
+  for (const device of devices) {
+    if (device.device_mid !== input.deviceMid || device.online) continue;
+    await http.delete(device.device_sid, input.jwt, input.signal);
+    deleted += 1;
+  }
+  return deleted;
 }
 
 /** Send X-Client-Language only when the UI language is known; otherwise do not guess the system language, to avoid mismatching the UI. */

@@ -1,8 +1,14 @@
 export type * from "#src/main/web-remote-relay/contract.js";
-export { createWebRemoteControlDeviceStorage } from "#src/main/web-remote-relay/webRemoteControlDeviceStorage.js";
+export {
+  createWebRemoteControlDeviceStorage,
+  deleteWebRemoteControlLegacyCredential,
+  WEB_REMOTE_CONTROL_DEVICE_KEY_DEVICE_RECORD_CREDENTIAL,
+  type WebRemoteControlDeviceRecordStore,
+} from "#src/main/web-remote-relay/webRemoteControlDeviceStorage.js";
 export {
   buildWebRemoteControlClientLanguageHeader,
   createWebRemoteControlV2Http,
+  deleteOfflineWebRemoteControlDevices,
 } from "#src/main/web-remote-relay/webRemoteControlV2Http.js";
 export {
   respondToWebRemoteControlActionRequest,
