@@ -11,6 +11,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use rust_cli_kernel_api::ids::ToolUseId;
 use rust_cli_kernel_api::permission::PermissionDecision;
 use rust_cli_kernel_api::tool::{
     Tool, ToolError, ToolOutput, ToolProgress, ToolUseContext, failed, text,
@@ -189,10 +190,18 @@ impl RespondToCoordinator {
                         }
                     }
                     None => {
-                        self.core.hub.subagent_message(
+                        let length = message.len();
+                        let command = self.core.hub.subagent_message(
                             &live.parent,
                             message,
                             live.off_peak_execution.clone(),
+                        );
+                        crate::enqueue_log::message(
+                            &live.parent,
+                            agent,
+                            live.tool_use.as_ref().map(ToolUseId::as_str),
+                            command,
+                            (&response_id, length),
                         );
                         Ok(response_id)
                     }

@@ -8,7 +8,8 @@ use rust_cli_kernel_api::history;
 use rust_cli_kernel_api::hooks::is_session_start_context;
 use rust_cli_kernel_api::ids::MessageId;
 use rust_cli_kernel_api::message::{
-    CompactBoundary, ContentBlock, Message, PreservedSegment, UserMessage, UserOrigin,
+    CompactBoundary, CompactTrigger, ContentBlock, Message, PreservedSegment, UserMessage,
+    UserOrigin,
 };
 use rust_cli_kernel_api::model::QuerySource;
 use rust_cli_kernel_api::orchestration::{
@@ -110,6 +111,39 @@ impl Announce<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Phase {
+    Started,
+    Completed,
+    Failed,
+}
+
+/// The run-log line Node writes for a compaction (`compact.ts`: `compact.*`, `compact.auto.*`, `compact.reactive.*`).
+/// The E2E case `subagent-compact-delivery` orders compactions and deliveries from these lines.
+fn log_event(request: &CompactRequest, phase: Phase) {
+    let event = match (request.trigger, phase) {
+        (CompactTrigger::Manual, Phase::Started) => "compact.started",
+        (CompactTrigger::Manual, Phase::Completed) => "compact.completed",
+        (CompactTrigger::Manual, Phase::Failed) => "compact.failed",
+        (CompactTrigger::Auto, Phase::Started) => "compact.auto.started",
+        (CompactTrigger::Auto, Phase::Completed) => "compact.auto.completed",
+        (CompactTrigger::Auto, Phase::Failed) => "compact.auto.failed",
+        (CompactTrigger::Reactive, Phase::Started) => "compact.reactive.started",
+        (CompactTrigger::Reactive, Phase::Completed) => "compact.reactive.completed",
+        (CompactTrigger::Reactive, Phase::Failed) => "compact.reactive.failed",
+    };
+    let status = match phase {
+        Phase::Started => "started",
+        Phase::Completed => "completed",
+        Phase::Failed => "failed",
+    };
+    let session = request.session.as_str();
+    match phase {
+        Phase::Failed => tracing::warn!(event, session, status, "compact failed"),
+        _ => tracing::info!(event, session, status, "compact {status}"),
+    }
+}
+
 pub(crate) struct Engine<'a> {
     pub ports: &'a CompactPorts,
 }
@@ -163,6 +197,7 @@ impl Engine<'_> {
             trigger: request.trigger,
             started: AtomicBool::new(false),
         };
+        log_event(request, Phase::Started);
         let summarized = async {
             let (raw, split, post_tokens) = self
                 .ladder(
@@ -188,10 +223,14 @@ impl Engine<'_> {
             Ok(mut result) => {
                 result.boundary.discovered_tools = discovered;
                 result.hook_invocations = dispatches;
+                log_event(request, Phase::Completed);
                 Ok(result)
             }
             Err(failure) => {
                 announce.fail(&failure).await;
+                if failure != Failure::Aborted {
+                    log_event(request, Phase::Failed);
+                }
                 Err(failure)
             }
         }
@@ -383,6 +422,8 @@ impl Engine<'_> {
                 .map(|tool| tool.name().to_owned())
                 .collect(),
             agent: request.agent.clone(),
+            // A child with `injectAgentsMd: false` gets no rule files from the group before the summary either.
+            inject_agents_md: request.inject_agents_md,
             ..ContextRequest::new(
                 request.session.clone(),
                 request.workspace.clone(),
@@ -412,7 +453,8 @@ impl Engine<'_> {
             .collect()
     }
 
-    /// The announcements placed before the summary (main thread, non-empty kept tail only). A failure drops them: the
+    /// The announcements placed before the summary (non-empty kept tail only). Node has no subagent gate here
+    /// (`compact-active.ts:603`): a child asks too, and its context decides what it gets. A failure drops them: the
     /// next step announces whatever is missing, after the kept tail.
     async fn leading(
         &self,
@@ -420,7 +462,7 @@ impl Engine<'_> {
         kept: &[&Message],
         boundary: &MessageId,
     ) -> Vec<Message> {
-        if request.agent.is_some() || kept.is_empty() {
+        if kept.is_empty() {
             return Vec::new();
         }
         let kept: Vec<Message> = kept.iter().map(|message| (*message).clone()).collect();

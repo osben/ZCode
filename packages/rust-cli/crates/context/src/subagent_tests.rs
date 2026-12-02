@@ -270,8 +270,9 @@ async fn without_subagent_git_status_no_child_gets_the_git_status() {
         "{:?}",
         sources(&built.attachments)
     );
+    // Node has no attribution reminder, so the desktop's main thread has none either.
     assert!(
-        sources(&built.attachments).contains(&"remote_session_change"),
+        !sources(&built.attachments).contains(&"remote_session_change"),
         "{:?}",
         sources(&built.attachments)
     );

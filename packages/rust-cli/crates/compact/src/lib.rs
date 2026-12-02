@@ -416,6 +416,10 @@ mod restore_state_tests;
 mod leading_tests;
 
 #[cfg(test)]
+#[path = "log_tests.rs"]
+mod log_tests;
+
+#[cfg(test)]
 #[path = "post_compact_tests.rs"]
 mod post_compact_tests;
 

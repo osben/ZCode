@@ -751,7 +751,8 @@ impl PromptAssembler {
         }
         out.extend(
             announce::attribution(history, &self.config.attribution, has_tool(BASH_TOOL))
-                .filter(|_| !(child && self.config.communication == CommunicationPrompt::Node))
+                // Node has no attribution reminder on any thread (no such source in core), so the desktop sends none.
+                .filter(|_| self.config.communication != CommunicationPrompt::Node)
                 .map(|found| self.attachment(announce::ATTRIBUTION, found)),
         );
         out

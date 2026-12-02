@@ -17,6 +17,7 @@ mod default_model;
 mod definitions;
 mod desktop_prompt;
 mod doing;
+mod enqueue_log;
 mod fork;
 mod frontmatter;
 mod live;
