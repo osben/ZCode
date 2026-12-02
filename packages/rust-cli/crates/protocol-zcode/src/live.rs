@@ -137,6 +137,8 @@ pub struct Live {
     session: String,
     workspace: String,
     created_at: u64,
+    /// Fork: the session this fork child was forked from, reported in its sessions-index row (None for any other session).
+    fork_parent: Option<String>,
     /// Fork: reads the view again after the history is rewritten.
     handle: Arc<dyn SessionHandle>,
     state: Mutex<State>,
@@ -249,6 +251,12 @@ impl Live {
             screenshot_binding,
             workspace,
             created_at: view.meta.created_at_ms,
+            fork_parent: view
+                .meta
+                .parent
+                .as_ref()
+                .filter(|_| view.meta.kind == rust_cli_kernel_api::store::SessionKind::Fork)
+                .map(|parent| parent.as_str().to_owned()),
             handle,
             state: Mutex::new(State {
                 // B1.1: the stored creation fact seeds the worktreeCreated marker (crate::worktree); the
@@ -1167,6 +1175,11 @@ impl Live {
         // Fork: the sidebar marks an incognito session; only the flag is projected (Node `incognito: true`).
         if self.incognito.get().is_some() {
             row["incognito"] = json!(true);
+        }
+        // Fork: the child is published before its forkAssistant ACK, so the Host must see its parent in this row to claim it
+        // for the parent's project (specs/fork-task-index-cli-facts-admission.md rule 5).
+        if let Some(parent) = &self.fork_parent {
+            row["parentSessionId"] = json!(parent);
         }
         if let Some(preparation) = &state.preparation {
             row["submissionPreparation"] = preparation.clone();

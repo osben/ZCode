@@ -160,3 +160,46 @@ async fn a_hub_launch_record_publishes_running_then_completed_success() {
     let phases = published_phases(reader).await;
     assert_eq!(phases, ["running", "completedSuccess"], "{phases:?}");
 }
+
+/// Fork (specs/fork-task-index-cli-facts-admission.md rule 3): a fork child's live summary names its parent, so the Host
+/// admits the row through the fork claim instead of as an ordinary session. A subagent child stays a root row.
+#[tokio::test]
+async fn a_live_fork_summary_carries_its_parent_but_a_subagent_does_not() {
+    let scope = TaskScope::root("test", |_| {});
+    let (out, _reader) = tokio::io::duplex(1 << 20);
+    let (peer, _writer) = connection::start(out, &scope.spawner(), Options::default());
+    let context = Arc::new(Context::new(peer, Arc::new(FixedClock(5))));
+    let topics = Arc::new(Topics::new(context.clone(), &scope.spawner()));
+    let summary_of = |kind: SessionKind, parent: Option<&str>| {
+        let mut view = view();
+        view.meta.kind = kind;
+        view.meta.parent = parent.map(SessionId::new);
+        let handle = Arc::new(Handle {
+            id: SessionId::new("s1"),
+        });
+        Live::new(
+            context.clone(),
+            topics.clone(),
+            handle,
+            &view,
+            Followup::Queue,
+            Arc::from(Vec::new()),
+            Restored::default(),
+        )
+        .summary()
+    };
+    assert_eq!(
+        summary_of(SessionKind::Fork, Some("parent-1"))["parentSessionId"],
+        "parent-1"
+    );
+    assert!(
+        summary_of(SessionKind::Subagent, Some("parent-1"))
+            .get("parentSessionId")
+            .is_none()
+    );
+    assert!(
+        summary_of(SessionKind::Interactive, None)
+            .get("parentSessionId")
+            .is_none()
+    );
+}
