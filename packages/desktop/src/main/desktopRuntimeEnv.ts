@@ -65,10 +65,10 @@ const forkPreviewApplicationName = isForkPreviewRsProduct
 const forkPreviewCuaHelperInstallVariant = isForkPreviewRsProduct
   ? FORK_PREVIEW_RS_IDENTITY.cuaHelperInstallVariant
   : "preview";
-/** Agent runtime when neither env nor the fork settings sidecar chooses one. */
+/** Agent runtime when neither env nor the fork settings sidecar chooses one: rust in both apps. */
 export const forkBuildDefaultAgentRuntime: ForkDefaultAgentRuntime = isForkPreviewRsProduct
   ? FORK_PREVIEW_RS_IDENTITY.defaultAgentRuntime
-  : "node";
+  : "rust";
 
 declare const __ZCODE_PACKAGED_AGENT_TELEMETRY_ENV__: Readonly<Record<string, string>> | undefined;
 

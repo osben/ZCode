@@ -40,7 +40,8 @@ export function isForkRsIdentityRequested(env = process.env) {
 export function resolveForkDesktopProductIdentity(env = process.env) {
   const base = resolveDesktopProductIdentity(env);
   if (!isForkRsIdentityRequested(env)) {
-    return Object.freeze({ ...base, forkVariant: null, defaultAgentRuntime: "node" });
+    // Both apps default to the Rust agent since 2026-12-02 (specs/fork-agent-runtime-selection.md).
+    return Object.freeze({ ...base, forkVariant: null, defaultAgentRuntime: "rust" });
   }
   // An RS package must never take over the regular ZCode identity.
   if (base.flavor !== "preview") {

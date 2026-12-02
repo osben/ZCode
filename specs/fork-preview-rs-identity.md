@@ -9,7 +9,7 @@ Release builds ship both agents, but the only way to run the Rust one is the `ZC
 ## Product rules
 
 1. **Two apps per release.** The fork release builds every platform twice:
-   - **ZCode Preview** is unchanged (`dev.zcode.app.preview`). Its default runtime is `node`.
+   - **ZCode Preview** is unchanged (`dev.zcode.app.preview`). Its default runtime was `node` until 2026-12-02 and is `rust` since then (`specs/fork-agent-runtime-selection.md`, Default runtime).
    - **ZCode Preview RS** (`dev.zcode.app.preview.rs`) has the default runtime `rust`.
 
    Both ship the same bundles and the same `zcode-rs` binary. They differ only in identity and the build default.
@@ -26,7 +26,7 @@ Release builds ship both agents, but the only way to run the Rust one is the `ZC
    1. `ZCODE_AGENT_SERVER_COMMAND` (unchanged, bypasses the feature);
    2. the `ZCODE_FORK_AGENT_RUNTIME` env;
    3. an explicitly stored `agentRuntime` in `~/.zcode/v2/fork-settings.json`;
-   4. the build default: `rust` for RS, `node` otherwise.
+   4. the build default: `rust` in both apps since 2026-12-02 (before that `node` outside RS).
 
    If `rust` is selected and the binary is missing, Main runs Node and logs `reason=binary_missing`, as before.
 
@@ -70,7 +70,7 @@ packages/desktop/scripts/fork-desktop-product-identity.mjs   (fork owner, wraps 
                          Host env ZCODE_FORK_AGENT_RUNTIME (unchanged path)
 ```
 
-The stored value is read raw (`readStoredForkSettings`, exported from `@zcode/services/node`). The effective settings view materializes `agentRuntime: "node"`, which would hide the build default. As a side effect, a regular build with nothing stored now logs `source=default` instead of `source=setting`. The selected runtime does not change.
+The stored value is read raw (`readStoredForkSettings`, exported from `@zcode/services/node`). The effective settings view materializes a fixed `agentRuntime` default, which would hide the build default. As a side effect, a regular build with nothing stored now logs `source=default` instead of `source=setting`. The selected runtime does not change.
 
 ## Release
 
@@ -83,7 +83,7 @@ The stored value is read raw (`readStoredForkSettings`, exported from `@zcode/se
 
 - Unit (fork manifest, `packages/desktop/test/forkDesktopProductIdentity.test.ts`):
   - RS identity with `ZCODE_PREVIEW_IDENTITY=1` and with `ZCODE_ENV=test`;
-  - no RS flag returns the upstream identity with `forkVariant: null` and default `node`;
+  - no RS flag returns the upstream identity with `forkVariant: null` and default `rust`;
   - an RS flag on a production identity throws;
   - invalid spellings throw;
   - the packaged AUMID is the RS app id, and the dev AUMID is unchanged.

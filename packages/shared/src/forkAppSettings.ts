@@ -110,7 +110,7 @@ export type ForkAppSettingsStored = z.infer<typeof forkAppSettingsStoredSchema>;
 export const forkAppSettingsSchema = forkAppSettingsStoredSchema.extend({
   codingPlanLimitAutoContinueDefaultEnabled: z.boolean().default(true).catch(true),
   resourceTelemetryEnabled: z.boolean().default(false).catch(false),
-  agentRuntime: forkAgentRuntimeSchema.default("node").catch("node"),
+  agentRuntime: forkAgentRuntimeSchema.default("rust").catch("rust"),
 });
 
 export type ForkAppSettings = z.infer<typeof forkAppSettingsSchema>;

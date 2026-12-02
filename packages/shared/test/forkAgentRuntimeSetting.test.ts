@@ -8,8 +8,8 @@ import {
 } from "../src/forkAppSettings.js";
 
 describe("agentRuntime fork setting", () => {
-  it("defaults to node and is never materialised into the stored view", () => {
-    expect(forkAppSettingsSchema.parse({}).agentRuntime).toBe("node");
+  it("defaults to rust and is never materialised into the stored view", () => {
+    expect(forkAppSettingsSchema.parse({}).agentRuntime).toBe("rust");
     expect(forkAppSettingsStoredSchema.parse({})).not.toHaveProperty("agentRuntime");
   });
 
@@ -17,7 +17,7 @@ describe("agentRuntime fork setting", () => {
     expect(
       forkAppSettingsStoredSchema.parse({ agentRuntime: "deno" }).agentRuntime,
     ).toBeUndefined();
-    expect(forkAppSettingsSchema.parse({ agentRuntime: "deno" }).agentRuntime).toBe("node");
+    expect(forkAppSettingsSchema.parse({ agentRuntime: "deno" }).agentRuntime).toBe("rust");
   });
 
   it("is routed to the sidecar, not setting.json", () => {
