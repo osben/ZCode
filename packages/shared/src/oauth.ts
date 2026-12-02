@@ -1,4 +1,5 @@
 import type { ProviderFamilyDomain } from "./model-provider-family.js";
+import type { ChatGptPlanCatalogModel } from "./model-provider-types.js";
 
 /**
  * OAuth domain type definitions.
@@ -339,15 +340,6 @@ export function buildSiwcAccountProviderAuthSourceKey(accountKey: string): strin
  */
 export function buildChatGptPlanModelCatalogCredentialKey(accountKey: string): string {
   return `fork_chatgpt-plan:${requireValidSiwcAccountKey(accountKey)}:models`;
-}
-
-/** One model of the live catalog, normalized. Optional fields are present only when the server sent them. */
-export interface ChatGptPlanCatalogModel {
-  readonly slug: string;
-  readonly displayName?: string;
-  readonly contextWindow?: number;
-  readonly reasoningLevels?: readonly string[];
-  readonly defaultReasoningLevel?: string;
 }
 
 const CHATGPT_PLAN_MODEL_CATALOG_VERSION = 1;

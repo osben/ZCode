@@ -135,3 +135,15 @@ export type ModelConnectivityResult =
         readonly code?: "provider-unavailable" | "model-unavailable";
       };
     };
+
+/**
+ * Fork: one model of an account's live ChatGPT plan catalog (specs/fork-chatgpt-live-model-catalog.md), normalized.
+ * Optional fields are present only when the server sent them.
+ */
+export interface ChatGptPlanCatalogModel {
+  readonly slug: string;
+  readonly displayName?: string;
+  readonly contextWindow?: number;
+  readonly reasoningLevels?: readonly string[];
+  readonly defaultReasoningLevel?: string;
+}

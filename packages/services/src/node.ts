@@ -1297,6 +1297,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * @param options.parentPort - The Electron host process's parentPort, used by BroadcastService to relay
  *        events across windows. Pass null to make broadcasts a no-op.
  */
+/** Fork: how often the Host re-reads each ChatGPT plan account's model list. */
+const CHATGPT_PLAN_MODEL_CATALOG_REFRESH_MS = 6 * 60 * 60 * 1000;
+
 export function createLocalServices(options: {
   /** Desktop-injected private encryption/decryption bridge; the system master key never enters the Host or the CLI. */
   credentialCipherProvider?: CredentialCipher;
@@ -1667,19 +1670,24 @@ export function createLocalServices(options: {
   ): ProviderSource<ProviderConfigSnapshot> =>
     createDerivedChatGptPlanConfigSource(source, async () => {
       const status = await siwcAuthService.getStatus();
-      return status.accounts.map((account) => {
-        const providerName = account.user.email ?? account.user.displayName ?? account.accountKey;
-        return {
-          accountKey: account.accountKey,
-          providerName,
-          // Key the account+presentation fingerprint so neither account keys nor email/name
-          // values can be recovered from the logged registry revision.
-          revisionKey: createHmac("sha256", chatGptPlanRevisionKey)
-            .update(JSON.stringify([account.accountKey, providerName]), "utf-8")
-            .digest("hex")
-            .slice(0, 32),
-        };
-      });
+      return Promise.all(
+        status.accounts.map(async (account) => {
+          const providerName = account.user.email ?? account.user.displayName ?? account.accountKey;
+          // Fork: the account's live model catalog; it enters the revision so a changed list republishes.
+          const models = await siwcAuthService.readModelCatalog(account.accountKey);
+          return {
+            accountKey: account.accountKey,
+            providerName,
+            // Key the account+presentation fingerprint so neither account keys nor email/name
+            // values can be recovered from the logged registry revision.
+            revisionKey: createHmac("sha256", chatGptPlanRevisionKey)
+              .update(JSON.stringify([account.accountKey, providerName, models ?? null]), "utf-8")
+              .digest("hex")
+              .slice(0, 32),
+            ...(models ? { models } : {}),
+          };
+        }),
+      );
     });
   const accountRequestAuthService = createAccountRequestAuthService(
     createAccountProviderRequestAuthService({
@@ -1837,6 +1845,25 @@ export function createLocalServices(options: {
       });
     },
   );
+  // Fork: live ChatGPT plan model catalog (specs/fork-chatgpt-live-model-catalog.md rules 6 and 13).
+  const runChatGptPlanModelCatalogRefresh = () => {
+    void siwcAuthService
+      .refreshModelCatalogs()
+      .then(async ({ changed }) => {
+        if (changed) await accountProviderConfigSource.refresh("chatgpt-plan-catalog-changed");
+      })
+      .catch((error: unknown) => {
+        accountProviderRuntimeLog.warn(undefined, "ChatGPT plan model catalog refresh failed", {
+          error,
+        });
+      });
+  };
+  runChatGptPlanModelCatalogRefresh();
+  const chatGptPlanModelCatalogTimer = setInterval(
+    runChatGptPlanModelCatalogRefresh,
+    CHATGPT_PLAN_MODEL_CATALOG_REFRESH_MS,
+  );
+  chatGptPlanModelCatalogTimer.unref?.();
   let providerConnectivityAgentService:
     | Pick<IZCodeAgentService, "testModelConnectivity">
     | undefined;
@@ -1903,6 +1930,7 @@ export function createLocalServices(options: {
     }),
     ...(acpAgentsBridge ? { acpAgents: acpAgentsBridge } : {}),
     disposeAccountSource: () => {
+      clearInterval(chatGptPlanModelCatalogTimer);
       disposeAccountProviderInvalidation();
       accountProviderRefreshErrorDispose();
       accountProviderConfigSource.dispose();
@@ -3006,6 +3034,7 @@ export function createLocalServices(options: {
       // ChatGPT plan login/logout changes account entitlements; refresh the account
       // overlays so the provider appears/disappears in the registry and pickers.
       await accountProviderConfigSource.refresh("chatgpt-plan-session-changed");
+      runChatGptPlanModelCatalogRefresh();
     },
   });
   associatedProfileRefreshRef.current = async (expected) => {

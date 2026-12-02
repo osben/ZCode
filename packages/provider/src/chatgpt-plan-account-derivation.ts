@@ -1,6 +1,6 @@
-import type { ChatGptPlanCatalogModel } from "@zcode/shared";
 import {
   BUILTIN_MODEL_PROVIDER_IDS,
+  type ChatGptPlanCatalogModel,
   buildChatGptPlanAccountProviderId,
   isChatGptPlanAccountKey,
 } from "@zcode/shared/model-provider-types";
@@ -84,7 +84,9 @@ export function deriveChatGptPlanAccountConfigSnapshot(
   );
 
   const builtinRules = snapshot.zcodeBuiltinModelRules.rules();
-  const isTemplateModelRule = (rule: ModelConfigRule) =>
+  const isTemplateModelRule = (
+    rule: ModelConfigRule,
+  ): rule is Extract<ModelConfigRule, { type: "provider-model" }> =>
     rule.type === "provider-model" && rule.providerId === baseId;
   const templateModelRules = builtinRules.filter(isTemplateModelRule);
   const modelRules = new ModelConfigRules([

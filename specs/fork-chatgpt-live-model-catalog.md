@@ -8,9 +8,8 @@ per-account catalog refresh"). Runtime side: [fork-rust-chatgpt-plan.md](fork-ru
 - The fork's ChatGPT plan models carried only `contextWindow`. No `optionSpecs.reasoningLevel`, so the picker
   offered no reasoning level and no `reasoning.effort` went on the wire: the server chose the effort.
 - The list was static (7 models). The server already lists `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`.
-- AI SDK 3.0.65 (Node) and `openai_reasoning_model` (Rust) treat only `o1`, `o3`, `o4-mini`, `gpt-5*` as
-  reasoning models. For `gpt-6*` the system prompt went as `system` instead of `developer`, and the ChatGPT
-  shaping removed `include: ["reasoning.encrypted_content"]`.
+- Rust's ChatGPT shaping removed `include: ["reasoning.encrypted_content"]` for `gpt-6*`: it keeps it only for
+  the AI SDK 3.0.65 reasoning models (`o1`, `o3`, `o4-mini`, `gpt-5*`).
 
 ## Sources
 
@@ -81,16 +80,17 @@ default: defaultReasoningLevel (omitted when absent), map: the template map}`; o
 17. Revision: the record's normalized JSON enters the account's revision input (Node `revisionKey` HMAC input,
     Rust `ChatGptAccount::to_json`), so a changed catalog republishes. `zcodeBuiltinRevision` is unchanged.
 
-### Reasoning model predicate
+### Encrypted reasoning on the wire
 
-18. `gpt-6*` models are reasoning models in both runtimes, for every OpenAI provider (API key and ChatGPT plan):
-    - Rust: `openai_reasoning_model` adds the `gpt-6` prefix. Effects: system prompt role `developer`, and the
-      ChatGPT shaping keeps `include: ["reasoning.encrypted_content"]`.
-    - Node: `providerOptions.openai.forceReasoning = true` when the model id starts with `gpt-6` (AI SDK 3.0.65
-      does not know the family). Same effects, plus the SDK's reasoning-model parameter handling (it drops
-      `temperature` / `topP`).
-19. Replaying returned reasoning items on the next turn is out of scope here. Rust does not lower reasoning
-    items into `input` today for any OpenAI provider; that is a separate change.
+18. Node (unchanged, upstream v4.0.0 `withOpenAiResponsesReplayOptions`): for every `openai-responses` provider,
+    ChatGPT plan included, `include: ["reasoning.encrypted_content"]` is sent when the reasoning option map wrote
+    `reasoning` for this request (AI SDK 3.0.65 adds it too for `o1`, `o3`, `o4-mini`, `gpt-5*`). With rule 2 the
+    plan models now have a reasoning map, so `gpt-6*` requests carry `reasoning.effort` and `include`.
+19. Rust ChatGPT shaping (fork-rust-chatgpt-plan.md rule 13) keeps `include` when the model is an AI SDK reasoning
+    model **or** the option patches wrote `reasoning`, matching Node. `openai_reasoning_model` and the system
+    prompt role are unchanged for every provider.
+20. Lowering returned reasoning items into the next turn's `input` is out of scope; Rust does not do it today for
+    any OpenAI provider (Node's transform does). Separate change.
 
 ## Event order
 
@@ -126,7 +126,7 @@ sequenceDiagram
   bodies; fetcher retries a 401 once with a forced refresh, writes only on change, keeps the record on failure,
   deletes it on sign-out.
 - Unit (provider-node): the fork table has the 10 models with reasoning specs.
-- Rust: `accounts()` reads the record; `derive` applies rule 16; `openai_reasoning_model("gpt-6.1-sol")`;
-  ChatGPT shaping keeps `include` for `gpt-6*`.
+- Rust: `accounts()` reads the record; `derive` applies rule 16; ChatGPT shaping keeps `include` when the
+  reasoning patch is present and removes it otherwise for non-AI-SDK-reasoning models.
 - Live (installed build): the log shows the `/v1/models` field names and model count; the picker lists the
   server's models with their reasoning levels; a turn on a non-default level succeeds.

@@ -119,7 +119,8 @@ sequenceDiagram
 12. Removed: `background`, `conversation`, `max_output_tokens`, `max_completion_tokens`, `max_tool_calls`,
     `metadata`, `moderation`, `multi_agent`, `prompt`, `prompt_cache_retention`, `safety_identifier`, `temperature`,
     `top_logprobs`, `top_p`, `truncation`, `user`, `previous_response_id`. Forced: `store: false`, `stream: true`.
-13. `include: ["reasoning.encrypted_content"]` only for models the AI SDK 3.0.65 treats as reasoning models
+13. (2026-12-02: also kept when the option patches wrote `reasoning`, as Node's `withOpenAiResponsesReplayOptions`
+    does; fork-chatgpt-live-model-catalog.md rule 19.) `include: ["reasoning.encrypted_content"]` only for models the AI SDK 3.0.65 treats as reasoning models
     (`o1`, `o3`, `o4-mini`, `gpt-5*` except `gpt-5-chat`); otherwise `include` is removed. The system prompt keeps
     the AI SDK role (`developer` for those models, else `system`), as on Node's wire: AI SDK 3.0.65 encodes the
     system prompt as `{"role": "system", "content": …}` without `type: "message"`, so Node's
