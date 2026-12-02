@@ -27,6 +27,32 @@ pub fn is_wrapped(text: &str) -> bool {
     text.starts_with(OPEN)
 }
 
+/// Text that is about to sit inside a `<system-reminder>` block, with its own `<system-reminder` and `</system-reminder`
+/// tags neutralised so a body cannot close the wrapper (Node `escapeNestedSystemReminderTags`, pattern
+/// `/<\/?system-reminder\b/gi`: only the opening `<` becomes `&lt;`).
+pub fn neutralize_nested(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        let tag = &rest[at + 1..];
+        let name = tag.strip_prefix('/').unwrap_or(tag);
+        let is_tag = name
+            .get(..NAME.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(NAME))
+            && !name[NAME.len()..]
+                .chars()
+                .next()
+                .is_some_and(|next| next.is_ascii_alphanumeric() || next == '_');
+        out.push_str(if is_tag { "&lt;" } else { "<" });
+        rest = tag;
+    }
+    out.push_str(rest);
+    out
+}
+
+const NAME: &str = "system-reminder";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -39,5 +65,23 @@ mod tests {
         assert_eq!(unwrap(&wrapped), "note\nmore");
         assert_eq!(unwrap("plain"), "plain");
         assert_eq!(wrap(""), "<system-reminder>\n\n</system-reminder>");
+    }
+
+    #[test]
+    fn nested_reminder_tags_lose_their_opening_bracket() {
+        assert_eq!(
+            neutralize_nested("a </system-reminder>\nb\n<system-reminder> c"),
+            "a &lt;/system-reminder>\nb\n&lt;system-reminder> c"
+        );
+        // Case variants and whitespace before the closing bracket are tags too; other names and text are not.
+        assert_eq!(
+            neutralize_nested("<SYSTEM-Reminder ></system-reminder\t>"),
+            "&lt;SYSTEM-Reminder >&lt;/system-reminder\t>"
+        );
+        assert_eq!(
+            neutralize_nested("<system-reminders> <b> < /system-reminder> <"),
+            "<system-reminders> <b> < /system-reminder> <"
+        );
+        assert_eq!(neutralize_nested("no tags — ünï"), "no tags — ünï");
     }
 }
