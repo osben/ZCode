@@ -623,8 +623,9 @@ async fn hosted_chatgpt_plan_requests_ask_the_host_and_shape_the_body() {
     }
     assert_eq!(shaping["store"], false);
     assert_eq!(shaping["stream"], true);
-    // gpt-6.x is not an AI SDK reasoning model: no `include`. gpt-5.6 is, so `include` stays.
-    assert_eq!(shaping.get("include"), Some(&serde_json::Value::Null));
+    // The effort patch wrote `reasoning`, so `include` stays even for gpt-6.x (Node `withOpenAiResponsesReplayOptions`,
+    // fork-chatgpt-live-model-catalog.md rule 19). gpt-5.6 is an AI SDK reasoning model, so it stays there too.
+    assert!(shaping.get("include").is_none());
     let older = platform
         .endpoint(EndpointQuery::new(&selection(
             &provider,

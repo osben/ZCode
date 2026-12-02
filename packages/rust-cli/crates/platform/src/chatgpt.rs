@@ -27,6 +27,9 @@ pub(crate) struct ChatGptAccount {
     /// Node standalone label: `email ?? name ?? accountKey`.
     pub label: String,
     pub entitled: bool,
+    /// The Host's live model catalog record (fork-chatgpt-live-model-catalog.md rules 9, 14), normalized; `None`
+    /// keeps the builtin template list.
+    pub models: Option<Vec<Value>>,
 }
 
 impl ChatGptAccount {
@@ -34,7 +37,14 @@ impl ChatGptAccount {
     pub fn to_json(accounts: &[Self]) -> Value {
         accounts
             .iter()
-            .map(|account| json!({"key": account.key, "label": account.label, "entitled": account.entitled}))
+            .map(|account| {
+                json!({
+                    "key": account.key,
+                    "label": account.label,
+                    "entitled": account.entitled,
+                    "models": account.models,
+                })
+            })
             .collect()
     }
 
@@ -48,10 +58,80 @@ impl ChatGptAccount {
                     key: entry["key"].as_str()?.to_owned(),
                     label: entry["label"].as_str()?.to_owned(),
                     entitled: entry["entitled"] == true,
+                    models: entry["models"].as_array().cloned(),
                 })
             })
             .collect()
     }
+}
+
+/// Node `buildChatGptPlanModelCatalogCredentialKey` (fork-owned key next to the account slot).
+fn catalog_key(key: &str) -> String {
+    format!("fork_chatgpt-plan:{key}:models")
+}
+
+/// Node `CHATGPT_PLAN_MODEL_CATALOG_VERSION`.
+const CATALOG_VERSION: u64 = 1;
+/// Node `FALLBACK_CONTEXT_WINDOW` / `FALLBACK_REASONING_MAP` (chatgpt-plan-account-derivation.ts).
+const FALLBACK_CONTEXT_WINDOW: u64 = 272_000;
+const FALLBACK_REASONING_MAP: &str = r#"{"reasoning": {"effort": reasoningLevel}}"#;
+
+fn non_empty(value: &Value) -> Option<&str> {
+    value.as_str().filter(|text| !text.trim().is_empty())
+}
+
+/// Node `normalizeCatalogModel` on a stored record entry.
+fn catalog_model(entry: &Value) -> Option<Value> {
+    if !entry.is_object() {
+        return None;
+    }
+    let slug = non_empty(&entry["slug"])?;
+    let mut model = serde_json::Map::new();
+    model.insert("slug".to_owned(), json!(slug));
+    if let Some(name) = non_empty(&entry["displayName"]) {
+        model.insert("displayName".to_owned(), json!(name));
+    }
+    if let Some(window) = entry["contextWindow"].as_u64().filter(|window| *window > 0) {
+        model.insert("contextWindow".to_owned(), json!(window));
+    }
+    let mut levels: Vec<&str> = Vec::new();
+    for level in entry["reasoningLevels"].as_array().into_iter().flatten() {
+        if let Some(level) = non_empty(level)
+            && !levels.contains(&level)
+        {
+            levels.push(level);
+        }
+    }
+    if !levels.is_empty() {
+        model.insert("reasoningLevels".to_owned(), json!(levels));
+    }
+    if let Some(default) = non_empty(&entry["defaultReasoningLevel"]).filter(|d| levels.contains(d))
+    {
+        model.insert("defaultReasoningLevel".to_owned(), json!(default));
+    }
+    Some(Value::Object(model))
+}
+
+/// Node `parseChatGptPlanModelCatalogRecord`: an unreadable, other-version or empty record counts as absent.
+fn catalog(raw: &str) -> Option<Vec<Value>> {
+    let record: Value = serde_json::from_str(raw).ok()?;
+    if record["version"].as_u64() != Some(CATALOG_VERSION) {
+        return None;
+    }
+    let mut models: Vec<Value> = Vec::new();
+    for model in record["models"]
+        .as_array()?
+        .iter()
+        .filter_map(catalog_model)
+    {
+        if !models
+            .iter()
+            .any(|existing| existing["slug"] == model["slug"])
+        {
+            models.push(model);
+        }
+    }
+    (!models.is_empty()).then_some(models)
 }
 
 /// Node `buildSiwcAccountCredentialKeys` (only the keys read here).
@@ -106,10 +186,15 @@ pub(crate) async fn accounts(
             .get(&slot(&key, "scopes"))
             .await?
             .is_some_and(|scopes| scopes.expose().split_whitespace().any(|s| s == PLAN_SCOPE));
+        let models = credentials
+            .get(&catalog_key(&key))
+            .await?
+            .and_then(|raw| catalog(raw.expose()));
         accounts.push(ChatGptAccount {
             key,
             label,
             entitled,
+            models,
         });
     }
     Ok(accounts)
@@ -146,6 +231,10 @@ pub(crate) fn derive(builtin: &mut Value, accounts: &[ChatGptAccount]) {
                         next["providerId"] = json!(chatgpt_plan_account_provider(&account.key));
                         next["providerName"] = json!(account.label);
                         next["config"]["access"]["entitled"] = json!(account.entitled);
+                        if let Some(models) = &account.models {
+                            next["config"]["builtinModelIds"] =
+                                models.iter().map(|model| model["slug"].clone()).collect();
+                        }
                         next
                     })
                     .collect()
@@ -153,24 +242,75 @@ pub(crate) fn derive(builtin: &mut Value, accounts: &[ChatGptAccount]) {
             .collect();
     }
     if let Some(rules) = builtin["modelConfigRules"]["builtinProviderModelRules"].as_array_mut() {
-        *rules = std::mem::take(rules)
+        // Node: the non-template rules stay, then each account's rules follow: the template rules cloned, or one rule
+        // per live catalog model (rule 16).
+        let (templates, kept): (Vec<Value>, Vec<Value>) = std::mem::take(rules)
             .into_iter()
-            .flat_map(|rule| {
-                if !template(&rule) {
-                    return vec![rule];
-                }
-                // `providerId` matched, so the rule is an object and the assignment below cannot panic.
-                accounts
-                    .iter()
-                    .map(|account| {
-                        let mut next = rule.clone();
-                        next["providerId"] = json!(chatgpt_plan_account_provider(&account.key));
-                        next
-                    })
-                    .collect()
-            })
-            .collect();
+            .partition(|rule| template(rule));
+        *rules = kept;
+        for account in accounts {
+            let provider = chatgpt_plan_account_provider(&account.key);
+            match &account.models {
+                None => rules.extend(templates.iter().map(|rule| {
+                    // `providerId` matched, so the rule is an object and the assignment cannot panic.
+                    let mut next = rule.clone();
+                    next["providerId"] = json!(provider);
+                    next
+                })),
+                Some(models) => rules.extend(models.iter().map(|model| {
+                    let template = templates.iter().find(|rule| {
+                        rule["modelId"] == model["slug"] && rule["config"].is_object()
+                    });
+                    live_model_rule(&provider, model, template)
+                })),
+            }
+        }
     }
+}
+
+/// Node `liveModelRule`: the template rule for the slug (or a plain enabled rule) with the live context window and,
+/// when the record lists levels, the reasoning spec rebuilt from them. A template default the live levels do not offer
+/// is dropped.
+fn live_model_rule(provider: &str, model: &Value, template: Option<&Value>) -> Value {
+    let mut config = template.map_or_else(
+        || json!({"enabled": true, "properties": {"contextWindow": FALLBACK_CONTEXT_WINDOW}}),
+        |rule| rule["config"].clone(),
+    );
+    if let Some(window) = model.get("contextWindow") {
+        if !config["properties"].is_object() {
+            config["properties"] = json!({});
+        }
+        config["properties"]["contextWindow"] = window.clone();
+    }
+    if let Some(levels) = model["reasoningLevels"].as_array() {
+        let spec = &config["optionSpecs"]["reasoningLevel"];
+        let default = model
+            .get("defaultReasoningLevel")
+            .or_else(|| {
+                spec.get("default")
+                    .filter(|default| levels.contains(default))
+            })
+            .cloned();
+        let map = spec
+            .get("map")
+            .filter(|map| map.is_string())
+            .cloned()
+            .unwrap_or_else(|| json!(FALLBACK_REASONING_MAP));
+        let mut next = json!({"values": levels, "map": map});
+        if let Some(default) = default {
+            next["default"] = default;
+        }
+        if !config["optionSpecs"].is_object() {
+            config["optionSpecs"] = json!({});
+        }
+        config["optionSpecs"]["reasoningLevel"] = next;
+    }
+    json!({
+        "type": "provider-model",
+        "providerId": provider,
+        "modelId": model["slug"],
+        "config": config,
+    })
 }
 
 /// Node `SIWC_FORBIDDEN_REQUEST_FIELDS` (siwc-request-compat.ts): the direct route rejects them.
@@ -198,16 +338,17 @@ const FORBIDDEN_FIELDS: [&str; 17] = [
 pub(crate) const COMPRESS_BODY_OVER: usize = 1024 * 1024;
 
 /// Rules 12-13 as one trailing RFC 7396 patch (after the option-map patches, so it wins): forbidden fields removed,
-/// `store: false` and `stream: true` forced, and `include` kept only for the models the AI SDK treats as reasoning
-/// models (`store === false && isReasoningModel` is the only place Node adds it).
-pub(crate) fn request_patch(model: &str) -> Value {
+/// `store: false` and `stream: true` forced, and `include` kept for the models the AI SDK treats as reasoning models
+/// (`store === false && isReasoningModel`) and whenever the option patches wrote `reasoning` (Node
+/// `withOpenAiResponsesReplayOptions`; fork-chatgpt-live-model-catalog.md rule 19).
+pub(crate) fn request_patch(model: &str, reasoning_written: bool) -> Value {
     let mut patch: serde_json::Map<String, Value> = FORBIDDEN_FIELDS
         .iter()
         .map(|field| ((*field).to_owned(), Value::Null))
         .collect();
     patch.insert("store".to_owned(), json!(false));
     patch.insert("stream".to_owned(), json!(true));
-    if !ai_sdk_reasoning_model(model) {
+    if !reasoning_written && !ai_sdk_reasoning_model(model) {
         patch.insert("include".to_owned(), Value::Null);
     }
     Value::Object(patch)
