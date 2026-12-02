@@ -592,11 +592,6 @@ impl SessionStore for MemoryStore {
                 });
             }
         };
-        let title = if parent.title.is_empty() {
-            crate::title::UNTITLED
-        } else {
-            parent.title.as_str()
-        };
         let meta = SessionMeta {
             id: fork.child.clone(),
             kind: SessionKind::Fork,
@@ -605,7 +600,7 @@ impl SessionStore for MemoryStore {
             title: if side_chat {
                 "Selection side chat".to_owned()
             } else {
-                format!("Fork of {title}")
+                crate::title::fork_title(&parent.title)
             },
             trace: parent.trace.clone(),
             created_at_ms: fork.created_at_ms,

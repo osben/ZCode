@@ -166,11 +166,6 @@ pub(crate) fn fork(
     } else {
         "fork"
     };
-    let title = if parent.title.is_empty() {
-        rust_cli_kernel_api::title::UNTITLED
-    } else {
-        parent.title.as_str()
-    };
     let input = sessions::Create {
         id: fork.child.as_str().to_owned(),
         project_id: parent.project_id.clone(),
@@ -196,7 +191,7 @@ pub(crate) fn fork(
         title: if side_chat {
             "Selection side chat".to_owned()
         } else {
-            format!("Fork of {title}")
+            rust_cli_kernel_api::title::fork_title(&parent.title)
         },
         title_source: Some("generated".to_owned()),
         version: parent.version.clone(),
