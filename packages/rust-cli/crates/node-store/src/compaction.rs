@@ -10,9 +10,11 @@
 //!
 //! 冷读取：带 `summary` 且有 `compactBoundary` 的 user 消息还原成边界 + 摘要；Node 自己写的同样能读（node-records 的
 //! `compaction`，F128）。
-use rust_cli_kernel_api::message::{CompactBoundary, ContentBlock, UserMessage};
-use rust_cli_kernel_api::store::StoreError;
-use rust_cli_node_records::compaction::{DISCOVERED_KEY, node_trigger};
+use rust_cli_kernel_api::message::{
+    CompactBoundary, ContentBlock, Message, SystemMessage, UserMessage,
+};
+use rust_cli_kernel_api::store::{Fact, StoreError};
+use rust_cli_node_records::compaction::{DISCOVERED_KEY, LEADING_KEY, node_trigger};
 use rust_cli_node_records::records::RUST_CLI;
 use serde_json::{Value, json};
 
@@ -73,6 +75,7 @@ fn payload(
     ctx: &Commit<'_>,
     boundary: &CompactBoundary,
     summary: &str,
+    leading: usize,
 ) -> Result<Value, StoreError> {
     let (trigger, phase, reason) = node_trigger(boundary.trigger);
     let rows: Vec<String> = messages::messages(ctx.conn, ctx.session)
@@ -104,7 +107,8 @@ fn payload(
         "compactReason": reason,
         "summarySource": "model",
         "preCompactTokenCount": boundary.pre_tokens,
-        "summarizedMessageCount": rows.len().saturating_sub(kept),
+        // The announcements committed before the summary are stored rows, but not summarized ones.
+        "summarizedMessageCount": rows.len().saturating_sub(kept + leading),
     });
     if let Some((head, tail, kept)) = segment {
         out["keptMessageCount"] = kept.into();
@@ -119,6 +123,30 @@ fn payload(
     Ok(out)
 }
 
+/// Node `compactLeadingMessageIds`: the attachments the batch commits between the summary's boundary and the summary
+/// (specs/fork-rust-compaction-context-order.md). Their rows are stored ahead of the summary row.
+fn leading_ids(ctx: &Commit<'_>, summary: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut open = false;
+    for fact in ctx.batch {
+        let Fact::MessageAppended { message } = fact else {
+            continue;
+        };
+        match message {
+            Message::System(SystemMessage::CompactBoundary(boundary)) => {
+                open = boundary.summary.as_str() == summary;
+                found.clear();
+            }
+            Message::Attachment(attachment) if open => {
+                found.push(attachment.id.as_str().to_owned());
+            }
+            Message::User(user) if user.id.as_str() == summary => break,
+            _ => {}
+        }
+    }
+    found
+}
+
 /// Node `persistCompactSummary` 的消息与 part。
 pub fn append_summary(ctx: &Commit<'_>, user: &UserMessage) -> Result<(), StoreError> {
     let text = match user.content.as_slice() {
@@ -131,7 +159,8 @@ pub fn append_summary(ctx: &Commit<'_>, user: &UserMessage) -> Result<(), StoreE
     };
     let id = user.id.as_str();
     let boundary = boundary_for(ctx, id)?;
-    let compact_boundary = payload(ctx, &boundary, id)?;
+    let leading = leading_ids(ctx, id);
+    let compact_boundary = payload(ctx, &boundary, id, leading.len())?;
     let created = created_at(id, ctx.now);
     let mut info = json!({"id": id, "sessionID": ctx.session, "role": "user",
         "time": {"created": created},
@@ -154,8 +183,19 @@ pub fn append_summary(ctx: &Commit<'_>, user: &UserMessage) -> Result<(), StoreE
         "messageID": id, "type": "compaction", "auto": trigger == "auto", "trigger": trigger,
         "phase": phase, "compactReason": reason, "compactBoundary": compact_boundary});
     // 压缩前已加载的工具（compact.md §3.5）：`compactBoundary` 是 strict，放在 part 的 `metadata.rustCli`。
+    let mut metadata = serde_json::Map::new();
     if !boundary.discovered_tools.is_empty() {
-        compaction["metadata"] = json!({ RUST_CLI: { DISCOVERED_KEY: boundary.discovered_tools } });
+        metadata.insert(
+            RUST_CLI.to_owned(),
+            json!({ DISCOVERED_KEY: boundary.discovered_tools }),
+        );
+    }
+    // Node's declaration of the announcements stored before the summary (`compactLeadingMessageIds`).
+    if !leading.is_empty() {
+        metadata.insert(LEADING_KEY.to_owned(), json!(leading));
+    }
+    if !metadata.is_empty() {
+        compaction["metadata"] = Value::Object(metadata);
     }
     messages::save_part(ctx.conn, &compaction, ctx.now as i64).storage()?;
     Ok(())

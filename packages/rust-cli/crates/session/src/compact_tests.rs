@@ -100,6 +100,7 @@ impl Compactor for FakeCompactor {
         // 冷加载的历史以没有回答的输入结束：补了一条 assistant（session-lifecycle.md §6.3.1）。
         assert_eq!(request.messages.len(), 2);
         Ok(CompactResult {
+            leading: Vec::new(),
             hook_invocations: self.dispatches.clone(),
             boundary: CompactBoundary {
                 id: MessageId::new("msg_b"),

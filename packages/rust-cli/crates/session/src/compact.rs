@@ -6,7 +6,7 @@
 use crate::actor::Actor;
 use rust_cli_kernel_api::compaction::{ContextNotice, ContextOccupancy};
 use rust_cli_kernel_api::ids::CommandId;
-use rust_cli_kernel_api::message::{CompactTrigger, Message, SystemMessage};
+use rust_cli_kernel_api::message::CompactTrigger;
 use rust_cli_kernel_api::orchestration::{
     CompactRequest, OrchestrationError, QueryEvent, QueryStop, RunSink,
 };
@@ -74,20 +74,17 @@ impl Actor {
         let hook_rows = self.deps.hook_rows;
         let task = self.deps.spawner.spawn("compact-run", async move {
             match compactor.compact(request, signal.token().clone()).await {
-                Ok(result) => {
+                Ok(mut result) => {
                     let session_start_context = result.session_start_context;
                     // Fork: report the compaction's hook dispatches in this turn (HK-UP-01), before the committed
                     // batch. The compact turn stores no user message, so the records are not kept for the view.
+                    let hook_invocations = std::mem::take(&mut result.hook_invocations);
                     if hook_rows {
-                        for invocation in result.hook_invocations {
+                        for invocation in hook_invocations {
                             let _ = sink.emit(QueryEvent::HookInvocation { invocation }).await;
                         }
                     }
-                    let mut messages = vec![
-                        Message::System(SystemMessage::CompactBoundary(result.boundary)),
-                        Message::User(result.summary),
-                    ];
-                    messages.extend(result.restored);
+                    let mut messages = result.into_messages();
                     messages.extend(crate::local_record::record_messages(
                         ids.as_ref(),
                         &compact_record(&args, LocalCommandOutput::Stdout(dim(COMPACTED))),

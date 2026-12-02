@@ -153,7 +153,16 @@ fn compact_active<'a>(
     boundary_index: usize,
     include_preserved: bool,
 ) -> Vec<Cow<'a, Record>> {
-    let active = messages[boundary_index..].to_vec();
+    // Announcements stored before the summary and declared by its compaction part come first (Node `compactActiveSessionMessages`).
+    let declared: HashSet<&str> = crate::compaction::leading_ids(&messages[boundary_index].parts)
+        .into_iter()
+        .collect();
+    let mut active: Vec<Cow<'a, Record>> = messages[..boundary_index]
+        .iter()
+        .filter(|m| declared.contains(m.id()))
+        .cloned()
+        .collect();
+    active.extend_from_slice(&messages[boundary_index..]);
     if !include_preserved {
         return active;
     }
@@ -164,10 +173,15 @@ fn compact_active<'a>(
         return active;
     };
     let find = |key: &str| segment[key].as_str().and_then(|id| position(messages, id));
+    // A preserved range can run across an earlier compaction's announcements; every summary's declared ones are skipped.
+    let declared_all: HashSet<&str> = messages
+        .iter()
+        .flat_map(|m| crate::compaction::leading_ids(&m.parts))
+        .collect();
     let preserved: Vec<Cow<Record>> = match (find("headMessageId"), find("tailMessageId")) {
         (Some(head), Some(tail)) if tail >= head && tail < boundary_index => messages[head..=tail]
             .iter()
-            .filter(|m| preservable(m))
+            .filter(|m| preservable(m) && !declared_all.contains(m.id()))
             .map(|m| Cow::Owned(invalidated(m)))
             .collect(),
         _ => vec![],
@@ -228,7 +242,14 @@ pub fn earlier_messages<'a>(
     branch: &Branch,
     active: &[Cow<'a, Record>],
 ) -> Vec<Cow<'a, Record>> {
-    let Some(boundary) = active.first().filter(|first| has_boundary(first)) else {
+    // The window opens with the announcements the summary declares, then the summary itself.
+    let Some(boundary) = active.iter().find(|row| has_boundary(row)).filter(|found| {
+        let declared = crate::compaction::leading_ids(&found.parts);
+        active
+            .iter()
+            .take_while(|row| !has_boundary(row))
+            .all(|row| declared.contains(&row.id()))
+    }) else {
         return Vec::new();
     };
     let all = select_branch(messages.iter().map(Cow::Borrowed).collect(), branch);

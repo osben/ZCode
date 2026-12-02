@@ -679,26 +679,52 @@ impl PromptAssembler {
         history: &[Message],
         boundary: Option<MessageId>,
     ) -> Vec<AttachmentMessage> {
+        self.announce_group(request, history, boundary, false).await
+    }
+
+    /// The group a compaction with a kept tail puts before the summary (Node `buildCompactLeadingAnnouncements`,
+    /// specs/fork-rust-compaction-context-order.md): `kept` is the kept tail and `boundary` the id the compaction commits.
+    /// Rule files go as a full announcement and only when the tail has none (a change to an announced file stays a
+    /// delta after the tail); the date by source, not by content: with any date in the tail, the next step adds the change.
+    pub(crate) async fn leading_announcements(
+        &self,
+        request: &ContextRequest,
+        kept: &[Message],
+        boundary: MessageId,
+    ) -> Vec<AttachmentMessage> {
+        self.announce_group(request, kept, Some(boundary), true)
+            .await
+    }
+
+    async fn announce_group(
+        &self,
+        request: &ContextRequest,
+        history: &[Message],
+        boundary: Option<MessageId>,
+        leading: bool,
+    ) -> Vec<AttachmentMessage> {
         let has_tool = |name: &str| request.tool_names.iter().any(|tool| tool == name);
         let child = request.agent.is_some() || matches!(request.source, QuerySource::Subagent(_));
         let mut out = Vec::new();
         let facts = self.facts(request).await;
         // Fork: a subagent with `injectAgentsMd: false` gets neither (rule 15 of the runtime-config spec).
         if let Some(facts) = facts.as_ref().filter(|_| request.inject_agents_md) {
-            let (files, reason) = self.rule_files(request, facts, boundary).await;
-            let layout = instructions::Layout {
-                unreadable: &self.rules.unreadable(&request.session),
-                index_as_context: self
-                    .memory(request)
-                    .await
-                    .and_then(|memory| memory.project().map(|project| project.index_as_context))
-                    .unwrap_or(false),
-                js_trim: self.config.instruction_lookup == InstructionLookup::Node,
-            };
-            out.extend(
-                instructions::announce_with(history, &files, reason, layout)
-                    .map(|found| self.attachment(instructions::SOURCE, found)),
-            );
+            if !(leading && instructions::announced(history).is_some()) {
+                let (files, reason) = self.rule_files(request, facts, boundary).await;
+                let layout = instructions::Layout {
+                    unreadable: &self.rules.unreadable(&request.session),
+                    index_as_context: self
+                        .memory(request)
+                        .await
+                        .and_then(|memory| memory.project().map(|project| project.index_as_context))
+                        .unwrap_or(false),
+                    js_trim: self.config.instruction_lookup == InstructionLookup::Node,
+                };
+                out.extend(
+                    instructions::announce_with(history, &files, reason, layout)
+                        .map(|found| self.attachment(instructions::SOURCE, found)),
+                );
+            }
             // `--system-prompt` 时 systemContext 为空：不发 git 状态（cli-args.md §4.2）。Fork: nor without `environment`.
             // Fork: on the desktop no subagent gets it (Node's child context has no project context, rule 15).
             if self.prompt_overrides(request).0.is_none()
@@ -713,10 +739,16 @@ impl PromptAssembler {
                 );
             }
         }
-        out.extend(
-            announce::date(history, &self.ports.clock.today())
-                .map(|found| self.attachment(announce::DATE, found)),
-        );
+        if !(leading
+            && render::attachments(history, announce::DATE)
+                .next()
+                .is_some())
+        {
+            out.extend(
+                announce::date(history, &self.ports.clock.today())
+                    .map(|found| self.attachment(announce::DATE, found)),
+            );
+        }
         out.extend(
             announce::attribution(history, &self.config.attribution, has_tool(BASH_TOOL))
                 .filter(|_| !(child && self.config.communication == CommunicationPrompt::Node))
@@ -943,6 +975,10 @@ impl PromptAssembler {
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "leading_tests.rs"]
+mod leading_tests;
 
 #[cfg(test)]
 #[path = "rules_flow_tests.rs"]

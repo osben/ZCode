@@ -68,6 +68,7 @@ impl FakeCompactor {
 
 fn result(trigger: CompactTrigger) -> CompactResult {
     CompactResult {
+        leading: Vec::new(),
         session_start_context: false,
         // Fork: the dispatch a compacting hook would report (HK-UP-01 tests); the switch gates only the reporting.
         hook_invocations: vec![rust_cli_kernel_api::hooks::HookInvocation {

@@ -120,6 +120,17 @@ impl PostCompactContext for PromptAssembler {
         self.post_compact_parts(request, Some(history), kept).await
     }
 
+    async fn leading(
+        &self,
+        request: ContextRequest,
+        kept: &[Message],
+        boundary: &rust_cli_kernel_api::ids::MessageId,
+    ) -> Result<Vec<AttachmentMessage>, OrchestrationError> {
+        Ok(self
+            .leading_announcements(&request, kept, boundary.clone())
+            .await)
+    }
+
     async fn restore_exclusions(&self, request: &ContextRequest) -> Vec<String> {
         let mut out = Vec::new();
         if let Some((plan, _)) = self.plan_file(request).await {

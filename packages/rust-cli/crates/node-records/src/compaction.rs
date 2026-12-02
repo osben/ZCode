@@ -12,6 +12,27 @@ use crate::records::RUST_CLI;
 /// `compaction` part 的 `metadata.rustCli` 里记压缩前已加载的工具的键（compact.md §3.5）。
 pub const DISCOVERED_KEY: &str = "preCompactDiscoveredTools";
 
+/// Node's declaration on the `compaction` part (`metadata.compactLeadingMessageIds`): the announcements stored before the
+/// summary row that belong to the active window (`compact-session.ts`, specs/fork-rust-compaction-context-order.md).
+pub const LEADING_KEY: &str = "compactLeadingMessageIds";
+
+/// The ids a `compaction` part declares as leading; a malformed declaration counts as none, like Node.
+pub fn leading_ids(parts: &[Value]) -> Vec<&str> {
+    for part in parts {
+        if part["type"] != "compaction" || !part["compactBoundary"].is_object() {
+            continue;
+        }
+        let ids = part["metadata"][LEADING_KEY].as_array();
+        return match ids {
+            Some(ids) if ids.iter().all(Value::is_string) => {
+                ids.iter().filter_map(Value::as_str).collect()
+            }
+            _ => Vec::new(),
+        };
+    }
+    Vec::new()
+}
+
 /// trigger → Node 的 `trigger`、`phase`、`compactReason`。
 pub fn node_trigger(trigger: CompactTrigger) -> (&'static str, &'static str, &'static str) {
     match trigger {
