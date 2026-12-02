@@ -7,7 +7,7 @@ use rust_cli_kernel_api::testing::{ScriptedModel, text_response};
 
 use crate::test_support::{Setup, envelope, finished, submit, until};
 
-/// fork：新会话（kind Fork、parent 原会话、Node 的 `Fork of <标题>`），消息换新 ID 复制。
+/// fork：新会话（kind Fork、parent 原会话、Node 的数字后缀标题（specs/fork-rust-fork-title.md）），消息换新 ID 复制。
 #[tokio::test]
 async fn forks_copy_the_active_branch_with_new_ids() {
     let model = Arc::new(ScriptedModel::new(vec![text_response(&["hi"])]));
@@ -35,7 +35,7 @@ async fn forks_copy_the_active_branch_with_new_ids() {
     let loaded = built.store.load(&child).await.unwrap();
     assert_eq!(loaded.meta.kind, SessionKind::Fork);
     assert_eq!(loaded.meta.parent, Some(crate::test_support::meta().id));
-    assert_eq!(loaded.meta.title, "Fork of Fix the login bug");
+    assert_eq!(loaded.meta.title, "Fix the login bug(2)");
     let original = built.session.view().await.unwrap().messages;
     assert_eq!(loaded.messages.len(), original.len());
     for (copy, source) in loaded.messages.iter().zip(&original) {
@@ -63,7 +63,7 @@ async fn a_fork_of_an_untitled_session_is_named_like_node() {
     };
     let child = forked.session;
     let loaded = built.store.load(&child).await.unwrap();
-    assert_eq!(loaded.meta.title, "Fork of Untitled session");
+    assert_eq!(loaded.meta.title, "Untitled session(2)");
 }
 
 /// 续写时补的 assistant（session-lifecycle.md §6.3.1）：复制到新会话时不带它（新会话打开时再补）。

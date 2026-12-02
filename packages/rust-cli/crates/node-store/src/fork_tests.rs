@@ -65,7 +65,7 @@ async fn the_fork_copies_up_to_the_target_and_adds_the_notice() {
     assert_eq!(row[0], json!("sess_1"));
     assert_eq!(row[1], json!("fork"));
     assert_eq!(row[2], json!("sess_1-fork-rs0"));
-    assert_eq!(row[3], json!("Fork of first"));
+    assert_eq!(row[3], json!("first(2)"));
     assert_eq!(row[4], json!("generated"));
     assert_eq!(row[5], json!("/w"));
     assert_eq!(
@@ -128,7 +128,7 @@ async fn the_fork_copies_up_to_the_target_and_adds_the_notice() {
     // 冷读取：复制的历史，时间线跳过，提示是 `fork` 来源的 attachment。
     let loaded = t.store.load(&sid("sess_2")).await.unwrap();
     assert_eq!(loaded.mode, Some(PermissionMode::AcceptEdits));
-    assert_eq!(loaded.meta.title, "Fork of first");
+    assert_eq!(loaded.meta.title, "first(2)");
     let kinds: Vec<String> = loaded
         .messages
         .iter()
