@@ -52,6 +52,13 @@ fn truthy(value: Option<&Value>) -> bool {
 /// Node `cloneMessageAnchorForFork`（legacy）。
 fn anchor(anchor: &Value, map: &Mapping, child: &str) -> Value {
     let mut out = object(anchor);
+    // Node `createForkIdentityMap`: the product turn is the child's copy of the message it is named after.
+    if truthy(anchor.get("productTurnId")) {
+        out.insert(
+            "productTurnId".into(),
+            mapped(map, &anchor["productTurnId"]),
+        );
+    }
     if truthy(anchor.get("orderedMessageIds")) {
         out.insert(
             "orderedMessageIds".into(),
