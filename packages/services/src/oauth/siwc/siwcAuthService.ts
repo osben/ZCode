@@ -203,9 +203,14 @@ export class SiwcAuthService {
     accountKey: string,
   ): Promise<readonly ChatGptPlanCatalogModel[] | undefined> {
     if (!isChatGptPlanAccountKey(accountKey)) return undefined;
-    return parseChatGptPlanModelCatalogRecord(
-      await this.credentialService.load(buildChatGptPlanModelCatalogCredentialKey(accountKey)),
-    );
+    // Rule 14: an unreadable record counts as absent; it must not fail the account provider snapshot.
+    try {
+      return parseChatGptPlanModelCatalogRecord(
+        await this.credentialService.load(buildChatGptPlanModelCatalogCredentialKey(accountKey)),
+      );
+    } catch {
+      return undefined;
+    }
   }
 
   private async refreshModelCatalogsOnce(): Promise<{ changed: boolean }> {

@@ -847,6 +847,16 @@ describe("SiwcAuthService live model catalog (fork)", () => {
     expect(JSON.stringify(failures)).not.toContain("someone");
   });
 
+  it("reads an unreadable record as absent", async () => {
+    const fixture = await signedInWithModels([]);
+    const load = fixture.credentials.load.bind(fixture.credentials);
+    fixture.credentials.load = async (key: string) => {
+      if (key === CATALOG_KEY) throw new Error("decrypt failed");
+      return load(key);
+    };
+    await expect(fixture.service.readModelCatalog(ACCOUNT_KEY)).resolves.toBeUndefined();
+  });
+
   it("deletes the record when the account signs out", async () => {
     const fixture = await signedInWithModels([listed]);
     await fixture.service.refreshModelCatalogs();
