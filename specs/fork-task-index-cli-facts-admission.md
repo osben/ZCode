@@ -38,6 +38,13 @@ snapshot paths write only organization columns. The row stayed invisible, and
    its own write failed. Online fork admission runs on the same chain. Rust cold rows
    carry the stored fork ancestry (`parentSessionId`), so a fork first seen in a cold
    snapshot is admitted into its parent's project.
+   A Rust fork child's live summary also carries `parentSessionId`. The Rust agent publishes
+   the child's row (`announce`) before it sends the `forkAssistant` ACK, so without the parent
+   the Host mirrors the row through `applyCliFacts` as an ordinary session first. The row then
+   has a host, the ACK claim (`prepareForkedSession`) finds nothing to claim, and the child
+   keeps `project_id` and `forked_from_task_id` null (cold summaries already carry the
+   parent, see above). The parent is reported only for
+   a `fork` session (`SessionKind::Fork` with a stored parent), never for a subagent or a selection side chat. A side chat is a hidden child of its parent, not a forked task; the Rust agent recognizes it by the side-chat boundary reminder in its history.
 6. Summary-driven writes for one task run in arrival order
    (`serializeSummaryWrite`): a handler's follow-up `applyAgentPatch` writes the same
    title/status/updatedAt as the CLI facts, so it must not land after the next
@@ -77,7 +84,8 @@ Each path awaits the mirror before its follow-up write, so the snapshot resync
   and no baseline write carries the stale title; a fork listed before its parent in the
   initial snapshot is admitted only after the parent's CLI facts are written.
   Rust unit tests: `node-store` `list` returns a stored fork's parent; a cold fork row
-  carries its parent; a cold row reports the stored creation time and outcome.
+  carries its parent; a live fork session's summary carries its parent and a live
+  subagent's or ordinary session's does not; a cold row reports the stored creation time and outcome.
 - E2E: `conversation-session-goal`, `-goal-timeline`, `-goal-interruptions` and
   `context-window-cold-resume` pass on the Node agent; the three goal specs also pass on
   the Rust agent. `conversation-session-v4-vertical-slice` passes on both agents once the
