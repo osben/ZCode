@@ -2,8 +2,8 @@
 // official plugin store is laid out before the agent starts, and the first model request lists the
 // bundled `visualize` skill. Under ZCODE_E2E_AGENT_RUNTIME=rust no Node agent runs, so the store
 // comes from the Node storage-preparation Worker; under Node the agent seeds it itself.
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { clearAppData, getE2EAppDataPaths } from "../helpers/desktop-app.js";
 import { waitForUpstreamNetworkCapture } from "../helpers/upstream-capture.js";
 import {
@@ -13,6 +13,19 @@ import {
   waitForV4AssistantMessageContaining,
 } from "#e2e/helpers/v4-conversation";
 
+// Cause of a stale failure: the case hardcoded visualize 0.1.1 while the bundled plugin moved to 0.1.2, so the
+// cache path never existed on either runtime. Read the bundled version from its manifest instead.
+const VISUALIZE_VERSION = (
+  JSON.parse(
+    readFileSync(
+      resolve(
+        import.meta.dirname,
+        "../../../../../apps/zcode-cli/packages/visualize-plugin/.zcode-plugin/plugin.json",
+      ),
+      "utf-8",
+    ),
+  ) as { version: string }
+).version;
 const MARKER = "E2E_FORK_OFFICIAL_PLUGINS";
 const SKILLS_HEADER = "The following skills are available for use with the Skill tool:";
 
@@ -72,7 +85,7 @@ describe("Fork official plugins on a fresh home", () => {
           "cache",
           "zcode-plugins-official",
           "visualize",
-          "0.1.1",
+          VISUALIZE_VERSION,
           "skills",
           "visualize",
           "SKILL.md",
@@ -80,6 +93,10 @@ describe("Fork official plugins on a fresh home", () => {
       ),
     ).toBe(true);
     expect(skills).toContain("skill-creator:skill-creator");
-    expect(skills).toContain("visualize:visualize");
+    // Node's agent drops `visualize` unless the App's inline view host is declared (`filterVisualizeSkillRoots`), and
+    // the Node agent of this E2E does not declare it; the Rust app-server with `--surface desktop` does.
+    if (process.env.ZCODE_E2E_AGENT_RUNTIME === "rust") {
+      expect(skills).toContain("visualize:visualize");
+    }
   });
 });
