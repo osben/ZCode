@@ -87,6 +87,42 @@ pub fn shown_input(text: &str) -> String {
         .unwrap_or_else(|| text.to_owned())
 }
 
+/// The title of a fork of a session titled `parent` (Node `buildForkedSessionInput`, specs/fork-rust-fork-title.md): a
+/// trailing `(<digits>)` is raised by one, otherwise `(2)` is appended. A parent that has no title yet reads as
+/// [`UNTITLED`]. The one definition: the session actor, the node-store fork and the in-memory store call it.
+pub fn fork_title(parent: &str) -> String {
+    let parent = if parent.is_empty() { UNTITLED } else { parent };
+    if let Some(body) = parent.strip_suffix(')')
+        && let Some(open) = body.rfind('(')
+    {
+        let digits = &body[open + 1..];
+        if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return format!("{}({})", &body[..open], increment(digits));
+        }
+    }
+    format!("{parent}(2)")
+}
+
+/// `digits` plus one, as decimal text of any length (Node reads the number as a `BigInt`; leading zeros do not survive).
+fn increment(digits: &str) -> String {
+    let mut number: Vec<u8> = digits.trim_start_matches('0').bytes().collect();
+    let mut index = number.len();
+    loop {
+        if index == 0 {
+            number.insert(0, b'1');
+            break;
+        }
+        index -= 1;
+        if number[index] == b'9' {
+            number[index] = b'0';
+        } else {
+            number[index] += 1;
+            break;
+        }
+    }
+    String::from_utf8(number).unwrap_or_default()
+}
+
 /// The first input's title and its source (Node `persistSession`: `titleFromInput(sanitizeTitleSeed(input))`,
 /// `first_input`; a blank input keeps [`PLACEHOLDER`], `default`). The one definition: the store's admission and user
 /// message commit and the session actor's in-memory title all call it.
