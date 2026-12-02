@@ -300,9 +300,10 @@ impl Builder {
             }
             Some(ApiRole::User) => self.out.push(message(ApiRole::System, vec![text(joined)])),
             // 前面没有 user 消息可跟：退回成一条带包装的 user 提醒。
-            Some(ApiRole::Assistant) | None => self
-                .out
-                .push(message(ApiRole::User, vec![text(reminder::wrap(&joined))])),
+            Some(ApiRole::Assistant) | None => self.out.push(message(
+                ApiRole::User,
+                vec![text(reminder::wrap(&reminder::neutralize_nested(&joined)))],
+            )),
         }
     }
 }
@@ -501,6 +502,12 @@ pub(crate) fn normalize<'a>(
                     builder
                         .folded
                         .push(reminder::unwrap(&attachment.text).to_owned());
+                } else if attachment.source == queued_command::SOURCE {
+                    // A mid-turn input's body is outside text: it must not close the wrapper it sits in (Node
+                    // `escapeNestedSystemReminderTags`).
+                    builder.push_reminder(reminder::wrap(&reminder::neutralize_nested(
+                        reminder::unwrap(&attachment.text),
+                    )));
                 } else {
                     builder.push_reminder(attachment.text.clone());
                 }

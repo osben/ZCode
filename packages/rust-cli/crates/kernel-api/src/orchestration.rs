@@ -441,8 +441,9 @@ pub trait RunSink: Interactions + SessionOps {
     async fn take_absorbed(&self) -> Vec<Absorbed>;
 
     /// Fork: the steers a reply without tool calls takes into the same turn (Node `drainInlineGuideForNextRequest`:
-    /// a text-only reply is a continuation boundary for a pending guide). Only prompts, never notices (a notice
-    /// still opens its own turn after this one). Default: none (subagents and the compaction sink).
+    /// a text-only reply is a continuation boundary for a pending guide). Only prompts, never notices: a notice alone
+    /// still opens its own turn after this one, and the run takes them with [`RunSink::take_absorbed`] only after a
+    /// steer was taken here. Default: none (subagents and the compaction sink).
     async fn take_steered_prompts(&self) -> Vec<Absorbed> {
         Vec::new()
     }

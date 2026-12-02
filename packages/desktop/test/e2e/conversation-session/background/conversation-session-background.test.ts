@@ -1217,6 +1217,10 @@ describe("会话区 Background Runtime Task E2E", () => {
     this.timeout(BACKGROUND_E2E_TIMEOUT_MS);
 
     await startNewBackgroundDraft();
+    // Cause of a cross-case leak: the notification turn's message_completion report is sent after the
+    // session is idle, so the next case's capture window saw it as an extra main_plus_bg completion.
+    // Node reproduces it too. Wait for both reports here so this case settles before the next draft.
+    const capture = await beginBackgroundTelemetryCapture();
     const prompt =
       "E2E_BACKGROUND_SEND_MESSAGE: Launch a background agent, then send it a coordinator message while it is still running.";
     const requestCountBefore = await getUpstreamRequestRecordCount();
@@ -1286,6 +1290,7 @@ describe("会话区 Background Runtime Task E2E", () => {
     expect(notificationIndex).toBeGreaterThan(sendMessageResultIndex);
     await waitForIdle("background SendMessage notification 后会话没有回到 idle");
     await assertNoVisibleTaskNotification();
+    await waitForConversationReportDelta(capture, { message_completion: 2 });
   });
 
   it("foreground subagent 运行 child tool 时 main 仍会显示底部 loading", async function () {

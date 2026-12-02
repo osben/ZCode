@@ -214,8 +214,10 @@ async fn absorb_steering(scope: &RunScope, history: &mut Vec<Message>) -> Result
 
 /// Fork: a reply without tool calls is a continuation boundary for pending steers (Node
 /// `finishModelStepWithoutToolCalls` → `drainInlineGuideForNextRequest`, before the Stop hooks): they join this turn
-/// as `queued_command` attachments after the reply and the loop requests again. Notices are not taken here. True when
-/// a steer was taken.
+/// as `queued_command` attachments after the reply and the loop requests again. Notices alone are not taken here (they
+/// open their own turn after this one), but once a steer was taken the same request drains them after it (Node
+/// `turn-loop.ts`: the `text_guide` preparation runs `drainPendingRuntimeCommandsForActiveLoop`:
+/// specs/fork-rust-agent-parity.md, "Guides after a reply without tool calls"). True when a steer was taken.
 async fn absorb_text_only_steers(
     scope: &RunScope,
     history: &mut Vec<Message>,
@@ -225,6 +227,8 @@ async fn absorb_text_only_steers(
         return Ok(false);
     }
     commit_absorbed(scope, history, items).await?;
+    let notices = scope.sink.take_absorbed().await;
+    commit_absorbed(scope, history, notices).await?;
     Ok(true)
 }
 
