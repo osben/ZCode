@@ -11,6 +11,7 @@ import {
 } from "@zcode/shared";
 import {
   ChatgptAccountAccessConfig,
+  ModelConfig,
   ModelConfigRules,
   ProviderConfig,
   ProviderConfigMap,
@@ -42,7 +43,7 @@ function createBaseSnapshot(): ProviderConfigSnapshot {
       type: "provider-model",
       providerId: BASE_ID,
       modelId: "gpt-6.1-sol",
-      config: { enabled: true, properties: { contextWindow: 500000 } } as never,
+      config: ModelConfig.fromData({ enabled: true, properties: { contextWindow: 500000 } }),
     },
     {
       type: "template-model",
@@ -159,6 +160,97 @@ describe("deriveChatGptPlanAccountConfigSnapshot", () => {
     ]);
     expect(otherProcess.zcodeBuiltinRevision).toBe(first.zcodeBuiltinRevision);
     expect(otherProcess.revision).not.toBe(first.revision);
+  });
+
+  it("builds an account's models from its live catalog", () => {
+    const snapshot = deriveChatGptPlanAccountConfigSnapshot(createBaseSnapshot(), [
+      {
+        accountKey: ACCOUNT_A,
+        providerName: "work@example.com",
+        revisionKey: "fingerprint-a",
+        models: [
+          {
+            slug: "gpt-6.2-sol",
+            contextWindow: 400000,
+            reasoningLevels: ["low", "medium", "max"],
+            defaultReasoningLevel: "medium",
+          },
+          { slug: "gpt-6.1-sol" },
+        ],
+      },
+      { accountKey: ACCOUNT_B, providerName: "home@example.com", revisionKey: "fingerprint-b" },
+    ]);
+    const idA = buildChatGptPlanAccountProviderId(ACCOUNT_A);
+    const idB = buildChatGptPlanAccountProviderId(ACCOUNT_B);
+    expect(snapshot.zcodeBuiltinProviders.getRule(idA)?.config.builtinModelIds).toEqual([
+      "gpt-6.2-sol",
+      "gpt-6.1-sol",
+    ]);
+    // Without a catalog the account keeps the template.
+    expect(snapshot.zcodeBuiltinProviders.getRule(idB)?.config.builtinModelIds).toEqual([
+      "gpt-6.1-sol",
+      "gpt-6-astra",
+    ]);
+    const resolve = (providerId: string, modelId: string) =>
+      snapshot.zcodeBuiltinModelRules.resolve({ providerId, modelId }).toJSON();
+    expect(resolve(idA, "gpt-6.2-sol")).toEqual({
+      enabled: true,
+      properties: { contextWindow: 400000 },
+      optionSpecs: {
+        reasoningLevel: {
+          values: ["low", "medium", "max"],
+          default: "medium",
+          map: '{"reasoning": {"effort": reasoningLevel}}',
+        },
+      },
+    });
+    // A listed model with a template rule keeps the template's fields the catalog did not send.
+    expect(resolve(idA, "gpt-6.1-sol")).toEqual({
+      enabled: true,
+      properties: { contextWindow: 500000 },
+    });
+    expect(resolve(idB, "gpt-6.1-sol").properties).toEqual({ contextWindow: 500000 });
+  });
+
+  it("replaces a template default the live levels do not include", () => {
+    const base = createBaseSnapshot();
+    const withSpec = {
+      ...base,
+      zcodeBuiltinModelRules: new ModelConfigRules([
+        {
+          type: "provider-model",
+          providerId: BASE_ID,
+          modelId: "gpt-6.1-sol",
+          config: ModelConfig.fromData({
+            enabled: true,
+            properties: { contextWindow: 500000 },
+            optionSpecs: {
+              reasoningLevel: {
+                values: ["low", "medium", "high", "xhigh"],
+                default: "low",
+                map: '{"reasoning": {"effort": reasoningLevel}}',
+              },
+            },
+          }),
+        },
+      ]),
+    };
+    const snapshot = deriveChatGptPlanAccountConfigSnapshot(withSpec, [
+      {
+        accountKey: ACCOUNT_A,
+        providerName: "a",
+        revisionKey: "a",
+        models: [{ slug: "gpt-6.1-sol", reasoningLevels: ["medium", "high"] }],
+      },
+    ]);
+    const spec = snapshot.zcodeBuiltinModelRules
+      .resolve({ providerId: buildChatGptPlanAccountProviderId(ACCOUNT_A), modelId: "gpt-6.1-sol" })
+      .toJSON().optionSpecs?.reasoningLevel;
+    expect(spec).toEqual({
+      values: ["medium", "high"],
+      default: null,
+      map: '{"reasoning": {"effort": reasoningLevel}}',
+    });
   });
 
   it("drops the chatgpt family entirely with zero accounts", () => {
