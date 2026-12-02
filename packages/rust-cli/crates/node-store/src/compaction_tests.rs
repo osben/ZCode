@@ -398,3 +398,92 @@ async fn announcements_before_the_summary_are_declared_and_read_back_in_order() 
     let earlier: Vec<&str> = loaded.earlier.iter().map(|m| m.id().as_str()).collect();
     assert_eq!(earlier, ["msg_u1", "msg_a1", "msg_u2"]);
 }
+
+/// Node `steering.ts:257`: a fork copies the declaration with the ids of the child's own rows. Before the remap the child's
+/// declaration named the parent's rows, found nothing in the child and the cold read lost the announcements.
+#[tokio::test]
+async fn a_forked_session_keeps_its_announcements_before_the_summary() {
+    use crate::tests::selection;
+    use rust_cli_kernel_api::permission::PermissionMode;
+    use rust_cli_kernel_api::store::SessionFork;
+
+    let t = TestStore::new();
+    started(&t, "sess_1").await;
+    for fact in [
+        user("msg_u1", "first"),
+        assistant("msg_a1", vec![text("one")], None),
+        user("msg_u2", "second"),
+        assistant("msg_a2", vec![text("two")], None),
+    ] {
+        t.store
+            .commit(&sid(), batch(None, vec![fact]))
+            .await
+            .unwrap();
+    }
+    let facts = vec![
+        appended(boundary(Some(("msg_a2", "msg_a2")))),
+        appended(rules_attachment("msg_rules", "instructions")),
+        appended(rules_attachment("msg_git", "session_context")),
+        appended(summary()),
+    ];
+    t.store.commit(&sid(), batch(None, facts)).await.unwrap();
+    for fact in [
+        user("msg_u3", "third"),
+        assistant("msg_a3", vec![text("three")], None),
+    ] {
+        t.store
+            .commit(&sid(), batch(None, vec![fact]))
+            .await
+            .unwrap();
+    }
+    t.store
+        .fork(SessionFork {
+            parent: sid(),
+            child: SessionId::new("sess_2"),
+            created_at_ms: 36_000,
+            through: Some(MessageId::new("msg_a3")),
+            kind: Default::default(),
+            selection: selection(),
+            mode: PermissionMode::AcceptEdits,
+            plan: false,
+            execution: None,
+        })
+        .await
+        .unwrap();
+
+    let parent = t.store.load(&sid()).await.unwrap();
+    let child = t.store.load(&SessionId::new("sess_2")).await.unwrap();
+    // The child's window opens like the parent's: boundary, announcements, summary.
+    let kinds: Vec<&str> = child
+        .messages
+        .iter()
+        .take(4)
+        .map(|message| match message {
+            Message::System(_) => "boundary",
+            Message::Attachment(attachment) => attachment.source.as_str(),
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        ["boundary", "instructions", "session_context", "other"]
+    );
+    // The fork adds its own marker row at the end.
+    assert_eq!(child.messages.len(), parent.messages.len() + 1);
+    // The declaration names rows of the child, not of the parent.
+    let own: Vec<Value> = t
+        .rows("select id from message where session_id = 'sess_2'")
+        .into_iter()
+        .map(|row| row[0].clone())
+        .collect();
+    let declared = json_rows(
+        &t,
+        "select data from part where session_id = 'sess_2' and json_extract(data, '$.type') = 'compaction'",
+    );
+    let ids = declared[0]["metadata"]["compactLeadingMessageIds"]
+        .as_array()
+        .unwrap();
+    assert_eq!(ids.len(), 2);
+    assert!(ids.iter().all(|id| own.contains(id)));
+    assert!(ids.iter().all(|id| id != "msg_rules" && id != "msg_git"));
+}
