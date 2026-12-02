@@ -82,6 +82,6 @@ mod tests {
             neutralize_nested("<system-reminders> <b> < /system-reminder> <"),
             "<system-reminders> <b> < /system-reminder> <"
         );
-        assert_eq!(neutralize_nested("no tags — ünï"), "no tags — ünï");
+        assert_eq!(neutralize_nested("no tags, ünï"), "no tags, ünï");
     }
 }
