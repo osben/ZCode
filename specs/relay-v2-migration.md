@@ -570,6 +570,19 @@ Desktop (owner: `packages/desktop/src/main/web-remote-relay`):
   service under the key `fork_web-remote-control:device-key` (never `setting.json`).
 - In `device-key` mode the login gate is replaced by the device identity (user id = derived `dk:` id), so an
   API-key-only user can start remote control. On 4012 the bearer retries once with the secret.
+- Registered device record (2026-12-02): in `device-key` mode the record (`deviceSid`, user id, endpoint
+  origin) lives in the credential entry `fork_web-remote-control:relay-v2-device`, next to the key it
+  belongs to, never in the shared `setting.json` key `webRemoteControlRelayV2Device`. The upstream app
+  writes that key for its own relay (`zai-jwt`, z.ai user id), so sharing it made each build see the
+  other's record, register a new device on every start and never delete the old one, until the relay's
+  per-user device cap answered 429 and the start failed as `relay-unavailable`. `zai-jwt` mode keeps the
+  upstream key unchanged.
+- Before registering a new device in `device-key` mode, Desktop lists the relay devices of its own
+  `dk:` user and deletes the offline ones with the same `device_mid` (orphans from earlier starts). A
+  failed list or delete only logs a warning; registration still runs.
+- Legacy pre-V2 cleanup reports "re-pair required" only when a legacy settings field or the legacy
+  pass-hash credential actually existed. The credential service answers `null` for a missing entry, and
+  treating that as present showed the re-pair notice on every start.
 - The relay JWT cache is keyed by `(relayOrigin, user id)`. The QR gets a fresh pairing code from
   `/pairing` each time it is built and every 240 s while shown; the start result waits for the first one,
   and a relay that refuses to issue it fails the start instead of showing a QR the phone cannot use.
