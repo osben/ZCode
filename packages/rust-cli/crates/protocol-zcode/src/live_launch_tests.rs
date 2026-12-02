@@ -170,10 +170,11 @@ async fn a_live_fork_summary_carries_its_parent_but_a_subagent_does_not() {
     let (peer, _writer) = connection::start(out, &scope.spawner(), Options::default());
     let context = Arc::new(Context::new(peer, Arc::new(FixedClock(5))));
     let topics = Arc::new(Topics::new(context.clone(), &scope.spawner()));
-    let summary_of = |kind: SessionKind, parent: Option<&str>| {
+    let summary_with = |kind: SessionKind, parent: Option<&str>, messages: Vec<Message>| {
         let mut view = view();
         view.meta.kind = kind;
         view.meta.parent = parent.map(SessionId::new);
+        view.messages = messages;
         let handle = Arc::new(Handle {
             id: SessionId::new("s1"),
         });
@@ -188,6 +189,8 @@ async fn a_live_fork_summary_carries_its_parent_but_a_subagent_does_not() {
         )
         .summary()
     };
+    let summary_of =
+        |kind: SessionKind, parent: Option<&str>| summary_with(kind, parent, Vec::new());
     assert_eq!(
         summary_of(SessionKind::Fork, Some("parent-1"))["parentSessionId"],
         "parent-1"
@@ -199,6 +202,18 @@ async fn a_live_fork_summary_carries_its_parent_but_a_subagent_does_not() {
     );
     assert!(
         summary_of(SessionKind::Interactive, None)
+            .get("parentSessionId")
+            .is_none()
+    );
+    // A selection side chat has kind Fork too, but its copied history ends in the boundary reminder: no parent is reported.
+    let boundary = Message::Attachment(rust_cli_kernel_api::message::AttachmentMessage {
+        id: MessageId::new("boundary"),
+        source: rust_cli_kernel_api::store::SELECTION_SIDE_CHAT_SOURCE.to_owned(),
+        text: String::new(),
+        data: serde_json::Value::Null,
+    });
+    assert!(
+        summary_with(SessionKind::Fork, Some("parent-1"), vec![boundary])
             .get("parentSessionId")
             .is_none()
     );

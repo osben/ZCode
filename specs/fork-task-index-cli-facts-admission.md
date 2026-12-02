@@ -44,7 +44,7 @@ snapshot paths write only organization columns. The row stayed invisible, and
    has a host, the ACK claim (`prepareForkedSession`) finds nothing to claim, and the child
    keeps `project_id` and `forked_from_task_id` null (cold summaries already carry the
    parent, see above). The parent is reported only for
-   a `fork` session (`SessionKind::Fork` with a stored parent), never for a subagent.
+   a `fork` session (`SessionKind::Fork` with a stored parent), never for a subagent or a selection side chat. A side chat is a hidden child of its parent, not a forked task; the Rust agent recognizes it by the side-chat boundary reminder in its history.
 6. Summary-driven writes for one task run in arrival order
    (`serializeSummaryWrite`): a handler's follow-up `applyAgentPatch` writes the same
    title/status/updatedAt as the CLI facts, so it must not land after the next

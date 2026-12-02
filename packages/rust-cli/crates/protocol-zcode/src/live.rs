@@ -256,6 +256,14 @@ impl Live {
                 .parent
                 .as_ref()
                 .filter(|_| view.meta.kind == rust_cli_kernel_api::store::SessionKind::Fork)
+                // A selection side chat is a hidden child of its parent, not a forked task (it also has kind Fork): the
+                // history it copied ends in the side-chat boundary reminder, which marks it.
+                .filter(|_| {
+                    !view.messages.iter().any(|message| {
+                        matches!(message, rust_cli_kernel_api::message::Message::Attachment(attachment)
+                            if attachment.source == rust_cli_kernel_api::store::SELECTION_SIDE_CHAT_SOURCE)
+                    })
+                })
                 .map(|parent| parent.as_str().to_owned()),
             handle,
             state: Mutex::new(State {
