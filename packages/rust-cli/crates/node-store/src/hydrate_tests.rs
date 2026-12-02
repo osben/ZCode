@@ -187,6 +187,7 @@ fn kernel_text(message: &Message) -> Vec<Value> {
                     ContentBlock::Thinking {
                         thinking,
                         signature,
+                        ..
                     } => Some(json!({"text": thinking,
                         "options": signature.as_ref().map(|s| json!({"anthropic": {"signature": s}}))})),
                     ContentBlock::RedactedThinking { data } => Some(json!({"text": "",

@@ -214,10 +214,13 @@ pub(crate) async fn assemble(
     // 摘要请求不写缓存（context.md §3 第 7 条）。
     shape.normalize.skip_cache_write = *source == QuerySource::Compact;
     let max_tokens = shape.max_tokens;
+    let mut messages = normalize(active.iter().map(AsRef::as_ref), &shape.normalize);
+    // Fork: a Responses reasoning ciphertext goes back only to the provider and model that produced it.
+    crate::reasoning_origin::unbind_foreign(&mut messages, selection);
     let request = ModelRequest {
         selection: selection.clone(),
         system,
-        messages: normalize(active.iter().map(AsRef::as_ref), &shape.normalize),
+        messages,
         tools: wired.definitions,
         tool_choice: None,
         max_tokens: shape.max_tokens,

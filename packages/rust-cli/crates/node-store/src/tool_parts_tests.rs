@@ -87,6 +87,7 @@ async fn tool_calls_and_results_read_back_as_kernel_messages() {
     let thinking = ContentBlock::Thinking {
         thinking: "look".into(),
         signature: Some("sig".into()),
+        openai: None,
     };
     let facts = vec![
         user("msg_ru_u1", "Read two files"),

@@ -99,6 +99,7 @@ fn text_thinking_and_tool_use_map_to_model_events() {
                 block: ContentBlock::Thinking {
                     thinking: String::new(),
                     signature: Some(String::new()),
+                    openai: None,
                 },
             },
             delta(0, BlockDelta::Thinking("Let me ".to_owned())),

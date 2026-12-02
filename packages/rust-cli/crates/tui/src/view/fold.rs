@@ -420,7 +420,7 @@ impl Transcript {
                 self.count_live(&text);
                 return;
             }
-            BlockDelta::Signature(_) => return,
+            BlockDelta::Signature(_) | BlockDelta::OpenAiReasoning(_) => return,
         };
         if self
             .segment

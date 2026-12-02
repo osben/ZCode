@@ -358,6 +358,7 @@ async fn thinking_keeps_its_signature() {
             ContentBlock::Thinking {
                 thinking: "The user wants a greeting.".to_owned(),
                 signature: Some("EqQBCkYIBxgCKkB".to_owned()),
+                openai: None,
             },
             ContentBlock::RedactedThinking {
                 data: "EmwKAhgB".to_owned()

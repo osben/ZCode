@@ -1184,6 +1184,10 @@ mod hydrate_tests;
 mod external_tools_tests;
 
 #[cfg(test)]
+#[path = "openai_reasoning_tests.rs"]
+mod openai_reasoning_tests;
+
+#[cfg(test)]
 #[path = "title_tests.rs"]
 mod title_tests;
 

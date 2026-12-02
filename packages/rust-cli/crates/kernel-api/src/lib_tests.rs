@@ -37,6 +37,7 @@ fn assistant() -> Message {
             ContentBlock::Thinking {
                 thinking: "plan".to_owned(),
                 signature: Some("sig".to_owned()),
+                openai: None,
             },
             ContentBlock::ToolUse {
                 id: ToolUseId::new("toolu_1"),

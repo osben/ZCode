@@ -136,6 +136,7 @@ pub(crate) fn block(block: &ContentBlock) -> Value {
         ContentBlock::Thinking {
             thinking,
             signature,
+            ..
         } => {
             let mut value = json!({"type": "thinking", "thinking": thinking});
             if let Some(signature) = signature {

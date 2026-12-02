@@ -292,3 +292,32 @@ async fn an_unavailable_plan_service_is_retried() {
     assert_eq!(requests[1].header("authorization"), Some("Bearer token-1"));
     assert!(endpoints.rejected.lock().unwrap().is_empty());
 }
+
+/// Fork (specs/fork-rust-responses-reasoning-replay.md): the plan replays the previous reply's reasoning item, and a
+/// rejected ciphertext is resent once without it, after the plan's own error codes are checked.
+#[tokio::test]
+async fn the_plan_replays_reasoning_and_repairs_a_rejected_ciphertext() {
+    use super::openai::{REPLAYED, follow_up, reasoning_reply};
+    let server = Fixture::start(vec![
+        reasoning_reply("rs_1", "gAAA"),
+        plan_error(400, "invalid_encrypted_content"),
+        completed(),
+    ])
+    .await;
+    let endpoints = Plan::new(format!("{}/v1", server.url()), None);
+    let model = model(endpoints, 2).await;
+    let reply = assemble(&collect(&model, request("hi", QuerySource::MainThread)).await);
+    let events = collect(&model, follow_up(reply)).await;
+    assert!(events.iter().all(Result::is_ok), "{events:?}");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[1].body.contains(REPLAYED), "{}", requests[1].body);
+    assert!(
+        !requests[2].body.contains(r#""type":"reasoning""#),
+        "{}",
+        requests[2].body
+    );
+    // The repair is no renewal: the resend keeps the credential of the rejected send.
+    assert_eq!(requests[1].header("authorization"), Some("Bearer token-2"));
+    assert_eq!(requests[2].header("authorization"), Some("Bearer token-2"));
+}

@@ -9,12 +9,12 @@
 //! | user 的 text / image                    | [`Item::User`] 的文本 / 图片片段（fork：相邻的 user 不合并）       |
 //! | user 的 tool_result                     | [`Item::ToolResult`]（文本连接）；结果里的图片与 PDF 放进紧随的 user 片段 |
 //! | assistant 的 text / tool_use            | [`Item::Assistant`] 的正文与函数调用（参数是 JSON 文本）          |
-//! | assistant 的 thinking                   | 正文进 `reasoning`；签名与 redacted_thinking 丢弃                  |
+//! | assistant 的 thinking                   | 正文进 `reasoning`；签名与 redacted_thinking 丢弃；fork：块与 Responses 推理项进 `segments` |
 //! | 块上的 `cache_control`、消息级 `output_config` | 丢弃                                                        |
 
 use rust_cli_base::js::json::stringify;
 use rust_cli_kernel_api::message::{
-    ContentBlock, ImageSource, ToolResultContent, tool_reference_text,
+    ContentBlock, ImageSource, OpenAiReasoning, ToolResultContent, tool_reference_text,
 };
 use rust_cli_kernel_api::model::{ApiMessage, ApiRole, ModelError, SystemBlock};
 
@@ -37,6 +37,16 @@ pub(crate) struct Call {
     pub arguments: String,
 }
 
+/// Fork: one thinking block of an assistant message, in block order, for the Responses replay
+/// (specs/fork-rust-responses-reasoning-replay.md rule 7).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Segment {
+    pub text: String,
+    pub item: Option<Box<OpenAiReasoning>>,
+    /// Text or a tool call comes after it in the same message.
+    pub followed: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Item {
     System(String),
@@ -45,6 +55,8 @@ pub(crate) enum Item {
         text: String,
         reasoning: String,
         calls: Vec<Call>,
+        /// Fork: the thinking blocks with their Responses reasoning items. Chat Completions read only `reasoning`.
+        segments: Vec<Segment>,
     },
     ToolResult {
         call_id: String,
@@ -95,15 +107,38 @@ pub(crate) fn items(
             ApiRole::Assistant => {
                 push_user(&mut out, std::mem::take(&mut reminders));
                 let (mut text, mut reasoning, mut calls) = (String::new(), String::new(), vec![]);
+                let mut segments: Vec<Segment> = Vec::new();
+                let follow = |segments: &mut Vec<Segment>| {
+                    for segment in segments.iter_mut() {
+                        segment.followed = true;
+                    }
+                };
                 for content in message.content {
                     match content.block {
-                        ContentBlock::Text { text: more } => text.push_str(&more),
-                        ContentBlock::Thinking { thinking, .. } => reasoning.push_str(&thinking),
-                        ContentBlock::ToolUse { id, name, input } => calls.push(Call {
-                            id: id.as_str().to_owned(),
-                            name,
-                            arguments: stringify(&input),
-                        }),
+                        ContentBlock::Text { text: more } => {
+                            if !more.is_empty() {
+                                follow(&mut segments);
+                            }
+                            text.push_str(&more);
+                        }
+                        ContentBlock::Thinking {
+                            thinking, openai, ..
+                        } => {
+                            reasoning.push_str(&thinking);
+                            segments.push(Segment {
+                                text: thinking,
+                                item: openai,
+                                followed: false,
+                            });
+                        }
+                        ContentBlock::ToolUse { id, name, input } => {
+                            follow(&mut segments);
+                            calls.push(Call {
+                                id: id.as_str().to_owned(),
+                                name,
+                                arguments: stringify(&input),
+                            });
+                        }
                         // 服务端工具的块在 OpenAI 协议里没有对应物，不回放（model.md §10）。
                         ContentBlock::RedactedThinking { .. }
                         | ContentBlock::ServerToolUse { .. }
@@ -126,6 +161,7 @@ pub(crate) fn items(
                     text,
                     reasoning,
                     calls,
+                    segments,
                 });
             }
         }

@@ -358,6 +358,9 @@ pub enum BlockDelta {
     Thinking(String),
     Signature(String),
     InputJson(String),
+    /// Fork: the reasoning item's id and ciphertext, sent once when an OpenAI Responses reasoning item is done
+    /// (specs/fork-rust-responses-reasoning-replay.md rule 4).
+    OpenAiReasoning(Box<crate::message::OpenAiReasoning>),
 }
 
 /// 模型流事件（与 Anthropic SSE 事件一一对应；其他协议由适配器转成这个形状）。

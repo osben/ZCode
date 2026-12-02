@@ -92,8 +92,8 @@ Rust omits the key; both fall back to the last level), map: the template map}`; 
 19. Rust ChatGPT shaping (fork-rust-chatgpt-plan.md rule 13) keeps `include` when the model is an AI SDK reasoning
     model **or** the option patches wrote `reasoning`, matching Node. `openai_reasoning_model` and the system
     prompt role are unchanged for every provider.
-20. Lowering returned reasoning items into the next turn's `input` is out of scope; Rust does not do it today for
-    any OpenAI provider (Node's transform does). Separate change.
+20. Lowering returned reasoning items into the next turn's `input` was out of scope here; zcode-rs now does it
+    for every OpenAI Responses provider: [fork-rust-responses-reasoning-replay.md](fork-rust-responses-reasoning-replay.md).
 
 ## Event order
 

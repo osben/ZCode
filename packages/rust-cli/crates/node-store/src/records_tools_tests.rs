@@ -197,6 +197,7 @@ async fn replay(t: &TestStore) -> Vec<Message> {
     let thinking = ContentBlock::Thinking {
         thinking: "Check the other file".into(),
         signature: Some("sig-2".into()),
+        openai: None,
     };
     let second = vec![thinking, tool_use("toolu_c", "Read", missing)];
     let second = step(

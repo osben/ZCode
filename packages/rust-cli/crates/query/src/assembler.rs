@@ -1,6 +1,6 @@
 //! 把模型流事件组装成一条 assistant 消息（在 `content_block_stop` 时产出完整块）。
 
-use rust_cli_kernel_api::message::{ContentBlock, StopReason, Usage};
+use rust_cli_kernel_api::message::{ContentBlock, OpenAiReasoning, StopReason, Usage};
 use rust_cli_kernel_api::model::{BlockDelta, ModelError, ModelEvent};
 use rust_cli_kernel_api::unparsed_input;
 use serde_json::Value;
@@ -12,6 +12,7 @@ enum Partial {
     Thinking {
         thinking: String,
         signature: Option<String>,
+        openai: Option<Box<OpenAiReasoning>>,
     },
     ToolUse {
         block: ContentBlock,
@@ -61,9 +62,11 @@ impl Assembler {
                     ContentBlock::Thinking {
                         thinking,
                         signature,
+                        openai,
                     } => Partial::Thinking {
                         thinking,
                         signature,
+                        openai,
                     },
                     block @ ContentBlock::ToolUse { .. } => Partial::ToolUse {
                         block,
@@ -86,6 +89,10 @@ impl Assembler {
                     (Partial::Thinking { signature, .. }, BlockDelta::Signature(value)) => {
                         signature.get_or_insert_with(String::new).push_str(&value);
                     }
+                    // Fork: the Responses reasoning item (specs/fork-rust-responses-reasoning-replay.md rule 6).
+                    (Partial::Thinking { openai, .. }, BlockDelta::OpenAiReasoning(item)) => {
+                        *openai = Some(item);
+                    }
                     (Partial::ToolUse { json, .. }, BlockDelta::InputJson(more)) => {
                         json.push_str(&more);
                     }
@@ -102,9 +109,11 @@ impl Assembler {
                     Some(Partial::Thinking {
                         thinking,
                         signature,
+                        openai,
                     }) => ContentBlock::Thinking {
                         thinking,
                         signature,
+                        openai,
                     },
                     Some(Partial::ToolUse { block, json }) => finish_tool_use(block, &json),
                     Some(Partial::Other(block) | Partial::Done(block)) => block,

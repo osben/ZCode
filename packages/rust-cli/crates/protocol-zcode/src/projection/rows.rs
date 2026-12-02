@@ -48,7 +48,7 @@ impl Projection {
                 self.streaming_tool_input(turn, response, index, text, now, out);
                 return;
             }
-            BlockDelta::Signature(_) => return,
+            BlockDelta::Signature(_) | BlockDelta::OpenAiReasoning(_) => return,
         };
         if let Some(current) = &mut self.turn {
             current.response = Some(response);

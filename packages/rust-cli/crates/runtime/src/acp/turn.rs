@@ -891,6 +891,7 @@ impl Turn<'_> {
                 Kind::Thinking => ContentBlock::Thinking {
                     thinking: text,
                     signature: None,
+                    openai: None,
                 },
             })
             .collect();

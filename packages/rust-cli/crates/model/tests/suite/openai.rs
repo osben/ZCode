@@ -107,6 +107,7 @@ async fn chat_completions_stream_text_and_tool_calls() {
             ContentBlock::Thinking {
                 thinking: "hm".to_owned(),
                 signature: None,
+                openai: None,
             },
             ContentBlock::Text {
                 text: "Reading.".to_owned(),
@@ -276,4 +277,152 @@ async fn text_only_models_get_image_placeholders() {
         "{}",
         requests[1].body
     );
+}
+
+/// Fork (specs/fork-rust-responses-reasoning-replay.md): a reasoning item, then the text that follows it.
+pub(super) fn reasoning_reply(item_id: &str, ciphertext: &str) -> Reply {
+    sse(
+        &[
+            json!({"type": "response.created", "response": {"id": "r1", "model": models::GPT_5_4}}),
+            json!({"type": "response.output_item.added", "output_index": 0, "item": {"id": item_id, "type": "reasoning"}}),
+            json!({"type": "response.reasoning_summary_text.delta", "output_index": 0, "item_id": item_id, "delta": "plan"}),
+            json!({"type": "response.output_item.done", "output_index": 0, "item": {"id": item_id, "type": "reasoning",
+                "summary": [{"type": "summary_text", "text": "plan"}], "encrypted_content": ciphertext}}),
+            json!({"type": "response.output_item.added", "output_index": 1, "item": {"id": "m1", "type": "message"}}),
+            json!({"type": "response.output_text.delta", "output_index": 1, "item_id": "m1", "delta": "Looking."}),
+            json!({"type": "response.output_item.done", "output_index": 1, "item": {"id": "m1", "type": "message"}}),
+            json!({"type": "response.completed", "response": {"usage": {"input_tokens": 5, "output_tokens": 1}}}),
+        ],
+        false,
+    )
+}
+
+/// The first request, its reply as the assistant turn, then a new user turn.
+pub(super) fn follow_up(reply: Vec<ContentBlock>) -> rust_cli_kernel_api::model::ModelRequest {
+    use rust_cli_kernel_api::model::{ApiContent, ApiMessage, ApiRole};
+    let message = |role, blocks: Vec<ContentBlock>| ApiMessage {
+        role,
+        content: blocks
+            .into_iter()
+            .map(|block| ApiContent {
+                block,
+                cache_control: None,
+                meta: false,
+            })
+            .collect(),
+        output_config: None,
+    };
+    let mut next = request("hi", QuerySource::MainThread);
+    next.messages.push(message(ApiRole::Assistant, reply));
+    next.messages.push(message(
+        ApiRole::User,
+        vec![ContentBlock::Text {
+            text: "go on".to_owned(),
+        }],
+    ));
+    next
+}
+
+pub(super) const REPLAYED: &str = concat!(
+    r#"{"type":"reasoning","id":"rs_1","encrypted_content":"gAAA","summary":[{"type":"summary_text","text":"plan"}]},"#,
+    r#"{"role":"assistant","content":[{"type":"output_text","text":"Looking."}]}"#,
+);
+
+#[tokio::test]
+async fn responses_replay_the_reasoning_item_of_the_previous_reply() {
+    let server = Fixture::start(vec![
+        reasoning_reply("rs_1", "gAAA"),
+        reasoning_reply("rs_2", "gBBB"),
+    ])
+    .await;
+    let model = model(endpoint(
+        WireProtocol::OpenAiResponses,
+        format!("{}/v1", server.url()),
+    ))
+    .await;
+    let first = collect(&model, request("hi", QuerySource::MainThread)).await;
+    assert!(first.iter().all(Result::is_ok), "{first:?}");
+    let reply = assemble(&first);
+    let events = collect(&model, follow_up(reply)).await;
+    assert!(events.iter().all(Result::is_ok), "{events:?}");
+    let requests = server.requests();
+    assert!(
+        !requests[0].body.contains(r#""type":"reasoning""#),
+        "{}",
+        requests[0].body
+    );
+    assert!(requests[1].body.contains(REPLAYED), "{}", requests[1].body);
+}
+
+#[tokio::test]
+async fn a_rejected_ciphertext_is_resent_once_without_reasoning_and_left_out_later() {
+    let rejected = || {
+        Reply::new(400).send(
+            json!({"error": {"message": "The encrypted content for item rs_1 could not be verified.",
+                "type": "invalid_request_error", "code": "invalid_encrypted_content"}})
+            .to_string(),
+        )
+    };
+    let server = Fixture::start(vec![
+        reasoning_reply("rs_1", "gAAA"),
+        rejected(),
+        reasoning_reply("rs_2", "gBBB"),
+        reasoning_reply("rs_3", "gCCC"),
+    ])
+    .await;
+    let model = model(endpoint(
+        WireProtocol::OpenAiResponses,
+        format!("{}/v1", server.url()),
+    ))
+    .await;
+    let reply = assemble(&collect(&model, request("hi", QuerySource::MainThread)).await);
+    let events = collect(&model, follow_up(reply.clone())).await;
+    assert!(events.iter().all(Result::is_ok), "{events:?}");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[1].body.contains(REPLAYED), "{}", requests[1].body);
+    assert!(
+        !requests[2].body.contains(r#""type":"reasoning""#),
+        "{}",
+        requests[2].body
+    );
+    assert!(
+        requests[2].body.contains(r#""text":"Looking.""#),
+        "{}",
+        requests[2].body
+    );
+    // The next request with the same history leaves the rejected item out before it is sent.
+    let events = collect(&model, follow_up(reply)).await;
+    assert!(events.iter().all(Result::is_ok), "{events:?}");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 4);
+    assert!(!requests[3].body.contains("gAAA"), "{}", requests[3].body);
+}
+
+#[tokio::test]
+async fn a_second_rejection_ends_the_request() {
+    let rejected = || {
+        Reply::new(400).send(
+            json!({"error": {"message": "encrypted content has expired", "type": "invalid_request_error"}})
+                .to_string(),
+        )
+    };
+    let server = Fixture::start(vec![
+        reasoning_reply("rs_1", "gAAA"),
+        rejected(),
+        rejected(),
+    ])
+    .await;
+    let model = model(endpoint(
+        WireProtocol::OpenAiResponses,
+        format!("{}/v1", server.url()),
+    ))
+    .await;
+    let reply = assemble(&collect(&model, request("hi", QuerySource::MainThread)).await);
+    let events = collect(&model, follow_up(reply)).await;
+    assert!(
+        matches!(events.last(), Some(Err(error)) if matches!(error.peel(), ModelError::InvalidRequest { .. })),
+        "{events:?}"
+    );
+    assert_eq!(server.requests().len(), 3);
 }

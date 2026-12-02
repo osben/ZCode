@@ -108,6 +108,8 @@ pub(crate) struct Route {
     pub endpoints: Arc<dyn ModelEndpoints>,
     pub clock: Arc<dyn Clock>,
     pub options: RouteOptions,
+    /// Fork: reasoning item ids the server rejected (specs/fork-rust-responses-reasoning-replay.md rule 13).
+    pub rejected_reasoning: reasoning_replay::RejectedReasoning,
 }
 
 impl Route {
@@ -397,6 +399,9 @@ impl Start {
             .map(|recorder| {
                 Trail::for_request(recorder, &request, &endpoint, profile.name, route.trace())
             });
+        if endpoint.protocol == WireProtocol::OpenAiResponses {
+            route.rejected_reasoning.leave_out(&mut request.messages);
+        }
         let encoded = protocol.encode(&endpoint, request, profile)?;
         let limits = route.options.idle.limits(profile.byte_idle);
         Ok(Connect {
@@ -419,6 +424,7 @@ impl Start {
             resent: false,
             renewed: false,
             renewals: 0,
+            replay_repaired: false,
             endpoint_fresh: true,
             notified: false,
             limits,
@@ -501,6 +507,10 @@ pub(crate) struct Connect {
     /// Fork (slice 3 layer B): the ticket renewals this request has made. A renewal is a send that spends no retry
     /// budget, so the send ordinal of the model-io trace is `attempt + renewals`, which stays unique per send.
     renewals: u32,
+    /// Fork: the request was resent once without its reasoning items after the server rejected their ciphertext
+    /// (specs/fork-rust-responses-reasoning-replay.md rule 12). Like a renewal, that send spends no retry budget, so it
+    /// counts in the model-io send ordinal ([`Connect::send_ordinal`]).
+    replay_repaired: bool,
     /// Fork: the endpoint was resolved right before this send (the first send, or a renewal that named the rejected
     /// credential). Every other send of a ticket resolves it again at the send boundary, after the backoff and admission
     /// waits and on every resend path (retry, watchdog, G), as Node refreshes before each HTTP attempt.
@@ -584,7 +594,7 @@ impl Connect {
         let mut tape = self
             .trail
             .as_ref()
-            .map(|trail| trail.tape(self.attempt + self.renewals, &http));
+            .map(|trail| trail.tape(self.send_ordinal(), &http));
         // Fork: compressed after the tape, so the model-io trace keeps the plain body (rule 14).
         if let Some(limit) = self.endpoint.compress_body_over
             && http.body.len() > limit
@@ -630,13 +640,24 @@ impl Connect {
                         if let Some(tape) = &mut tape {
                             tape.text(status, &headers, &body);
                         }
-                        errors::classify_response(
+                        let verdict = errors::classify_response(
                             self.route.refusal_vendor(&self.endpoint),
                             self.endpoint.protocol,
                             (status, &headers),
                             &body,
                             now(self.route.clock.as_ref()),
-                        )
+                        );
+                        if !self.replay_repaired
+                            && self.endpoint.protocol == WireProtocol::OpenAiResponses
+                            && reasoning_replay::rejected(status, &body)
+                            && let Some((stripped, ids)) =
+                                reasoning_replay::strip(&self.encoded.body)
+                        {
+                            let (notice, connect) =
+                                self.resend_without_reasoning(stripped, ids, verdict, tape);
+                            return Outcome::Retry(notice, connect, Duration::ZERO);
+                        }
+                        verdict
                     }
                     Some(Err(error)) => errors::classify_transport(&error),
                 }
@@ -716,3 +737,6 @@ impl Connect {
 
 #[path = "retry.rs"]
 mod retry;
+
+mod reasoning_replay;
+pub(crate) use reasoning_replay::RejectedReasoning;

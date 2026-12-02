@@ -156,6 +156,7 @@ async fn thinking_or_blank_text_is_no_answer() {
         ContentBlock::Thinking {
             thinking: String::new(),
             signature: None,
+            openai: None,
         },
     );
     let blank = open(

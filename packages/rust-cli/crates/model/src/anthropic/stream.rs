@@ -141,6 +141,7 @@ impl AnthropicStream {
                 Some(ContentBlock::Thinking {
                     thinking: String::new(),
                     signature: Some(String::new()),
+                    openai: None,
                 }),
             ),
             "redacted_thinking" => {

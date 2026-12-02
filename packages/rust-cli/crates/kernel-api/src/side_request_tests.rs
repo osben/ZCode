@@ -228,6 +228,7 @@ fn events() -> Vec<ModelEvent> {
             block: ContentBlock::Thinking {
                 thinking: String::new(),
                 signature: None,
+                openai: None,
             },
         },
         ModelEvent::BlockDelta {

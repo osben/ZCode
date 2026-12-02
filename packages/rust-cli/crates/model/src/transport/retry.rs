@@ -119,6 +119,51 @@ impl Connect {
         Ok((notice, self, delay))
     }
 
+    /// The model-io ordinal of the next send: the retries plus the sends that spend no retry budget (ticket renewals and
+    /// the reasoning replay repair), so it stays unique per send.
+    pub(super) fn send_ordinal(&self) -> u32 {
+        self.attempt + self.renewals + u32::from(self.replay_repaired)
+    }
+
+    /// Fork (specs/fork-rust-responses-reasoning-replay.md rules 12 and 13): the server rejected the replayed
+    /// reasoning ciphertext. The request is resent at once with `body` (the encoded body without its reasoning items),
+    /// once per request and without spending the retry budget; the removed ids are left out of later requests. A second
+    /// rejection goes through [`Connect::fail`] like any 400.
+    pub(super) fn resend_without_reasoning(
+        mut self: Box<Self>,
+        body: Vec<u8>,
+        ids: Vec<String>,
+        verdict: Verdict,
+        tape: Option<Tape>,
+    ) -> (ModelNotice, Box<Self>) {
+        self.settle_attempt(AttemptSignal::of_failure(&verdict.error, None));
+        end(tape, End::Failed(verdict.error.clone(), Some(0)));
+        let send = self.send_ordinal();
+        self.encoded.body = body.into();
+        self.replay_repaired = true;
+        let removed = ids.len();
+        self.route.rejected_reasoning.remember(ids);
+        let max_retries = self.route.options.retry.max_retries;
+        tracing::warn!(
+            event = "model.attempt.failed",
+            model = %self.selection.model,
+            attempt = send,
+            max_retries,
+            delay_ms = 0_u64,
+            error = %verdict.error,
+            removed,
+            "replayed reasoning was rejected; resending without it"
+        );
+        let notice = ModelNotice::Retrying {
+            attempt: self.attempt,
+            max_retries,
+            delay_ms: 0,
+            error: verdict.error,
+        };
+        self.notified = true;
+        (notice, self)
+    }
+
     /// The ticket the attempt was sent on, as its endpoint named it. None when the header is absent or empty: an empty
     /// id is not a ticket the Host issued, so it is never asked to renew.
     fn refused_ticket(&self) -> Option<String> {
@@ -163,7 +208,7 @@ impl Connect {
             }
         }
         // The refused send's model-io ordinal (`attempt + renewals`, before this renewal counts).
-        let send = self.attempt + self.renewals;
+        let send = self.send_ordinal();
         self.renewals += 1;
         let max_retries = self.route.options.retry.max_retries;
         // The renewal is a send with no backoff and no spent budget: the debug event is the only trace of it. The ticket

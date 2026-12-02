@@ -111,6 +111,7 @@ fn block(out: &mut String, block: &ContentBlock) -> Result<(), ModelError> {
         ContentBlock::Thinking {
             thinking,
             signature,
+            ..
         } => {
             kind(out, "thinking");
             text_field(out, "thinking", thinking);

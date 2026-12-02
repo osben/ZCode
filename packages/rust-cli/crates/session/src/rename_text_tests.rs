@@ -58,6 +58,7 @@ fn the_conversation_keeps_user_and_assistant_text_only() {
                 ContentBlock::Thinking {
                     thinking: "hidden".to_owned(),
                     signature: None,
+                    openai: None,
                 },
                 text("I will look."),
                 ContentBlock::ToolUse {

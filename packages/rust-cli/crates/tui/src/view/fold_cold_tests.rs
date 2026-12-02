@@ -91,6 +91,7 @@ fn a_cold_view_rebuilds_rows_with_tool_results() {
                         ContentBlock::Thinking {
                             thinking: "plan".into(),
                             signature: None,
+                            openai: None,
                         },
                         tool_use("tu1", "Bash"),
                     ],

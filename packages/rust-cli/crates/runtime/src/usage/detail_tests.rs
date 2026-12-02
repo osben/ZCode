@@ -96,6 +96,7 @@ fn history() -> Vec<Message> {
             ContentBlock::Thinking {
                 thinking: "hmm".to_owned(),
                 signature: None,
+                openai: None,
             },
             text("Looking."),
             call("t1", "Read"),

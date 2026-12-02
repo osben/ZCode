@@ -244,6 +244,7 @@ fn thinking(sender: &mpsc::UnboundedSender<Item>, text: &str) {
                 block: ContentBlock::Thinking {
                     thinking: String::new(),
                     signature: None,
+                    openai: None,
                 },
             }),
             Ok(ModelEvent::BlockDelta {

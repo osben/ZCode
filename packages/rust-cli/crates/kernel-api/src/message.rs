@@ -36,6 +36,10 @@ pub enum ContentBlock {
         thinking: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         signature: Option<String>,
+        /// Fork: the OpenAI Responses reasoning item this block came from (specs/fork-rust-responses-reasoning-replay.md).
+        /// Boxed: rare, and every message block pays for the field's size.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        openai: Option<Box<OpenAiReasoning>>,
     },
     RedactedThinking {
         data: String,
@@ -73,6 +77,35 @@ pub enum ContentBlock {
     /// rule 5), stored as Node's `tool` part with `metadata.externalAgent`. It is a record for the App only: the model
     /// never sees it (`query::normalize` drops it). Boxed: rare, and every message block pays for the variant's size.
     ExternalTool(Box<ExternalTool>),
+}
+
+/// Fork: an OpenAI Responses reasoning item (specs/fork-rust-responses-reasoning-replay.md rule 1). Node keeps the same
+/// facts as the reasoning part's `metadata.openai` (`itemId`, `reasoningEncryptedContent`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenAiReasoning {
+    pub item_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encrypted_content: Option<String>,
+    /// The provider and model of the request that produced the item. In memory only: the store keeps it as the
+    /// message's `providerID` and `modelID`, and the cross-model rule (rule 10) keeps a block without it.
+    #[serde(skip)]
+    pub origin: Option<ReasoningOrigin>,
+}
+
+impl OpenAiReasoning {
+    /// The ciphertext, when non-empty (Node `hasOpenAiEncryptedReasoning`).
+    pub fn ciphertext(&self) -> Option<&str> {
+        self.encrypted_content
+            .as_deref()
+            .filter(|content| !content.is_empty())
+    }
+}
+
+/// Fork: the provider and model a reasoning item is bound to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReasoningOrigin {
+    pub provider: String,
+    pub model: String,
 }
 
 /// Fork: one ACP tool or plan row (Node `ExternalAgentToolRows`).

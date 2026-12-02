@@ -202,6 +202,7 @@ fn the_first_content_is_text_reasoning_or_tool_input() {
     assert!(content_starts(&block(ContentBlock::Thinking {
         thinking: "b".into(),
         signature: None,
+        openai: None,
     })));
     assert!(!content_starts(&block(ContentBlock::Text {
         text: String::new()

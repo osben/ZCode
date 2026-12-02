@@ -320,7 +320,9 @@ impl Telemetry {
                 let channel = match delta {
                     BlockDelta::Text(text) => Some(("text", text)),
                     BlockDelta::Thinking(text) => Some(("thought", text)),
-                    BlockDelta::Signature(_) | BlockDelta::InputJson(_) => None,
+                    BlockDelta::Signature(_)
+                    | BlockDelta::InputJson(_)
+                    | BlockDelta::OpenAiReasoning(_) => None,
                 };
                 if let Some((channel, text)) = channel {
                     let first = self
