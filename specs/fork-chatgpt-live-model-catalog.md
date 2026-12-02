@@ -29,7 +29,7 @@ per-account catalog refresh"). Runtime side: [fork-rust-chatgpt-plan.md](fork-ru
    `zcode-builtin.json` files list, in server order: `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`,
    `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`.
 2. Every model rule has `optionSpecs.reasoningLevel`: `values` `["low", "medium", "high", "xhigh"]`, `map`
-   `{"reasoning": {"effort": reasoningLevel}}`, `default` `medium` for `gpt-6-sol`, `gpt-6-luna`,
+   `{"reasoning": {"effort": reasoningLevel}}` (stored multi-line, as every nested bundled map, F98-01), `default` `medium` for `gpt-6-sol`, `gpt-6-luna`,
    `gpt-5.6-terra`, `gpt-5.6-luna`, else `low` (the server's defaults on 2026-12-02). `max` and `ultra` are not in
    the static table: they are offered only when the live catalog lists them for that model, because a level the
    direct route rejects fails every turn (`subscription_sharing_unsupported_capability`, never retried).

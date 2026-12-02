@@ -116,7 +116,7 @@ describe("fork ChatGPT plan catalog entries", () => {
       expect(rule.config.optionSpecs.reasoningLevel).toEqual({
         values: ["low", "medium", "high", "xhigh"],
         default: mediumDefault.has(rule.modelId) ? "medium" : "low",
-        map: '{"reasoning": {"effort": reasoningLevel}}',
+        map: '{\n  "reasoning": {\n    "effort": reasoningLevel\n  }\n}',
       });
       expect(rule.config.properties.contextWindow).toBe(
         longContext.has(rule.modelId) ? 500_000 : 272_000,

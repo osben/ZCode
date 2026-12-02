@@ -383,7 +383,7 @@ fn derivation_applies_the_live_catalog() {
             })
             .map(|rule| rule["config"].clone())
     };
-    let map = r#"{"reasoning": {"effort": reasoningLevel}}"#;
+    let map = "{\n  \"reasoning\": {\n    \"effort\": reasoningLevel\n  }\n}";
     assert_eq!(
         rule(K1, "gpt-6.2-sol").unwrap(),
         json!({"enabled": true, "properties": {"contextWindow": 400000},

@@ -33,7 +33,7 @@ export interface DerivedChatGptPlanAccount {
 
 /** Context window of a live model the template does not know (the plan's common window). */
 const FALLBACK_CONTEXT_WINDOW = 272_000;
-const FALLBACK_REASONING_MAP = '{"reasoning": {"effort": reasoningLevel}}';
+const FALLBACK_REASONING_MAP = '{\n  "reasoning": {\n    "effort": reasoningLevel\n  }\n}';
 
 /**
  * Derive per-account ChatGPT plan provider entries from the builtin catalog template rule.

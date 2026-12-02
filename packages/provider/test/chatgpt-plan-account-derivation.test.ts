@@ -200,7 +200,7 @@ describe("deriveChatGptPlanAccountConfigSnapshot", () => {
         reasoningLevel: {
           values: ["low", "medium", "max"],
           default: "medium",
-          map: '{"reasoning": {"effort": reasoningLevel}}',
+          map: '{\n  "reasoning": {\n    "effort": reasoningLevel\n  }\n}',
         },
       },
     });
@@ -228,7 +228,7 @@ describe("deriveChatGptPlanAccountConfigSnapshot", () => {
               reasoningLevel: {
                 values: ["low", "medium", "high", "xhigh"],
                 default: "low",
-                map: '{"reasoning": {"effort": reasoningLevel}}',
+                map: '{\n  "reasoning": {\n    "effort": reasoningLevel\n  }\n}',
               },
             },
           }),
@@ -249,7 +249,7 @@ describe("deriveChatGptPlanAccountConfigSnapshot", () => {
     expect(spec).toEqual({
       values: ["medium", "high"],
       default: null,
-      map: '{"reasoning": {"effort": reasoningLevel}}',
+      map: '{\n  "reasoning": {\n    "effort": reasoningLevel\n  }\n}',
     });
   });
 

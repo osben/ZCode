@@ -74,7 +74,8 @@ fn catalog_key(key: &str) -> String {
 const CATALOG_VERSION: u64 = 1;
 /// Node `FALLBACK_CONTEXT_WINDOW` / `FALLBACK_REASONING_MAP` (chatgpt-plan-account-derivation.ts).
 const FALLBACK_CONTEXT_WINDOW: u64 = 272_000;
-const FALLBACK_REASONING_MAP: &str = r#"{"reasoning": {"effort": reasoningLevel}}"#;
+const FALLBACK_REASONING_MAP: &str =
+    "{\n  \"reasoning\": {\n    \"effort\": reasoningLevel\n  }\n}";
 
 fn non_empty(value: &Value) -> Option<&str> {
     value.as_str().filter(|text| !text.trim().is_empty())

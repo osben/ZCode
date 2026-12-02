@@ -103,7 +103,8 @@ const FORK_CHATGPT_PLAN_MODELS = [
 
 /** Levels every plan model accepts; `max` / `ultra` come only from the live catalog (fork-chatgpt-live-model-catalog.md rule 2). */
 export const FORK_CHATGPT_PLAN_REASONING_LEVELS = ["low", "medium", "high", "xhigh"] as const;
-export const FORK_CHATGPT_PLAN_REASONING_MAP = '{"reasoning": {"effort": reasoningLevel}}';
+export const FORK_CHATGPT_PLAN_REASONING_MAP =
+  '{\n  "reasoning": {\n    "effort": reasoningLevel\n  }\n}';
 
 export const FORK_CHATGPT_PLAN_PROVIDER_RULE = {
   providerId: CHATGPT_PLAN_PROVIDER_ID,
