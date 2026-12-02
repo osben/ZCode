@@ -13,16 +13,7 @@ use rust_cli_kernel_api::store::{Fact, FactBatch, SessionKind, SessionMeta};
 
 use crate::actor::{Actor, rejected};
 
-/// Node `titleFromInput` 对空输入的标题。Node 在首条输入时才建会话行，所以原会话标题不会为空；本工程
-/// 建会话时就有行，还没有人类输入时标题为空，取同一个缺省值。
-const UNTITLED: &str = rust_cli_kernel_api::title::UNTITLED;
-
-/// Node `buildForkedSessionInput` 的标题：`Fork of <原会话标题>`，原样拼接（2026-10-18 用户确认，
-/// 取代 `/branch` 的 `<第一条输入> (Branch)`，docs/specs/rust-cli/session-lifecycle.md §6.1）。
-pub(crate) fn fork_title(parent: &str) -> String {
-    let parent = if parent.is_empty() { UNTITLED } else { parent };
-    format!("Fork of {parent}")
-}
+use rust_cli_kernel_api::title::fork_title;
 
 /// 换新 ID 复制消息。续写时补的 assistant（session-lifecycle.md §6.3.1）不复制：新会话打开时按同一规则再补，随它的
 /// 第一批提交落库（F70 的缺陷修复把它从复制里去掉；F77 起它落库时是只给模型看的记录）。
