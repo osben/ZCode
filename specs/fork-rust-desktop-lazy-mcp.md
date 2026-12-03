@@ -6,7 +6,7 @@ Status: implemented on `fix/rust-desktop-lazy-mcp-start`.
 
 On v4.0.0-fork.12 (ZCode Preview RS, 2026-12-03) every `zcode-rs app-server --stdio --surface desktop` process
 started each configured stdio MCP server in the same second as the process itself. With the user's global
-`hindsight` server and six agents this was six `node .../mcp-server.js` children at 82 MB each:
+`hindsight` server and six agents this was six hindsight MCP server children (Node processes) at 82 MB each:
 
 | Agent (process cwd)                                    | Runs sessions       |
 | ------------------------------------------------------ | ------------------- |
