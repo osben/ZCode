@@ -15,27 +15,102 @@ use std::sync::{Arc, Mutex, PoisonError};
 pub(crate) struct InFlight {
     requests: Mutex<HashMap<String, usize>>,
     creations: Mutex<HashSet<String>>,
+    /// Fork: the sessions the resident pool is unloading (specs/fork-rust-session-resident-pool.md). A request for one
+    /// waits in [`Self::admit`] until the unload ends, so it never reaches an actor that holds the release lease.
+    /// Locked after `requests`.
+    unloading: Mutex<HashMap<String, Arc<tokio::sync::Notify>>>,
 }
 
 impl InFlight {
-    /// Counts one request under each id (duplicates count once per request). The guard releases the counts on drop.
+    /// Counts one request under each id (duplicates count once per request), without waiting for an unload: the tests
+    /// use it to hold a session busy. The guard releases the counts on drop.
+    #[cfg(test)]
     pub(crate) fn request(self: &Arc<Self>, ids: &[String]) -> RequestGuard {
+        let requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
+        self.count(requests, ids)
+    }
+
+    fn count(
+        self: &Arc<Self>,
+        mut requests: std::sync::MutexGuard<'_, HashMap<String, usize>>,
+        ids: &[String],
+    ) -> RequestGuard {
         let mut unique: Vec<String> = Vec::new();
         for id in ids {
             if !unique.contains(id) {
                 unique.push(id.clone());
             }
         }
-        {
-            let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
-            for id in &unique {
-                *requests.entry(id.clone()).or_insert(0) += 1;
-            }
+        for id in &unique {
+            *requests.entry(id.clone()).or_insert(0) += 1;
         }
+        drop(requests);
         RequestGuard {
             registry: Arc::clone(self),
             ids: unique,
         }
+    }
+
+    /// The request entry: waits while any of `ids` is being unloaded, then counts the request as [`Self::request`] does.
+    /// The unload check and the count happen under one lock, so an unload cannot start between them.
+    pub(crate) async fn admit(self: &Arc<Self>, ids: &[String]) -> RequestGuard {
+        loop {
+            let unload = {
+                let requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
+                let unloading = self
+                    .unloading
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                match ids.iter().find_map(|id| unloading.get(id).cloned()) {
+                    Some(unload) => unload,
+                    None => {
+                        drop(unloading);
+                        return self.count(requests, ids);
+                    }
+                }
+            };
+            let notified = unload.notified();
+            tokio::pin!(notified);
+            // Registered before the unload is looked up again: the guard removes its entry before it notifies, so an
+            // unload that ends in between is either seen as gone here or wakes this waiter.
+            notified.as_mut().enable();
+            let pending = self
+                .unloading
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .values()
+                .any(|current| Arc::ptr_eq(current, &unload));
+            if pending {
+                notified.await;
+            }
+        }
+    }
+
+    /// Starts an unload of `id`: `None` when a request or create for it is in flight or another unload holds it.
+    /// Requests for `id` wait until the guard drops.
+    pub(crate) fn begin_unload(self: &Arc<Self>, id: &str) -> Option<UnloadGuard> {
+        let requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
+        if requests.get(id).is_some_and(|count| *count > 0)
+            || self
+                .creations
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(id)
+        {
+            return None;
+        }
+        let mut unloading = self
+            .unloading
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if unloading.contains_key(id) {
+            return None;
+        }
+        unloading.insert(id.to_owned(), Arc::new(tokio::sync::Notify::new()));
+        Some(UnloadGuard {
+            registry: Arc::clone(self),
+            id: id.to_owned(),
+        })
     }
 
     /// Claims `id` for a create. `None` when a create for it is already in flight.
@@ -64,23 +139,6 @@ impl InFlight {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .contains(id)
-    }
-}
-
-impl InFlight {
-    /// Runs `close` for an idle `id` while both registries stay locked, so no request or create for it registers between
-    /// the check and the close; one that arrives meanwhile waits and then finds the session closed. `close` returns
-    /// whether it closed and must not touch this registry. `false` without running `close` when `id` is busy.
-    pub(crate) fn close_if_idle(&self, id: &str, close: impl FnOnce() -> bool) -> bool {
-        let requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
-        let creations = self
-            .creations
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if requests.get(id).is_some_and(|count| *count > 0) || creations.contains(id) {
-            return false;
-        }
-        close()
     }
 }
 
@@ -121,5 +179,25 @@ impl Drop for CreationGuard {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&self.id);
+    }
+}
+
+/// Holds an unload of one session; requests for it wait until it drops.
+pub(crate) struct UnloadGuard {
+    registry: Arc<InFlight>,
+    id: String,
+}
+
+impl Drop for UnloadGuard {
+    fn drop(&mut self) {
+        let removed = self
+            .registry
+            .unloading
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.id);
+        if let Some(unload) = removed {
+            unload.notify_waiters();
+        }
     }
 }

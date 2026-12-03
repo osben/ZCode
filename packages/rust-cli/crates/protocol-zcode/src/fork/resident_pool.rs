@@ -69,6 +69,11 @@ impl ResidentPool {
         *self.table().entry(id.to_owned()).or_insert(now)
     }
 
+    /// The current start of `id`'s clock, if it has one (a touch may have moved it since a sweep read it).
+    fn idle_since_now(&self, id: &str) -> Option<Instant> {
+        self.table().get(id).copied()
+    }
+
     /// Drops the entries of sessions that are no longer open (closed by `session/close`, delete or lifecycle stop).
     fn prune(&self, open: &HashSet<String>) {
         self.table().retain(|id, _| open.contains(id));
@@ -149,7 +154,17 @@ pub(crate) async fn sweep(server: &Server, now: Instant) -> Vec<String> {
     for (since, id, bridged) in candidates {
         let idle = now.saturating_duration_since(since);
         if idle >= IDLE_TIMEOUT {
-            if unload(server, &id, &bridged, Reason::IdleTimeout, resident, idle).await {
+            if unload(
+                server,
+                &id,
+                &bridged,
+                Reason::IdleTimeout,
+                resident,
+                since,
+                idle,
+            )
+            .await
+            {
                 resident -= 1;
                 unloaded.push(id);
             }
@@ -165,7 +180,17 @@ pub(crate) async fn sweep(server: &Server, now: Instant) -> Vec<String> {
                 break;
             }
             let idle = now.saturating_duration_since(since);
-            if unload(server, &id, &bridged, Reason::HighWater, resident, idle).await {
+            if unload(
+                server,
+                &id,
+                &bridged,
+                Reason::HighWater,
+                resident,
+                since,
+                idle,
+            )
+            .await
+            {
                 resident -= 1;
                 unloaded.push(id);
             }
@@ -200,18 +225,13 @@ async fn protected(server: &Server, id: &str, bridged: &Arc<Bridged<Live>>) -> b
         .map_or(true, |works| !works.is_empty())
 }
 
-/// The facts the protocol holds itself, in-flight requests included.
+/// The facts the protocol holds itself: checked again right before the close, while the unload gate holds requests.
 fn synchronously_protected(server: &Server, id: &str, bridged: &Arc<Bridged<Live>>) -> bool {
-    server.in_flight.busy(id) || held_by_the_session(server, id, bridged)
-}
-
-/// [`synchronously_protected`] without the in-flight registry, for the check that runs under its lock.
-fn held_by_the_session(server: &Server, id: &str, bridged: &Arc<Bridged<Live>>) -> bool {
     let ids = [id.to_owned()];
     bridged.sink.subscribed()
         || bridged.sink.preparing()
         || bridged.sink.residency_busy()
-        || !crate::fork::session_deletion::residency_busy_session_ids(server, &ids).is_empty()
+        || !crate::fork::session_deletion::busy_session_ids(server, &ids).is_empty()
 }
 
 /// Unloads one session the same way `session/lifecycle/stop` does, unless a fresh check finds it protected.
@@ -221,8 +241,16 @@ async fn unload(
     bridged: &Arc<Bridged<Live>>,
     reason: Reason,
     resident_before: usize,
+    since: Instant,
     idle: Duration,
 ) -> bool {
+    // The unload gate is the one owner of "unloading": from here until it drops, a request or subscribe for the session
+    // waits in `InFlight::admit` instead of reaching an actor that holds the release lease, and then opens the session
+    // again. It is dropped after the lease is returned or the actor has ended.
+    let Some(_unloading) = server.in_flight.begin_unload(id) else {
+        server.resident.protect(id);
+        return false;
+    };
     let number = LEASES.fetch_add(1, Ordering::Relaxed);
     let lease = format!("resident-pool:{number}");
     let take = send(
@@ -239,18 +267,15 @@ async fn unload(
         server.resident.protect(id);
         return false;
     }
-    // With the lease held the actor starts nothing. The async facts are read again first; then the protocol's own facts
-    // are checked and the bridge closed under the in-flight lock, because a subscribe or request on another worker
-    // thread could otherwise register between that check and the close.
+    // With the lease held the actor starts nothing and the gate admits no request, so after the async reads nothing can
+    // change the facts below before the close. A request that ended after the sweep read the clock restarted it.
     let session = SessionId::new(id);
     let closed = !protected(server, id, bridged).await
-        && server.in_flight.close_if_idle(id, || {
-            if held_by_the_session(server, id, bridged) {
-                return false;
-            }
-            server.bridge.close(&session);
-            true
-        });
+        && server.resident.idle_since_now(id) == Some(since)
+        && !synchronously_protected(server, id, bridged);
+    if closed {
+        server.bridge.close(&session);
+    }
     if !closed {
         tracing::debug!(event = "protocol.session.resident_kept", session = %id, gate = "protected_under_lease");
         let returned = send(
@@ -266,7 +291,10 @@ async fn unload(
             // A lease that is not returned leaves the actor refusing every command until it ends.
             tracing::warn!(event = "protocol.session.resident_lease_return_failed", session = %id);
         }
-        server.resident.protect(id);
+        // A reset clock is kept; any other reason is a protection fact.
+        if server.resident.idle_since_now(id) == Some(since) {
+            server.resident.protect(id);
+        }
         return false;
     }
     server.resident.protect(id);

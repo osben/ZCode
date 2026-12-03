@@ -42,6 +42,14 @@ struct TestHandle {
     refuses_lease: std::sync::atomic::AtomicBool,
     background: StdMutex<Vec<BackgroundEntry>>,
     closes: StdMutex<Vec<EndReason>>,
+    /// The release lease is held; the actor ends it on close.
+    leased: std::sync::atomic::AtomicBool,
+    /// Holds the lease take until `let_go`, after `lease_taken` fired.
+    hold_lease: std::sync::atomic::AtomicBool,
+    lease_taken: tokio::sync::Notify,
+    let_go: tokio::sync::Notify,
+    /// Every other command the actor got while the release lease was held (the real actor rejects them).
+    sent_while_leased: StdMutex<Vec<String>>,
 }
 
 #[async_trait]
@@ -61,9 +69,25 @@ impl HandleOverride for TestHandle {
                     reason: SESSION_BUSY.to_owned(),
                 }
             }
-            Command::ReserveRelease { .. } => KernelAck::Accepted {
-                result: Default::default(),
-            },
+            Command::ReserveRelease { reserved, .. } => {
+                self.leased
+                    .store(reserved, std::sync::atomic::Ordering::SeqCst);
+                if reserved && self.hold_lease.load(std::sync::atomic::Ordering::SeqCst) {
+                    self.lease_taken.notify_one();
+                    self.let_go.notified().await;
+                }
+                KernelAck::Accepted {
+                    result: Default::default(),
+                }
+            }
+            other if self.leased.load(std::sync::atomic::Ordering::SeqCst) => {
+                self.sent_while_leased
+                    .lock_unpoisoned()
+                    .push(format!("{other:?}"));
+                KernelAck::Rejected {
+                    reason: rust_cli_kernel_api::session_api::SESSION_RELEASING.to_owned(),
+                }
+            }
             _ => KernelAck::Duplicate,
         }
     }
@@ -77,6 +101,8 @@ impl HandleOverride for TestHandle {
     }
 
     async fn close(&self, reason: EndReason) -> Vec<String> {
+        self.leased
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         self.closes.lock_unpoisoned().push(reason);
         Vec::new()
     }
@@ -225,6 +251,11 @@ async fn fixture(views: Vec<SessionView>) -> Fixture {
                 refuses_lease: std::sync::atomic::AtomicBool::new(false),
                 background: StdMutex::new(Vec::new()),
                 closes: StdMutex::new(Vec::new()),
+                leased: std::sync::atomic::AtomicBool::new(false),
+                hold_lease: std::sync::atomic::AtomicBool::new(false),
+                lease_taken: tokio::sync::Notify::new(),
+                let_go: tokio::sync::Notify::new(),
+                sent_while_leased: StdMutex::new(Vec::new()),
             };
             (id, Arc::new(handle))
         })
@@ -404,29 +435,93 @@ async fn a_request_in_flight_keeps_the_session() {
     assert!(fixture.is_open("a"));
 }
 
-#[test]
-fn the_close_runs_under_the_in_flight_lock_and_never_while_a_request_is_registered() {
+#[tokio::test]
+async fn an_unload_never_starts_while_a_request_runs_and_holds_new_ones_until_it_ends() {
     let registry = std::sync::Arc::new(crate::fork::in_flight::InFlight::default());
-    let guard = registry.request(&["a".to_owned()]);
-    let mut ran = false;
-    assert!(!registry.close_if_idle("a", || {
-        ran = true;
-        true
-    }));
-    assert!(!ran, "a registered request keeps the close from running");
-    drop(guard);
-    // While the close runs, a request for the session waits for it instead of landing on a closing session.
+    let request = registry.admit(&["a".to_owned()]).await;
+    assert!(
+        registry.begin_unload("a").is_none(),
+        "a request in flight blocks the unload"
+    );
+    drop(request);
+    let unloading = registry
+        .begin_unload("a")
+        .expect("an idle session can be unloaded");
+    assert!(registry.begin_unload("a").is_none(), "one unload at a time");
     let waiter = std::sync::Arc::clone(&registry);
-    assert!(registry.close_if_idle("a", || {
-        let blocked = std::thread::spawn(move || drop(waiter.request(&["a".to_owned()])));
-        std::thread::sleep(Duration::from_millis(50));
-        assert!(
-            !blocked.is_finished(),
-            "a request registered during the close"
-        );
-        true
-    }));
+    let waiting = tokio::spawn(async move { drop(waiter.admit(&["a".to_owned()]).await) });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(!waiting.is_finished(), "a request waits for the unload");
+    // Another session's request is not held.
+    drop(registry.admit(&["b".to_owned()]).await);
+    drop(unloading);
+    waiting.await.unwrap();
     assert!(!registry.busy("a"));
+}
+
+/// A command that arrives while the pool holds the release lease waits for the unload instead of reaching the leased
+/// actor (which would reject it with `session.releasing`), then opens the session again.
+#[tokio::test]
+async fn a_command_during_an_unload_waits_for_it_and_never_meets_the_lease() {
+    let fixture = fixture(vec![idle("a")]).await;
+    let handle = fixture.handle("a").clone();
+    handle
+        .hold_lease
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let t0 = Instant::now();
+    fixture.sweep(t0).await;
+    let server = fixture.server.clone();
+    let sweeping = tokio::spawn(async move { sweep(&server, t0 + 10 * MINUTE).await });
+    handle.lease_taken.notified().await;
+    let server = fixture.server.clone();
+    let request = tokio::spawn(async move {
+        Handler(server)
+            .request(
+                "v4/command",
+                json!({"commandId": "c-stop", "clientId": "k", "sessionId": "a", "type": "stop",
+                    "issuedAt": 1, "payload": {}}),
+            )
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        !request.is_finished(),
+        "the command waits while the unload runs"
+    );
+    handle.let_go.notify_one();
+    assert_eq!(sweeping.await.unwrap(), vec!["a".to_owned()]);
+    request.await.unwrap().expect("the command answers");
+    assert!(
+        handle.sent_while_leased.lock_unpoisoned().is_empty(),
+        "a command reached the leased actor"
+    );
+    assert!(fixture.is_open("a"), "the command opened the session again");
+}
+
+/// A request that ends after the sweep read a session's clock restarts it: the sweep must not unload that session with
+/// the clock it read before.
+#[tokio::test]
+async fn a_clock_reset_during_the_sweep_keeps_the_session() {
+    let fixture = fixture(vec![idle("a"), idle("b")]).await;
+    let t0 = Instant::now();
+    fixture.server.resident.touch(&["a".to_owned()], t0);
+    fixture
+        .server
+        .resident
+        .touch(&["b".to_owned()], t0 + Duration::from_secs(1));
+    let a = fixture.handle("a").clone();
+    a.hold_lease
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let now = t0 + 11 * MINUTE;
+    let server = fixture.server.clone();
+    let sweeping = tokio::spawn(async move { sweep(&server, now).await });
+    // "a" goes first (least recently used); "b" is used while its unload runs.
+    a.lease_taken.notified().await;
+    fixture.server.resident.touch(&["b".to_owned()], now);
+    a.let_go.notify_one();
+    assert_eq!(sweeping.await.unwrap(), vec!["a".to_owned()]);
+    assert!(fixture.is_open("b"));
+    assert!(fixture.closes("b").is_empty());
 }
 
 #[tokio::test]

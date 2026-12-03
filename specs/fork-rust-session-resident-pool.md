@@ -52,27 +52,37 @@ open session: the instant its idle clock started. The production handler (`lib.r
 sweep task that runs every minute. Tests call `sweep(now)` directly.
 
 ```
-request with sessionId -> InFlight guard -> pool.touch(id) -> dispatch -> pool.touch(id)
+request with sessionId -> InFlight::admit (waits while the session is unloading) -> pool.touch(id)
+                       -> dispatch -> pool.touch(id)
 
 sweep(now):
   open = bridge.sessions(); drop table entries of sessions no longer open
   for each: protected?  yes -> stop clock     no -> candidate(idle_since, started at now if none)
-  evict = candidates with now - idle_since >= 10 min
-        + if open > 16: oldest candidates until open - evicted == 8
-  for each evicted (in idle order):
-    ReserveRelease(take)  refused -> stop clock, skip
+  timeout pass: candidates with now - idle_since >= 10 min, oldest first
+  high water pass (open > 16): remaining candidates, oldest first, until 8 are open
+  for each one:
+    InFlight::begin_unload   request in flight or another unload -> stop clock, skip
+    ReserveRelease(take)     refused -> stop clock, skip
     recheck the async protection facts
-    under the in-flight lock: recheck in-flight, subscriber, preparing, busy -> bridge.close
-                          busy -> ReserveRelease(return), stop clock, skip
-    drop entry -> stop reminders -> handle.close(Other) -> announce unloaded
+    idle_since still the value this sweep read?   no (a request reset it) -> keep the new clock, skip
+    recheck subscriber, preparing, busy, in-flight
+                          any -> ReserveRelease(return), skip
+    bridge.close -> drop entry -> stop reminders -> handle.close(Other) -> announce unloaded
+    drop the unload gate: waiting requests run and open the session again
 ```
 
-The release lease makes the check and the unload atomic for the actor: while the lease is held the actor refuses
-every command and starts no turn, exactly as `session/releaseUnderDirectory` relies on. The in-flight lock does the same for the protocol: a request or subscribe for the session that arrives on another
-worker thread during the last check waits until the bridge is closed, then opens the session again.
+The unload gate in `InFlight` is the one owner of "this session is unloading". From `begin_unload` until the
+guard drops, a request or subscribe for the session waits in `admit` and never reaches the actor while it holds the
+release lease (the actor would reject it with `session.releasing`). The guard drops after the lease is returned or
+the actor has ended. A waiting request then dispatches as usual: against the open session if the unload was skipped,
+or through a cold open if it was not. Requests for other sessions do not wait.
+
+The release lease makes the check and the unload atomic for the actor: while the lease is held the actor starts no
+turn, exactly as `session/releaseUnderDirectory` relies on. Since the gate admits no request, the clock and the
+protocol facts cannot change between the last check and the close.
 
 A sweep cancelled while it holds a lease (only at agent shutdown) leaves the lease held; the actor ends with the
-process.
+process. The gate is released on drop, so waiting requests are not stuck.
 
 ## Differences from Node (accepted)
 
@@ -91,6 +101,10 @@ process.
 - Each protection fact keeps the session: running turn, lease refused, background task, live workflow run,
   subscriber, draft, in-flight request. The clock restarts, so the session needs 10 more idle minutes after it frees.
 - Idle timeouts run before the high water mark.
+- A command that arrives while the pool holds the release lease waits for the unload, never reaches the leased
+  actor, and opens the session again.
+- A request that resets a candidate's clock while the sweep runs keeps that session.
+- An unload never starts while a request for the session runs, and holds only that session's new requests.
 - With 17 idle sessions open the oldest 9 are unloaded at once, leaving 8; protected sessions are not counted as
   candidates, so 18 protected sessions stay 18.
 - A session unloaded by the pool opens again on the next request.

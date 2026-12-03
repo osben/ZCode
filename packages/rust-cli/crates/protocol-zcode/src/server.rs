@@ -806,7 +806,8 @@ impl Service for Handler {
                 .map(|id| id.as_str().to_owned())
                 .collect()
         };
-        let _flight = self.0.in_flight.request(&ids);
+        // Fork: a request for a session the resident pool is unloading waits here until the unload ends.
+        let _flight = self.0.in_flight.admit(&ids).await;
         // Fork: Node `acquireOperation` touches the request's sessions when it starts and when it ends, so the resident
         // pool's idle clock counts from the last request.
         self.0.resident.touch(&ids, std::time::Instant::now());
