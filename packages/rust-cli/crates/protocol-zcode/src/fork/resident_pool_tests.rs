@@ -546,6 +546,35 @@ async fn above_sixteen_open_sessions_the_oldest_idle_ones_go_down_to_eight() {
 }
 
 /// Node runs the idle timeout first and the high water mark on what is left.
+/// Node sorts high water candidates by `lastUsedAt`, which a protection does not reset: sessions whose idle clocks
+/// restarted together still go in the order they were last used, not by id.
+#[tokio::test]
+async fn the_high_water_mark_follows_last_use_after_a_protection_ends() {
+    let ids: Vec<String> = (0..17).map(|n| format!("s{n:02}")).collect();
+    let fixture = fixture(ids.iter().map(|id| idle(id)).collect()).await;
+    let t0 = Instant::now();
+    // Last use runs against the id order: s16 is the least recently used, s00 the most.
+    for (n, id) in ids.iter().rev().enumerate() {
+        fixture
+            .server
+            .resident
+            .touch(std::slice::from_ref(id), t0 + Duration::from_secs(n as u64));
+    }
+    // Every session gets a viewer for a while, which stops all idle clocks; they restart together when it leaves.
+    for id in &ids {
+        let live = fixture.server.bridge.get(&SessionId::new(id)).unwrap();
+        live.sink.subscribe(&format!("sub-{id}"), "conn-1");
+    }
+    assert!(fixture.sweep(t0 + MINUTE).await.is_empty());
+    for id in &ids {
+        let live = fixture.server.bridge.get(&SessionId::new(id)).unwrap();
+        live.sink.unsubscribe(&format!("sub-{id}"));
+    }
+    let unloaded = fixture.sweep(t0 + 2 * MINUTE).await;
+    let expected: Vec<String> = ids.iter().rev().take(9).cloned().collect();
+    assert_eq!(unloaded, expected);
+}
+
 #[tokio::test]
 async fn idle_timeouts_run_before_the_high_water_mark() {
     let ids: Vec<String> = (0..17).map(|n| format!("s{n:02}")).collect();

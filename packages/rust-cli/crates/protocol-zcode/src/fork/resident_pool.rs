@@ -32,56 +32,89 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 /// Ids of the release lease commands: the kernel ignores a command id it has seen.
 static LEASES: AtomicU64 = AtomicU64::new(0);
 
-/// The pool's one table: for each open session, the instant its idle clock started (Node `eligibleSinceAt`, which a
-/// touch resets). A protected session has no entry; the first sweep that finds it unprotected starts its clock.
+/// The pool's one table, per open session: the instant its idle clock started (Node `eligibleSinceAt`, which a touch
+/// resets and a protection clears; the first sweep that finds the session unprotected starts it again) and the instant
+/// it was last used (Node `lastTouchedAt`, which only a touch moves). The timeout pass reads the idle clock, the high
+/// water pass the last use.
 #[derive(Default)]
 pub(crate) struct ResidentPool {
-    idle_since: Mutex<HashMap<String, Instant>>,
+    table: Mutex<Table>,
     /// One sweep at a time (Node's `rebalancing` flag).
     sweeping: AtomicBool,
 }
 
+#[derive(Default)]
+struct Table {
+    idle_since: HashMap<String, Instant>,
+    last_used: HashMap<String, Instant>,
+}
+
 impl ResidentPool {
-    fn table(&self) -> std::sync::MutexGuard<'_, HashMap<String, Instant>> {
-        self.idle_since
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    fn table(&self) -> std::sync::MutexGuard<'_, Table> {
+        self.table.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A request used these sessions (Node `acquireOperation` and its release both touch): the clock restarts at `now`.
+    /// A request used these sessions (Node `acquireOperation` and its release both touch): the idle clock restarts and
+    /// the last use moves to `now`.
     pub(crate) fn touch(&self, ids: &[String], now: Instant) {
-        let mut table = self.table();
+        let mut guard = self.table();
+        let table = &mut *guard;
         for id in ids {
-            let entry = table.entry(id.clone()).or_insert(now);
-            if *entry < now {
-                *entry = now;
+            for instants in [&mut table.idle_since, &mut table.last_used] {
+                let entry = instants.entry(id.clone()).or_insert(now);
+                if *entry < now {
+                    *entry = now;
+                }
             }
         }
     }
 
-    /// A protection fact holds: the clock stops, and starts again at the first sweep that finds none.
+    /// A protection fact holds: the idle clock stops, and starts again at the first sweep that finds none. The last use
+    /// is kept.
     fn protect(&self, id: &str) {
-        self.table().remove(id);
+        self.table().idle_since.remove(id);
     }
 
-    /// The start of `id`'s clock, started at `now` when it has none.
-    fn idle_since(&self, id: &str, now: Instant) -> Instant {
-        *self.table().entry(id.to_owned()).or_insert(now)
+    /// The start of `id`'s idle clock and its last use, both started at `now` when it has none (a session never
+    /// touched was last used when the pool first saw it).
+    fn instants(&self, id: &str, now: Instant) -> (Instant, Instant) {
+        let mut table = self.table();
+        let since = *table.idle_since.entry(id.to_owned()).or_insert(now);
+        let used = *table.last_used.entry(id.to_owned()).or_insert(now);
+        (since, used)
     }
 
     /// The current start of `id`'s clock, if it has one (a touch may have moved it since a sweep read it).
     fn idle_since_now(&self, id: &str) -> Option<Instant> {
-        self.table().get(id).copied()
+        self.table().idle_since.get(id).copied()
     }
 
-    /// Drops the entries of sessions that are no longer open (closed by `session/close`, delete or lifecycle stop).
+    /// Drops the entries of sessions that are no longer open (closed by `session/close`, delete, lifecycle stop or an
+    /// unload of this pool).
     fn prune(&self, open: &HashSet<String>) {
-        self.table().retain(|id, _| open.contains(id));
+        let mut table = self.table();
+        table.idle_since.retain(|id, _| open.contains(id));
+        table.last_used.retain(|id, _| open.contains(id));
+    }
+
+    /// An unloaded session leaves the table; a later open starts fresh.
+    fn forget(&self, id: &str) {
+        let mut table = self.table();
+        table.idle_since.remove(id);
+        table.last_used.remove(id);
     }
 
     #[cfg(test)]
     pub(crate) fn tracked(&self) -> Vec<String> {
-        self.table().keys().cloned().collect()
+        let table = self.table();
+        table
+            .idle_since
+            .keys()
+            .chain(table.last_used.keys())
+            .cloned()
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect()
     }
 }
 
@@ -144,14 +177,16 @@ pub(crate) async fn sweep(server: &Server, now: Instant) -> Vec<String> {
             pool.protect(id);
             continue;
         }
-        candidates.push((pool.idle_since(id, now), id.clone(), bridged.clone()));
+        let (since, used) = pool.instants(id, now);
+        candidates.push((since, used, id.clone(), bridged.clone()));
     }
-    candidates.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+    // Timeout pass: oldest idle clock first.
+    candidates.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.2.cmp(&right.2)));
 
     let mut resident = open.len();
     let mut unloaded = Vec::new();
     let mut kept = Vec::new();
-    for (since, id, bridged) in candidates {
+    for (since, used, id, bridged) in candidates {
         let idle = now.saturating_duration_since(since);
         if idle >= IDLE_TIMEOUT {
             if unload(
@@ -169,13 +204,14 @@ pub(crate) async fn sweep(server: &Server, now: Instant) -> Vec<String> {
                 unloaded.push(id);
             }
         } else {
-            kept.push((since, id, bridged));
+            kept.push((since, used, id, bridged));
         }
     }
-    // Least recently used first, down to the target; protected sessions are not candidates, so the count can stay above
-    // the high water mark.
+    // Least recently used first (Node sorts by `lastUsedAt`), down to the target; protected sessions are not
+    // candidates, so the count can stay above the high water mark.
     if resident > HIGH_WATER {
-        for (since, id, bridged) in kept {
+        kept.sort_by(|left, right| left.1.cmp(&right.1).then_with(|| left.2.cmp(&right.2)));
+        for (since, _used, id, bridged) in kept {
             if resident <= TARGET {
                 break;
             }
@@ -297,7 +333,7 @@ async fn unload(
         }
         return false;
     }
-    server.resident.protect(id);
+    server.resident.forget(id);
     server.stop_workflow_reminders(&session);
     bridged.handle.close(EndReason::Other).await;
     server.announce_lifecycle(&session, "unloaded").await;

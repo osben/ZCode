@@ -24,7 +24,9 @@ and releases its MCP pool lease, so the session-isolated stdio servers exit.
 
 1. A session that is safe to unload and has been idle for 10 minutes is unloaded, however many sessions are open.
 2. When more than 16 sessions are open, idle ones are unloaded at once, least recently used first, until 8 remain or
-   no candidate is left. This does not wait for the 10 minutes.
+   no candidate is left. This does not wait for the 10 minutes. "Least recently used" is the last request that
+   carried the session (Node `lastUsedAt`), not the idle clock: a protection stops the idle clock but keeps the last
+   use, so sessions whose clocks restart together still go in the order they were used.
 3. A protected session is never unloaded, even above 16. Protection, in Rust terms:
    - a turn runs, an interaction waits for an answer, inputs are queued (`Live::residency_busy`), or the actor itself
      refuses the release lease (`Command::ReserveRelease`: turn, compaction, job, queued or lane input, pending
@@ -47,8 +49,10 @@ and releases its MCP pool lease, so the session-isolated stdio servers exit.
 
 ## Owner and event order
 
-One owner: `ResidentPool` in `protocol-zcode` (`fork/resident_pool.rs`), held by the `Server`. It keeps one entry per
-open session: the instant its idle clock started. The production handler (`lib.rs::handler`) starts one resident
+One owner: `ResidentPool` in `protocol-zcode` (`fork/resident_pool.rs`), held by the `Server`. It keeps two instants
+per open session: when its idle clock started (Node `eligibleSinceAt`: a touch resets it, a protection clears it) and
+when it was last used (Node `lastTouchedAt`: only a touch moves it). Both start at the first sweep that sees a session
+never touched. An unload or a close drops both. The production handler (`lib.rs::handler`) starts one resident
 sweep task that runs every minute. Tests call `sweep(now)` directly.
 
 ```
@@ -58,8 +62,8 @@ request with sessionId -> InFlight::admit (waits while the session is unloading)
 sweep(now):
   open = bridge.sessions(); drop table entries of sessions no longer open
   for each: protected?  yes -> stop clock     no -> candidate(idle_since, started at now if none)
-  timeout pass: candidates with now - idle_since >= 10 min, oldest first
-  high water pass (open > 16): remaining candidates, oldest first, until 8 are open
+  timeout pass: candidates with now - idle_since >= 10 min, oldest idle clock first
+  high water pass (open > 16): remaining candidates, oldest last use first, until 8 are open
   for each one:
     InFlight::begin_unload   request in flight or another unload -> stop clock, skip
     ReserveRelease(take)     refused -> stop clock, skip
@@ -104,6 +108,7 @@ process. The gate is released on drop, so waiting requests are not stuck.
 - A command that arrives while the pool holds the release lease waits for the unload, never reaches the leased
   actor, and opens the session again.
 - A request that resets a candidate's clock while the sweep runs keeps that session.
+- After a protection ends for many sessions at once, the high water pass still unloads them in last use order.
 - An unload never starts while a request for the session runs, and holds only that session's new requests.
 - With 17 idle sessions open the oldest 9 are unloaded at once, leaving 8; protected sessions are not counted as
   candidates, so 18 protected sessions stay 18.
