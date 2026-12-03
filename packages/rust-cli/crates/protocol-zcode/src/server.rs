@@ -58,6 +58,8 @@ pub struct Server {
     pub(crate) bridge: Arc<SessionBridge<Live>>,
     /// Fork: the requests and creations in flight per session (Node `sessionRequestCounts`, `sessionCreationIds`).
     pub(crate) in_flight: Arc<crate::fork::in_flight::InFlight>,
+    /// Fork: the idle unload of open sessions (specs/fork-rust-session-resident-pool.md).
+    pub(crate) resident: crate::fork::resident_pool::ResidentPool,
     /// Fork: spawns the per-session subagent table watchers.
     pub(crate) spawner: rust_cli_base::Spawner,
     pub(crate) topics: Arc<Topics>,
@@ -141,6 +143,7 @@ impl Server {
         Self {
             instance: context.fresh("instance"),
             in_flight: Arc::default(),
+            resident: crate::fork::resident_pool::ResidentPool::default(),
             bridge: {
                 // Fork (9.34): the run progress port reaches the open sessions through the context.
                 let bridge = Arc::new(
@@ -630,10 +633,12 @@ impl Server {
             }
             _ => {}
         }
-        let open = self.bridge.get(&session).is_some();
-        self.bridge.close(&session);
+        // Node `closeSessionRuntime` disposes the runtime. A bridge-only close kept the kernel actor, so the session's
+        // MCP manager and its stdio server processes stayed alive until the agent exited.
+        let live = self.bridge.close(&session);
         self.stop_workflow_reminders(&session);
-        if open {
+        if let Some(live) = live {
+            live.handle.close(EndReason::Other).await;
             self.announce_lifecycle(&session, "unloaded").await;
         }
         json!({"closed": true})
@@ -801,9 +806,15 @@ impl Service for Handler {
                 .map(|id| id.as_str().to_owned())
                 .collect()
         };
-        let _flight = self.0.in_flight.request(&ids);
+        // Fork: a request for a session the resident pool is unloading waits here until the unload ends.
+        let _flight = self.0.in_flight.admit(&ids).await;
+        // Fork: Node `acquireOperation` touches the request's sessions when it starts and when it ends, so the resident
+        // pool's idle clock counts from the last request.
+        self.0.resident.touch(&ids, std::time::Instant::now());
         Inbound::get().method(method, &params)?;
-        self.0.dispatch(method, params).await
+        let reply = self.0.dispatch(method, params).await;
+        self.0.resident.touch(&ids, std::time::Instant::now());
+        reply
     }
 }
 
