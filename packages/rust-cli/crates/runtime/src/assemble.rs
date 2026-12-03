@@ -152,6 +152,7 @@ pub(crate) fn ext_config(extensions: &Extensions) -> rust_cli_ext::ExtConfig {
         host_automations: extensions.automation.is_some(),
         // The desktop agent re-reads its process root at each session open (specs/fork-rust-helper-plugins-live.md).
         process_reread: extensions.node_desktop,
+        lazy_process_mcp: extensions.node_desktop,
         ..extensions.config.clone()
     }
 }

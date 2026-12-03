@@ -96,6 +96,9 @@ pub struct ExtConfig {
     /// Fork (specs/fork-rust-helper-plugins-live.md): the process root's plugin set is re-read at each session open
     /// like any workspace's (the desktop app-server). The TUI and `-p` leave it to the process group.
     pub process_reread: bool,
+    /// Fork (specs/fork-rust-desktop-lazy-mcp.md): the process set's MCP servers connect on a session's first turn or
+    /// an MCP status listing, not at `Ext::start` (the desktop app-server). The TUI and `-p` connect at start.
+    pub lazy_process_mcp: bool,
 }
 
 pub struct Ext {
@@ -170,6 +173,9 @@ impl Ext {
         ));
         // Fork: the skill catalog reads a loaded workspace's own plugin roots.
         skills.set_workspace_layer(layer.clone());
+        if config.lazy_process_mcp {
+            mcp.set_lazy_start();
+        }
         if config.process_reread {
             layer.enable_process_reread();
         }

@@ -163,3 +163,62 @@ async fn a_wake_before_the_workspace_is_known_keeps_the_deferred_flag() {
     settle(&manager, "plugin:docs:office").await;
     assert_eq!(connected_servers(&fake), ["files", "plugin:docs:office"]);
 }
+
+/// Fork (specs/fork-rust-desktop-lazy-mcp.md): the desktop app-server's process set connects on the first snapshot.
+fn lazy_rig() -> (Arc<FakeMcp>, TaskScope, McpManager) {
+    let fake = Arc::new(FakeMcp::default().with("files", tools_server()));
+    let scope = TaskScope::root("test", |_| {});
+    let manager = McpManager::new(
+        fake.clone(),
+        scope.spawner(),
+        McpSettings::default(),
+        crate::clock_tests::clock(),
+    );
+    manager.set_lazy_start();
+    manager.start(workspace(), vec![stdio_config("files")]);
+    (fake, scope, manager)
+}
+
+#[tokio::test]
+async fn a_lazy_manager_connects_a_stdio_server_only_on_the_first_snapshot() {
+    let (fake, _scope, manager) = lazy_rig();
+    for _ in 0..5 {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        connected_servers(&fake).is_empty(),
+        "nothing spawns at start"
+    );
+    assert!(manager.has_pending());
+
+    manager.snapshot();
+    settle(&manager, "files").await;
+    assert_eq!(connected_servers(&fake), ["files"]);
+    assert!(manager.find("mcp__files__make").is_some());
+
+    manager.snapshot();
+    tokio::task::yield_now().await;
+    assert_eq!(fake.roots().len(), 1, "woken once");
+}
+
+#[tokio::test]
+async fn a_status_listing_wakes_a_lazy_manager() {
+    let (fake, _scope, manager) = lazy_rig();
+    manager.server_infos();
+    settle(&manager, "files").await;
+    assert_eq!(connected_servers(&fake), ["files"]);
+}
+
+/// An MCP App reopened before the session's first turn waits for its server's connection: the wait wakes it.
+#[tokio::test]
+async fn waiting_for_a_server_wakes_a_lazy_manager() {
+    let (fake, _scope, manager) = lazy_rig();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        manager.wait_server_settled("files", &cancel),
+    )
+    .await
+    .expect("the wait ends when the woken server connects");
+    assert_eq!(connected_servers(&fake), ["files"]);
+}
