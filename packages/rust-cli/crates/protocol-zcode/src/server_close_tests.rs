@@ -420,13 +420,16 @@ async fn a_draft_stays_out_of_the_sessions_index_until_the_store_persists_it() {
     assert_eq!(server.topics.live_rows("/w"), vec!["s1".to_owned()]);
 }
 
+/// Node `closeSession` disposes the runtime (`closeSessionRuntime`). A bridge-only close kept the kernel actor, so
+/// the session's MCP manager (and each stdio server process it owns) lived until the agent exited.
 #[tokio::test]
-async fn an_immediate_or_unconditional_close_of_a_stored_session_closes_the_bridge() {
+async fn an_immediate_or_unconditional_close_of_a_stored_session_ends_its_actor() {
     for expected in [Some("immediate"), None] {
-        let (_scope, server, _handle, _queries) = open(false).await;
+        let (_scope, server, handle, _queries) = open(false).await;
         let reply = server.close_session(&close(expected)).await;
         assert_eq!(reply, json!({"closed": true}));
         assert!(server.bridge.get(&SessionId::new("s1")).is_none());
+        assert_eq!(*handle.closes.lock_unpoisoned(), vec![EndReason::Other]);
     }
 }
 

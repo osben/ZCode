@@ -69,6 +69,13 @@ session close -> release -> manager.shutdown -> handles dropped -> leases releas
   last lease -> close connection
 ```
 
+`release` runs only when the session's kernel actor ends (`SessionScoped::released`). Every protocol path that unloads
+a session must end the actor, not only its bridge: `session/close` (any `expectedPersistence` that closes),
+`session/lifecycle/stop|restart`, `session/releaseUnderDirectory` and draft discard. Node does the same through
+`closeSessionRuntime`, which disposes the session app and its pool lease. Before 2026-12-02 a non-draft
+`session/close` closed only the bridge, so a deleted task or a closed side chat kept its stdio servers alive until
+the agent exited.
+
 ## Differences from Node (accepted)
 
 - No idle grace: the shared connection closes when its last lease is released. A session that opens right after
@@ -86,4 +93,5 @@ session close -> release -> manager.shutdown -> handles dropped -> leases releas
   release closes it; a list change reaches every session of a shared connection; a connection the server closed is
   reopened by the next session (`ext/src/mcp/workspaces_isolation_tests.rs`).
 - `isolation` parsing and the default (`node_config_tests.rs`).
+- A closing `session/close` of a stored session ends its kernel actor (`protocol-zcode/src/server_close_tests.rs`).
 - Not verified here: a Desktop run with real stdio servers.

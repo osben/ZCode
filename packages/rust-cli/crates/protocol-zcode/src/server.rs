@@ -630,10 +630,12 @@ impl Server {
             }
             _ => {}
         }
-        let open = self.bridge.get(&session).is_some();
-        self.bridge.close(&session);
+        // Node `closeSessionRuntime` disposes the runtime. A bridge-only close kept the kernel actor, so the session's
+        // MCP manager and its stdio server processes stayed alive until the agent exited.
+        let live = self.bridge.close(&session);
         self.stop_workflow_reminders(&session);
-        if open {
+        if let Some(live) = live {
+            live.handle.close(EndReason::Other).await;
             self.announce_lifecycle(&session, "unloaded").await;
         }
         json!({"closed": true})
