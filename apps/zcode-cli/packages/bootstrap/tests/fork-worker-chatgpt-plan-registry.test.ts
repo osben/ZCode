@@ -37,6 +37,9 @@ function gatedCipher(inner: CredentialCipher) {
   let open = false;
   const calls = { encrypt: 0, decrypt: 0 };
   const cipher: CredentialCipher = {
+    // Same rule as the Host bridge: every value that is not enc:v2 counts as legacy. The fixture
+    // adds one plain legacy value, so a worker store that honored this would rewrite the file.
+    needsMigration: (value) => !value.startsWith("enc:v2:"),
     encrypt(value) {
       calls.encrypt += 1;
       if (!open) throw new Error("Credential cipher host is unavailable");
@@ -88,6 +91,11 @@ async function setup() {
     // A legacy flat credential: a worker that ran the migration would rewrite the file.
     [SIWC_LEGACY_CREDENTIAL_KEYS.userInfo]: JSON.stringify({ sub: "legacy-sub" }),
   });
+  // A pre-v2 value (old builds stored some entries in plain text). The Host bridge reports it as
+  // needing migration, so a worker store that honored needsMigration would rewrite the file.
+  const raw = JSON.parse(await readFile(credentialsFile, "utf8")) as Record<string, string>;
+  raw["fixture:legacy"] = "legacy-plain-value";
+  await writeFile(credentialsFile, JSON.stringify(raw, null, 2));
   const env = {
     [ZCODE_BUILTIN_PROVIDER_CONFIG_FILE_ENV]: builtinFile,
     [ZCODE_PERSONAL_PROVIDER_CONFIG_FILE_ENV]: join(root, "personal.json"),
@@ -135,6 +143,24 @@ describe("Desktop worker ChatGPT plan registry (fork)", () => {
       expect(runtime.runtime.registryService.getModel(providerId, LIVE_ONLY_SLUG)).toBeDefined();
 
       // The Desktop worker never writes credentials (no legacy migration, no encrypt).
+      expect(bridge.calls.encrypt).toBe(0);
+      expect(await readFile(credentialsFile, "utf8")).toBe(before);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it("never rewrites legacy Host credentials when the Host is already connected", async () => {
+    const { env, credentialsFile, bridge } = await setup();
+    const before = await readFile(credentialsFile, "utf8");
+    expect(before).toContain("legacy-plain-value");
+    bridge.connect();
+    const runtime = await startProcessProviderRegistryRuntime(env, {
+      credentialCipher: bridge.cipher,
+    });
+    try {
+      expect(bridge.calls.decrypt).toBeGreaterThan(0);
+      expect(runtime.snapshot.sourceRevisions.config).toContain("#chatgpt:");
       expect(bridge.calls.encrypt).toBe(0);
       expect(await readFile(credentialsFile, "utf8")).toBe(before);
     } finally {

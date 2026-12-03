@@ -87,7 +87,7 @@ export async function startProcessProviderRegistryRuntime(
     credentialStore ??
     createSharedZCodeCredentialStore({
       env: { ...env },
-      ...(options.credentialCipher ? { cipher: options.credentialCipher } : {}),
+      ...(options.credentialCipher ? { cipher: readOnlyCipher(options.credentialCipher) } : {}),
     });
   // Migrate legacy flat SIWC credentials BEFORE the registry starts and before the credential
   // change subscription below is installed: the derived reads stay write-free afterwards, so
@@ -356,4 +356,18 @@ async function readChatGptPlanModelCatalog(
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Fork (rule 22): a decrypt-only view of the Host cipher. Without `needsMigration` the shared store's read
+ * path never re-encrypts legacy values, and `encrypt` refuses, so the Desktop worker cannot write the
+ * Host-owned credential file through this store.
+ */
+function readOnlyCipher(cipher: ZCodeCredentialCipher): ZCodeCredentialCipher {
+  return {
+    decrypt: (value) => cipher.decrypt(value),
+    encrypt: () => {
+      throw new Error("The Desktop worker does not write credentials");
+    },
+  };
 }

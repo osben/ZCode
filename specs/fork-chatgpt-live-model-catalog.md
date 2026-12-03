@@ -113,7 +113,8 @@ worked on Desktop is unknown: the system-cipher store dates back to the fork bas
     Host cipher bridge, the same cipher the entrypoint gives its other credential stores. It never uses the
     system key store. The bridge is created before the registry starts.
 22. The Desktop worker never writes credentials: it skips the legacy SIWC migration (the Host owns every
-    `oauth:chatgpt:*` write). Standalone keeps its current behavior.
+    `oauth:chatgpt:*` write). Its store gets a decrypt-only view of the bridge cipher: no `needsMigration`, so
+    reading pre-v2 values never re-encrypts the file, and `encrypt` throws. Standalone keeps its current behavior.
 23. The worker derivation reads the rule 9 record per account and applies rules 14 to 17, exactly as the Host
     (same parser `parseChatGptPlanModelCatalogRecord`, the record folded into `revisionKey`). Standalone does too.
 24. Before the Host connects the bridge rejects, the derivation degrades to no ChatGPT entries (unchanged
