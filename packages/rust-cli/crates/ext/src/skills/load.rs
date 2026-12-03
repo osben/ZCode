@@ -62,22 +62,34 @@ impl Reader<'_> {
 
     /// 一个根目录里的 skill，按名字排序（`localeCompare`）。
     async fn load(&self, root: &Root, prefix: Option<&str>) -> Vec<Arc<Skill>> {
+        let qualify = |entry: &str| match prefix {
+            Some(plugin) => format!("{plugin}:{entry}"),
+            None => entry.to_owned(),
+        };
+        let mut found = Vec::new();
+        // Fork (specs/fork-rust-plugin-skill-entries.md): a root with its own SKILL.md is a skill,
+        // as in Node `scanSkillFilesUnderRoot`. Plugin manifest `skills` entries name single skill
+        // directories, so a plugin root that is a skill stops here (Node `stopAtSkill`).
+        let own = self.style.file_name(&root.dir);
+        if !own.is_empty()
+            && let Some(skill) = self.skill(&root.dir, qualify(&own), &root.source).await
+        {
+            found.push(skill);
+            if matches!(root.source, SkillSource::Plugin { .. }) {
+                return found;
+            }
+        }
         let request = ListDir {
             path: EnvPath::new(&root.dir),
         };
         let Ok(mut entries) = self.files.list_dir(self.workspace, request).await else {
-            return Vec::new();
+            return found;
         };
         entries.retain(|entry| entry.kind == FileKind::Directory);
         entries.sort_by_key(|entry| (entry.name.to_lowercase(), entry.name.clone()));
-        let mut found = Vec::new();
         for entry in entries {
             let dir = self.style.join(&root.dir, &[&entry.name]);
-            let name = match prefix {
-                Some(plugin) => format!("{plugin}:{}", entry.name),
-                None => entry.name.clone(),
-            };
-            if let Some(skill) = self.skill(&dir, name, &root.source).await {
+            if let Some(skill) = self.skill(&dir, qualify(&entry.name), &root.source).await {
                 found.push(skill);
             }
         }
