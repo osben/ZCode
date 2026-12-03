@@ -243,3 +243,57 @@ async fn plugin_skills_are_prefixed_and_parsed_once_per_version() {
     let changed = catalog.skills(&workspace()).await;
     assert_eq!(names(&changed), ["kit:deploy=Deploy v2"]);
 }
+
+/// Fork (specs/fork-rust-plugin-skill-entries.md): a plugin manifest `skills` entry may name one skill directory.
+/// Node `scanSkillRoot` reads the root's own SKILL.md and, for plugin roots, stops there.
+#[tokio::test]
+async fn a_plugin_root_that_is_itself_a_skill_is_one_skill() {
+    let env = Arc::new(
+        MemoryEnvironment::new(facts())
+            .with_file(
+                "/plugins/kit/skills/engineering/tdd/SKILL.md",
+                "---\ndescription: Test first\n---\nGo\n",
+            )
+            // A single skill's own folders are not entries (Node `stopAtSkill`).
+            .with_file(
+                "/plugins/kit/skills/engineering/tdd/nested/SKILL.md",
+                "---\ndescription: Nested\n---\nGo\n",
+            )
+            // A category folder without SKILL.md still yields nothing by itself.
+            .with_file("/plugins/kit/skills/engineering/README.md", "x"),
+    );
+    let catalog = SkillCatalog::new(env.clone(), env);
+    catalog.set_plugin_roots(vec![
+        PluginSkillRoot {
+            plugin: "kit".to_owned(),
+            dir: "/plugins/kit/skills".to_owned(),
+            official_cua: false,
+        },
+        PluginSkillRoot {
+            plugin: "kit".to_owned(),
+            dir: "/plugins/kit/skills/engineering/tdd".to_owned(),
+            official_cua: false,
+        },
+    ]);
+    let skills = catalog.skills(&workspace()).await;
+    assert_eq!(names(&skills), ["kit:tdd=Test first"]);
+}
+
+/// Non-plugin roots keep Node's wider scan: the root's own SKILL.md and then its child skills.
+#[tokio::test]
+async fn a_user_root_with_its_own_skill_file_also_reads_its_children() {
+    let mut env = MemoryEnvironment::new(facts());
+    for (path, text) in [
+        (
+            format!("{HOME}/.agents/skills/SKILL.md"),
+            "---\ndescription: Root skill\n---\nGo\n".to_owned(),
+        ),
+        skill_file(&format!("{HOME}/.agents/skills"), "beta", "user beta"),
+    ] {
+        env = env.with_file(&path, &text);
+    }
+    let env = Arc::new(env);
+    let catalog = SkillCatalog::new(env.clone(), env);
+    let skills = catalog.skills(&workspace()).await;
+    assert_eq!(names(&skills), ["skills=Root skill", "beta=user beta"]);
+}
