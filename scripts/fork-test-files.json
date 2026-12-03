@@ -28,6 +28,7 @@
   "apps/zcode-cli/packages/bootstrap/tests/fork-rust-helper/official-auth.test.ts",
   "apps/zcode-cli/packages/bootstrap/tests/fork-rust-helper/ordered-queue.test.ts",
   "apps/zcode-cli/packages/bootstrap/tests/fork-rust-helper/workflow-compile.test.ts",
+  "apps/zcode-cli/packages/bootstrap/tests/fork-worker-chatgpt-plan-registry.test.ts",
   "apps/zcode-cli/packages/bootstrap/tests/session-tree.test.ts",
   "apps/zcode-cli/packages/core/tests/runtime-hooks.test.ts",
   "apps/zcode-cli/packages/core/tests/uniq-readonly.test.ts",

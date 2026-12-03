@@ -95,6 +95,32 @@ Rust omits the key; both fall back to the last level), map: the template map}`; 
 20. Lowering returned reasoning items into the next turn's `input` was out of scope here; zcode-rs now does it
     for every OpenAI Responses provider: [fork-rust-responses-reasoning-replay.md](fork-rust-responses-reasoning-replay.md).
 
+### Desktop Node worker (added 2026-12-02)
+
+Bug found 2026-12-02 while benchmarking: on Desktop the Node agent worker (`zcode-protocol` entrypoint) had
+zero ChatGPT plan providers in its registry (`provider_registry.ready` config revision without the `#chatgpt:`
+part), so every ChatGPT selection failed with `provider ... is not in the workspace model registry`. The Host
+delivered the account (`account:chatgpt-plan:<key>`, entitled), but the worker's own derivation listed no
+accounts. Cause (code evidence): `startProcessProviderRegistryRuntime` built its credential store with the
+default system cipher, while Desktop credentials use the key held by Main and the worker's other credential
+reads go through the Host cipher bridge (`createProtocolCredentialCipher`, "never fall back to the local system
+store"). The failed decryption was swallowed by `listAccounts().catch(() => [])`. The worker also ignored the
+rule 9 record, so live-only slugs such as `gpt-6-luna` were missing even with accounts. Whether Node ChatGPT ever
+worked on Desktop is unknown: the system-cipher store dates back to the fork base (a6cfcca1c), and the
+2026-12-02 "Node" check of PR 724 most likely ran on zcode-rs (PR 721 made Rust the default in both apps).
+
+21. On Desktop (not standalone) the worker's ChatGPT derivation reads the shared credential file through the
+    Host cipher bridge, the same cipher the entrypoint gives its other credential stores. It never uses the
+    system key store. The bridge is created before the registry starts.
+22. The Desktop worker never writes credentials: it skips the legacy SIWC migration (the Host owns every
+    `oauth:chatgpt:*` write). Its store gets a decrypt-only view of the bridge cipher: no `needsMigration`, so
+    reading pre-v2 values never re-encrypts the file, and `encrypt` throws. Standalone keeps its current behavior.
+23. The worker derivation reads the rule 9 record per account and applies rules 14 to 17, exactly as the Host
+    (same parser `parseChatGptPlanModelCatalogRecord`, the record folded into `revisionKey`). Standalone does too.
+24. Before the Host connects the bridge rejects, the derivation degrades to no ChatGPT entries (unchanged
+    fail-closed behavior). Every Host account delivery (`syncAccountProviderConfig`) refreshes the registry,
+    which re-reads the derived config source, so the entries appear on the first delivery. No timer or retry.
+
 ## Event order
 
 ```mermaid
@@ -121,6 +147,26 @@ sequenceDiagram
   end
 ```
 
+Desktop Node worker (rules 21 to 24):
+
+```mermaid
+sequenceDiagram
+  participant W as Node worker registry
+  participant B as Host cipher bridge
+  participant H as Host
+  Note over W: worker start: bridge created, registry starts
+  W->>B: decrypt (account index)
+  B-->>W: reject (Host not connected yet)
+  Note over W: registry without ChatGPT entries
+  H->>W: connect, then account provider config (syncAccountProviderConfig)
+  W->>W: registryService.refresh("host-account-config")
+  W->>B: decrypt index, tokens, scopes, fork_ catalog record
+  B->>H: credential cipher request
+  H-->>B: plaintext
+  B-->>W: values
+  Note over W: account:chatgpt-plan:<key> with live slugs, revision has #chatgpt:
+```
+
 ## Acceptance
 
 - Unit (provider): derivation with a record replaces the model list, applies context and levels, keeps the
@@ -133,3 +179,9 @@ sequenceDiagram
   reasoning patch is present and removes it otherwise for non-AI-SDK-reasoning models.
 - Live (installed build): the log shows the `/v1/models` field names and model count; the picker lists the
   server's models with their reasoning levels; a turn on a non-default level succeeds.
+- Unit (bootstrap, fork test): the Desktop worker registry uses the given cipher, not the system store; with a
+  rejecting cipher it has no ChatGPT entries; after the cipher works and a host account sync runs,
+  `account:chatgpt-plan:<key>` exists with the record's slugs, including one the template lacks; the Desktop
+  worker writes nothing to the credential file.
+- Live (Desktop, Node runtime): the worker log shows the `#chatgpt:` revision part and a turn on `gpt-6-luna`
+  succeeds without a keychain prompt.
