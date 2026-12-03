@@ -61,13 +61,18 @@ sweep(now):
         + if open > 16: oldest candidates until open - evicted == 8
   for each evicted (in idle order):
     ReserveRelease(take)  refused -> stop clock, skip
-    recheck every protection fact (async ones first, then the protocol's own with no await before the close)
+    recheck the async protection facts
+    under the in-flight lock: recheck in-flight, subscriber, preparing, busy -> bridge.close
                           busy -> ReserveRelease(return), stop clock, skip
-    bridge.close -> drop entry -> stop reminders -> handle.close(Other) -> announce unloaded
+    drop entry -> stop reminders -> handle.close(Other) -> announce unloaded
 ```
 
 The release lease makes the check and the unload atomic for the actor: while the lease is held the actor refuses
-every command and starts no turn, exactly as `session/releaseUnderDirectory` relies on.
+every command and starts no turn, exactly as `session/releaseUnderDirectory` relies on. The in-flight lock does the same for the protocol: a request or subscribe for the session that arrives on another
+worker thread during the last check waits until the bridge is closed, then opens the session again.
+
+A sweep cancelled while it holds a lease (only at agent shutdown) leaves the lease held; the actor ends with the
+process.
 
 ## Differences from Node (accepted)
 

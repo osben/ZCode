@@ -404,6 +404,31 @@ async fn a_request_in_flight_keeps_the_session() {
     assert!(fixture.is_open("a"));
 }
 
+#[test]
+fn the_close_runs_under_the_in_flight_lock_and_never_while_a_request_is_registered() {
+    let registry = std::sync::Arc::new(crate::fork::in_flight::InFlight::default());
+    let guard = registry.request(&["a".to_owned()]);
+    let mut ran = false;
+    assert!(!registry.close_if_idle("a", || {
+        ran = true;
+        true
+    }));
+    assert!(!ran, "a registered request keeps the close from running");
+    drop(guard);
+    // While the close runs, a request for the session waits for it instead of landing on a closing session.
+    let waiter = std::sync::Arc::clone(&registry);
+    assert!(registry.close_if_idle("a", || {
+        let blocked = std::thread::spawn(move || drop(waiter.request(&["a".to_owned()])));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            !blocked.is_finished(),
+            "a request registered during the close"
+        );
+        true
+    }));
+    assert!(!registry.busy("a"));
+}
+
 #[tokio::test]
 async fn above_sixteen_open_sessions_the_oldest_idle_ones_go_down_to_eight() {
     let ids: Vec<String> = (0..17).map(|n| format!("s{n:02}")).collect();

@@ -200,13 +200,18 @@ async fn protected(server: &Server, id: &str, bridged: &Arc<Bridged<Live>>) -> b
         .map_or(true, |works| !works.is_empty())
 }
 
-/// The facts the protocol holds itself: checked again right before the unload, with no await in between.
+/// The facts the protocol holds itself, in-flight requests included.
 fn synchronously_protected(server: &Server, id: &str, bridged: &Arc<Bridged<Live>>) -> bool {
+    server.in_flight.busy(id) || held_by_the_session(server, id, bridged)
+}
+
+/// [`synchronously_protected`] without the in-flight registry, for the check that runs under its lock.
+fn held_by_the_session(server: &Server, id: &str, bridged: &Arc<Bridged<Live>>) -> bool {
     let ids = [id.to_owned()];
     bridged.sink.subscribed()
         || bridged.sink.preparing()
         || bridged.sink.residency_busy()
-        || !crate::fork::session_deletion::busy_session_ids(server, &ids).is_empty()
+        || !crate::fork::session_deletion::residency_busy_session_ids(server, &ids).is_empty()
 }
 
 /// Unloads one session the same way `session/lifecycle/stop` does, unless a fresh check finds it protected.
@@ -234,9 +239,19 @@ async fn unload(
         server.resident.protect(id);
         return false;
     }
-    // With the lease held the actor starts nothing; the async facts are read again first, then the protocol's own
-    // facts and the close run with no await in between, so a subscribe or request cannot land on a closing session.
-    if protected(server, id, bridged).await || synchronously_protected(server, id, bridged) {
+    // With the lease held the actor starts nothing. The async facts are read again first; then the protocol's own facts
+    // are checked and the bridge closed under the in-flight lock, because a subscribe or request on another worker
+    // thread could otherwise register between that check and the close.
+    let session = SessionId::new(id);
+    let closed = !protected(server, id, bridged).await
+        && server.in_flight.close_if_idle(id, || {
+            if held_by_the_session(server, id, bridged) {
+                return false;
+            }
+            server.bridge.close(&session);
+            true
+        });
+    if !closed {
         tracing::debug!(event = "protocol.session.resident_kept", session = %id, gate = "protected_under_lease");
         let returned = send(
             bridged.handle.as_ref(),
@@ -254,8 +269,6 @@ async fn unload(
         server.resident.protect(id);
         return false;
     }
-    let session = SessionId::new(id);
-    server.bridge.close(&session);
     server.resident.protect(id);
     server.stop_workflow_reminders(&session);
     bridged.handle.close(EndReason::Other).await;

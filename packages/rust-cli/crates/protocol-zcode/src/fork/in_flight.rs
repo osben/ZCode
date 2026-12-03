@@ -67,6 +67,23 @@ impl InFlight {
     }
 }
 
+impl InFlight {
+    /// Runs `close` for an idle `id` while both registries stay locked, so no request or create for it registers between
+    /// the check and the close; one that arrives meanwhile waits and then finds the session closed. `close` returns
+    /// whether it closed and must not touch this registry. `false` without running `close` when `id` is busy.
+    pub(crate) fn close_if_idle(&self, id: &str, close: impl FnOnce() -> bool) -> bool {
+        let requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
+        let creations = self
+            .creations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if requests.get(id).is_some_and(|count| *count > 0) || creations.contains(id) {
+            return false;
+        }
+        close()
+    }
+}
+
 /// Holds the request counts of its ids until dropped.
 pub(crate) struct RequestGuard {
     registry: Arc<InFlight>,
