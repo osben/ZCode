@@ -230,13 +230,15 @@ async fn unload(
     )
     .await;
     if !matches!(take, KernelAck::Accepted { .. }) {
+        tracing::debug!(event = "protocol.session.resident_kept", session = %id, gate = "lease_refused");
         server.resident.protect(id);
         return false;
     }
     // With the lease held the actor starts nothing; the async facts are read again first, then the protocol's own
     // facts and the close run with no await in between, so a subscribe or request cannot land on a closing session.
     if protected(server, id, bridged).await || synchronously_protected(server, id, bridged) {
-        send(
+        tracing::debug!(event = "protocol.session.resident_kept", session = %id, gate = "protected_under_lease");
+        let returned = send(
             bridged.handle.as_ref(),
             &format!("{lease}:return"),
             Command::ReserveRelease {
@@ -245,6 +247,10 @@ async fn unload(
             },
         )
         .await;
+        if !matches!(returned, KernelAck::Accepted { .. }) {
+            // A lease that is not returned leaves the actor refusing every command until it ends.
+            tracing::warn!(event = "protocol.session.resident_lease_return_failed", session = %id);
+        }
         server.resident.protect(id);
         return false;
     }
