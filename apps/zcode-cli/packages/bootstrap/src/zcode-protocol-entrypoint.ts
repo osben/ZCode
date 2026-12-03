@@ -225,10 +225,19 @@ export async function runZCodeProtocolAgent(
     );
     const runtimeEnv = options.env ?? process.env;
     options.lifecycle?.signal.throwIfAborted();
+    let officialMcpAuthContext: OfficialMcpAuthRequestContext | undefined;
+    // Created before the registry; it answers once the server sets officialMcpAuthContext.
+    const cipherBridge = createProtocolCredentialCipher(() => officialMcpAuthContext);
+    credentialCipherBridge = cipherBridge;
     providerRegistryRuntime = await acquireProtocolStartupResource({
       signal: options.lifecycle?.signal,
       logger,
-      create: () => startProcessProviderRegistryRuntime(runtimeEnv),
+      // Fork (specs/fork-chatgpt-live-model-catalog.md rule 21): the registry's ChatGPT derivation decrypts
+      // through the same Host cipher bridge as every other credential read of this worker.
+      create: () =>
+        startProcessProviderRegistryRuntime(runtimeEnv, {
+          credentialCipher: cipherBridge.cipher,
+        }),
       disposeLate: (runtime) => runtime.dispose(),
     });
     options.lifecycle?.signal.throwIfAborted();
@@ -263,11 +272,9 @@ export async function runZCodeProtocolAgent(
     // 官方 MCP 身份头端口（spec §7.1/§7.2）：连接池构造早于 server，故用惰性 holder 回填。
     // server 就绪前该端口返回 official_auth_unavailable；HTTP tools/call 会匿名交给服务端
     // 返回结构化权限错误，stdio 则把 reason 下发给插件。连接与工具发现都不受影响。
-    let officialMcpAuthContext: OfficialMcpAuthRequestContext | undefined;
-    credentialCipherBridge = createProtocolCredentialCipher(() => officialMcpAuthContext);
     const mcpCredentialStore = createSharedZCodeCredentialStore({
       env: options.env,
-      cipher: credentialCipherBridge.cipher,
+      cipher: cipherBridge.cipher,
     });
     const providerEndpointRoutingPort =
       options.providerEndpointRoutingPort ??

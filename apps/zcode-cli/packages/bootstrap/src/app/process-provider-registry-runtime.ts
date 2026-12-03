@@ -1,13 +1,19 @@
+import { createHmac, randomBytes } from "node:crypto";
 import {
   AccountProviderService,
   MutableAccountProviderConfigSource,
   createDerivedAcpAgentConfigSource,
+  createDerivedChatGptPlanConfigSource,
   parseAccountProviderConfigMap,
   type AccountProviderConfigSnapshot,
   type AccountProviderStates,
+  type ProviderConfigSnapshot,
+  type ProviderSource,
 } from "@zcode/provider";
 import {
+  buildChatGptPlanModelCatalogCredentialKey,
   isBuiltinModelProviderId,
+  parseChatGptPlanModelCatalogRecord,
   resolveRuntimeZCodeEndpointOrigin,
   ZCODE_VERSION,
 } from "@zcode/shared";
@@ -28,12 +34,13 @@ import {
 } from "@zcode/provider-node";
 import {
   createSharedZCodeCredentialStore,
+  listSiwcPlanAccounts,
   migrateLegacySiwcCredentials,
   type SharedZCodeCredentialStore,
+  type ZCodeCredentialCipher,
 } from "@zcode/adapters/auth";
 import { readLegacyCliPersonalProviderConfig } from "./legacy-cli-personal-provider-config-importer.js";
 import {
-  createStandaloneChatGptPlanConfigSourceWrapper,
   createStandaloneProviderRuntimeHeadersPort,
   readStandaloneAccountProviderConfigSnapshot,
 } from "./standalone-account-provider-runtime.js";
@@ -41,6 +48,12 @@ import {
 export interface ProcessProviderRegistryRuntimeOptions {
   /** Host platform for the ACP availability predicate; defaults to `process.platform` (tests inject it). */
   readonly acpPlatform?: NodeJS.Platform;
+  /**
+   * Fork: the Desktop worker's Host cipher bridge (specs/fork-chatgpt-live-model-catalog.md rule 21). Desktop
+   * credentials are encrypted with the key Main holds, so the worker's ChatGPT derivation must decrypt through
+   * the Host, never through the local system key store. Ignored in standalone mode.
+   */
+  readonly credentialCipher?: ZCodeCredentialCipher;
 /** Standalone Prompt CLI / TUI owns its account credentials and one-time import of legacy config. */
   readonly standalone?: {
     readonly credentialStore?: SharedZCodeCredentialStore;
@@ -71,14 +84,21 @@ export async function startProcessProviderRegistryRuntime(
   // enumerate the shared credential file read-only through the same wrapper (the local agent
   // runs on the same machine and user as the host that owns the SIWC credentials).
   const chatGptPlanConfigStore =
-    credentialStore ?? createSharedZCodeCredentialStore({ env: { ...env } });
+    credentialStore ??
+    createSharedZCodeCredentialStore({
+      env: { ...env },
+      ...(options.credentialCipher ? { cipher: options.credentialCipher } : {}),
+    });
   // Migrate legacy flat SIWC credentials BEFORE the registry starts and before the credential
   // change subscription below is installed: the derived reads stay write-free afterwards, so
   // a listener-triggered account refresh can never wait on a migration write that is itself
   // waiting for that listener (the credential store awaits its listeners on save). A failing
   // migration must not block startup: the derived source degrades to no chatgpt entries and
   // the fail-closed account overlay keeps the registry bootable.
-  await migrateLegacySiwcCredentials(chatGptPlanConfigStore).catch(() => undefined);
+  // Fork (rule 22): only standalone owns its credentials; the Desktop Host owns every
+  // `oauth:chatgpt:*` write, so a Desktop worker never migrates.
+  if (credentialStore)
+    await migrateLegacySiwcCredentials(credentialStore).catch(() => undefined);
   let standaloneAccount: AccountProviderService | undefined;
   const bundledFile = options.standalone
     ? env[ZCODE_BUILTIN_PROVIDER_BUNDLED_CONFIG_FILE_ENV]?.trim()
@@ -284,4 +304,56 @@ export function parseProcessAccountProviderConfigSnapshot(input: {
     // This belongs to the same snapshot as the Overlay; do not update only the revision and lose the current connection state.
     ...(input.states ? { states: input.states } : {}),
   });
+}
+
+// Registry revisions are process-local cache keys. A per-process HMAC key keeps account keys
+// and display names out of the revision while preserving stability across this runtime's reads.
+// It keys ONLY the process-local top-level derived `revision`; `zcodeBuiltinRevision`, the
+// cross-process contract carried by account snapshots (`basedOnZCodeBuiltinRevision`), stays
+// raw on every side and never embeds this fingerprint.
+const chatGptPlanRevisionKey = randomBytes(32);
+
+/**
+ * Config-source wrapper deriving per-account ChatGPT plan provider entries for the process
+ * registry (template rule + model rules cloned per signed-in account; base entry dropped).
+ */
+export function createStandaloneChatGptPlanConfigSourceWrapper(
+  credentialStore: Pick<SharedZCodeCredentialStore, "loadMany">,
+): (source: ProviderSource<ProviderConfigSnapshot>) => ProviderSource<ProviderConfigSnapshot> {
+  return (source) =>
+    createDerivedChatGptPlanConfigSource(source, async () => {
+      const accounts = await listSiwcPlanAccounts(credentialStore);
+      return Promise.all(
+        accounts.map(async (account) => {
+          const providerName = account.email ?? account.name ?? account.accountKey;
+          // Fork (specs/fork-chatgpt-live-model-catalog.md rule 23): the Host's live catalog record,
+          // read and folded into the revision exactly as the Host derivation does.
+          const models = await readChatGptPlanModelCatalog(credentialStore, account.accountKey);
+          return {
+            accountKey: account.accountKey,
+            providerName,
+            // Key the account+presentation fingerprint so neither account keys nor email/name
+            // values can be recovered from the logged registry revision.
+            revisionKey: createHmac("sha256", chatGptPlanRevisionKey)
+              .update(JSON.stringify([account.accountKey, providerName, models ?? null]), "utf-8")
+              .digest("hex")
+              .slice(0, 32),
+            ...(models ? { models } : {}),
+          };
+        }),
+      );
+    });
+}
+
+/** Rule 14: an unreadable or undecryptable record counts as absent (template list). */
+async function readChatGptPlanModelCatalog(
+  credentialStore: Pick<SharedZCodeCredentialStore, "loadMany">,
+  accountKey: string,
+) {
+  const key = buildChatGptPlanModelCatalogCredentialKey(accountKey);
+  try {
+    return parseChatGptPlanModelCatalogRecord((await credentialStore.loadMany([key]))[key]);
+  } catch {
+    return undefined;
+  }
 }

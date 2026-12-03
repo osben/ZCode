@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   createCodingPlanApiKeyResolver,
   createSiwcAccessTokenResolver,
@@ -10,7 +10,6 @@ import { createNodeHttpClientAdapter } from "@zcode/adapters/http";
 import { createConfig } from "@zcode/adapters/config";
 import type { ProviderRuntimeHeadersPort } from "@zcode/core";
 import {
-  createDerivedChatGptPlanConfigSource,
   ChatgptAccountAccessConfig,
   createAccountProviderConfigSnapshot,
   ProviderConfig,
@@ -18,8 +17,6 @@ import {
   ZhipuAccountAccessConfig,
   type AccountProviderConfigSnapshot,
   type ProviderConfigLayerSnapshot,
-  type ProviderConfigSnapshot,
-  type ProviderSource,
 } from "@zcode/provider";
 import {
   NodeZCodeBuiltinProviderConfigSource,
@@ -31,13 +28,6 @@ import {
   isChatGptPlanAccountProviderId,
   type ProviderFamilyDomain,
 } from "@zcode/shared";
-
-// Registry revisions are process-local cache keys. A per-process HMAC key keeps account keys
-// and display names out of the revision while preserving stability across this runtime's reads.
-// It keys ONLY the process-local top-level derived `revision`; `zcodeBuiltinRevision`, the
-// cross-process contract carried by account snapshots (`basedOnZCodeBuiltinRevision`), stays
-// raw on every side and never embeds this fingerprint.
-const chatGptPlanRevisionKey = randomBytes(32);
 
 /** Builtin template provider id of the ChatGPT plan (SIWC) account provider family. */
 export const CHATGPT_PLAN_PROVIDER_ID = BUILTIN_MODEL_PROVIDER_IDS.chatgptPlan;
@@ -262,32 +252,6 @@ export async function readStandaloneAccountProviderConfigSnapshot(
     }
   }
   return createAccountProviderConfigSnapshot(catalog.zcodeBuiltinRevision, providers);
-}
-
-/**
- * Config-source wrapper deriving per-account ChatGPT plan provider entries for the process
- * registry (template rule + model rules cloned per signed-in account; base entry dropped).
- */
-export function createStandaloneChatGptPlanConfigSourceWrapper(
-  credentialStore: Pick<SharedZCodeCredentialStore, "loadMany">,
-): (source: ProviderSource<ProviderConfigSnapshot>) => ProviderSource<ProviderConfigSnapshot> {
-  return (source) =>
-    createDerivedChatGptPlanConfigSource(source, async () => {
-      const accounts = await listSiwcPlanAccounts(credentialStore);
-      return accounts.map((account) => {
-        const providerName = account.email ?? account.name ?? account.accountKey;
-        return {
-          accountKey: account.accountKey,
-          providerName,
-          // Key the account+presentation fingerprint so neither account keys nor email/name
-          // values can be recovered from the logged registry revision.
-          revisionKey: createHmac("sha256", chatGptPlanRevisionKey)
-            .update(JSON.stringify([account.accountKey, providerName]), "utf-8")
-            .digest("hex")
-            .slice(0, 32),
-        };
-      });
-    });
 }
 
 export async function hasStandaloneCodingPlanAccess(
