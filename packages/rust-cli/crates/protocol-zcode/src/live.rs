@@ -598,6 +598,12 @@ impl Live {
         removed
     }
 
+    /// Fork: a conversation subscriber is attached (Node `hasConversationSubscribers`), one of the resident pool's
+    /// protection facts (specs/fork-rust-session-resident-pool.md).
+    pub fn subscribed(&self) -> bool {
+        !self.state().log.subscribers().is_empty()
+    }
+
     pub fn drop_connection(&self, connection: &str) {
         let gone = self.state().log.drop_connection(connection);
         for subscription in gone {

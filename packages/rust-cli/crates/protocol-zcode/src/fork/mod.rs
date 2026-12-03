@@ -42,6 +42,7 @@ pub mod node_helper;
 pub(crate) mod plugin_ui_result;
 mod queue;
 mod release_under_directory;
+pub(crate) mod resident_pool;
 pub(crate) use queue::settle_running_turn;
 pub(crate) mod in_flight;
 // Fork: the v4 query `v4/conversation/inputPrediction` (specs/fork-rust-input-prediction.md).

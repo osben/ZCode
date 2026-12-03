@@ -289,6 +289,22 @@ impl OffPeakRuns {
 
     /// Node `off_peak` session delete: the session's run ends (its attempts end with it), and its flag and admitted inputs
     /// go, so a deleted session leaves no state behind. Returns the run's final notifications, for the Host.
+    /// Fork: the session has an off-peak run that has not ended, or an admitted off-peak input whose turn has not
+    /// started (Node `getOffPeakExecution(...).lifecycle.terminal === false`, a resident pool protection fact).
+    pub(crate) fn has_active_run(&self, session: &str) -> bool {
+        let active = self
+            .lock()
+            .get(session)
+            .is_some_and(|run| !run.lifecycle.terminal());
+        active
+            || self
+                .pending
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .values()
+                .any(|pending| pending.session == session)
+    }
+
     pub fn remove_session(&self, session: &str) -> Vec<Value> {
         let notes = match self.lock().remove(session) {
             Some(mut run) => {

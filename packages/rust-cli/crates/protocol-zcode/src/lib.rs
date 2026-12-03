@@ -174,7 +174,14 @@ pub fn handler(
     spawner: Spawner,
 ) -> Arc<dyn connection::Service> {
     crate::context_composition::forward(context.peer.clone(), kernel.as_ref(), &spawner);
-    let server = Arc::new(server::Server::new(context, kernel, spawner, defaults));
+    let server = Arc::new(server::Server::new(
+        context,
+        kernel,
+        spawner.clone(),
+        defaults,
+    ));
+    // Fork: idle sessions are unloaded as Node's resident pool does (specs/fork-rust-session-resident-pool.md).
+    fork::resident_pool::start(&server, &spawner);
     // Fork (F7 PR 1): the panel owner of the Rust-run servers delivers its pluginUi deltas through this server.
     let answers: std::sync::Weak<dyn fork::node_helper::HelperRequests> =
         Arc::downgrade(&server) as _;
