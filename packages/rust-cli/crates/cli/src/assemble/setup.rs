@@ -267,6 +267,7 @@ pub(crate) async fn extensions(
         host_automations: false,
         // Set by the runtime for the desktop agent (specs/fork-rust-helper-plugins-live.md).
         process_reread: false,
+        lazy_process_mcp: false,
     };
     // stream-json 输入（headless.md §6.1）：Bash 后台命令的缺省期限随之不同。
     extensions.streaming_input = prewait.streaming_input;

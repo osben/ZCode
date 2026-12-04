@@ -181,6 +181,9 @@ pub(crate) struct Inner {
     shared: OnceLock<(Arc<super::shared::SharedConnections>, String)>,
     /// Fork: a template group records its servers and connects none (its sessions fork their own managers).
     passive: AtomicBool,
+    /// Fork (specs/fork-rust-desktop-lazy-mcp.md): every server `start` registers waits in [`Server::deferred`]
+    /// (the desktop app-server's process set).
+    lazy: AtomicBool,
     /// Fork: ends the background tasks that hold this manager (the machines watcher) when it shuts down.
     stop: CancellationToken,
 }
@@ -666,6 +669,7 @@ impl McpManager {
             deferred: AtomicBool::new(false),
             shared: OnceLock::new(),
             passive: AtomicBool::new(false),
+            lazy: AtomicBool::new(false),
             stop: CancellationToken::new(),
         }))
     }
@@ -713,8 +717,9 @@ impl McpManager {
                 let mut server = Server::new(config.clone(), McpStatus::CONNECTING);
                 let cancel = server.cancel.clone();
                 // Fork (F3 "Lazy start"): a helper-hosted server connects when a session first needs its tools, so
-                // the helper does not start at boot.
-                server.deferred = config.transport == McpTransportConfig::NodeHelper;
+                // the helper does not start at boot. A lazy manager defers every server the same way.
+                server.deferred = config.transport == McpTransportConfig::NodeHelper
+                    || self.0.lazy.load(Ordering::Acquire);
                 let deferred = server.deferred;
                 known.insert(config.name.clone(), server);
                 if self.0.passive.load(Ordering::Acquire) {
@@ -730,6 +735,12 @@ impl McpManager {
             self.0.spawner.spawn_resident("mcp-connection", task);
         }
         self.0.changed.send_modify(|version| *version += 1);
+    }
+
+    /// Fork (specs/fork-rust-desktop-lazy-mcp.md): servers that `start` registers later connect on the first tool
+    /// snapshot or MCP status listing instead of at once. Set before `start`.
+    pub fn set_lazy_start(&self) {
+        self.0.lazy.store(true, Ordering::Release);
     }
 
     /// Fork (`specs/fork-rust-mcp-isolation.md`): makes this manager a template: `start` records its servers and

@@ -162,6 +162,9 @@ impl McpManager {
     /// Waits until server `name` leaves its connection attempt (Node awaits the server's own `connecting` promise, not
     /// the group's). Returns at the latest when `cancel` fires or the server's connect timeout has passed.
     pub(crate) async fn wait_server_settled(&self, name: &str, cancel: &CancellationToken) {
+        // A deferred server has no connection task until something wakes it (specs/fork-rust-desktop-lazy-mcp.md): an
+        // MCP App reopened before the session's first turn would otherwise wait out the whole connect timeout.
+        self.0.wake_deferred();
         let timeout = {
             let servers = self.0.servers();
             let Some(server) = servers.get(name) else {
