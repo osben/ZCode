@@ -35,6 +35,34 @@ through the existing deferred path (`Inner::wake_deferred`, introduced for helpe
 - a wait for one server's connection (`wait_server_settled`, used by an MCP App that reopens from a saved
   conversation before the session's first turn).
 
+A `reconcile` of a lazy manager that changes a known server resets it to pending and defers its reconnect the same
+way (`manager_reconcile.rs`). Today only the `mcp/list` lane calls `reconcile`, and its manager is not lazy.
+
+### Owners and event order
+
+```mermaid
+sequenceDiagram
+    participant Host as Desktop Host
+    participant Asm as assemble::run
+    participant PM as process McpManager (owner of Server.deferred)
+    participant Turn as query step / MCP App / status listing
+    participant Srv as stdio MCP server
+
+    Host->>Asm: spawn zcode-rs app-server --surface desktop
+    Asm->>PM: set_lazy_start() (Ext::new, lazy_process_mcp)
+    Asm->>PM: start(workspace, servers)
+    Note over PM: every server: status CONNECTING, deferred = true, no task
+    Turn->>PM: snapshot() / server_infos() / wait_server_settled()
+    PM->>PM: wake_deferred(): swap the deferred flag once, take each Server.deferred
+    PM->>Srv: spawn one connection task per woken server
+    Srv-->>PM: connected (or failed), changed += 1
+    PM-->>Turn: settled_snapshot re-takes the snapshot with the tools
+```
+
+`wake_deferred` is idempotent: the manager-wide `deferred` flag is swapped under no lock, and each server's own flag
+is taken under the servers lock, so two concurrent wakes start each server once. A wake before the workspace is known
+keeps the flag for the next wake.
+
 The first turn already settles first connections before its snapshot (`query/src/step.rs`, `settled_snapshot`), so
 the turn advertises the woken servers' tools the same way as before.
 
@@ -42,7 +70,9 @@ Unchanged:
 
 - The TUI and `-p` connect at start as before (`lazy_process_mcp` is false there).
 - Workspace groups and per-session managers (`WorkspaceMcp::fork_for_session`) connect when a session pins them, as
-  before.
+  before. They are separate managers, not the process manager, and are not lazy: a session that resolves to its own
+  forked manager connects at the pin, which matches Node's start at session load. The lazy rule covers only the process
+  set, which is what an agent holds while no session uses it.
 - Servers declared `enabled: false` stay disabled. `/mcp enable`, reconnect and layer reloads keep their paths.
 - The `mcp/list` lane (`app_workspace.rs`) has its own manager and connects as before.
 
@@ -56,7 +86,8 @@ server. Accepted by the user on 2026-12-03 for the memory saved (82 MB per idle 
 ## Acceptance
 
 1. A process manager with lazy start registers a stdio server as pending and spawns nothing until a snapshot.
-2. The first snapshot wakes it once; later snapshots do not reconnect.
+2. The first snapshot wakes it once; later snapshots do not reconnect. A reload that changes it defers the reconnect to
+   the next wake.
 3. An MCP status listing wakes it, and so does a wait for the server's connection (MCP App reopen).
 4. Without lazy start the stdio server connects at start (TUI and `-p` unchanged).
 5. Live: a desktop app-server started with a configured stdio MCP server spawns no child until a turn runs.

@@ -222,3 +222,27 @@ async fn waiting_for_a_server_wakes_a_lazy_manager() {
     .expect("the wait ends when the woken server connects");
     assert_eq!(connected_servers(&fake), ["files"]);
 }
+
+/// A reload that changes a server of a lazy manager defers its reconnect too, until the next wake.
+#[tokio::test]
+async fn a_changed_server_of_a_lazy_manager_reconnects_on_the_next_wake() {
+    let (fake, _scope, manager) = lazy_rig();
+    manager.snapshot();
+    settle(&manager, "files").await;
+    assert_eq!(fake.roots().len(), 1);
+
+    let changed = McpServer {
+        transport: McpTransportConfig::stdio("node".to_owned(), vec!["--v2".to_owned()]),
+        ..stdio_config("files")
+    };
+    let _ = manager.reconcile(workspace(), vec![changed]);
+    for _ in 0..5 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(fake.roots().len(), 1, "the reload spawns nothing");
+    assert!(manager.has_pending());
+
+    manager.snapshot();
+    settle(&manager, "files").await;
+    assert_eq!(fake.roots().len(), 2);
+}

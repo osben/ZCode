@@ -77,7 +77,9 @@ impl McpManager {
                 closing.extend(client);
                 listeners.extend(found);
                 server.config = config.clone();
-                server.deferred = config.transport == McpTransportConfig::NodeHelper;
+                // A lazy manager (specs/fork-rust-desktop-lazy-mcp.md) reconnects a changed server on the next wake too.
+                server.deferred = config.transport == McpTransportConfig::NodeHelper
+                    || self.0.lazy.load(std::sync::atomic::Ordering::Acquire);
                 if server.deferred {
                     self.0
                         .deferred
