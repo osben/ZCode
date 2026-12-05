@@ -26,6 +26,7 @@ import {
   resolveShareImportFailurePresentation,
   type ShareImportIntent,
 } from "@/root/shareImportIntent.js";
+import { applyOpenTaskDraft } from "@/root/openTaskDraftIntent.js";
 
 export function useRootPlatformEffects({
   initialWorkspaceAbsPath,
@@ -127,8 +128,8 @@ export function useRootPlatformEffects({
       !initialTaskDraft &&
       !isRendererReloadNavigation()
     ) {
-      // 冷启动的 project 标记只描述 tab，不能代替草稿 projectId；与运行中系统目录
-      // 入口共用 Host 项目接纳，完成前保留启动屏障，避免空归属草稿先被预热。
+      // A cold-start project marker only describes the tab and cannot replace the draft projectId; it shares Host project admission with the running system directory
+      // entry and keeps the startup barrier until it completes, so an unowned draft is not warmed up first.
       void Promise.resolve(openWorkspacePath(initialWorkspaceAbsPath)).finally(() => {
         setIsBootstrappingInitialWorkspace(false);
       });
@@ -202,7 +203,7 @@ export function useRootPlatformEffects({
   useEffect(() => {
     const disposeFocusTab = platform.onFocusTab((path: string) => {
       logger.info("[Root] onFocusTab:", path);
-      // 跨窗口打开由目标窗口完成项目接纳，避免只激活目录后留下未归类草稿。
+      // Cross-window open lets the target window complete project admission, avoiding an unclassified draft left behind after only activating the directory.
       void openWorkspacePath(path, false);
     });
     const disposeNewTab = platform.onNewTab(() => {
@@ -212,7 +213,7 @@ export function useRootPlatformEffects({
       // 现在新标签语义收敛为“打开工作区”动作，由 Root 决定目录选择或默认 workspace 兜底。
       openWorkspace();
     });
-    // 新建回调包含当前语言；同步更新订阅，避免快捷键展示切换语言前的错误提示。
+    // The new-task callback includes the current language; the subscription is updated in sync so the shortcut hint does not show a stale-language prompt before a language switch.
     const disposeNewTask = platform.onNewTask(() => {
       startNewTaskFromActiveWorkspace("onNewTask");
     });
@@ -232,6 +233,23 @@ export function useRootPlatformEffects({
           // 这里复用 handleSelectProject，而不是把路径作为聊天附件，才能保留 tab 去重、
           // 跨窗口激活和 recentProjects 更新这些手动打开文件夹的既有行为。
           openWorkspacePath(path);
+        })
+      : () => {};
+    const disposeOpenTaskDraft = platform.onOpenTaskDraft
+      ? platform.onOpenTaskDraft((payload) => {
+          void applyOpenTaskDraft(payload, {
+            allowOpenWorkspace,
+            openWorkspacePath,
+            activateTabByPath,
+            startDraftInWorkspace,
+            requestComposerTextInsert: (...args) =>
+              useZCodeSessionStore.getState().requestComposerTextInsert(...args),
+            logger,
+          }).catch((error: unknown) => {
+            logger.warn("[Root] task/new 草稿处理失败", {
+              error: error instanceof Error ? error.message : String(error),
+            });
+          });
         })
       : () => {};
     const disposeShareImport = platform.onShareImport
@@ -340,6 +358,7 @@ export function useRootPlatformEffects({
       disposeNewTask();
       disposeOpenWorkspace();
       disposeOpenWorkspacePath();
+      disposeOpenTaskDraft();
       disposeShareImport();
       disposeNotificationClick();
       disposeUpdateCheckResult();

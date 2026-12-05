@@ -1,13 +1,13 @@
-// Agent bundle 的暂存动作：把 apps/zcode-cli/packages/cli/dist/zcode.cjs 放进
-// bundled-agents/<平台>/glm，并写 meta。
+// Stage the agent bundle by copying apps/zcode-cli/packages/cli/dist/zcode.cjs to
+// bundled-agents/<platform>/glm and writing its metadata.
 //
-// dev 与打包**必须**用同一份暂存实现。
-// 只有打包链（prepare-agent-node-bundle.mjs）会暂存是不够的，dev 链
-// （scripts/build-desktop-agent-cli.mjs）不会；而 dev 未打包时的 agent 二进制由
-// desktopRuntimeEnv.ts 的 resolveBundledZCodeAgentBinaryPath() 解析，候选**只有**
-// bundled-agents/，没有 cli/dist/。于是 dev 一直跑着上一次打包时留下的那份 ——
-// 实测陈旧 3 天，任何 agent CLI 侧改动在 dev 里静默不生效，排查时会把「改动没生效」
-// 误判成「代码没起作用」。两边共用这一份，dev 与打包不可能再各自漂移。
+// The dev and packaging pipelines must use the same staging implementation.
+// Staging only in the packaging path (prepare-agent-node-bundle.mjs) is not enough: the dev path
+// (scripts/build-desktop-agent-cli.mjs) would then not stage the bundle. In an unpackaged dev build,
+// desktopRuntimeEnv.ts resolves the agent binary with resolveBundledZCodeAgentBinaryPath(), whose only
+// candidate is bundled-agents/ and never cli/dist/. Dev would keep running the copy from the previous
+// package build (one observed copy was three days old), so agent CLI changes silently had no effect.
+// Sharing this implementation keeps both paths aligned.
 import { stageCredentialKeyring } from "../../../scripts/stage-credential-keyring.mjs";
 import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -15,18 +15,21 @@ import { resolve } from "node:path";
 export const AGENT_BUNDLE_SOURCE_RELATIVE = "apps/zcode-cli/packages/cli/dist/zcode.cjs";
 
 /**
- * 修复原因（2026-10-24 真机）：node_repl MCP server（含内联的 CUA agent runtime）
- * 不在 zcode.cjs 里 —— agent 从 ~/.zcode plugin cache 启动它。dev 的 zcode.cjs 是
- * 纯 esbuild bundle（无 SEA 资产），bootstrap 的 filesystem seed rootCandidates 又
- * 解析不到 apps/zcode-cli/packages/node-repl-host（cwd 是工作区不是仓库布局），
- * 于是 dev agent 只能消费 cache 现有内容；cache 的唯一写入者是生产版 agent 的
- * SEA seed（内嵌旧副本），agent 侧改动在 dev 里永远跑不上。
- * 与生产包布局对齐：把源码包 stage 到 glm/packages/node-repl-host，dev agent 的
- * entrypointDir + rootCandidates[0] 即可命中，每次 dev 启动 seed 都从这份最新
- * 构建刷新 cache（生产版翻写只影响它自己后续起的会话——node_repl server 进程
- * 加载代码后不受 cache 变化影响）。
- * 打包链（prepare-agent-node-bundle.mjs）随后会用更完整的 officialPluginPackages
- * 逻辑重 stage 同一目录，这里重复暂存同源内容无害。
+ * Reason for the fix (2026-10-24, real device): the node_repl MCP server (including the inlined
+ * CUA agent runtime) is not inside zcode.cjs — the agent launches it from the ~/.zcode plugin
+ * cache. The dev zcode.cjs is a plain esbuild bundle (no SEA assets), and the bootstrap
+ * filesystem seed rootCandidates cannot resolve apps/zcode-cli/packages/node-repl-host
+ * (cwd is the workspace, not the repo layout), so the dev agent can only consume whatever
+ * the cache already holds; the cache's only writer is the production agent's SEA seed
+ * (which embeds an old copy), so agent-side changes never ran in dev.
+ * Aligned with the production package layout: staging the source package to
+ * glm/packages/node-repl-host lets the dev agent's entrypointDir + rootCandidates[0] hit it,
+ * and every dev startup seed refreshes the cache from this latest build (a production
+ * rewrite only affects sessions it starts later — the node_repl server process is
+ * unaffected by cache changes once it has loaded its code).
+ * The packaging chain (prepare-agent-node-bundle.mjs) later re-stages the same directory
+ * with the fuller officialPluginPackages logic; staging the same content twice here is
+ * harmless.
  */
 const STAGED_NODE_REPL_HOST_ENTRIES = [
   "dist",
@@ -47,9 +50,10 @@ export function resolveAgentBundlePaths({ repoRoot, platformKey }) {
 }
 
 /**
- * 干净重建 glm 目录再拷贝。清空是刻意的：electron-builder 整目录拷贝
- * bundled-agents/<平台>/glm → resources/glm，本地工作树里上一次构建残留的原生二进制
- * （zcode-agent / zcode-acp 等）和旧 meta 会被一并打进安装包（CI 干净检出不会有，本地会）。
+ * Rebuild the glm directory from scratch before copying. Clearing it is intentional: electron-builder
+ * copies bundled-agents/<platform>/glm to resources/glm as a directory. Stale native binaries (such as
+ * zcode-agent or zcode-acp) and old metadata from a previous local build would otherwise ship in the
+ * installer. Clean CI checkouts do not contain them, but local worktrees can.
  */
 export async function stageAgentBundle({ repoRoot, platformKey, log = console.log }) {
   const { cliBundlePath, glmDir, stagedBundlePath, stagedMetaPath } = resolveAgentBundlePaths({
@@ -69,9 +73,10 @@ export async function stageAgentBundle({ repoRoot, platformKey, log = console.lo
     source: AGENT_BUNDLE_SOURCE_RELATIVE,
   };
   writeFileSync(stagedMetaPath, `${JSON.stringify(meta, null, 2)}\n`, "utf8");
-  // node-repl-host 暂存（见 STAGED_NODE_REPL_HOST_ENTRIES 注释）：dist 缺失说明调用方
-  // 还没构建它（build-desktop-agent-cli 的 defaultBuildFilters 会先建再 stage），跳过
-  // 并留给打包链报错，不在共享实现里重复校验。
+  // node-repl-host staging (see the STAGED_NODE_REPL_HOST_ENTRIES comment): a missing dist
+  // means the caller has not built it yet (build-desktop-agent-cli's defaultBuildFilters
+  // builds before staging). Skip and let the packaging chain report the error; do not
+  // duplicate the validation in this shared implementation.
   const nodeReplHostSource = resolve(repoRoot, "apps", "zcode-cli", "packages", "node-repl-host");
   const nodeReplHostTarget = resolve(glmDir, "packages", "node-repl-host");
   if (existsSync(resolve(nodeReplHostSource, "dist", "mcp", "server.js"))) {

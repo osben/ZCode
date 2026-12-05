@@ -9,6 +9,7 @@ import {
   encodeZCodeBuiltinRelease,
   serializeZCodeBuiltinRelease,
   type ZCodeBuiltinRelease,
+  lacksForkChatGptPlanEntries,
 } from "./zcode-builtin-release.js";
 
 export interface NodeZCodeBuiltinProviderConfigSourceOptions {
@@ -19,7 +20,7 @@ export interface NodeZCodeBuiltinProviderConfigSourceOptions {
 
 export type ApplyZCodeBuiltinReleaseResult = "updated" | "unchanged" | "stale";
 
-/** Bundled、Active/LKG 与 Remote 共用同一 Release，并最终发布为现有 Config Snapshot。 */
+/** Bundled, Active/LKG, and Remote share the same Release, which is ultimately published as the existing Config Snapshot. */
 export class NodeZCodeBuiltinProviderConfigSource implements ProviderSource<ProviderConfigLayerSnapshot> {
   readonly #bundledFilePath: string;
   readonly #activeFilePath: string;
@@ -36,8 +37,8 @@ export class NodeZCodeBuiltinProviderConfigSource implements ProviderSource<Prov
     if (!bundledFilePath) throw new Error("ZCode Built-in bundledFilePath 不能为空");
     this.#bundledFilePath = bundledFilePath;
     this.#activeFilePath = options.activeFilePath?.trim() || bundledFilePath;
-    // 旧标识只有发布序号，不同 Endpoint 同序号会让 Registry 误复用上一来源。
-    // Active 路径已含规范化 Endpoint 隔离范围；Worker 收到同一路径，不另拼账号事实。
+    // The old identifier contained only a release sequence, so different endpoints with the same sequence made Registry reuse the previous source.
+    // Active paths already include a normalized endpoint scope; the Worker receives the same path, with no account facts appended.
     this.#sourceKey = createHash("sha256").update(resolve(this.#activeFilePath)).digest("hex");
     this.#watchEnabled = options.watch !== false;
   }
@@ -53,8 +54,8 @@ export class NodeZCodeBuiltinProviderConfigSource implements ProviderSource<Prov
       await this.#ensureWatcher();
       release = await withFileLock(this.#activeFilePath, () => this.#readAndMaterializeLocked());
     } catch {
-      // Active 只是可丢弃缓存，目录锁、监听或原子物化失败不能阻断
-      // Bundled 基线。缓存边界不可用时绕过 Active；Bundled 自身无效仍会在这里抛错。
+      // Active is only a disposable cache; failures in directory locking, watching, or atomic materialization must not block
+      // the Bundled baseline. Bypass Active if its cache boundary is unavailable; invalid Bundled data still throws here.
       release = selectReleaseCandidate(
         await readBundledReleaseCandidate(this.#bundledFilePath),
         null,
@@ -110,7 +111,11 @@ export class NodeZCodeBuiltinProviderConfigSource implements ProviderSource<Prov
     const selected = selectReleaseCandidate(bundled, active);
     if (this.#activeFilePath !== this.#bundledFilePath) {
       const activeSignature = active?.release ? signatureOf(active.release) : null;
-      if (activeSignature !== signatureOf(selected)) await this.#writeActiveLocked(selected);
+      // Fork: also rewrite an Active file that lacked the ChatGPT plan entries, so zcode-rs and the
+      // agent, which read the file itself, see what the registry publishes.
+      if (activeSignature !== signatureOf(selected) || active?.missingForkEntries) {
+        await this.#writeActiveLocked(selected);
+      }
     }
     return selected;
   }
@@ -169,16 +174,20 @@ export function createNodeZCodeBuiltinProviderConfigSource(
 interface ReleaseCandidate {
   readonly release?: ZCodeBuiltinRelease;
   readonly error?: unknown;
+  /** Fork: the file itself has no ChatGPT plan entries (decoding added them). */
+  readonly missingForkEntries?: boolean;
 }
 
 /**
- * Bug 原因：远端 Core 只在启动时把构建内嵌的 Bundled 物化到 `runtime/provider/bundled`，
- * 运行中该目录与 Endpoint Active 一起被删除后，每次读取都拿到两个 ENOENT，Provisioning
- * 同步持续失败到 Core 重启。Bundled 在进程生命周期内不可变（升级以退出旧进程为前提），
- * 因此按路径记住本进程最近一次成功解析的 Bundled，仅在文件缺失时作为基线；随后照常由
- * 选中的候选重建 Active。不回写 Bundled 路径：Desktop 的 Bundled 位于只读安装资源内。
- * 用模块级缓存而非实例字段，是因为 Endpoint 切换会新建 Source 实例，也要能读到同一基线。
- * Worker 把 Host 的 Active 当作 Bundled 读取时，这里等价于最近一次成功读取的 LKG。
+ * Bug cause: the remote Core materializes the build-embedded Bundled into `runtime/provider/bundled` only at
+ * startup; once that directory is deleted mid-run alongside Endpoint Active, every read gets two ENOENTs and
+ * Provisioning sync keeps failing until the Core restarts. Bundled is immutable for the process lifetime
+ * (upgrades presuppose exiting the old process), so remember this process's last successfully parsed Bundled
+ * by path and use it as the baseline only when the file is missing; Active is then rebuilt from the selected
+ * candidate as usual. The Bundled path is never written back: Desktop's Bundled lives inside read-only
+ * install resources. A module-level cache instead of an instance field because Endpoint switches create new
+ * Source instances that must still read the same baseline. When a Worker reads the Host's Active as Bundled,
+ * this is equivalent to the last-known-good of the last successful read.
  */
 const lastValidBundledReleaseByPath = new Map<string, ZCodeBuiltinRelease>();
 
@@ -197,10 +206,13 @@ async function readBundledReleaseCandidate(filePath: string): Promise<ReleaseCan
 
 async function readReleaseCandidate(filePath: string): Promise<ReleaseCandidate> {
   try {
-    return { release: decodeZCodeBuiltinRelease(JSON.parse(await readFile(filePath, "utf8"))) };
+    const raw: unknown = JSON.parse(await readFile(filePath, "utf8"));
+    const release = decodeZCodeBuiltinRelease(raw);
+    return { release, missingForkEntries: lacksForkChatGptPlanEntries(raw) };
   } catch (error) {
-    // Bug 原因：ENOENT 曾直接返回 null，两份文件都缺失时 AggregateError 的错误列表为空，
-    // 日志只剩“均不可用”而没有路径。缺失同样是无效候选，保留原始错误供汇总报告。
+    // Bug cause: ENOENT used to return null directly; with both files missing the AggregateError's error
+    // list was empty and the log showed only "both unavailable" without paths. Missing is an invalid
+    // candidate like any other, so keep the original error for the summary report.
     return { error };
   }
 }
@@ -215,8 +227,8 @@ function selectReleaseCandidate(
     bundled.release.revision === active.release.revision &&
     serializeZCodeBuiltinRelease(bundled.release) !== serializeZCodeBuiltinRelease(active.release)
   ) {
-    // 同 revision 冲突属于 Active 缓存失效，不能反向使可信 Bundled 无法启动。
-    // 返回 Bundled 后调用方会在能够写入时原子替换 Active。
+    // A conflict at the same revision means the Active cache is invalid; it must not prevent the trusted Bundled baseline from starting.
+    // After returning Bundled, the caller atomically replaces Active when writing becomes possible.
     return bundled.release;
   }
   const valid = [bundled?.release, active?.release].filter(

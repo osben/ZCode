@@ -200,9 +200,10 @@ export function applyPreToolPermissionDecision(
   mode: CollaborationMode,
 ): PermissionDecisionResult {
   if (permissionDecision.decision === "deny") return permissionDecision;
-  // alwaysAsk 声明出来的确认（如 workflow 运行确认）不能被 PreToolUse hook
-  // 的整体 allow 悄悄抹掉——那等于给"任何模式都要问"开了一个静默后门。自动化仍有正规出口：
-  // PermissionRequest hook 可以应答这次弹窗（见 runPermissionRequestHooks）。
+  // A confirmation declared by alwaysAsk (such as workflow run approval) cannot be
+  // silently removed by a blanket allow from a PreToolUse hook; that would create a
+  // silent bypass of "ask in every mode". Automation still has a supported path:
+  // PermissionRequest hooks can answer this dialog (see runPermissionRequestHooks).
   if (
     hookResult.permissionBehavior === "allow" &&
     permissionDecision.decision === "ask" &&
@@ -243,10 +244,11 @@ const TOOL_HOOK_CONTEXT_CONTENT_TYPE = "text/plain";
 const MISSING_ARTIFACT_STORE_REASON = "no artifact store";
 
 /**
- * 每条 context 单独成文，多个 Hook 不合并，多行原样保留。
- * 修复原因：Hook 文本移出 tool result 后不再受 tool result 预算约束，一条超长 context 会整段进入
- * 每次请求。现在单条超过 10000 字符先落盘，模型只看到外壳和预览（hooks.md「聚合规则」）。
- * 调用方先做官方 CUA 凭据过滤再调用这里，被过滤的 context 不会写进文件。
+ * Each context becomes its own file; multiple hooks are not merged and multi-line text is kept as-is.
+ * Fix reason: once hook text moved out of the tool result it was no longer bound by the tool result
+ * budget, so one overlong context entered every request in full. Now a single context over 10000
+ * characters is persisted first and the model sees only a shell and preview (hooks.md "aggregation rules").
+ * The caller applies official CUA credential filtering before calling this; filtered contexts are not written to file.
  */
 export async function formatToolHookAdditionalContexts(
   deps: ToolExecutorDeps,
@@ -294,7 +296,7 @@ async function boundToolHookContext(
         persistedPath: artifact.path ?? artifact.uri,
       });
     } catch (error) {
-      // 写入失败不让工具调用失败：退回截断，并把原因告诉模型。
+      // A write failure must not fail the tool call: fall back to truncation and tell the model why.
       failureReason = error instanceof Error ? error.message : String(error);
     }
   }

@@ -2,9 +2,15 @@ import { resolve } from "node:path";
 import { configDefaults, defineConfig } from "vitest/config";
 
 import engineeringTestFiles from "./scripts/engineering-test-files.json";
+// Fork-owned unit tests keep running after upstream retired App unit tests (specs/fork-test-pipeline.md).
+import forkTestFiles from "./scripts/fork-test-files.json";
+
+// Fork tests that spawn real build/tool subprocesses; serial forks keep them inside their own deadlines.
+const forkIsolatedTests = ["packages/provider-node/test/builtin-provider-build.test.ts"];
 
 export default defineConfig({
-  // 测试固定注入事件上报端点，使遥测上报链路在单测中可验证；真实构建由 scripts/build-time-config.mjs 决定。
+  // Tests inject a fixed event-report endpoint so the telemetry reporting path is verifiable in unit tests;
+  // real builds decide it in scripts/build-time-config.mjs.
   define: {
     __ZCODE_TELEMETRY_REPORT_ENDPOINT__: JSON.stringify("https://zcode.z.ai/api/v1/event/report"),
   },
@@ -13,8 +19,10 @@ export default defineConfig({
       "@": resolve(__dirname, "packages/ui/src"),
       "@desktop": resolve(__dirname, "packages/desktop/src"),
       "@web": resolve(__dirname, "packages/web/src"),
-      // 间接 import desktopNetworkTelemetry 等的单测无需真实 ARMS；需 vi.fn 的用例在文件内 vi.mock 覆盖
-      // Bugfix: 具体的 /browser 子路径必须排在包根别名前，否则会被根别名拼成不存在的 stub.ts/browser。
+      // Unit tests that indirectly import desktopNetworkTelemetry and friends do not need real ARMS;
+      // cases that need vi.fn override it with vi.mock in the file.
+      // Bugfix: the specific /browser subpath must come before the package-root alias, otherwise the
+      // root alias rewrites it into a non-existent stub.ts/browser.
       "@arms/rum-electron/browser": resolve(
         __dirname,
         "packages/desktop/test/mocks/armsRumElectronStub.ts",
@@ -27,33 +35,37 @@ export default defineConfig({
   },
   test: {
     setupFiles: ["./vitest.setup.ts"],
-    // 官方依赖图不追踪 setupFiles；公共配置变化必须明确选中整个工程套件并报告跳过。
+    // The official dependency graph does not track setupFiles; a shared config change must explicitly
+    // select the whole suite and report the skip.
     forceRerunTriggers: [
       ...configDefaults.forceRerunTriggers,
       "**/{vitest,vite}.config.*",
       "**/vitest.setup.ts",
-      // managed worktree 路径含 .codex，globstar 默认不匹配隐藏目录；关键入口用精确绝对路径。
+      // Managed worktree paths contain hidden directories that globstar does not match by default;
+      // key entry points use exact absolute paths.
       ...[
         "package.json",
         "vitest.config.ts",
         "vitest.setup.ts",
         "scripts/engineering-test-files.json",
+        "scripts/fork-test-files.json",
       ].map((file) => resolve(__dirname, file)),
     ],
-    // 修复原因：全量 run 的 stdout 会把**通过**测试里的 console 输出一并转发——services 层
-    // 用 createServiceLogger 的用例在绿态下也要刷几千行多行日志，全量输出因此膨胀到
-    // ~3.3MB，超过 CI/工作流门禁对单条命令 256KB 的 stdout 上限，导致门禁整条命令被判
-    // 「无法执行」而非测试失败。passed-only 只隐藏通过测试的 console，失败用例的日志与
-    // 断言 diff 原样保留（诊断能力不降级）；全绿时输出收敛到 ~140KB。
+    // Fix: a full run forwards console output of *passing* tests to stdout. Services cases that use
+    // createServiceLogger print thousands of multi-line log lines even when green, inflating full
+    // output to ~3.3MB, past the 256KB per-command stdout cap of CI/workflow gates, so the gate judged
+    // the command "not executable" instead of failing tests. passed-only hides console output of
+    // passing tests only; failing cases keep their logs and assertion diffs. A green run stays ~140KB.
     silent: "passed-only",
-    // 修复原因：全量单测并发跑 Git、zip、Electron 模块导入时，默认 5s 超时在低配或高负载机器上
-    // 容易被提前打穿（spawn git 子进程、模块 import 变慢 → flaky 超时）；中断后的文件句柄清理在
-    // Windows 上还会触发 EPERM/ENOTEMPTY。此前只给 Windows 放宽，但 macOS/Linux 低配机同样会因
-    // 内存抖动（swap thrashing）拖慢 spawn，故统一降低并发并放宽超时。
+    // Fix: running Git, zip and Electron module imports concurrently in a full run let the default 5s
+    // timeout fire early on slow or loaded machines (slow git spawns and imports -> flaky timeouts), and
+    // interrupted handle cleanup triggered EPERM/ENOTEMPTY on Windows. Memory pressure (swap thrashing)
+    // slows spawns on low-end macOS/Linux too, so concurrency is reduced and timeouts relaxed everywhere.
     hookTimeout: 30_000,
     maxWorkers: 4,
     testTimeout: 30_000,
-    // 工程测试使用明确清单；不再发现 App 业务单测。真实子进程测试串行运行。
+    // Engineering tests use an explicit list; App business unit tests are no longer discovered.
+    // Real-subprocess tests run serially.
     projects: [
       {
         extends: true,
@@ -66,6 +78,40 @@ export default defineConfig({
           pool: "forks",
           fileParallelism: false,
           maxWorkers: 1,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "fork-unit",
+          include: forkTestFiles,
+          exclude: forkIsolatedTests,
+          // Full-run threads on macOS can trigger a V8 SIGSEGV; switch to process isolation when
+          // diagnosing, the test scope stays the same.
+          pool: process.env.ZCODE_TEST_POOL === "forks" ? "forks" : "threads",
+          maxWorkers: process.env.CI || process.env.ZCODE_TEST_POOL === "forks" ? 2 : 4,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "fork-isolated",
+          include: forkIsolatedTests,
+          pool: "forks",
+          fileParallelism: false,
+          maxWorkers: 1,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          // Fork self-hosted relay suites, run only by `pnpm test:relay` (specs/fork-test-pipeline.md).
+          name: "relay",
+          include: [
+            "packages/remote-relay/**/*.test.ts",
+            "packages/shared/src/web-remote-relay/**/*.test.ts",
+          ],
+          pool: "threads",
         },
       },
       "packages/zcode-cua/vitest.config.ts",

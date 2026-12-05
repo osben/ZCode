@@ -25,7 +25,9 @@ export interface ProjectRowAction {
   run(): void;
   disabled?: boolean;
   destructive?: boolean;
-  /** 与上一组操作之间画分隔线；首项忽略。 */
+  /** Consecutive actions with a different group are separated (specs/session-context-menu-structure.md). */
+  group?: string;
+  /** Draws a separator line between this action and the previous group; ignored for the first item. */
   separatorBefore?: boolean;
 }
 export {
@@ -100,7 +102,12 @@ export type ProjectTaskNavigation = (
   targetWorkspaceIdentity?: string,
   targetRemoteSessionId?: string,
   expectedUnreadAt?: number,
-  options?: { signal?: AbortSignal },
+  options?: {
+    signal?: AbortSignal;
+    readOnly?: boolean;
+    selectionSideChat?: boolean;
+    parentTaskId?: string;
+  },
 ) => Promise<ProjectTaskNavigationResult>;
 
 /** 项目、时间线共用同一 Host 行集合；回调只负责现有导航，不维护组织状态。 */
@@ -116,6 +123,12 @@ export interface ProjectSidebarProps {
     targetWorkspaceIdentity?: string,
     targetRemoteSessionId?: string,
     expectedUnreadAt?: number,
+    /** Child-session capability: a subagent opens read-only, a side chat writable (restricted commands). */
+    options?: {
+      readOnly?: boolean;
+      selectionSideChat?: boolean;
+      parentTaskId?: string;
+    },
   ) => void | Promise<void>;
   onStartDraftInWorkspace: (targetWorkspacePath: string, targetWorkspaceIdentity?: string) => void;
   onOpenBrowserUrl?: (url: string) => void;

@@ -34,8 +34,8 @@ export function useAnimatedResizablePanel({
     if (!hasHandledVisibilityRef.current) {
       hasHandledVisibilityRef.current = true;
       if (isVisible && !resizeOnInitialVisibleMount) {
-        // sidebar 的 PanelGroup 已通过 layoutId 持久化宽度。
-        // 首次可见挂载时如果这里再 resize 到默认值，会覆盖用户上次拖拽保存的宽度。
+        // The sidebar PanelGroup already persists width through layoutId.
+        // Resizing it to the default on first visible mount would overwrite the width saved by the user's last drag.
         return;
       }
     }

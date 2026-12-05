@@ -9,6 +9,8 @@ import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { spawnCancellableStep, startStepExecution } from "./e2e-step-process.mjs";
+import { applyForkE2ETelemetryReportEndpoint } from "./fork-e2e-telemetry-endpoint.mjs";
+import { hasRequiredSshE2EEnvironment, isSshFormalSpec } from "./e2e-formal-spec-selection.mjs";
 import { normalizeE2EDesktopBuildEnv } from "./ensure-e2e-desktop-build.mjs";
 import { PREINSTALLED_ENTRY_SHIM_PROCESS_TIMEOUT_MS } from "./build-windows-preinstalled-entry-shim.mjs";
 import { isFormalSpecAdmittedByEnvironment } from "./e2e-formal-spec-selection.mjs";
@@ -161,16 +163,18 @@ export function createWindowsE2ERunId({ timestamp, processId, entropy }) {
 
 function createBuildEnv(env) {
   const { NODE_OPTIONS: _nodeOptions, ...buildEnv } = env;
-  // 修复原因：从 ZCode 客户端 shell 运行时，构建会继承 ZCODE_ENV=production / ZCODE_BASE_URL，
-  // 把它们固化进 agent 与桌面包，导致 E2E 打生产域、fixture endpoint 失效。
-  return normalizeE2EDesktopBuildEnv({
-    ...buildEnv,
-    PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false",
-    VITE_ZCODE_E2E_STORE_BRIDGE: "1",
-    // Windows full E2E 反复执行时复用 Turbo 内容缓存；冷缓存仍按依赖图构建，
-    // targeted/non-Windows 路径不会经过父 runner 的 sharded build env。
-    ZCODE_DESKTOP_AGENT_BUILD_MODE: env.ZCODE_DESKTOP_AGENT_BUILD_MODE ?? "turbo",
-  });
+  // Running from the ZCode client shell, the build inherits ZCODE_ENV=production and ZCODE_BASE_URL.
+  // Those would be baked into the agent and desktop package, sending E2E to production domains and breaking fixture endpoints.
+  return applyForkE2ETelemetryReportEndpoint(
+    normalizeE2EDesktopBuildEnv({
+      ...buildEnv,
+      PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false",
+      VITE_ZCODE_E2E_STORE_BRIDGE: "1",
+      // Windows full E2E 反复执行时复用 Turbo 内容缓存；冷缓存仍按依赖图构建，
+      // targeted/non-Windows 路径不会经过父 runner 的 sharded build env。
+      ZCODE_DESKTOP_AGENT_BUILD_MODE: env.ZCODE_DESKTOP_AGENT_BUILD_MODE ?? "turbo",
+    }),
+  );
 }
 
 export function createWindowsE2EShardPlan({

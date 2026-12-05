@@ -7,7 +7,7 @@
   },
   "overrides": [
     {
-      // 在 override 中只增加 Hooks 规则，保留原插件，避免开启全部 React 默认规则。
+      // Only add the Hooks rules in this override and keep the original plugins, so the full React default rule set is not enabled.
       "files": ["**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"],
       "plugins": ["unicorn", "typescript", "oxc", "react"],
       "rules": {
@@ -16,8 +16,8 @@
       }
     },
     {
-      // 首次扫描的 20 条存量调用位置诊断仍告警；逐文件修复后删除例外，不扩大到目录。
-      // 依赖诊断与其他规则不降级，详见 docs/testing/react-hooks-lint.md。
+      // The 20 existing call-site diagnostics from the first scan stay warnings; remove each exception once its file is fixed, never widen to a directory.
+      // Dependency diagnostics and other rules are not downgraded; see docs/testing/react-hooks-lint.md.
       "files": [
         "**/packages/desktop/test/e2e/helpers/web-remote-visibility-browser.ts",
         "**/packages/ui/src/ToolCallBlocks/renderers/resume-workflow-run.tsx",
@@ -25,7 +25,10 @@
         "**/packages/ui/src/hooks/useZCodeAgentService.ts",
         "**/packages/ui/src/hooks/useZCodeSessionService.ts",
         "**/packages/ui/src/hooks/useZCodeTaskService.ts",
-        "**/packages/ui/src/project-sidebar/grouped/task-row.tsx"
+        "**/packages/ui/src/project-sidebar/grouped/task-row.tsx",
+        // Fork tests: a plain test helper named use*, and hooks called inside renderHook callbacks.
+        "**/packages/services/test/zcodeLegacyTaskCompatTaskIndex.test.ts",
+        "**/packages/ui/test/pullRequestRefreshSignals.test.ts"
       ],
       "plugins": ["unicorn", "typescript", "oxc", "react"],
       "rules": {
@@ -33,7 +36,7 @@
       }
     },
     {
-      // 会话控制核心只依赖契约和注入端口，禁止把运行环境重新耦合进用例。
+      // The session-control core depends only on contracts and injected ports; never couple the runtime environment back into use cases.
       "files": ["packages/session-control/src/**/*.ts"],
       "rules": {
         "no-restricted-imports": [
@@ -119,48 +122,60 @@
       }
     },
     {
-      // 本次上游整合保留既有职责完整的实现；这些文件超 800 行只告警，不机械拆分。
+      // Existing large implementations kept as warnings only; they are not split mechanically in this sync.
       "files": [
-        // 插件市场沿用上游存量大文件，只补充目录字段投影；不为行数机械拆分安装流程。
+        // Marketplace keeps the upstream large-file shape and only adds directory field projection.
         "**/apps/zcode-cli/packages/adapters/src/plugins/marketplace.ts",
-        // MCP 连接入口沿用上游存量实现；连接屏障修复与异步启动只补充快照与逐服务等待，
-        // 不为行数重排整个 adapter。
+        // MCP connection entry keeps the upstream implementation; the connection barrier fix and async startup only add
+        // the snapshot and per-server waits, and do not reflow the adapter for line count.
         "**/apps/zcode-cli/packages/adapters/src/mcp/index.ts",
-        // 流式 runner 沿用上游存量大文件；workflow 未知业务码重试上限只把尝试次数递给策略表，
-        // 不为行数拆分 attempt 循环。
+        // The streaming runner keeps the upstream large-file shape; the workflow unknown-business-code retry limit only passes
+        // the attempt count to the policy table, and the attempt loop is not split to satisfy line counts.
         "**/apps/zcode-cli/packages/adapters/src/model/runner-stream.ts",
         "**/apps/zcode-cli/packages/bootstrap/src/plugins.ts",
         "**/apps/zcode-cli/packages/adapters/src/storage/session-store/migrations.ts",
         "**/apps/zcode-cli/packages/adapters/src/storage/session-store/sqlite-session-store.ts",
         "**/apps/zcode-cli/packages/bootstrap/src/app/create-app.ts",
         "**/apps/zcode-cli/packages/bootstrap/src/app/session-facade.ts",
-        // v4 权威投影沿用上游存量大文件；队列身份修复不为行数机械拆分投影器。
+        // The v4 authoritative projection keeps the upstream large-file shape; the queue identity fix does not split the projector mechanically for line counts.
         "**/apps/zcode-cli/packages/bootstrap/src/zcode-protocol-v4/product-projection.ts",
-        "**/apps/zcode-cli/packages/bootstrap/src/zcode-protocol-v4/v4-gateway.ts",
-        // 后台 Agent 终态改为 originMeta 结构化下发，只补充透传与冷恢复回读；不为行数机械拆分投影。
-        "**/apps/zcode-cli/packages/bootstrap/src/zcode-protocol-v4/product-projection.ts",
+        // Background agent terminal states are now delivered as structured originMeta; this only adds pass-through and cold-recovery read-back,
+        // and does not split the projection mechanically for line counts.
         "**/apps/zcode-cli/packages/bootstrap/src/zcode-protocol-v4/transcript-hydration.ts",
+        "**/apps/zcode-cli/packages/bootstrap/src/zcode-protocol-v4/v4-gateway.ts",
+        "**/apps/zcode-cli/packages/bootstrap/src/zcode-protocol-v4/conversation-topic-publisher.ts",
+        "**/apps/zcode-cli/packages/bootstrap/src/zcode-protocol-v4/cold-event-merge.ts",
         "**/apps/zcode-cli/packages/bootstrap/src/zcode-protocol/server.ts",
         "**/apps/zcode-cli/packages/bootstrap/src/zcode-protocol/session-mapper.ts",
         "**/apps/zcode-cli/packages/bootstrap/src/zcode-protocol/v4-bridge.ts",
         "**/apps/zcode-cli/packages/contracts/src/interfaces/session-store.port.ts",
-        // model 契约继承上游存量 901 行；本次仅增加配置网络错误码，不为此拆分公共契约。
+        // Already over the limit at origin/integration; the 3.16.1 sync keeps these shapes and only warns.
+        "**/apps/zcode-cli/packages/adapters/src/fs/index.ts",
+        "**/apps/zcode-cli/packages/adapters/src/plugins/index.ts",
+        // The model contract inherits the upstream 901-line file; this change only adds configuration network error codes and does not split the public contract for it.
         "**/apps/zcode-cli/packages/contracts/src/model/index.ts",
-        // fork 选型回退只补一行隐藏提醒判定；不为行数机械拆分 fork 流程。
+        // The fork selection fallback only adds one hidden-reminder check; the fork flow is not split mechanically for line counts.
         "**/apps/zcode-cli/packages/core/src/runtime/methods/session-fork.ts",
+        "**/apps/zcode-cli/packages/core/src/tool/executor/background-tasks.ts",
+        "**/apps/zcode-cli/packages/debug/server/analyzer.ts",
+        "**/apps/zcode-cli/packages/debug/src/App.tsx",
+        "**/apps/zcode-cli/packages/telemetry/src/agent-trace-runtime.ts",
+        // Telemetry lints with --no-ignore from its package directory, so it matches the cwd-relative path.
+        "src/agent-trace-runtime.ts",
         "**/apps/zcode-cli/packages/core/src/runtime/methods/steering.ts",
         "**/apps/zcode-cli/packages/core/src/runtime/methods/turn.ts",
         "**/apps/zcode-cli/packages/core/src/runtime/methods/turn-model-step.ts",
-        // 动态 MCP 分支 rebase 到 staging 后，两边各自新增的行数相加超过 800（每边单独都不超）：
-        // runtime 构造、工具执行与 compact 的现有职责不变，不为行数机械拆分。
+        // After the dynamic MCP branch was rebased onto staging, the lines both sides added sum to more than 800 (neither
+        // side alone exceeds it): runtime construction, tool execution and compact keep their duties, no mechanical split.
         "**/apps/zcode-cli/packages/core/src/runtime/agent-runtime.ts",
         "**/apps/zcode-cli/packages/core/src/tool/executor/call-runner.ts",
         "**/apps/zcode-cli/packages/core/src/runtime/methods/compact-active.ts",
-        // core 包内以 --no-ignore 运行时，oxlint 按 cwd 相对路径匹配同一组存量文件。
+        // Inside the core package, oxlint runs with --no-ignore and matches the same files by cwd-relative paths.
         "src/runtime/methods/session-fork.ts",
         "src/runtime/methods/steering.ts",
         "src/runtime/methods/turn.ts",
         "src/runtime/methods/turn-model-step.ts",
+        "src/tool/executor/background-tasks.ts",
         "src/runtime/agent-runtime.ts",
         "src/tool/executor/call-runner.ts",
         "src/runtime/methods/compact-active.ts",
@@ -171,8 +186,8 @@
       }
     },
     {
-      // 测试文件天然会堆叠大量场景与断言，继续复用生产代码的行数上限会造成误报，
-      // 因此只对 test/spec 文件关闭 max-lines，避免放宽业务代码约束。
+      // Test files naturally accumulate scenarios and assertions, so the production line limit would create false positives.
+      // Disable max-lines only for test/spec files to avoid relaxing the business-code constraint.
       "files": ["**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx"],
       "rules": {
         "max-lines": "off"

@@ -10,8 +10,9 @@ export async function resolveZCodeCustomCommandPrompt(
   options: ListZCodeCustomCommandsOptions = {},
 ): Promise<string | undefined> {
   const invocation = parsePromptCustomCommandInvocation(input);
-  // 保留名（含内置 `workflow`）在这里直接返回 undefined，与「命令不存在」同形：内置命令由
-  // builtin-prompt-command.ts 先行展开，这里拒绝的是借同名自定义命令绕过内置语义（或灰度门）的路径。
+  // Reserved names (including built-in `workflow`) return undefined here, as for "command not found".
+  // builtin-prompt-command.ts expands built-ins first; this rejects attempts to use a same-named custom
+  // command to bypass built-in semantics or the gradual-rollout gate.
   if (!invocation || isReservedZCodeSlashCommandName(invocation.name)) {
     return undefined;
   }
@@ -21,7 +22,8 @@ export async function resolveZCodeCustomCommandPrompt(
       ...options,
       name: invocation.name,
     });
-    // 解析只改写文本：`!` 块交给模型经 Bash 工具执行，见 contracts 的 handOffCustomCommandShellBlocks。
+    // Parsing only rewrites text: `!` blocks are handed to the model to run through the Bash tool.
+    // See handOffCustomCommandShellBlocks in contracts.
     return expandCustomCommandPrompt({
       args: invocation.args,
       command,

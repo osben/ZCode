@@ -1,5 +1,5 @@
-/* eslint-disable max-lines -- Off-Peak 凭证解析、支持矩阵与 Request Auth 共用同一组契约，拆散会让双凭证/Team 身份边界更难追踪。 */
-/* Host 派发时按当前票据构造逐请求鉴权材料；Provider/Model 静态事实由 Built-in Config 提供。 */
+/* eslint-disable max-lines -- Off-Peak credential parsing, support matrix, and Request Auth share one contract; splitting them would make dual-credential/Team identity boundaries harder to follow. */
+/* Host dispatch builds per-request auth material from the current ticket; Built-in Config provides static Provider/Model facts. */
 import {
   BUILTIN_MODEL_PROVIDER_IDS,
   resolveOffPeakProviderId,
@@ -18,7 +18,7 @@ import {
   type OAuthAccountMaterial,
 } from "#src/oauth/repo/oauthCredentialRepo.js";
 
-/** 仅用于确定性配置错误；host 据类型输出 permanent，禁止依赖错误文本分流。 */
+/** Used only for deterministic configuration errors; the host reports these as permanent by type and must not classify them by error text. */
 export class OffPeakPermanentDispatchError extends Error {
   readonly failureKind = "permanent" as const;
 
@@ -28,7 +28,7 @@ export class OffPeakPermanentDispatchError extends Error {
   }
 }
 
-/** 双凭证解析失败的类型化错误（UI 可据此提示登录/配置 coding plan）。 */
+/** Typed error for dual-credential resolution failures (the UI can prompt the user to sign in/configure a coding plan). */
 export class OffPeakCredentialsUnavailableError extends OffPeakPermanentDispatchError {
   constructor(readonly missing: "jwt" | "codingPlanApiKey") {
     super(
@@ -40,7 +40,7 @@ export class OffPeakCredentialsUnavailableError extends OffPeakPermanentDispatch
   }
 }
 
-/** 当前 provider family / selected connection 不属于 Off-Peak 支持矩阵。 */
+/** The current provider family/selected connection is outside the Off-Peak support matrix. */
 export class OffPeakCodingPlanUnavailableError extends OffPeakPermanentDispatchError {
   constructor(readonly reason: OffPeakCodingPlanUnsupportedReason) {
     super(`off-peak selected coding plan unavailable: ${reason}`);
@@ -48,7 +48,7 @@ export class OffPeakCodingPlanUnavailableError extends OffPeakPermanentDispatchE
   }
 }
 
-/** 用户常驻模型或 idle plan 模型缺失时停止空耗 ticket 的类型化错误。 */
+/** Typed error that stops wasting a ticket when the user's default model or idle plan model is missing. */
 export class OffPeakModelUnavailableError extends OffPeakPermanentDispatchError {
   constructor(readonly scope: "idlePlan" | "workspaceUser") {
     super(
@@ -70,10 +70,10 @@ export interface OffPeakCredentialSnapshot {
   kind: OffPeakCodingPlanKind;
   providerFamily: "zai" | "bigmodel";
   providerId: string;
-  /** BigModel Team 组织/项目身份；仅两者同时存在时才允许进入请求头。 */
+  /** BigModel Team organization/project identity; include it in request headers only when both are present. */
   organizationId?: string;
   projectId?: string;
-  /** 仅供进程内 mock 代理真实选中 Coding Plan 上游；不会过 RPC 或持久化。 */
+  /** Used only by the in-process mock to proxy to the actual selected Coding Plan upstream; never sent over RPC or persisted. */
   providerBaseURL?: string;
 }
 
@@ -130,12 +130,12 @@ function createOffPeakSelectionFingerprint(
 }
 
 /**
- * 解析当前 selected connection 的 Off-Peak 双凭证。
+ * Resolve the Off-Peak dual credentials for the currently selected connection.
  *
- * 派发凭据必须与 UI 选中的 Coding Plan 保持一致，避免 ZAI/Team 任务误用个人 BigModel key。
- * 以 settings 的 family + selectedKey 为唯一选择来源，再通过执行入口注入的鉴权来源
- * 解析动态凭据。
- * Team key 继续复用 Account Request Auth 的 org/project resolver，失败时绝不回退个人 key。
+ * Dispatch credentials must match the Coding Plan selected in the UI, preventing ZAI/Team tasks from accidentally using a personal BigModel key.
+ * Use the family + selectedKey in settings as the sole selection source, then resolve dynamic credentials through
+ * the auth source injected by the execution entry point.
+ * Team keys continue to use Account Request Auth's org/project resolver and never fall back to a personal key on failure.
  */
 export async function resolveOffPeakCredentials(
   deps: OffPeakCredentialResolverDeps,
@@ -146,7 +146,7 @@ export async function resolveOffPeakCredentials(
     if (env["ZCODE_OFFPEAK_MOCK_NO_PLAN"] === "1") {
       throw new OffPeakCodingPlanUnavailableError("connection_unavailable");
     }
-    // mock 网关不校验凭证；使用确定性 metadata 让 UI 和 ticket/runtime 仍共享同一 support 形状。
+    // The mock gateway does not validate credentials; use deterministic metadata so the UI and ticket/runtime share the same support shape.
     return {
       jwt: "offpeak-mock-jwt",
       codingPlanApiKey: "offpeak-mock-key",
@@ -157,12 +157,12 @@ export async function resolveOffPeakCredentials(
     };
   }
 
-  // settings 可能在账号 Provider 解析期间切换。前后指纹不一致时重读一次，禁止拼接两代凭证。
+  // Settings may change while resolving the account Provider. If the fingerprints differ, read again to avoid combining credentials from two generations.
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const registryRevision = deps.getRegistryRevision();
     const provider = await deps.resolveAccountProvider();
     const selection = resolveSelectedOffPeakCodingPlan(provider);
-    // 登录渠道不等于套餐家族；关联材料必须由主会话 owner 一次性提供。
+    // Login channel is not the coding-plan family; the linked material must be provided once by the primary session owner.
     const account = await deps.loadOAuthAccountMaterial(selection.providerFamily);
     if (!account) throw new OffPeakCodingPlanUnavailableError("connection_unavailable");
     const jwt = account.zcodeJwtToken?.trim();
@@ -224,11 +224,11 @@ export async function resolveOffPeakCredentials(
 }
 
 /**
- * BigModel Team 的组织/项目必须和鉴权凭证来自同一次 selected connection 解析。
+ * BigModel Team organization/project identity must come from the same selected-connection resolution as the auth credentials.
  *
- * Off-Peak 过去只传 JWT 与 Coding Plan key，服务端没有 BigModel access key，
- * 无法反查 Team Plan 的 organization/project。旧版 connection key 可能只有 projectId，
- * 此时禁止发送半套身份头，避免服务端按错误组织归属校验。
+ * Off-Peak previously sent only the JWT and Coding Plan key, so the server had no BigModel access key
+ * to look up the Team Plan organization/project. Older connection keys may contain only projectId;
+ * in that case, do not send a partial identity header that could make the server validate against the wrong organization.
  */
 export function buildOffPeakPlanIdentityHeaders(
   credentials: OffPeakCredentialSnapshot,
@@ -248,15 +248,15 @@ export function buildOffPeakPlanIdentityHeaders(
 }
 
 /**
- * 构造一次闲时执行的动态鉴权材料。Endpoint、模型能力和 reasoning 等静态事实由
- * Built-in Provider / Model Config 提供，禁止再随单次派发下发。
+ * Build dynamic auth material for one off-peak execution. Static facts such as endpoint, model capabilities, and reasoning come from
+ * Built-in Provider / Model Config and must not be sent again with each dispatch.
  */
 export function buildOffPeakRequestAuth(params: {
   credentials: OffPeakCredentialSnapshot;
   ticketId: string;
 }): { apiKey: string; headers: Record<string, string>; accountScope?: string } {
   return {
-    // Anthropic 兼容客户端会发送 x-api-key；服务端仍以 Authorization 与计划 Key 裁决。
+    // Anthropic-compatible clients send x-api-key; the server still authorizes using Authorization and the plan key.
     apiKey: params.credentials.jwt,
     ...(params.credentials.accountScope ? { accountScope: params.credentials.accountScope } : {}),
     headers: {
@@ -268,7 +268,7 @@ export function buildOffPeakRequestAuth(params: {
   };
 }
 
-/** renderer 可见的脱敏支持快照；凭证原文始终留在 host/service 内存。 */
+/** Redacted support snapshot visible to the renderer; raw credentials remain in host/service memory. */
 export async function resolveOffPeakCodingPlanSupport(
   deps: OffPeakCredentialResolverDeps,
 ): Promise<OffPeakCodingPlanSupport> {
@@ -295,8 +295,8 @@ export async function resolveOffPeakCodingPlanSupport(
 }
 
 /**
- * mock 网关的上游解析：把 admitted 的 messages 代理到用户 coding plan 的 anthropic
- * 兼容端点（真模型、走用户自己的 key，仅开发/演示）。
+ * Resolve the mock gateway upstream: proxy admitted messages to the user's Anthropic-compatible coding plan endpoint
+ * (real model, using the user's own key, for development/demo only).
  */
 export async function resolveOffPeakMockUpstream(deps: {
   loadOAuthAccountMaterial: OffPeakCredentialResolverDeps["loadOAuthAccountMaterial"];
@@ -306,7 +306,7 @@ export async function resolveOffPeakMockUpstream(deps: {
   env?: NodeJS.ProcessEnv;
 }): Promise<{ url: string; headers: Record<string, string> }> {
   const credentials = await resolveOffPeakCredentials(deps, {
-    // mock 自己的 placeholder 不能拿去代理上游；这里强制解析真实 selected connection。
+    // The mock's placeholder must not be used to proxy upstream; resolve the actual selected connection here.
     allowMockCredentials: false,
   });
   if (!credentials.providerBaseURL) {
@@ -322,9 +322,9 @@ export async function resolveOffPeakMockUpstream(deps: {
 }
 
 /**
- * origin 解析器（memoized）：mock 模式懒启动进程内网关（固定端口，多实例经 EADDRINUSE
- * 复用同一份票据状态），真实模式指向 zcode API origin。node 服务装配与 host 派发两侧
- * 各持一个解析器也安全——谁先绑定谁持有网关，另一方外部复用。
+ * Memoized origin resolver: in mock mode, lazily start the in-process gateway (fixed port; instances reuse the same ticket state after EADDRINUSE).
+ * In real mode, point to the zcode API origin. It is safe for the node service assembly and host dispatch to each hold a resolver:
+ * whichever binds first owns the gateway, and the other reuses it externally.
  */
 export function createOffPeakOriginResolver(deps: {
   logger: ServiceLogger;
@@ -348,7 +348,7 @@ export function createOffPeakOriginResolver(deps: {
           if (!gateway.external) closeGateway = gateway.close;
           return gateway.origin;
         })().catch((error) => {
-          originPromise = null; // 失败后允许重试（如端口短暂占用）
+          originPromise = null; // Allow retry after failure (for example, if the port was briefly occupied).
           throw error;
         });
       }

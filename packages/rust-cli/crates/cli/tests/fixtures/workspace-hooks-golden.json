@@ -1,0 +1,257 @@
+[
+  {
+    "name": "one project file with command and process hooks",
+    "bundleDigest": "80d56a3fbd70b8cfe4ea7d0abf75d9695fb9f5f43de9b180bdecbe130d25b766",
+    "hooks": [
+      {
+        "reviewItemId": "workspace-hook-0-PreToolUse-0-0",
+        "sourceRelativePath": ".zcode/config.json",
+        "resolvedTimeoutMs": 2500,
+        "configuredEnabled": true,
+        "editable": true,
+        "hookDeclarationDigest": "c3c4404948a1fbc0a2d5f135656de7f2b63e38907db3f6758cd68f8e3a15c042"
+      },
+      {
+        "reviewItemId": "workspace-hook-0-PreToolUse-0-1",
+        "sourceRelativePath": ".zcode/config.json",
+        "resolvedTimeoutMs": 60000,
+        "configuredEnabled": true,
+        "editable": true,
+        "scriptEntry": {
+          "path": "check.js",
+          "state": {
+            "kind": "unverifiable"
+          }
+        },
+        "hookDeclarationDigest": "f1352aaa9acfafbd05e5bc0cf5acbd812d53814027a95f5a7d4d345d7a97683e"
+      },
+      {
+        "reviewItemId": "workspace-hook-0-PreToolUse-0-2",
+        "sourceRelativePath": ".zcode/config.json",
+        "resolvedTimeoutMs": 60000,
+        "configuredEnabled": false,
+        "editable": true,
+        "hookDeclarationDigest": "858fa21300fd201e3b8529443226822b9c1c131b4cc03dd48e3c51ddb57c6d1a"
+      },
+      {
+        "reviewItemId": "workspace-hook-0-Stop-0-0",
+        "sourceRelativePath": ".zcode/config.json",
+        "resolvedTimeoutMs": 60000,
+        "configuredEnabled": true,
+        "editable": true,
+        "hookDeclarationDigest": "f646294ec62340cf5b9ec27bfac28d46882634d0fffcfaba14257b5bba3a6a6c"
+      }
+    ]
+  },
+  {
+    "name": "ancestor files, user root and source switches",
+    "bundleDigest": "40d93f3db28965e0645a849788dc9ceba63a3044613a0c10d801359a497c7c7e",
+    "hooks": [
+      {
+        "reviewItemId": "workspace-hook-0-UserPromptSubmit-0-0",
+        "sourceRelativePath": "../zcode.json",
+        "resolvedTimeoutMs": 1501,
+        "configuredEnabled": true,
+        "editable": false,
+        "hookDeclarationDigest": "c8fe484b526910ec47dfbd74943e46c865f7c3be831b96960eb29f6aaf1a7eca"
+      },
+      {
+        "reviewItemId": "workspace-hook-2-SessionStart-0-0",
+        "sourceRelativePath": "zcode.json",
+        "resolvedTimeoutMs": 1000,
+        "configuredEnabled": false,
+        "editable": false,
+        "hookDeclarationDigest": "546d48ac182955194f7fca2cf96995182cbea0d800d8b7669b2a9dffea00763a"
+      },
+      {
+        "reviewItemId": "workspace-hook-2-PostToolUseFailure-0-0",
+        "sourceRelativePath": "zcode.json",
+        "resolvedTimeoutMs": 1501,
+        "configuredEnabled": false,
+        "editable": false,
+        "hookDeclarationDigest": "d9cb8f049fef12c8c2cc2051fa2df3fcf65fc9f74e9aa5d477027ccb59df2640"
+      }
+    ]
+  },
+  {
+    "name": "runtime root disabled",
+    "bundleDigest": "14b8b62696e885d1de7a076f8908bf8a151d1222bf0383933187272e66d76989",
+    "hooks": [
+      {
+        "reviewItemId": "workspace-hook-0-PermissionRequest-0-0",
+        "sourceRelativePath": "zcode.json",
+        "resolvedTimeoutMs": 45000,
+        "configuredEnabled": false,
+        "editable": false,
+        "hookDeclarationDigest": "03e9d175f0a51368aee939a725eee692ed9bca1e3eceb552971f41af0cdc6d2e"
+      },
+      {
+        "reviewItemId": "workspace-hook-0-PostToolUse-0-0",
+        "sourceRelativePath": "zcode.json",
+        "resolvedTimeoutMs": 45000,
+        "configuredEnabled": false,
+        "editable": false,
+        "hookDeclarationDigest": "df5fd4531e9c3f4b3326cf2c644b4d5c03bcd33fb1e1ba011aaee73455f868bd"
+      }
+    ]
+  },
+  {
+    "name": "onError deny is part of the declaration digest",
+    "bundleDigest": "184b93bb37dfc90042e198d7dfe9884054bde648bcf78dfddbf108c31282df92",
+    "hooks": [
+      {
+        "reviewItemId": "workspace-hook-0-PreToolUse-0-0",
+        "sourceRelativePath": ".zcode/config.json",
+        "resolvedTimeoutMs": 60000,
+        "configuredEnabled": true,
+        "editable": true,
+        "hookDeclarationDigest": "a413ad963fa339806fd9b7b6470e933d2354c074cb9a9bc25962cac2d155f498"
+      },
+      {
+        "reviewItemId": "workspace-hook-0-PreToolUse-0-1",
+        "sourceRelativePath": ".zcode/config.json",
+        "resolvedTimeoutMs": 60000,
+        "configuredEnabled": true,
+        "editable": true,
+        "hookDeclarationDigest": "4381d57cd531735857f17cca03e65bd52fa0333d4a227c6d066dfd3abe761a8e"
+      },
+      {
+        "reviewItemId": "workspace-hook-0-PreToolUse-0-2",
+        "sourceRelativePath": ".zcode/config.json",
+        "resolvedTimeoutMs": 60000,
+        "configuredEnabled": true,
+        "editable": true,
+        "scriptEntry": {
+          "path": "check.js",
+          "state": {
+            "kind": "unverifiable"
+          }
+        },
+        "hookDeclarationDigest": "b0d4580cadd96493a719db779c3e766b6fa2bebf78a158e52f760056afe006e8"
+      }
+    ]
+  },
+  {
+    "name": "compaction and session end events, in Node's event order",
+    "bundleDigest": "d4d06bddca3c4f13f507374ec8711356050fbea218126d2ca88e52b0e1362896",
+    "hooks": [
+      {
+        "reviewItemId": "workspace-hook-0-UserPromptSubmit-0-0",
+        "sourceRelativePath": ".zcode/config.json",
+        "resolvedTimeoutMs": 60000,
+        "configuredEnabled": true,
+        "editable": true,
+        "hookDeclarationDigest": "a0f610988e1391c1d1758387e8b766a709173ece3d37b92c9a288ce6272b4507"
+      },
+      {
+        "reviewItemId": "workspace-hook-0-PreCompact-0-0",
+        "sourceRelativePath": ".zcode/config.json",
+        "resolvedTimeoutMs": 3000,
+        "configuredEnabled": true,
+        "editable": true,
+        "hookDeclarationDigest": "45c45ac7a6630e08b7c7bd1c9540ccdd4481175d7dfff69467a46fa90f020b9a"
+      },
+      {
+        "reviewItemId": "workspace-hook-0-PostCompact-0-0",
+        "sourceRelativePath": ".zcode/config.json",
+        "resolvedTimeoutMs": 60000,
+        "configuredEnabled": true,
+        "editable": true,
+        "scriptEntry": {
+          "path": "after.js",
+          "state": {
+            "kind": "unverifiable"
+          }
+        },
+        "hookDeclarationDigest": "7e00da889962bd1d4a4731823589d994e0066b2df7cf34b8c2faa8c6b3394da9"
+      },
+      {
+        "reviewItemId": "workspace-hook-0-SessionEnd-0-0",
+        "sourceRelativePath": ".zcode/config.json",
+        "resolvedTimeoutMs": 60000,
+        "configuredEnabled": true,
+        "editable": true,
+        "hookDeclarationDigest": "59b46f1dcc0e106e5a69dfd7df44d53c61c676cc007e7a6e52a8a8b6cba9576e"
+      }
+    ]
+  },
+  {
+    "name": "entry scripts are part of the declaration digest",
+    "bundleDigest": "8a376e03af65c87ce26005a5328104e323e77b8cf5d5d12e04049ec6dd1c4230",
+    "hooks": [
+      {
+        "reviewItemId": "workspace-hook-0-PreToolUse-0-0",
+        "sourceRelativePath": ".zcode/config.json",
+        "resolvedTimeoutMs": 60000,
+        "configuredEnabled": true,
+        "editable": true,
+        "scriptEntry": {
+          "path": "scripts/guard.sh",
+          "state": {
+            "kind": "file",
+            "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+          }
+        },
+        "hookDeclarationDigest": "ab6c4617be9718ab16ca8e7266ef4625e93ca068caa74bc6df2a9fd80ca0a329"
+      },
+      {
+        "reviewItemId": "workspace-hook-0-PreToolUse-0-1",
+        "sourceRelativePath": ".zcode/config.json",
+        "resolvedTimeoutMs": 60000,
+        "configuredEnabled": true,
+        "editable": true,
+        "scriptEntry": {
+          "path": "hooks/check.sh",
+          "state": {
+            "kind": "missing"
+          }
+        },
+        "hookDeclarationDigest": "aceb3f8b7bf93ce62622c674c9118862931c1994a8be0e9e97a4303a8382d779"
+      },
+      {
+        "reviewItemId": "workspace-hook-0-PreToolUse-0-2",
+        "sourceRelativePath": ".zcode/config.json",
+        "resolvedTimeoutMs": 60000,
+        "configuredEnabled": true,
+        "editable": true,
+        "scriptEntry": {
+          "path": "bin/run",
+          "state": {
+            "kind": "unverifiable"
+          }
+        },
+        "hookDeclarationDigest": "aef529479ea3256686443f9d6e4c333480f22af5ba173fb8d9be9e0e8735d6a6"
+      },
+      {
+        "reviewItemId": "workspace-hook-0-PreToolUse-0-3",
+        "sourceRelativePath": ".zcode/config.json",
+        "resolvedTimeoutMs": 60000,
+        "configuredEnabled": true,
+        "editable": true,
+        "hookDeclarationDigest": "17a91c61eb159f1ea5b106cb82836f7f6dd129b21b74b43678541f284452521e"
+      },
+      {
+        "reviewItemId": "workspace-hook-0-PreToolUse-0-4",
+        "sourceRelativePath": ".zcode/config.json",
+        "resolvedTimeoutMs": 60000,
+        "configuredEnabled": true,
+        "editable": true,
+        "hookDeclarationDigest": "9b0ae5695f3aaec33c6e28292871204e667eb9d18c494949399689e0f45cd801"
+      },
+      {
+        "reviewItemId": "workspace-hook-0-Stop-0-0",
+        "sourceRelativePath": ".zcode/config.json",
+        "resolvedTimeoutMs": 60000,
+        "configuredEnabled": true,
+        "editable": true,
+        "scriptEntry": {
+          "path": "stop.js",
+          "state": {
+            "kind": "unverifiable"
+          }
+        },
+        "hookDeclarationDigest": "eeb99a9dc17c9ddcd65c6d4c309543124e236bd8439c8e39bb504df6ef7c83ac"
+      }
+    ]
+  }
+]

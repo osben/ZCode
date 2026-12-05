@@ -1,7 +1,7 @@
 /**
- * 「工作了 1 分 42 秒」的时长写法（`chat.history.workedFor`），从 `ConversationTurnGroup` 抽出，
- * 好让工作流完成卡的「时间」格与轮头的折叠标签
- * 一字不差：同一段时间在两处必须写成同一个样子。
+ * Duration wording such as “Worked for 1m 42s” (`chat.history.workedFor`), extracted from `ConversationTurnGroup`
+ * so the “Time” cell in the workflow completion card and the collapsed turn-header label
+ * match exactly: the same duration must look the same in both places.
  *
  * 规则：秒向最近取整、至少 1 秒；天 / 时 / 分 / 秒里只写非零的，**最多两段**（`1h 3m`，
  * 不写秒）；英文/日/韩单位紧贴数字，中文、俄语单位前留一个空格。
@@ -10,7 +10,7 @@ type FormatMessage = (descriptor: { id: string }) => string;
 
 interface WorkDurationPart {
   value: number;
-  /** 本地化后的单位词（`m` / `分`）。 */
+  /** Localized unit label (`m` / localized equivalent). */
   unit: string;
 }
 
@@ -21,7 +21,7 @@ const UNIT_IDS = {
   second: "chat.history.duration.second",
 } as const;
 
-/** 拆成 `[{value, unit}]`，给要把数字与单位分开排的地方（完成卡的大数字）。 */
+/** Split into `[{value, unit}]` for places that lay out numbers and units separately (large figures in completion cards). */
 export function workDurationParts(
   durationMs: number,
   formatMessage: FormatMessage,
@@ -46,7 +46,7 @@ export function workDurationParts(
  * 俄语按规范写「10 с」：语言表里其它时长（倒计时、思考用时等）都是「{seconds} с」，
  * 过去这里只给中文留空格，俄语同屏出现「10с」与「9 с」两种写法。
  */
-const SPACED_DURATION_UNIT_LOCALES: ReadonlySet<string> = new Set(["zh-CN", "ru-RU"]);
+const SPACED_DURATION_UNIT_LOCALES: ReadonlySet<string> = new Set(["zh-CN", "ru-RU", "uk-UA"]);
 
 export function workDurationUnitSeparator(locale: string): string {
   return SPACED_DURATION_UNIT_LOCALES.has(locale) ? " " : "";

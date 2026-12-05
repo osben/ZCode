@@ -1,21 +1,30 @@
 # V4 Chat Layout Parity
 
-## 背景
+## Background
 
-v4 会话区已经恢复旧版 composer 外观，但消息列表与 composer 的父级布局仍和 z-code-2 不一致。z-code-2 的对话区把消息内容和底部输入区放在同一个滚动容器里：滚动条可以滚到包含输入框的最底部，消息主列与 composer 都使用同一套最大宽度。
+The v4 conversation area restored the old composer look, but the parent layout of the message list and the
+composer still differed from z-code-2. z-code-2 puts message content and the bottom input area in one scroll
+container: the scrollbar reaches the very bottom including the input box, and the message column and composer
+share one maximum width.
 
-当前 v4 的 `ConversationTimeline` 自己持有滚动容器，`ConversationComposer` 是 `SessionPane` 的兄弟节点。结果是滚动条只覆盖 timeline，composer 不属于同一个滚动上下文；同时 row 渲染没有统一的主内容最大宽度，宽屏下文本和工具输出会比旧版发散。
+v4 `ConversationTimeline` owned its scroll container and `ConversationComposer` was a sibling of `SessionPane`,
+so the scrollbar covered only the timeline, and rows had no unified main-column max width (text and tool
+output diverged on wide screens).
 
-## 目标
+## Goals
 
-- 会话态下，v4 消息区和 composer 使用同一个 vertical scroll viewport。
-- composer 保持在该 viewport 内 `sticky bottom-0`，滚动到最底部时输入框底部也属于可达范围。
-- composer 的底部 `16px` 留白由 timeline 根容器的 `padding-bottom` 承担，位于滚动视口之外；dock 内层不留底部 padding。消息不再渐隐，不能滚入底部留白。会话态沿用现有输入框背景；草稿态带 context header 的卡片仍使用 `bg-surface`。
-- 消息内容、空消息提示、回到底部按钮和 composer 复用 `conversationLayout` 的统一主列布局；已绑定会话在 `conversation < 864px` 时使用 `w-full`，`864px <= conversation < 1280px` 时使用 `calc(100% - 96px)`、`max-w-4xl`，达到 `1280px` 后使用 `calc(100% - 384px)`、`max-w-6xl`；草稿使用 `max-w-2xl`。消息轮次使用 `px-4 @md/conversation:px-6` 响应 conversation 容器，composer dock 的水平留白为 `px-2`，底部留白由外层 timeline 提供。
-- 保留 v4 虚拟滚动、row 测高缓存、底部跟随和 `loadOlder` 语义。
-- 不改变草稿态居中布局，也不改变远控 replayable / desktop continuous 的数据链路。
+- In a session, the v4 message area and composer share one vertical scroll viewport.
+- The composer stays `sticky bottom-0` inside that viewport; scrolled to the bottom, the composer bottom is
+  within reach.
+- The composer's bottom `16px` whitespace is carried by the `padding-bottom` of the timeline root container, outside the scroll viewport; the inner dock has no bottom padding. Messages no longer fade out and cannot scroll into the bottom whitespace. Session state keeps the existing input background; the draft card with a context header still uses `bg-surface`.
+- Message content, empty-message hint, back-to-bottom button and composer reuse the unified main column of
+  `conversationLayout`. For a bound session: `w-full` below `conversation < 864px`; `calc(100% - 96px)` with
+  `max-w-4xl` for `864px <= conversation < 1280px`; `calc(100% - 384px)` with `max-w-6xl` from `1280px`;
+  drafts use `max-w-2xl`. Message turns use `px-4 @md/conversation:px-6` to respond to the conversation container, and the composer dock's horizontal padding is `px-2`; the bottom whitespace comes from the outer timeline.
+- Keep v4 virtual scrolling, row measure cache, bottom following and `loadOlder` semantics.
+- Do not change the centered draft layout or the data links of remote replayable / desktop continuous.
 
-## 布局链路
+## Layout chain
 
 ```text
 SessionPane
@@ -33,19 +42,26 @@ SessionPane
   runtime/dialog controllers
 ```
 
-## 实现约束
+## Constraints
 
-- `ConversationTimeline` 继续拥有虚拟列表与滚动锚定逻辑，但新增 `bottomDock` 插槽，把 composer 渲染进 timeline scroll viewport 的尾部。
-- 普通会话把现有底部留白从 dock 内层移到 timeline 根容器；不增加背景子节点，不测量输入框高度来定位留白。Markdown 表格浮动滚动条仍按输入区实际几何避让。
-- virtual history、running live tail 与 header slot 均不使用 mask；快速滚动时上下边界由固定的 overflow 视口裁剪，不通过 scroll 回调补偿边界位置。底部外层 padding 不应用于居中草稿、浮窗或无 bottomDock 的只读时间线。
-- `SessionPane` 会话态不再在 timeline 之外渲染 composer；草稿态仍由居中容器渲染 composer。
-- `ConversationTimeline` 的滚动 ref 仍是唯一 scroll element，`useVirtualizer.getScrollElement` 不变，避免多 pane 的滚动状态串扰。
-- row 的外层绝对定位仍保持 `w-full`，其内部新增居中内容列，避免改变 virtualizer 的测高方式。
-- `ConversationComposer` 会话态去掉自身横向 padding，宽度由外层 dock 控制；草稿态和 context header 卡片语义不变。
+- `ConversationTimeline` keeps the virtual list and scroll anchoring but gains a `bottomDock` slot that
+  renders the composer at the tail of its scroll viewport.
+- For ordinary sessions the existing bottom whitespace moves from the inner dock to the timeline root container; no background child is added and the input height is not measured to position the whitespace. The Markdown table floating scrollbar still avoids the input area's real geometry.
+- The virtual history, running live tail and header slot use no mask; during fast scrolling the top and bottom edges are clipped by the fixed overflow viewport, with no scroll-callback compensation of edge positions. The outer bottom padding does not apply to the centered draft, floating windows or read-only timelines without a bottomDock.
+- In session state `SessionPane` no longer renders the composer outside the timeline; the draft state still
+  renders it in the centered container.
+- The scroll ref of `ConversationTimeline` stays the only scroll element and `useVirtualizer.getScrollElement`
+  is unchanged, avoiding scroll-state crosstalk between panes.
+- The row's outer absolute positioning stays `w-full`, with a new centered content column inside, so the
+  virtualizer's measurement is unchanged.
+- In session state `ConversationComposer` drops its own horizontal padding and the outer dock controls the
+  width; draft state and the context-header card semantics are unchanged.
 
-## 验收
+## Acceptance
 
-- SSR 结构测试能看到会话态 composer 被渲染在 timeline scroll viewport 内，并带有共享 dock 标识。
-- SSR 结构测试能看到 timeline row 内容列和 bottom dock 都使用同一组 `conversationLayout` 布局类。
-- `pnpm vitest run packages/ui/test/v4SessionPaneLayoutParity.test.ts` 通过。
-- `pnpm typecheck` 和 `pnpm lint` 通过，若环境中存在无关失败，提交说明必须列出。
+- An SSR structure test sees the session-state composer rendered inside the timeline scroll viewport with the
+  shared dock marker.
+- An SSR structure test sees the timeline row content column and the bottom dock using the same
+  `conversationLayout` classes.
+- `pnpm vitest run packages/ui/test/v4SessionPaneLayoutParity.test.ts` passes.
+- `pnpm typecheck` and `pnpm lint` pass; if unrelated failures exist in the environment, the commit note must list them.

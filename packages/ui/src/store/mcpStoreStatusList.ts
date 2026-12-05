@@ -34,7 +34,7 @@ function mapRuntimeStatusToUi(snapshot: ZCodeMcpServerStatusSnapshot): MappedMcp
     case "disabled":
       return { status: "unknown", error: snapshot.error };
     case "untrusted":
-      // 未授权是明确状态，不能降为状态未知或提示用户重启 Agent。
+      // Untrusted is a definitive state; do not downgrade it to unknown or prompt the user to restart the Agent.
       return { status: "untrusted" };
   }
 }
@@ -54,7 +54,7 @@ export function mergeMcpServerStatusSnapshots(
       if (markMissingConnectingAsError && server.enabled && server.status === "connecting") {
         return {
           ...server,
-          // mcp/list 正常返回但缺少当前行时，继续保留 connecting 会让设置页无限转圈。
+          // If mcp/list returns successfully but omits the current row, keeping it in connecting state would make Settings spin forever.
           status: "error",
           failureKind: "status_unavailable",
           toolCount: undefined,

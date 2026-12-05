@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { PinIcon } from "lucide-react";
 import {
   TID_V4_TURN_NAVIGATOR,
   TID_V4_TURN_NAVIGATOR_ITEM,
@@ -21,7 +22,7 @@ import type { ConversationTurnRenderUnitsPartition } from "@/v4/conversationTurn
 
 export interface ConversationTurnNavigatorProps {
   enabled?: boolean;
-  /** 按「历史 + 尾轮」分区的 render unit；历史段引用在流式帧之间不变。 */
+  /** Render units partitioned into "history + tail turn"; the history segment keeps its reference across stream frames. */
   renderUnits: ConversationTurnRenderUnitsPartition;
   scrollOffsetPx: number;
   viewportHeightPx: number;
@@ -77,6 +78,7 @@ function ConversationTurnNavigatorImpl({
       }),
     [intl, renderUnits, selectItems],
   );
+  const pinnedLabel = intl.formatMessage({ id: "chat.turnNavigator.pinnedLabel" });
 
   const activeUnitIndex = useMemo(
     () =>
@@ -129,9 +131,9 @@ function ConversationTurnNavigatorImpl({
     if (!element) return;
     window.queueMicrotask(() => {
       if (railScrollRef.current !== element) return;
-      // 目录从 tail 一次扩展到上千项时，scrollToIndex 与 virtualizer 的
-      // measurement 更新处于同一个 commit，Chromium 可能合并 scroll 通知。补发通知
-      // 只同步 rail observer，确保活动项对应的可视窗口立即挂载。
+      // When the directory expands from the tail to thousands of items at once, scrollToIndex and virtualizer
+      // measurement updates occur in the same commit, and Chromium may coalesce scroll notifications. Send another notification
+      // only to synchronize the rail observer so the visible window for the active item mounts immediately.
       element.dispatchEvent(new Event("scroll"));
     });
   }, [activeItemIndex, enabled, items.length, railVirtualizer]);
@@ -152,8 +154,8 @@ function ConversationTurnNavigatorImpl({
       {/* 导航保留 12px 左侧间距；timeline 同步预留偏移，24px 命中区不截获正文行首操作。 */}
       <div
         ref={railScrollRef}
-        // 只声明 overflow-y-auto 时，浏览器会把 overflow-x 计算为 auto；
-        // hover 山峰横向放大后便可能触发横向滚动条，因此 rail 必须只开放纵向滚动。
+        // When only overflow-y-auto is declared, browsers compute overflow-x as auto.
+        // The hover peak's horizontal scaling could then trigger a horizontal scrollbar, so the rail must allow vertical scrolling only.
         className="!scrollbar-hide pointer-events-auto absolute left-0 top-1/2 max-h-[calc(100%-6rem)] w-6 -translate-y-1/2 overflow-x-hidden overflow-y-auto py-1"
         onPointerLeave={() => setInteractionItemIndex(undefined)}
         onScroll={() => setInteractionItemIndex(undefined)}
@@ -188,7 +190,7 @@ function ConversationTurnNavigatorImpl({
   );
 }
 
-// 父级每个 hover/stream 都执行全部 HoverCard；按条目实际视觉输入隔离，仍保留邻近山峰变化。
+// The parent runs every HoverCard on each hover/stream update; isolate each item by its actual visual inputs while keeping the neighboring peak changes.
 const ConversationTurnNavigatorItemView = memo(function ConversationTurnNavigatorItemView({
   item,
   itemIndex,
@@ -216,6 +218,11 @@ const ConversationTurnNavigatorItemView = memo(function ConversationTurnNavigato
     visualFocusItemIndex: visualDistance,
   });
   const showScrollActiveColor = visualDistance === undefined && active;
+  const jumpToQueryLabel = intl.formatMessage(
+    { id: "chat.turnNavigator.jumpToQuery" },
+    { index: String(itemIndex + 1) },
+  );
+  const pinnedLabel = intl.formatMessage({ id: "chat.turnNavigator.pinnedLabel" });
   return (
     <div
       className="absolute left-0 top-0 h-2.5 w-6"
@@ -226,10 +233,9 @@ const ConversationTurnNavigatorItemView = memo(function ConversationTurnNavigato
           <button
             type="button"
             aria-current={active ? "location" : undefined}
-            aria-label={intl.formatMessage(
-              { id: "chat.turnNavigator.jumpToQuery" },
-              { index: String(itemIndex + 1) },
-            )}
+            // The pinned state is color-only on the bar and the hover card is not part of the
+            // accessible name, so pinned entries append the localized pin label here.
+            aria-label={item.isPinned ? `${jumpToQueryLabel}, ${pinnedLabel}` : jumpToQueryLabel}
             aria-posinset={itemIndex + 1}
             aria-setsize={itemCount}
             data-testid={testId(TID_V4_TURN_NAVIGATOR_ITEM, item.key)}
@@ -239,6 +245,7 @@ const ConversationTurnNavigatorItemView = memo(function ConversationTurnNavigato
             data-query-row-id={item.rowId}
             data-active={active ? "true" : "false"}
             data-running={item.isRunning ? "true" : "false"}
+            data-pinned={item.isPinned ? "true" : "false"}
             data-visual-color-tone={visualState.colorTone}
             data-visual-scale={String(visualState.scaleX)}
             data-visual-tone={visualState.tone}
@@ -254,7 +261,7 @@ const ConversationTurnNavigatorItemView = memo(function ConversationTurnNavigato
             onPointerLeave={() => onInteractionChange(undefined)}
             className="flex h-2.5 w-6 items-center justify-start rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           >
-            {/* 横线固定左端向右伸长，避免居中缩放造成长短线错位；入场位移与缩放分层，命中区保持不动。 */}
+            {/* The line grows to the right from a fixed left end, avoiding misalignment between long and short lines from centered scaling; entry displacement and scaling are layered, and the hit area stays fixed. */}
             <span className="zcode-turn-navigator-enter block" aria-hidden="true">
               <span
                 className={cn(
@@ -262,6 +269,9 @@ const ConversationTurnNavigatorItemView = memo(function ConversationTurnNavigato
                   visualState.colorTone === "focus" && "bg-foreground",
                   visualState.colorTone === "muted" &&
                     (showScrollActiveColor ? "bg-foreground" : "bg-foreground-subtlest"),
+                  // Pinned color wins over focus/muted (tailwind-merge keeps the last bg utility);
+                  // proximity scale/opacity still apply on top, keeping pinned bars findable at a glance.
+                  item.isPinned && "bg-pinned-turn",
                 )}
                 style={{
                   opacity: showScrollActiveColor
@@ -283,6 +293,13 @@ const ConversationTurnNavigatorItemView = memo(function ConversationTurnNavigato
           className="w-80 max-w-[calc(100vw-2rem)] border border-popover-border bg-popover p-3 text-popover-foreground shadow-lg"
         >
           <div className="space-y-2">
+            {item.isPinned ? (
+              <p className="flex items-center gap-1 text-ui-sm text-foreground-subtle">
+                {/* Decorative icon; the adjacent text is the accessible label. */}
+                <PinIcon className="size-3 text-pinned-turn" aria-hidden />
+                {pinnedLabel}
+              </p>
+            ) : null}
             <p className="line-clamp-2 whitespace-pre-line text-ui-base font-medium leading-5">
               {item.userPreview}
             </p>
@@ -305,14 +322,14 @@ const ConversationTurnNavigatorItemView = memo(function ConversationTurnNavigato
 
 export const ConversationTurnNavigator = memo(ConversationTurnNavigatorImpl, (previous, next) => {
   if (previous.enabled !== next.enabled) return false;
-  // CSS 隐藏时保留外壳的过渡，但不传播正文更新；恢复 enabled 会读取完整的最新 props。
+  // When hidden by CSS, keep the shell transition but do not propagate body updates; re-enabling reads the complete latest props.
   if (next.enabled === false) return true;
   return (
     previous.renderUnits === next.renderUnits &&
     previous.isHydratingDirectory === next.isHydratingDirectory &&
     previous.onJumpToQuery === next.onJumpToQuery &&
     previous.activeQueryRowId === next.activeQueryRowId &&
-    // 已有精确 query 锚点时，像素偏移不会改变目录显示。尚未挂载锚点时仍更新 unit fallback。
+    // When an exact query anchor exists, pixel offsets do not change the directory display. While the anchor is not yet mounted, the unit fallback is still updated.
     (next.activeQueryRowId !== undefined ||
       (previous.scrollOffsetPx === next.scrollOffsetPx &&
         previous.viewportHeightPx === next.viewportHeightPx &&

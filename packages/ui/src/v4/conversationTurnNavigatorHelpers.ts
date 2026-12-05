@@ -15,6 +15,7 @@ export interface ConversationTurnNavigatorItem {
   assistantPreview: string;
   assistantPreviewKind: ConversationTurnNavigatorAssistantPreviewKind;
   isRunning: boolean;
+  isPinned: boolean;
 }
 
 export interface BuildConversationTurnNavigatorItemsOptions {
@@ -83,9 +84,9 @@ function collectRealUserQueryRowIds(units: readonly ConversationTurnRenderUnit[]
 }
 
 /**
- * 目录成员未变时保持身份；正文 token/时钟不能让 DOM 锚点登记跟着全量重建。
- * 输入按「历史 + 尾轮」分区（docs/ui/chat-virtual-scroll.md「每帧派生成本」）：历史段引用不变且
- * 尾轮成员不变时直接复用，流式帧只收集尾轮；历史段变化时才整窗比较成员。
+ * Keep identity while directory members are unchanged; body tokens or the clock must not make DOM anchor registration rebuild in full.
+ * Input is partitioned into "history + tail turn" (docs/ui/chat-virtual-scroll.md, "per-frame derivation cost"): when the history reference is unchanged and
+ * tail members are unchanged, reuse directly; stream frames collect only the tail, and the whole window is compared only when the history segment changes.
  */
 export function createConversationTurnNavigatorQueryRowIdsSelector() {
   let previous: ReadonlySet<number> = new Set<number>();
@@ -162,8 +163,8 @@ function buildPreviewText({
   let paragraphs = 1;
   let whitespace = false;
   let newlines = 0;
-  // 旧实现先拼接并正则处理整份正文，最后才截断；每个流式 delta 都会重扫长历史。
-  // 多读一个有效字符即可判断是否省略，保留原来的空白、空行分段及 UTF-16 截断语义。
+  // The old implementation joined and regex-normalized the whole text before truncating, so every streamed delta rescanned the long history.
+  // Reading one extra significant character is enough to decide whether to elide, which keeps the original whitespace, blank-line paragraph and UTF-16 truncation semantics.
   for (const text of texts) {
     if (preview) {
       whitespace = true;
@@ -237,20 +238,25 @@ export function buildConversationTurnNavigatorItems(
   };
 
   return units.flatMap((unit, unitIndex) => {
-    // provider/store 的物理 role=user 还包含 background/goal/mailbox
-    // 等系统上下文；目录代表用户主动 query，只能使用投影明确裁决的 realUser。
+    // The provider/store's physical role=user also includes system context such as background/goal/mailbox;
+    // the navigator represents user-initiated queries and must use only realUser, as explicitly classified by the projection.
     const realUserInputs = unit.visibleUserInputs.filter((row) => row.origin === "realUser");
     if (unit.timelineOnly || realUserInputs.length === 0) {
       return [];
     }
 
-    // 导航项按 query 拆分，但 hover 的 assistant 摘要保持旧产品语义：
-    // 取所属 product turn 的文本结果，不在 renderer 猜测 guide 回复分段。
+    // Split navigator items by query, but preserve the old product semantics for the assistant hover summary:
+    // use the text result from the owning product turn; do not infer guide-response segments in the renderer.
     const { assistantPreview, assistantPreviewKind } = buildAssistantPreview(unit, resolvedOptions);
+    // Pinned lookup mirrors PinnedConversationRow (userInput/assistantText only); all of a unit's assistantText
+    // rows live in assistantTextRows, because turn-tail rows are only markers/artifacts.
+    const turnHasPinnedAssistantText = unit.assistantTextRows.some(
+      (row) => row.pinnedAt !== undefined,
+    );
     return realUserInputs.map((row, queryIndex) => ({
-      // 不能以 product turn 为目录粒度，并把同一 turn 的 steer query
-      // 全部拼进一个 preview。目录真正导航的是用户可见 query，必须用稳定 row
-      // 身份逐条建项，turnId 只负责把虚拟列表先定位到所属容器。
+      // Do not use product turns as navigator entries and concatenate every steer query from the same turn into one preview.
+      // The navigator represents user-visible queries, so create one entry per query using stable row identity;
+      // turnId only locates the owning container in the virtual list.
       key: `${unit.key}:query:${row.entityId ?? row.rowId}`,
       turnId: unit.turnId,
       unitIndex,
@@ -263,17 +269,19 @@ export function buildConversationTurnNavigatorItems(
       }),
       assistantPreview,
       assistantPreviewKind,
-      // 同一 running product turn 可能已有多个已结束 guide segment；只有最后一条
-      // query 仍代表当前工作，避免所有旧 query 一起呈现 running 强调。
+      // One running product turn may already contain several completed guide segments; only the last
+      // query represents current work, preventing all old queries from appearing highlighted as running.
       isRunning: unit.isRunning && queryIndex === realUserInputs.length - 1,
+      // A pinned answer marks the query that produced it, so pinned content stays findable from the rail.
+      isPinned: row.pinnedAt !== undefined || turnHasPinnedAssistantText,
     }));
   });
 }
 
 /**
- * 缓存只覆盖当前目录；未变历史轮不应因尾轮 token 或时钟重新扫描正文。
- * 输入按「历史 + 尾轮」分区：历史段条目按 history 引用缓存，每帧只为尾轮重建条目，
- * 尾轮条目值未变时直接返回上一份目录（预览最多 220 字，超过后流式正文不再改变条目）。
+ * The cache covers only the current directory; unchanged history turns must not rescan body text because of a tail token or the clock.
+ * Input is partitioned into "history + tail turn": history-segment entries are cached by history reference, and each frame rebuilds entries only for the tail,
+ * returning the previous directory directly when tail entry values are unchanged (the preview is at most 220 characters; beyond that, streamed body text no longer changes the entry).
  */
 export function createConversationTurnNavigatorItemsSelector() {
   type UnitCache = Map<
@@ -308,7 +316,7 @@ export function createConversationTurnNavigatorItemsSelector() {
         ...item,
         unitIndex: index,
       }));
-      // running 时钟或不可见正文尾部变化，未必改变目录实际展示值。
+      // A running clock or a change to the invisible body tail does not necessarily change the directory's displayed values.
       const stable = built.map((item, i) => {
         const old = cached?.items[i];
         return old &&
@@ -388,8 +396,8 @@ export function resolveConversationTurnNavigatorActiveUnitIndex({
     return undefined;
   }
 
-  // items 由 renderUnits 顺序生成（同轮可有多个 query）。滚动只查少量可见轮，
-  // 二分已有顺序即可，不能每个像素滚动都为完整目录重新分配 Map。
+  // items are generated in renderUnits order (one turn may have several queries). Scrolling looks up only a few visible turns,
+  // so binary search over the existing order is enough; a full-directory Map must not be reallocated on every scroll pixel.
   const lowerBound = (unitIndex: number) => {
     let low = 0;
     let high = items.length;
@@ -453,7 +461,7 @@ export function resolveConversationTurnNavigatorActiveQueryRowId({
   let distance = Number.POSITIVE_INFINITY;
   let before: ConversationTurnNavigatorQueryPosition | undefined;
   let after: ConversationTurnNavigatorQueryPosition | undefined;
-  // 保留原先按 start/rowId 排序后的距离与平局规则；无需每次 scroll 分配、排序三份数组。
+  // Keep the original distance and tie rules after sorting by start/rowId; no need to allocate and sort three arrays on every scroll.
   for (const position of positions) {
     const start = resolveFiniteNonNegative(position.start);
     const end = Math.max(start, resolveFiniteNonNegative(position.end));

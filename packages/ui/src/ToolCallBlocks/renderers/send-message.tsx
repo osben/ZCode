@@ -60,7 +60,7 @@ function readText(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }
 
-// summary 已改为可选：工具描述写明缺省时用 message 的第一行作预览，卡片标题与之一致。
+// summary is now optional: the tool description says to use the message's first line as the preview when absent, and the card title matches that.
 function readFirstLine(value: string | undefined): string | undefined {
   return value
     ?.split(/\r?\n/u)
@@ -116,7 +116,7 @@ export function SendMessageToolCallBlock(context: ToolCallBlockRenderContext) {
   const summary = readStringField(input, ["summary"]);
   const target = readStringField(input, ["to"]);
   const message = readStringField(input, ["message"]);
-  // streaming input 首帧可能还没有字段，不能为一个空详情面板提供展开入口。
+  // The first frame of streaming input may not have fields yet, so it must not offer an expand control for an empty details panel.
   const hasDetails = Boolean(target || summary || message);
   const outputMessage = readStringField(output, ["message"]);
   const outputError = readStringField(output, ["error"]);

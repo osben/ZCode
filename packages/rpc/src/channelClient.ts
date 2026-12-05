@@ -21,8 +21,8 @@ export class ChannelClient implements IChannelClient, IDisposable {
   private isDisposed = false;
   private activeRequests = new Set<IDisposable>();
   private handlers = new Map<number, IHandler>();
-  // Promise 请求和事件监听共用 handlers，但只有前者需要在连接终结时 reject。
-  // 单独维护 reject map，避免 dispose 把事件订阅误当成挂起的 RPC 请求。
+  // Promise requests and event listeners share handlers, but only requests need to be rejected when the connection ends.
+  // Keep a separate reject map so dispose does not mistake event subscriptions for pending RPC requests.
   private pendingRejections = new Map<number, (error: Error) => void>();
   private lastRequestId = 0;
   private protocolListener: IDisposable | null;
@@ -67,8 +67,8 @@ export class ChannelClient implements IChannelClient, IDisposable {
     const result = new Promise<any>((resolve, reject) => {
       this.pendingRejections.set(id, reject);
       const doRequest = () => {
-        // dispose/cancel 可能发生在 Initialize 之前；此时不能再把已经 rejected
-        // 的请求发送到新连接或已终结的传输上。
+        // dispose/cancel may happen before Initialize; do not send an already-rejected
+        // request to a new connection or a terminated transport.
         if (this.isDisposed || !this.pendingRejections.has(id)) {
           return;
         }
@@ -174,7 +174,7 @@ export class ChannelClient implements IChannelClient, IDisposable {
       if (response.type === ResponseType.EventFire) {
         emitter.fire(response.data);
       } else if (response.type === ResponseType.EventError) {
-        // 订阅失败必须结束其监听器，不能把错误对象写入终端等正常事件流，也不能继续保留旧请求。
+        // A subscription failure must end its listener; do not write the error object into normal event streams like terminals, and do not keep the old request alive.
         this.handlers.delete(id);
         this.activeRequests.delete(emitter);
         emitter.dispose();
@@ -220,9 +220,11 @@ export class ChannelClient implements IChannelClient, IDisposable {
   }
 
   private onBuffer(message: VSBuffer): void {
-    // 修复原因：同一 protocol 上还有反向 ChannelServer（host ↔ 远端 WebSocket 两端都是），对方发来的
-    // 请求也会到这里。原来先解码消息体再判断类型，每条请求都被完整解码两次，大请求（例如数据同步的
-    // 归档）白白多花一倍 CPU。修法：先读消息头，只解码属于本端的响应体。
+    // Fix reason: a reverse ChannelServer sits on the same protocol (both host ↔ remote WebSocket ends),
+    // so the peer's incoming requests also arrive here. The old code decoded the message body before
+    // checking the type, fully decoding every request twice; large requests (e.g. data-sync archives)
+    // wasted double CPU. Fix: read the message header first and decode only response bodies addressed
+    // to this end.
     const reader = new BufferReader(message);
     const header = deserialize(reader);
     const type = header[0] as ResponseType;
@@ -274,8 +276,8 @@ export class ChannelClient implements IChannelClient, IDisposable {
     if (!reason) {
       rejection.name = "ConnectionClosed";
     }
-    // 传输已终结时，所有已发出以及排队等待 Initialize 的 Promise 请求都必须
-    // fail-closed。否则上层的 in-flight 去重 Promise 会永久占用 workspace key。
+    // When the transport ends, fail closed for all sent Promise requests and those queued while waiting for Initialize.
+    // Otherwise, an in-flight deduplication Promise at a higher layer can hold the workspace key forever.
     for (const [id, reject] of this.pendingRejections) {
       this.pendingRejections.delete(id);
       this.handlers.delete(id);

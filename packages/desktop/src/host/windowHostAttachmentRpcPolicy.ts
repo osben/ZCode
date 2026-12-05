@@ -13,8 +13,11 @@ import {
   IGenUiService,
   IHighspeedCardService,
   createWindowProjectChangesService,
+  IQuickPromptService,
+  createReadOnlyQuickPromptService,
   type ServiceExposurePolicy,
   type ZCodeAgentV4ClientMode,
+  DEFINITION_PREVIEW_CHANNEL,
 } from "@zcode/services";
 import { ServiceChannels } from "@zcode/shared";
 
@@ -22,12 +25,12 @@ const WEB_REMOTE_REPLAYABLE_ALLOWED_CHANNELS = new Set<string>([
   ServiceChannels.File,
   ServiceChannels.MediaPreview,
   ServiceChannels.System,
-  // 手机终端此前被白名单挡在服务调用前并超时；已配对 attachment 复用原终端服务。
+  // Mobile terminal calls used to be blocked by the allowlist before reaching the service and timed out; paired attachments reuse the original terminal service.
   ServiceChannels.Terminal,
   ServiceChannels.Git,
   ServiceChannels.GitCheckpoint,
   ServiceChannels.Setting,
-  // 引导记录与 settings 同属该 attachment 的 owner；漏放行时手机调用超时，回退 settings 判定误弹引导。
+  // Onboarding records share the attachment owner with settings; if omitted, mobile calls time out and the fallback to settings checks wrongly shows onboarding.
   ServiceChannels.OnboardingRecord,
   ServiceChannels.Credential,
   ServiceChannels.CuaPermission,
@@ -39,18 +42,20 @@ const WEB_REMOTE_REPLAYABLE_ALLOWED_CHANNELS = new Set<string>([
   ServiceChannels.ZCodeSession,
   ServiceChannels.Project,
   ServiceChannels.TaskGroups,
+  // Mobile gets the controller's quick prompts read-only (createReadOnlyQuickPromptService below).
+  ServiceChannels.QuickPrompts,
   ServiceChannels.RemoteProjects,
   ServiceChannels.WindowProject,
   ServiceChannels.WindowRemoteProjects,
   ServiceChannels.WindowProjectChanges,
-  // ConversationShare 由 scopeConversationShareServiceForAttachment 按 clientMode 包装：手机只保留
-  // getCapabilities/getPreview 只读透传，publish/import/continuation 一律 feature_disabled。
+  // ConversationShare is wrapped per clientMode by scopeConversationShareServiceForAttachment: mobile keeps
+  // only the read-only pass-through of getCapabilities/getPreview; publish/import/continuation always return feature_disabled.
   ServiceChannels.ConversationShare,
   ServiceChannels.FileWatcher,
   ServiceChannels.OAuth,
   ServiceChannels.ProviderSettings,
   ServiceChannels.ModelSelection,
-  // ProviderProvisioningTarget 携带跨 Environment 凭据写入，只允许受信 Desktop Host 调用，绝不进手机 allowlist。
+  // ProviderProvisioningTarget carries cross-Environment credential writes and may only be called by the trusted Desktop Host; never add it to the mobile allowlist.
   ServiceChannels.SourceServerWorkspace,
   ServiceChannels.UsageStats,
   ServiceChannels.CodingPlanSubscription,
@@ -59,13 +64,15 @@ const WEB_REMOTE_REPLAYABLE_ALLOWED_CHANNELS = new Set<string>([
   // 服务只返回裁剪后的公开字段，JWT 留在桌面 Host 注入，手机不接触凭据。
   ServiceChannels.ClientConfig,
   ServiceChannels.Skills,
-  // 手机端没有同步 UI，只在 UI 层隐藏不足以阻止写入：导入方法在 RPC 层仍可调用。
-  // 因此 SkillSync、PluginSync 及后续新增的同步通道一律不进手机 allowlist。
-  // McpSync 例外：通道里混有手机 MCP 设置页在用的配置方法，按方法放行，见 scopeMcpSyncServiceForMobile。
+  // The mobile side has no sync UI, and hiding it in the UI layer alone does not prevent writes: import methods stay callable at the RPC layer.
+  // Therefore SkillSync, PluginSync, and any sync channel added later must never enter the mobile allowlist.
+  // McpSync is the exception: the channel mixes in config methods used by the mobile MCP settings page, which are allowed per method; see scopeMcpSyncServiceForMobile.
   ServiceChannels.McpSync,
   ServiceChannels.Plugins,
   ServiceChannels.PluginManagement,
   ServiceChannels.Subagents,
+  // Read-only and confined to Host-discovered definition roots.
+  DEFINITION_PREVIEW_CHANNEL,
   ServiceChannels.Commands,
   ServiceChannels.Hooks,
   ServiceChannels.Memory,
@@ -84,17 +91,17 @@ const WEB_REMOTE_REPLAYABLE_EXPOSURE_POLICY: ServiceExposurePolicy = {
 export function resolveWindowHostServiceExposurePolicy(
   clientMode: ZCodeAgentV4ClientMode,
 ): ServiceExposurePolicy | undefined {
-  // Host 只向手机暴露明确允许的频道，避免新注册的高权限服务自动开放。
-  // mobile 必须使用显式 allowlist，让未审阅 channel 默认 fail-closed；桌面继续保持完整服务面。
+  // Host only exposes explicitly allowed channels to mobile, so newly registered high-privilege services are not opened automatically.
+  // Mobile must use an explicit allowlist so unreviewed channels fail closed; desktop keeps the full service surface.
   return clientMode === "web-remote-replayable" ? WEB_REMOTE_REPLAYABLE_EXPOSURE_POLICY : undefined;
 }
 
-// 手机 MCP 设置页（状态列表、远端 workspace MCP 目录读写）在用的配置方法；其余都是同步方法。
+// Config methods used by the mobile MCP settings page (status list, remote workspace MCP directory read/write); all other methods are sync methods.
 const MOBILE_MCP_SYNC_ALLOWED_METHODS = new Set<string>([
   "loadMcpFromUserDirectory",
   "saveMcpToUserDirectory",
   "listWorkspaceMcpServerStatuses",
-  // 信任是同一目标 Host 的设置命令；不放开桌面专属的批量同步方法。
+  // Trust is a settings command for the same target Host; do not open the desktop-only bulk sync methods.
   "setWorkspaceMcpTrust",
 ] satisfies ReadonlyArray<keyof IMcpSyncService>);
 
@@ -104,10 +111,10 @@ function scopeMcpSyncServiceForMobile(service: IMcpSyncService): IMcpSyncService
       kind: "feature_disabled" as const,
     });
   };
-  // 用 allowlist 而不是逐个列出同步方法：McpSync 以后新增的方法默认在手机上拒绝。
+  // Use an allowlist instead of listing sync methods one by one: methods added to McpSync later are rejected on mobile by default.
   return new Proxy({} as IMcpSyncService, {
     get: (_target, key) => {
-      // 非字符串键、thenable 探测和 on* 事件键不伪装成方法，避免被当作 Promise 或事件订阅。
+      // Non-string keys, thenable probes, and on* event keys are not disguised as methods, to avoid being treated as a Promise or an event subscription.
       if (typeof key !== "string" || key === "then" || /^on[A-Z]/.test(key)) return undefined;
       if (!MOBILE_MCP_SYNC_ALLOWED_METHODS.has(key)) return rejectMobileSync;
       const method = service[key as keyof IMcpSyncService] as (...args: unknown[]) => unknown;
@@ -138,13 +145,13 @@ export function exposeWindowHostAttachmentServices(params: {
   overrides?: ReadonlyMap<string, unknown>;
   attachmentScope?: { kind: "local" | "remote" | "source-settings" };
   windowServices?: ServiceCollection;
-  /** 手机窗口目录与 project 频道同样叠加实时交互，避免远端 scope 下列表缺「待处理」。 */
+  /** The mobile window directory layers live interaction onto the project channel as well, so the remote-scope list does not miss the pending items. */
   decorateWindowProjectService?: (service: IProjectService) => IProjectService;
 }): void {
   if (params.clientMode === "web-remote-replayable" && params.attachmentScope?.kind === "remote") {
     if (!params.windowServices) throw new Error("window-project-directory.unavailable");
-    // 原 project 属于 Source，替换会破坏工作区内的 mentions 等调用；窗口目录另用完整频道组。
-    // 先取得所有必需服务，缺失时不发布部分频道，也不修改共享远端 ServiceCollection。
+    // The project service belongs to Source; replacing it would break calls such as mentions inside the workspace, so the window directory uses its own full channel group.
+    // Acquire all required services first; if any is missing, do not publish partial channels or modify the shared remote ServiceCollection.
     const directory = new ServiceCollection()
       .register(
         IWindowProjectService,
@@ -163,12 +170,23 @@ export function exposeWindowHostAttachmentServices(params: {
       resolveWindowHostServiceExposurePolicy(params.clientMode),
     );
   }
+  // Wrap whatever source is exposed (the override when present, else the registered service), so a mobile
+  // attachment is read-only regardless of its scope. Desktop attachments keep the full service.
+  const overrides = new Map(params.overrides ?? []);
+  if (params.clientMode === "web-remote-replayable") {
+    const source =
+      (overrides.get(IQuickPromptService.channelName) as IQuickPromptService | undefined) ??
+      params.services.getOptional(IQuickPromptService);
+    if (source) {
+      overrides.set(IQuickPromptService.channelName, createReadOnlyQuickPromptService(source));
+    }
+  }
   params.services.exposeOnChannelServer(
     params.server,
-    resolveAttachmentOverrides(params.services, params.clientMode, params.overrides),
+    resolveAttachmentOverrides(params.services, params.clientMode, overrides),
     {
       ...resolveWindowHostServiceExposurePolicy(params.clientMode),
-      // 只有本机桌面 MessagePort 具备恢复权限；远端、手机和未知 scope 均默认拒绝。
+      // Only the local desktop MessagePort has credential-store recovery permission; remote, mobile and unknown scopes deny it by default.
       ...(params.clientMode === "desktop-continuous" && params.attachmentScope?.kind === "local"
         ? { credentialStoreRecovery: "local-desktop" as const }
         : {}),
@@ -197,7 +215,7 @@ export function exposeWindowHostAttachmentServices(params: {
     const controllerServices =
       params.attachmentScope?.kind === "remote" ? params.windowServices! : params.services;
     if (params.attachmentScope?.kind === "remote") {
-      // Source 集合不拥有反馈服务；手机切到远端后仍须复用控制端账号、设备和诊断日志。
+      // The Source collection does not own the feedback service; after mobile switches to remote, it must still reuse the controller's account, device, and diagnostic logs.
       params.server.registerChannel(
         IFeedbackService.channelName,
         ProxyChannel.fromService(controllerServices.get(IFeedbackService)),
@@ -205,8 +223,8 @@ export function exposeWindowHostAttachmentServices(params: {
     }
     const genUi = controllerServices.getOptional(IGenUiService);
     if (genUi) {
-      // 发送前 listState 曾因整频道被拒而固定等待超时。只发布控制端的只读上下文接口，
-      // 不把 sandbox、文件读取或状态写入连同完整 Gen UI 服务开放给手机。
+      // listState before sending used to hit a fixed timeout because the whole channel was rejected. Publish only the controller's read-only context
+      // interface; do not expose sandbox, file reads, or state writes to mobile together with the full Gen UI service.
       params.server.registerChannel(
         IGenUiService.channelName,
         ProxyChannel.fromService({ listState: genUi.listState.bind(genUi) }),
@@ -215,7 +233,7 @@ export function exposeWindowHostAttachmentServices(params: {
   }
 }
 
-/** 手机终端属于页面 owner，不属于可随导航换代的 RPC attachment。 */
+/** The mobile terminal belongs to the page owner, not to the RPC attachment that is replaced on navigation. */
 export function createWindowHostTerminalOwners(onCleanupError: (error: unknown) => void) {
   let current:
     | { id: string; scopes: Map<string, ReturnType<typeof createTerminalScope>> }
@@ -225,7 +243,7 @@ export function createWindowHostTerminalOwners(onCleanupError: (error: unknown) 
       if (current?.id === id) return;
       const previous = current;
       current = id === null ? undefined : { id, scopes: new Map() };
-      // 先撤销旧 owner，再异步回收；旧 attachment 和晚到 create 均不能复活它。
+      // Revoke the old owner first, then reclaim asynchronously; neither the old attachment nor a late create may revive it.
       for (const scope of previous?.scopes.values() ?? []) scope.dispose();
     },
     bind(ownerId: string, scopeKey: string, base: ITerminalService): ITerminalService {
@@ -240,7 +258,7 @@ export function createWindowHostTerminalOwners(onCleanupError: (error: unknown) 
   };
 }
 
-/** 旧客户端没有页面 owner 时按 attachment 回收，避免继续产生无主 PTY。 */
+/** When an old client has no page owner, reclaim per attachment to avoid continuing to create unowned PTYs. */
 export function createTerminalScope(
   base: ITerminalService,
   onCleanupError: (error: unknown) => void,
@@ -261,7 +279,7 @@ export function createTerminalScope(
     async create(params) {
       assertActive();
       const result = await base.create(params);
-      // create 跨 RPC/加载 await；owner 已结束时必须回收返回的真实 PTY，不能只丢响应。
+      // create awaits across RPC/loading; if the owner has ended, the real PTY that was returned must be reclaimed, not just the response dropped.
       if (!active) {
         await base.dispose({ id: result.id });
         throw new Error("Terminal owner has ended");

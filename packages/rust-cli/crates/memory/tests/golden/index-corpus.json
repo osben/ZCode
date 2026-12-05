@@ -1,0 +1,2805 @@
+{
+  "seed": 20261128,
+  "cases": [
+    {
+      "input": "---\nname: x\n---\nSetext\n======\n\n\tcode with tab\n\n2) second\n\n> quote\n<!-- lazy after quote -->\n\n<!--\nmulti\nline\n-->\n\n<!-- comment -->\n\n<!DOCTYPE html>\n\n[ref]: http://y.test\n\n___\n\n",
+      "formatted": "Setext\n======\n\n\tcode with tab\n\n2) second\n\n> quote\n<!DOCTYPE html>\n\n[ref]: http://y.test\n\n___"
+    },
+    {
+      "input": "\n\n    indented code\n> quote <!-- inside quote -->\n <!-- one space -->\n<!--->\n <!-- one space -->\n\n\n",
+      "formatted": "indented code\n> quote <!-- inside quote -->\n <!-- one space -->\n<!--->"
+    },
+    {
+      "input": "\t- tab item\n- item\n<!-- after item -->\n   <!-- three space -->\n<!-- unclosed\n\t- tab item\n- item\n\n  <!-- loose item comment -->\n<!-- two -->\n<!-- lines -->\n- item\n  <!-- item comment -->\n\n\n",
+      "formatted": "- tab item\n- item\n- item\n  <!-- item comment -->"
+    },
+    {
+      "input": "\n\n\tcode with tab\r\n",
+      "formatted": "code with tab"
+    },
+    {
+      "input": "> quote\n<!-- lazy after quote -->\r\n\r\n[ref]: http://y.test\r\n<![CDATA[ x ]]>\r\n```\nfenced <!-- keep -->\n```\r\nжурнал — 日本語 😀",
+      "formatted": "> quote\n[ref]: http://y.test\n<![CDATA[ x ]]>\n```\nfenced <!-- keep -->\n```\nжурнал — 日本語 😀"
+    },
+    {
+      "input": "---\nname: x\n---\npara\n<!-- after para -->\nmore\n",
+      "formatted": "para\nmore"
+    },
+    {
+      "input": "para\n<!-- after para -->\nmore\n<?php echo 1; ?>\n<custom-tag attr=\"v\">",
+      "formatted": "para\nmore\n<?php echo 1; ?>\n<custom-tag attr=\"v\">"
+    },
+    {
+      "input": "---\nname: x\n---\n- [Alpha](alpha.md) — hook\n\tcode with tab\n[other]: <http://z.test> \"title\"\n\tcode with tab\n> quote\n<!-- lazy after quote -->\nsecond plain line\n",
+      "formatted": "- [Alpha](alpha.md) — hook\n\tcode with tab\n[other]: <http://z.test> \"title\"\n\tcode with tab\n> quote\nsecond plain line"
+    },
+    {
+      "input": "second plain line\n\n",
+      "formatted": "second plain line"
+    },
+    {
+      "input": "<![CDATA[ x ]]>\n\n- item\n  <!-- item comment -->\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n1. first\n\nSetext two\n------",
+      "formatted": "<![CDATA[ x ]]>\n\n- item\n  <!-- item comment -->\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n1. first\n\nSetext two\n------"
+    },
+    {
+      "input": "- [Beta](beta.md) — hook two\r\n2) second\r\n  <!-- two space -->\r\n  <!-- two space -->\r\n",
+      "formatted": "- [Beta](beta.md) — hook two\n2) second"
+    },
+    {
+      "input": "---\nname: x\n---\n| a | b |\n|---|---|\n| 1 | 2 |\n- [Alpha](alpha.md) — hook\nplain text line\n",
+      "formatted": "| a | b |\n|---|---|\n| 1 | 2 |\n- [Alpha](alpha.md) — hook\nplain text line"
+    },
+    {
+      "input": "text <!-- inline --> text\n",
+      "formatted": "text <!-- inline --> text"
+    },
+    {
+      "input": "Setext\n======\n+ plus item\n- [Beta](beta.md) — hook two\n",
+      "formatted": "Setext\n======\n+ plus item\n- [Beta](beta.md) — hook two"
+    },
+    {
+      "input": "> quote\n<!-- lazy after quote -->\n<!-- a --> trailing text\n~~~js\ntilde fence\n~~~\n<!-- two -->\n<!-- lines -->\n- item\n\n  <!-- loose item comment -->\n| a | b |\n|---|---|\n| 1 | 2 |\n  <!-- two space -->\n\t- tab item\n<div>\n<!-- in div -->\n</div>\n",
+      "formatted": "> quote\n trailing text\n~~~js\ntilde fence\n~~~\n- item\n\n  <!-- loose item comment -->\n| a | b |\n|---|---|\n| 1 | 2 |\n  <!-- two space -->\n\t- tab item\n<div>\n<!-- in div -->\n</div>"
+    },
+    {
+      "input": "\t- tab item\r\n- item\n  <!-- item comment -->\r\n## Sub heading\r\n+ plus item\r\n> quoted line\r\n\r\n    indented code\r\n",
+      "formatted": "- tab item\n- item\n  <!-- item comment -->\n## Sub heading\n+ plus item\n> quoted line\n\n    indented code"
+    },
+    {
+      "input": "\n\n---\r\n<![CDATA[ x ]]>\r\n- [Alpha](alpha.md) — hook\r\n~~~js\ntilde fence\n~~~\r\n\t- tab item\r\n",
+      "formatted": "---\r\n<![CDATA[ x ]]>\r\n- [Alpha](alpha.md) — hook\r\n~~~js\ntilde fence\n~~~\r\n\t- tab item"
+    },
+    {
+      "input": "- [Beta](beta.md) — hook two\n<!-- unclosed\n<![CDATA[ x ]]>\nжурнал — 日本語 😀\n___\n>> nested quote\n<pre>\n<!-- in pre -->\n</pre>\n<!-- comment -->\n<!---->",
+      "formatted": "- [Beta](beta.md) — hook two\n</pre>"
+    },
+    {
+      "input": "\tcode with tab\n```\nunclosed fence\n+ plus item\n| a | b |\n|---|---|\n| 1 | 2 |",
+      "formatted": "code with tab\n```\nunclosed fence\n+ plus item\n| a | b |\n|---|---|\n| 1 | 2 |"
+    },
+    {
+      "input": "---\nname: x\n---\n<div>\n<!-- in div -->\n</div>\n\nжурнал — 日本語 😀\n\n1. item\n   <!-- ordered item comment -->\n\nSetext two\n------\n\n",
+      "formatted": "<div>\n<!-- in div -->\n</div>\n\nжурнал — 日本語 😀\n\n1. item\n   <!-- ordered item comment -->\n\nSetext two\n------"
+    },
+    {
+      "input": "<!-- a --> trailing text\n---\n<div>\n<!-- in div -->\n</div>\n",
+      "formatted": "trailing text\n---\n<div>\n<!-- in div -->\n</div>"
+    },
+    {
+      "input": "    - deeper item\n<!-- comment -->\n```\nfenced <!-- keep -->\n```\n<!-- unclosed\n```\nfenced <!-- keep -->\n```\n\n",
+      "formatted": "- deeper item\n```\nfenced <!-- keep -->\n```\n```"
+    },
+    {
+      "input": "\n\n---\nname: x\n---\n  <!-- two space -->\r\n## Sub heading\r\n<!---->\r\n<pre>\n<!-- in pre -->\n</pre>\r\n* star item\r\n<!DOCTYPE html>\r\n\r\n```\nfenced <!-- keep -->\n```",
+      "formatted": "---\nname: x\n---\n## Sub heading\n<pre>\n<!-- in pre -->\n</pre>\n* star item\n<!DOCTYPE html>\n\n```\nfenced <!-- keep -->\n```"
+    },
+    {
+      "input": "- [Alpha](alpha.md) — hook\n```\nfenced <!-- keep -->\n```\nSetext two\n------\n<!---->\n[other]: <http://z.test> \"title\"\n> quoted line\nsecond plain line\n    - deeper item\n",
+      "formatted": "- [Alpha](alpha.md) — hook\n```\nfenced <!-- keep -->\n```\nSetext two\n------\n[other]: <http://z.test> \"title\"\n> quoted line\nsecond plain line\n    - deeper item"
+    },
+    {
+      "input": "---\nname: x\n---\n---\n1. item\n   <!-- ordered item comment -->\n<custom-tag attr=\"v\">\n\n\n",
+      "formatted": "---\n1. item\n   <!-- ordered item comment -->\n<custom-tag attr=\"v\">"
+    },
+    {
+      "input": "---\nname: x\n---\nSetext two\n------\n\n2) second\n\n<!DOCTYPE html>\n\n    indented code\n\n",
+      "formatted": "Setext two\n------\n\n2) second\n\n<!DOCTYPE html>\n\n    indented code"
+    },
+    {
+      "input": "---",
+      "formatted": "---"
+    },
+    {
+      "input": "<pre>\n<!-- in pre -->\n</pre>\n\nSetext\n======\n\n- [Beta](beta.md) — hook two\n\n+ plus item\n\n<p>para html</p>\n\n> quoted line\n\n- item\n\n  <!-- loose item comment -->",
+      "formatted": "<pre>\n<!-- in pre -->\n</pre>\n\nSetext\n======\n\n- [Beta](beta.md) — hook two\n\n+ plus item\n\n<p>para html</p>\n\n> quoted line\n\n- item\n\n  <!-- loose item comment -->"
+    },
+    {
+      "input": "  - nested item\n\n<!--tight-->\n\n\n\nSetext\n======\n\n    <!-- four space -->\n\n",
+      "formatted": "- nested item\n\nSetext\n======\n\n    <!-- four space -->"
+    },
+    {
+      "input": "\t<!-- tab -->\r\n[ref]: http://x.test\r\n1. first\r\n",
+      "formatted": "<!-- tab -->\n[ref]: http://x.test\n1. first"
+    },
+    {
+      "input": "\n\n[ref]: http://x.test\n> quote <!-- inside quote -->",
+      "formatted": "[ref]: http://x.test\n> quote <!-- inside quote -->"
+    },
+    {
+      "input": "  <!-- two space -->\n",
+      "formatted": ""
+    },
+    {
+      "input": "<div>\n<!-- in div -->\n</div>\n\n+ plus item\n\n---\n\nSetext two\n------",
+      "formatted": "<div>\n<!-- in div -->\n</div>\n\n+ plus item\n\n---\n\nSetext two\n------"
+    },
+    {
+      "input": ">> nested quote\r\n<!--->\r\n[other]: <http://z.test> \"title\"\r\n```\nfenced <!-- keep -->\n```\r\npara\n<!-- after para -->\nmore\r\n<?php echo 1; ?>",
+      "formatted": ">> nested quote\n<!--->\n[other]: <http://z.test> \"title\"\n```\nfenced <!-- keep -->\n```\npara\nmore\n<?php echo 1; ?>"
+    },
+    {
+      "input": "<script>\nvar a = 1;\n</script>\n <!-- one space -->\n    <!-- four space -->\n<pre>\n<!-- in pre -->\n</pre>",
+      "formatted": "<script>\nvar a = 1;\n</script>\n    <!-- four space -->\n<pre>\n<!-- in pre -->\n</pre>"
+    },
+    {
+      "input": "second plain line\n<pre>\n<!-- in pre -->\n</pre>\n",
+      "formatted": "second plain line\n<pre>\n<!-- in pre -->\n</pre>"
+    },
+    {
+      "input": "[other]: <http://z.test> \"title\"\n+ plus item\npara\n<!-- after para -->\nmore\n---\n<!-- unclosed\n",
+      "formatted": "[other]: <http://z.test> \"title\"\n+ plus item\npara\nmore\n---\n<!-- unclosed"
+    },
+    {
+      "input": "- item\n  <!-- item comment -->\n\n\n",
+      "formatted": "- item\n  <!-- item comment -->"
+    },
+    {
+      "input": "~~~js\ntilde fence\n~~~\n\n> quoted line",
+      "formatted": "~~~js\ntilde fence\n~~~\n\n> quoted line"
+    },
+    {
+      "input": " <!-- one space -->\nsecond plain line\n> quote\n<!-- lazy after quote -->\npara\n<!-- after para -->\nmore\nSetext\n======\nSetext two\n------\n***\n<![CDATA[ x ]]>\n<?php echo 1; ?>",
+      "formatted": "second plain line\n> quote\npara\nmore\nSetext\n======\nSetext two\n------\n***\n<![CDATA[ x ]]>\n<?php echo 1; ?>"
+    },
+    {
+      "input": "\n\nSetext two\n------",
+      "formatted": "Setext two\n------"
+    },
+    {
+      "input": "+ plus item\r\n<!--\nmulti\nline\n-->\r\n* star item\r\n- [Alpha](alpha.md) — hook",
+      "formatted": "+ plus item\n* star item\n- [Alpha](alpha.md) — hook"
+    },
+    {
+      "input": "| a | b |\n|---|---|\n| 1 | 2 |\r\nSetext\n======\r\n- item\n  <!-- item comment -->\r\n+ plus item\r\n<div>\nblock\n</div>\r\n<![CDATA[ x ]]>\r\n   <!-- three space -->\r\n   <!-- three space -->",
+      "formatted": "| a | b |\n|---|---|\n| 1 | 2 |\nSetext\n======\n- item\n  <!-- item comment -->\n+ plus item\n<div>\nblock\n</div>\n<![CDATA[ x ]]>\n   <!-- three space -->\n   <!-- three space -->"
+    },
+    {
+      "input": "\t<!-- tab -->\n\n---\n\n\tcode with tab\n\n\t- tab item",
+      "formatted": "<!-- tab -->\n\n---\n\n\tcode with tab\n\n\t- tab item"
+    },
+    {
+      "input": "- [Beta](beta.md) — hook two\n- [Alpha](alpha.md) — hook\n\n[ref]: http://y.test\n  <!-- two space -->\n> quote <!-- inside quote -->\n\t- tab item\n> quote\n<!-- lazy after quote -->\n<!-- comment -->\n",
+      "formatted": "- [Beta](beta.md) — hook two\n- [Alpha](alpha.md) — hook\n\n[ref]: http://y.test\n> quote <!-- inside quote -->\n\t- tab item\n> quote"
+    },
+    {
+      "input": "para\n<!-- after para -->\nmore\r\n\r\n-\ttab after bullet\r\n***\r\n  - nested item\r\n\tcode with tab\r\n<!---->\r\n",
+      "formatted": "para\nmore\n\n-\ttab after bullet\n***\n  - nested item\n\tcode with tab"
+    },
+    {
+      "input": "<!-- unclosed",
+      "formatted": "<!-- unclosed"
+    },
+    {
+      "input": "---\nname: x\n---\nжурнал — 日本語 😀\nplain text line\n[ref]: http://y.test\n\n\t<!-- tab -->\n- [Beta](beta.md) — hook two\n<!--tight-->\n> quoted line\n***\n",
+      "formatted": "журнал — 日本語 😀\nplain text line\n[ref]: http://y.test\n\n\t<!-- tab -->\n- [Beta](beta.md) — hook two\n> quoted line\n***"
+    },
+    {
+      "input": "```\nfenced <!-- keep -->\n```\n1. first\n- item\n<!-- after item -->\n<br>\n",
+      "formatted": "```\nfenced <!-- keep -->\n```\n1. first\n- item\n<br>"
+    },
+    {
+      "input": "<div>\n<!-- in div -->\n</div>\n<?php echo 1; ?>\n<!--\nmulti\nline\n-->\n    <!-- four space -->\n___\n <!-- one space -->\n<p>para html</p>",
+      "formatted": "<div>\n<!-- in div -->\n</div>\n<?php echo 1; ?>\n<!--\nmulti\nline\n-->\n    <!-- four space -->\n___\n <!-- one space -->\n<p>para html</p>"
+    },
+    {
+      "input": "\n\n1. first\n",
+      "formatted": "1. first"
+    },
+    {
+      "input": "\n\n-\ttab after bullet\r\n- [Beta](beta.md) — hook two\r\n<br>\r\n+ plus item\r\n<!-- comment -->\r\n<?php echo 1; ?>\r\n[ref]: http://y.test\r\n<!--->",
+      "formatted": "-\ttab after bullet\n- [Beta](beta.md) — hook two\n<br>\n+ plus item\n<!-- comment -->\n<?php echo 1; ?>\n[ref]: http://y.test\n<!--->"
+    },
+    {
+      "input": "---\nname: x\n---\n~~~js\ntilde fence\n~~~\n\n\n",
+      "formatted": "~~~js\ntilde fence\n~~~"
+    },
+    {
+      "input": "\n\n```\nunclosed fence\n___\n  - nested item\n<script>\nvar a = 1;\n</script>\n<custom-tag attr=\"v\">\nSetext two\n------\n1. item\n   <!-- ordered item comment -->\n***\n<div>\n<!-- in div -->\n</div>\n",
+      "formatted": "```\nunclosed fence\n___\n  - nested item\n<script>\nvar a = 1;\n</script>\n<custom-tag attr=\"v\">\nSetext two\n------\n1. item\n   <!-- ordered item comment -->\n***\n<div>\n<!-- in div -->\n</div>"
+    },
+    {
+      "input": "> quote <!-- inside quote -->\r\n<div>\nblock\n</div>\r\n",
+      "formatted": "> quote <!-- inside quote -->\n<div>\nblock\n</div>"
+    },
+    {
+      "input": "para\n<!-- after para -->\nmore\n   <!-- three space -->",
+      "formatted": "para\nmore\n   <!-- three space -->"
+    },
+    {
+      "input": "\tcode with tab\n- item\n  <!-- item comment -->\n<!--\nmulti\nline\n-->\n- item\n<!-- after item -->\n***\n> quoted line\n-\ttab after bullet\n<!DOCTYPE html>\n## Sub heading",
+      "formatted": "code with tab\n- item\n  <!-- item comment -->\n- item\n***\n> quoted line\n-\ttab after bullet\n<!DOCTYPE html>\n## Sub heading"
+    },
+    {
+      "input": "Setext two\n------\r\n<div>\nblock\n</div>\r\n~~~js\ntilde fence\n~~~\r\n    indented code\r\n[other]: <http://z.test> \"title\"\r\n",
+      "formatted": "Setext two\n------\r\n<div>\nblock\n</div>\r\n~~~js\ntilde fence\n~~~\r\n    indented code\r\n[other]: <http://z.test> \"title\""
+    },
+    {
+      "input": "- item\n\n  <!-- loose item comment -->\n1. first\n- [Alpha](alpha.md) — hook\n <!-- one space -->\n\n<div>\n<!-- in div -->\n</div>\n",
+      "formatted": "- item\n\n  <!-- loose item comment -->\n1. first\n- [Alpha](alpha.md) — hook\n<div>\n<!-- in div -->\n</div>"
+    },
+    {
+      "input": "<br>",
+      "formatted": "<br>"
+    },
+    {
+      "input": "---\nname: x\n---\npara\n<!-- after para -->\nmore\n",
+      "formatted": "para\nmore"
+    },
+    {
+      "input": "Setext\n======\npara\n<!-- after para -->\nmore\n<!-- comment -->\n<!---->\n<div>\nblock\n</div>\n<div>\n<!-- in div -->\n</div>",
+      "formatted": "Setext\n======\npara\nmore\n<div>\nblock\n</div>\n<div>\n<!-- in div -->\n</div>"
+    },
+    {
+      "input": "<div>\n<!-- in div -->\n</div>\n<![CDATA[ x ]]>\n \nжурнал — 日本語 😀\n    - deeper item\n- item\n\n  <!-- loose item comment -->\n<!--\nmulti\nline\n-->\n<!DOCTYPE html>\n",
+      "formatted": "<div>\n<!-- in div -->\n</div>\n<![CDATA[ x ]]>\n \nжурнал — 日本語 😀\n    - deeper item\n- item\n\n  <!-- loose item comment -->\n<!DOCTYPE html>"
+    },
+    {
+      "input": "* star item\r\n<!-- a --> trailing text\r\npara\n<!-- after para -->\nmore\r\n\t<!-- tab -->\r\n```\nunclosed fence\r\n* star item\r\n",
+      "formatted": "* star item\n trailing text\npara\nmore\n\t<!-- tab -->\n```\nunclosed fence\n* star item"
+    },
+    {
+      "input": "<!-- unclosed\r\n* star item\r\n<br>",
+      "formatted": "<!-- unclosed\n* star item\n<br>"
+    },
+    {
+      "input": "> quote <!-- inside quote -->\n\n   <!-- three space -->\n\n    indented code\n\n<!--\nmulti\nline\n-->\n\n# Heading\n\n2) second\n\n> quote\n<!-- lazy after quote -->\n\ntext <!-- inline --> text\n\n",
+      "formatted": "> quote <!-- inside quote -->\n\n    indented code\n\n# Heading\n\n2) second\n\n> quote\ntext <!-- inline --> text"
+    },
+    {
+      "input": "Setext\n======\r\n\t- tab item\r\n<!-- unclosed\r\n\tcode with tab\r\n> quote <!-- inside quote -->\r\n[ref]: http://x.test\r\n> quote\n<!-- lazy after quote -->",
+      "formatted": "Setext\n======\n\t- tab item\n[ref]: http://x.test\n> quote"
+    },
+    {
+      "input": "---\nname: x\n---\n___\n\n    - deeper item\n",
+      "formatted": "___\n\n    - deeper item"
+    },
+    {
+      "input": "    indented code\ntext <!-- inline --> text\n<div>\nblock\n</div>\n\t<!-- tab -->\nSetext\n======\n",
+      "formatted": "indented code\ntext <!-- inline --> text\n<div>\nblock\n</div>\n\t<!-- tab -->\nSetext\n======"
+    },
+    {
+      "input": "> quoted line\n\n-\ttab after bullet\n\n***\n\n1. item\n   <!-- ordered item comment -->\n\n---\n\n\tcode with tab",
+      "formatted": "> quoted line\n\n-\ttab after bullet\n\n***\n\n1. item\n   <!-- ordered item comment -->\n\n---\n\n\tcode with tab"
+    },
+    {
+      "input": "\n\n+ plus item\n\n> quote\n<!-- lazy after quote -->\n\n<![CDATA[ x ]]>\n\n\tcode with tab\n\n>> nested quote\n\n[ref]: http://y.test\n\n- item\n\n  <!-- loose item comment -->\n\n",
+      "formatted": "+ plus item\n\n> quote\n<![CDATA[ x ]]>\n\n\tcode with tab\n\n>> nested quote\n\n[ref]: http://y.test\n\n- item\n\n  <!-- loose item comment -->"
+    },
+    {
+      "input": "\n\n    <!-- four space -->\n\n <!-- one space -->\n\nSetext two\n------\n\n<!--->\n\n",
+      "formatted": "<!-- four space -->\n\nSetext two\n------\n\n<!--->"
+    },
+    {
+      "input": "---\nname: x\n---\n<!DOCTYPE html>\n\t<!-- tab -->\n>> nested quote\n",
+      "formatted": "<!DOCTYPE html>\n\t<!-- tab -->\n>> nested quote"
+    },
+    {
+      "input": "---\nname: x\n---\n[other]: <http://z.test> \"title\"\n\tcode with tab\n- [Alpha](alpha.md) — hook",
+      "formatted": "[other]: <http://z.test> \"title\"\n\tcode with tab\n- [Alpha](alpha.md) — hook"
+    },
+    {
+      "input": "2) second\n    indented code\n| a | b |\n|---|---|\n| 1 | 2 |\n<!DOCTYPE html>\n<!-- a --> trailing text",
+      "formatted": "2) second\n    indented code\n| a | b |\n|---|---|\n| 1 | 2 |\n<!DOCTYPE html>\n trailing text"
+    },
+    {
+      "input": "---\nname: x\n---\n- item\n\n  <!-- loose item comment -->\r\n1. item\n   <!-- ordered item comment -->\r\n \r\n<!--\nmulti\nline\n-->\r\n\t<!-- tab -->\r\n<div>\n<!-- in div -->\n</div>",
+      "formatted": "- item\n\n  <!-- loose item comment -->\n1. item\n   <!-- ordered item comment -->\n \n\t<!-- tab -->\n<div>\n<!-- in div -->\n</div>"
+    },
+    {
+      "input": "- item\n\n  <!-- loose item comment -->\n\nSetext\n======\n\npara\n<!-- after para -->\nmore\n\n<pre>\n<!-- in pre -->\n</pre>\n\n<![CDATA[ x ]]>\n\n## Sub heading\n\n    - deeper item\n\n    indented code\n\n",
+      "formatted": "- item\n\n  <!-- loose item comment -->\n\nSetext\n======\n\npara\nmore\n\n<pre>\n<!-- in pre -->\n</pre>\n\n<![CDATA[ x ]]>\n\n## Sub heading\n\n    - deeper item\n\n    indented code"
+    },
+    {
+      "input": "---\nname: x\n---\n2) second\r\n",
+      "formatted": "2) second"
+    },
+    {
+      "input": "1. item\n   <!-- ordered item comment -->\r\n\tcode with tab\r\n",
+      "formatted": "1. item\n   <!-- ordered item comment -->\n\tcode with tab"
+    },
+    {
+      "input": "    indented code\n\n    <!-- four space -->\n\n\n\n* star item\n\n```\nfenced <!-- keep -->\n```",
+      "formatted": "indented code\n\n    <!-- four space -->\n\n\n\n* star item\n\n```\nfenced <!-- keep -->\n```"
+    },
+    {
+      "input": "> quote <!-- inside quote -->\n\n<!---->\n\nSetext two\n------\n\n<custom-tag attr=\"v\">\n\n\n\n- [Alpha](alpha.md) — hook\n\n- item\n<!-- after item -->\n\n",
+      "formatted": "> quote <!-- inside quote -->\n\nSetext two\n------\n\n<custom-tag attr=\"v\">\n\n\n\n- [Alpha](alpha.md) — hook\n\n- item"
+    },
+    {
+      "input": "<div>\nblock\n</div>\r\n<script>\nvar a = 1;\n</script>\r\nSetext\n======\r\n<!--->\r\n> quoted line\r\n<div>\n<!-- in div -->\n</div>\r\n+ plus item\r\n[ref]: http://x.test\r\n<!-- comment -->",
+      "formatted": "<div>\nblock\n</div>\n<script>\nvar a = 1;\n</script>\nSetext\n======\n<!--->\n> quoted line\n<div>\n<!-- in div -->\n</div>\n+ plus item\n[ref]: http://x.test\n<!-- comment -->"
+    },
+    {
+      "input": "```\nfenced <!-- keep -->\n```\n- item\n  <!-- item comment -->",
+      "formatted": "```\nfenced <!-- keep -->\n```\n- item\n  <!-- item comment -->"
+    },
+    {
+      "input": "\n\n\tcode with tab\r\n- [Beta](beta.md) — hook two\r\n<p>para html</p>\r\n---",
+      "formatted": "code with tab\r\n- [Beta](beta.md) — hook two\r\n<p>para html</p>\r\n---"
+    },
+    {
+      "input": "> quoted line",
+      "formatted": "> quoted line"
+    },
+    {
+      "input": "журнал — 日本語 😀\r\n# Heading\r\n***",
+      "formatted": "журнал — 日本語 😀\r\n# Heading\r\n***"
+    },
+    {
+      "input": "---\nname: x\n---\n\t- tab item\n\n",
+      "formatted": "- tab item"
+    },
+    {
+      "input": "---\nname: x\n---\n2) second\ntext <!-- inline --> text\n<script>\nvar a = 1;\n</script>\nsecond plain line\n<!-- a --> trailing text\n[other]: <http://z.test> \"title\"\n  <!-- two space -->\nsecond plain line\n",
+      "formatted": "2) second\ntext <!-- inline --> text\n<script>\nvar a = 1;\n</script>\nsecond plain line\n trailing text\n[other]: <http://z.test> \"title\"\nsecond plain line"
+    },
+    {
+      "input": "<script>\nvar a = 1;\n</script>\n\n<!--\nmulti\nline\n-->\n\n[other]: <http://z.test> \"title\"\n\nжурнал — 日本語 😀",
+      "formatted": "<script>\nvar a = 1;\n</script>\n\n[other]: <http://z.test> \"title\"\n\nжурнал — 日本語 😀"
+    },
+    {
+      "input": "<!-- two -->\n<!-- lines -->\n2) second\n\tcode with tab\n    <!-- four space -->\n    <!-- four space -->\n  <!-- two space -->\n<custom-tag attr=\"v\">\n[ref]: http://y.test",
+      "formatted": "2) second\n\tcode with tab\n    <!-- four space -->\n    <!-- four space -->\n<custom-tag attr=\"v\">\n[ref]: http://y.test"
+    },
+    {
+      "input": "<p>para html</p>\n\n",
+      "formatted": "<p>para html</p>"
+    },
+    {
+      "input": "<!-- two -->\n<!-- lines -->\n\n<!DOCTYPE html>\n\n[ref]: http://y.test\n\n~~~js\ntilde fence\n~~~\n\n   <!-- three space -->",
+      "formatted": "<!DOCTYPE html>\n\n[ref]: http://y.test\n\n~~~js\ntilde fence\n~~~"
+    },
+    {
+      "input": "- item\n  <!-- item comment -->\n\n[ref]: http://y.test\n\nжурнал — 日本語 😀",
+      "formatted": "- item\n  <!-- item comment -->\n\n[ref]: http://y.test\n\nжурнал — 日本語 😀"
+    },
+    {
+      "input": "\n\n<div>\n<!-- in div -->\n</div>\n\npara\n[ref]: http://x.test\n\nSetext two\n------\n\n1. item\n   <!-- ordered item comment -->\n\n- item\n<!-- after item -->\n\npara\n[ref]: http://x.test",
+      "formatted": "<div>\n<!-- in div -->\n</div>\n\npara\n[ref]: http://x.test\n\nSetext two\n------\n\n1. item\n   <!-- ordered item comment -->\n\n- item\npara\n[ref]: http://x.test"
+    },
+    {
+      "input": "> quoted line\r\n<![CDATA[ x ]]>\r\n<!--->\r\n<!-- a --> trailing text\r\n[ref]: http://x.test\n\n\n",
+      "formatted": "> quoted line\n<![CDATA[ x ]]>\n<!--->\n trailing text\n[ref]: http://x.test"
+    },
+    {
+      "input": "\tcode with tab\n# Heading\n| a | b |\n|---|---|\n| 1 | 2 |\n<!--\nmulti\nline\n-->\n```\nfenced <!-- keep -->\n```\n <!-- one space -->",
+      "formatted": "code with tab\n# Heading\n| a | b |\n|---|---|\n| 1 | 2 |\n```\nfenced <!-- keep -->\n```"
+    },
+    {
+      "input": "<div>\nblock\n</div>\n\n",
+      "formatted": "<div>\nblock\n</div>"
+    },
+    {
+      "input": "___\n<?php echo 1; ?>\n| a | b |\n|---|---|\n| 1 | 2 |\n<!-- two -->\n<!-- lines -->\n___\n-\ttab after bullet\n\n\n\n",
+      "formatted": "___\n<?php echo 1; ?>\n| a | b |\n|---|---|\n| 1 | 2 |\n___\n-\ttab after bullet"
+    },
+    {
+      "input": "---\nname: x\n---\npara\n<!-- after para -->\nmore\n\n  <!-- two space -->",
+      "formatted": "para\nmore"
+    },
+    {
+      "input": "  <!-- two space -->\n<?php echo 1; ?>\n<br>\n[ref]: http://x.test\n    - deeper item\n2) second\n\n\n",
+      "formatted": "<?php echo 1; ?>\n<br>\n[ref]: http://x.test\n    - deeper item\n2) second"
+    },
+    {
+      "input": "~~~js\ntilde fence\n~~~\r\n1. first\r\n<p>para html</p>\r\n>> nested quote\r\n| a | b |\n|---|---|\n| 1 | 2 |\r\n    indented code\r\n2) second",
+      "formatted": "~~~js\ntilde fence\n~~~\r\n1. first\r\n<p>para html</p>\r\n>> nested quote\r\n| a | b |\n|---|---|\n| 1 | 2 |\r\n    indented code\r\n2) second"
+    },
+    {
+      "input": "\r\n> quoted line\r\n  - nested item\r\n  - nested item\r\n[other]: <http://z.test> \"title\"\r\n2) second\r\n <!-- one space -->\r\n<!-- two -->\n<!-- lines -->\r\n[ref]: http://x.test\r\n",
+      "formatted": "> quoted line\n  - nested item\n  - nested item\n[other]: <http://z.test> \"title\"\n2) second\n[ref]: http://x.test"
+    },
+    {
+      "input": "- item\n<!-- after item -->\n\n    <!-- four space -->\n\n<custom-tag attr=\"v\">\n\n",
+      "formatted": "- item\n    <!-- four space -->\n\n<custom-tag attr=\"v\">"
+    },
+    {
+      "input": "<!--tight-->\n\n---\n\n",
+      "formatted": "---"
+    },
+    {
+      "input": "<!--->\n[ref]: http://x.test\n\tcode with tab\n<p>para html</p>\nSetext two\n------\n[other]: <http://z.test> \"title\"\n```\nfenced <!-- keep -->\n```\n\n***\n",
+      "formatted": "<!--->\n[ref]: http://x.test\n\tcode with tab\n<p>para html</p>\nSetext two\n------\n[other]: <http://z.test> \"title\"\n```\nfenced <!-- keep -->\n```\n\n***"
+    },
+    {
+      "input": "   <!-- three space -->\n~~~js\ntilde fence\n~~~\n<!--->\n\t<!-- tab -->\nsecond plain line\n<pre>\n<!-- in pre -->\n</pre>\n",
+      "formatted": "~~~js\ntilde fence\n~~~\n<!--->\n\t<!-- tab -->\nsecond plain line\n<pre>\n<!-- in pre -->\n</pre>"
+    },
+    {
+      "input": "\n\n- [Beta](beta.md) — hook two\n",
+      "formatted": "- [Beta](beta.md) — hook two"
+    },
+    {
+      "input": "```\nfenced <!-- keep -->\n```\r\n\r\n<!---->\r\n1. first\r\n\t- tab item\r\n<![CDATA[ x ]]>\r\n1. first\r\nsecond plain line\r\n    indented code",
+      "formatted": "```\nfenced <!-- keep -->\n```\n\n1. first\n\t- tab item\n<![CDATA[ x ]]>\n1. first\nsecond plain line\n    indented code"
+    },
+    {
+      "input": "---\nname: x\n---\n \n<div>\nblock\n</div>\n   <!-- three space -->",
+      "formatted": "<div>\nblock\n</div>\n   <!-- three space -->"
+    },
+    {
+      "input": "<!DOCTYPE html>\n\n2) second\n\n1. first\n\n> quoted line\n\n    <!-- four space -->\n\n  <!-- two space -->",
+      "formatted": "<!DOCTYPE html>\n\n2) second\n\n1. first\n\n> quoted line\n\n    <!-- four space -->"
+    },
+    {
+      "input": "- [Beta](beta.md) — hook two\r\n2) second\r\n- [Beta](beta.md) — hook two\r\n2) second\r\n[ref]: http://y.test\r\n",
+      "formatted": "- [Beta](beta.md) — hook two\r\n2) second\r\n- [Beta](beta.md) — hook two\r\n2) second\r\n[ref]: http://y.test"
+    },
+    {
+      "input": "<div>\n<!-- in div -->\n</div>\r\nжурнал — 日本語 😀\r\n> quote\n<!-- lazy after quote -->\r\n<!-- comment -->\r\n \r\n  - nested item\r\nSetext\n======\r\n<!--->\r\n",
+      "formatted": "<div>\n<!-- in div -->\n</div>\nжурнал — 日本語 😀\n> quote\n<!-- lazy after quote -->\n<!-- comment -->\n \n  - nested item\nSetext\n======\n<!--->"
+    },
+    {
+      "input": "<div>\n<!-- in div -->\n</div>\n\n<custom-tag attr=\"v\">\n\n\n\n<!---->\n\n<!-- two -->\n<!-- lines -->\n\n<!DOCTYPE html>",
+      "formatted": "<div>\n<!-- in div -->\n</div>\n\n<custom-tag attr=\"v\">\n\n\n\n<!DOCTYPE html>"
+    },
+    {
+      "input": "+ plus item\n\n~~~js\ntilde fence\n~~~\n\nplain text line\n\n<!--tight-->\n\n* star item",
+      "formatted": "+ plus item\n\n~~~js\ntilde fence\n~~~\n\nplain text line\n\n* star item"
+    },
+    {
+      "input": "- item\n\n  <!-- loose item comment -->",
+      "formatted": "- item\n\n  <!-- loose item comment -->"
+    },
+    {
+      "input": "- item\n  <!-- item comment -->\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n<script>\nvar a = 1;\n</script>\n\n```\nunclosed fence\n\nSetext\n======\n\n  - nested item\n\nSetext\n======",
+      "formatted": "- item\n  <!-- item comment -->\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n<script>\nvar a = 1;\n</script>\n\n```\nunclosed fence\n\nSetext\n======\n\n  - nested item\n\nSetext\n======"
+    },
+    {
+      "input": "  - nested item\n+ plus item\n",
+      "formatted": "- nested item\n+ plus item"
+    },
+    {
+      "input": "-\ttab after bullet\n- item\n  <!-- item comment -->\n+ plus item\nplain text line\n<!---->\n <!-- one space -->",
+      "formatted": "-\ttab after bullet\n- item\n  <!-- item comment -->\n+ plus item\nplain text line"
+    },
+    {
+      "input": "text <!-- inline --> text\n1. first\n\t<!-- tab -->\n<p>para html</p>\npara\n[ref]: http://x.test",
+      "formatted": "text <!-- inline --> text\n1. first\n\t<!-- tab -->\n<p>para html</p>\npara\n[ref]: http://x.test"
+    },
+    {
+      "input": "| a | b |\n|---|---|\n| 1 | 2 |\n> quote <!-- inside quote -->\n- item\n\n  <!-- loose item comment -->\n<![CDATA[ x ]]>\n- item\n<!-- after item -->\n",
+      "formatted": "| a | b |\n|---|---|\n| 1 | 2 |\n> quote <!-- inside quote -->\n- item\n\n  <!-- loose item comment -->\n<![CDATA[ x ]]>\n- item"
+    },
+    {
+      "input": "---\nname: x\n---\n[ref]: http://x.test\r\n<!-- unclosed\r\n> quote\n<!-- lazy after quote -->\r\n~~~js\ntilde fence\n~~~\r\n```\nunclosed fence\r\n<!-- a --> trailing text\r\n1. item\n   <!-- ordered item comment -->\r\n   <!-- three space -->\r\n- item\n\n  <!-- loose item comment -->",
+      "formatted": "[ref]: http://x.test\n~~~js\ntilde fence\n~~~\n```\nunclosed fence\n<!-- a --> trailing text\n1. item\n   <!-- ordered item comment -->\n   <!-- three space -->\n- item\n\n  <!-- loose item comment -->"
+    },
+    {
+      "input": "> quote\n<!-- lazy after quote -->\r\n<pre>\n<!-- in pre -->\n</pre>\r\n<!-- unclosed\r\n",
+      "formatted": "> quote\n<pre>\n<!-- in pre -->\n</pre>\n<!-- unclosed"
+    },
+    {
+      "input": "<!--tight-->\n\n<!--\nmulti\nline\n-->\n\npara\n[ref]: http://x.test\n\n2) second\n\nжурнал — 日本語 😀\n\n",
+      "formatted": "para\n[ref]: http://x.test\n\n2) second\n\nжурнал — 日本語 😀"
+    },
+    {
+      "input": " \n\n- item\n\n  <!-- loose item comment -->\n\n1. first",
+      "formatted": "- item\n\n  <!-- loose item comment -->\n\n1. first"
+    },
+    {
+      "input": "<?php echo 1; ?>\n",
+      "formatted": "<?php echo 1; ?>"
+    },
+    {
+      "input": "---\nname: x\n---\n    indented code\r\n> quote <!-- inside quote -->\r\n  - nested item\r\nplain text line\r\npara\n[ref]: http://x.test\r\n***\r\n___\r\n# Heading\r\n<!--->\r\n",
+      "formatted": "indented code\n> quote <!-- inside quote -->\n  - nested item\nplain text line\npara\n[ref]: http://x.test\n***\n___\n# Heading\n<!--->"
+    },
+    {
+      "input": "- [Beta](beta.md) — hook two\r\nжурнал — 日本語 😀\r\n<div>\n<!-- in div -->\n</div>\r\n",
+      "formatted": "- [Beta](beta.md) — hook two\nжурнал — 日本語 😀\n<div>\n<!-- in div -->\n</div>"
+    },
+    {
+      "input": "[ref]: http://x.test\n\n<?php echo 1; ?>\n\n",
+      "formatted": "[ref]: http://x.test\n\n<?php echo 1; ?>"
+    },
+    {
+      "input": "<!-- unclosed\n\n<!--->\n\n    - deeper item\n\n",
+      "formatted": "- deeper item"
+    },
+    {
+      "input": "\n\n---\nname: x\n---\n___\n\ntext <!-- inline --> text\n\n\tcode with tab\n\n***\n\n",
+      "formatted": "---\nname: x\n---\n___\n\ntext <!-- inline --> text\n\n\tcode with tab\n\n***"
+    },
+    {
+      "input": "\n\n>> nested quote\r\n<br>\r\n***\r\npara\n[ref]: http://x.test\r\n2) second\r\n<pre>\n<!-- in pre -->\n</pre>\r\n",
+      "formatted": ">> nested quote\n<br>\n***\npara\n[ref]: http://x.test\n2) second\n<pre>\n<!-- in pre -->\n</pre>"
+    },
+    {
+      "input": "Setext two\n------\n> quote\n<!-- lazy after quote -->\n<!DOCTYPE html>\n> quote <!-- inside quote -->\n1. item\n   <!-- ordered item comment -->\n",
+      "formatted": "Setext two\n------\n> quote\n<!DOCTYPE html>\n> quote <!-- inside quote -->\n1. item\n   <!-- ordered item comment -->"
+    },
+    {
+      "input": "<pre>\n<!-- in pre -->\n</pre>\n<!-- two -->\n<!-- lines -->\n- [Alpha](alpha.md) — hook\n<br>\nжурнал — 日本語 😀\n<div>\nblock\n</div>\n<![CDATA[ x ]]>\nSetext\n======\n<div>\nblock\n</div>",
+      "formatted": "<pre>\n<!-- in pre -->\n</pre>\n- [Alpha](alpha.md) — hook\n<br>\nжурнал — 日本語 😀\n<div>\nblock\n</div>\n<![CDATA[ x ]]>\nSetext\n======\n<div>\nblock\n</div>"
+    },
+    {
+      "input": "    indented code\n<!--->\n| a | b |\n|---|---|\n| 1 | 2 |\n<?php echo 1; ?>\n\n\n",
+      "formatted": "indented code\n<!--->\n| a | b |\n|---|---|\n| 1 | 2 |\n<?php echo 1; ?>"
+    },
+    {
+      "input": "<!DOCTYPE html>\r\n<script>\nvar a = 1;\n</script>",
+      "formatted": "<!DOCTYPE html>\r\n<script>\nvar a = 1;\n</script>"
+    },
+    {
+      "input": "<!-- a --> trailing text\r\n- [Alpha](alpha.md) — hook\r\n<br>\r\n<!--\nmulti\nline\n-->\r\n<script>\nvar a = 1;\n</script>\r\n    indented code\r\n| a | b |\n|---|---|\n| 1 | 2 |\r\n",
+      "formatted": "trailing text\n- [Alpha](alpha.md) — hook\n<br>\n<!--\nmulti\nline\n-->\n<script>\nvar a = 1;\n</script>\n    indented code\n| a | b |\n|---|---|\n| 1 | 2 |"
+    },
+    {
+      "input": "",
+      "formatted": ""
+    },
+    {
+      "input": "<script>\nvar a = 1;\n</script>\r\n<!--->\r\n- item\n  <!-- item comment -->\r\n- [Alpha](alpha.md) — hook\r\n\r\n<!DOCTYPE html>\r\n",
+      "formatted": "<script>\nvar a = 1;\n</script>\n<!--->\n- item\n  <!-- item comment -->\n- [Alpha](alpha.md) — hook\n\n<!DOCTYPE html>"
+    },
+    {
+      "input": "журнал — 日本語 😀\n~~~js\ntilde fence\n~~~\n",
+      "formatted": "журнал — 日本語 😀\n~~~js\ntilde fence\n~~~"
+    },
+    {
+      "input": "- [Alpha](alpha.md) — hook\n\t<!-- tab -->\n___\n```\nfenced <!-- keep -->\n```\n",
+      "formatted": "- [Alpha](alpha.md) — hook\n\t<!-- tab -->\n___\n```\nfenced <!-- keep -->\n```"
+    },
+    {
+      "input": "  <!-- two space -->\n\n2) second\n\n\t- tab item\n\n[ref]: http://y.test\n\n",
+      "formatted": "2) second\n\n\t- tab item\n\n[ref]: http://y.test"
+    },
+    {
+      "input": "<div>\nblock\n</div>\n    indented code\n  - nested item\n <!-- one space -->\nжурнал — 日本語 😀\n  <!-- two space -->\n<div>\n<!-- in div -->\n</div>\npara\n<!-- after para -->\nmore\n<!-- a --> trailing text",
+      "formatted": "<div>\nblock\n</div>\n    indented code\n  - nested item\n <!-- one space -->\nжурнал — 日本語 😀\n  <!-- two space -->\n<div>\n<!-- in div -->\n</div>\npara\n<!-- after para -->\nmore\n<!-- a --> trailing text"
+    },
+    {
+      "input": "---\nname: x\n---\n\t<!-- tab -->\n> quote <!-- inside quote -->\n\n   <!-- three space -->\n",
+      "formatted": "> quote <!-- inside quote -->"
+    },
+    {
+      "input": "\n\n| a | b |\n|---|---|\n| 1 | 2 |\nSetext\n======\n",
+      "formatted": "| a | b |\n|---|---|\n| 1 | 2 |\nSetext\n======"
+    },
+    {
+      "input": "---\nname: x\n---\n[ref]: http://x.test\r\npara\n[ref]: http://x.test\r\n\t<!-- tab -->\r\n<![CDATA[ x ]]>\r\n1. item\n   <!-- ordered item comment -->\r\n<script>\nvar a = 1;\n</script>\r\n> quote <!-- inside quote -->\r\n",
+      "formatted": "[ref]: http://x.test\npara\n[ref]: http://x.test\n\t<!-- tab -->\n<![CDATA[ x ]]>\n1. item\n   <!-- ordered item comment -->\n<script>\nvar a = 1;\n</script>\n> quote <!-- inside quote -->"
+    },
+    {
+      "input": "---\nname: x\n---\n    <!-- four space -->\n<div>\n<!-- in div -->\n</div>\n<!DOCTYPE html>\n \n- item\n<!-- after item -->\ntext <!-- inline --> text\n\n[other]: <http://z.test> \"title\"\n   <!-- three space -->",
+      "formatted": "<div>\n<!-- in div -->\n</div>\n<!DOCTYPE html>\n \n- item\ntext <!-- inline --> text\n\n[other]: <http://z.test> \"title\""
+    },
+    {
+      "input": "~~~js\ntilde fence\n~~~\n <!-- one space -->\nsecond plain line\npara\n<!-- after para -->\nmore\n",
+      "formatted": "~~~js\ntilde fence\n~~~\nsecond plain line\npara\nmore"
+    },
+    {
+      "input": "- item\n\n  <!-- loose item comment -->\n<div>\n<!-- in div -->\n</div>\n---\n___\n<!-- a --> trailing text\n## Sub heading\n",
+      "formatted": "- item\n\n  <!-- loose item comment -->\n<div>\n<!-- in div -->\n</div>\n---\n___\n<!-- a --> trailing text\n## Sub heading"
+    },
+    {
+      "input": "para\n<!-- after para -->\nmore\n\n[other]: <http://z.test> \"title\"\n\nSetext two\n------",
+      "formatted": "para\nmore\n\n[other]: <http://z.test> \"title\"\n\nSetext two\n------"
+    },
+    {
+      "input": "```\nfenced <!-- keep -->\n```\n<!--tight-->",
+      "formatted": "```\nfenced <!-- keep -->\n```"
+    },
+    {
+      "input": "para\n[ref]: http://x.test\n\n- item\n\n  <!-- loose item comment -->\n\n\n\n   <!-- three space -->\n\n```\nunclosed fence",
+      "formatted": "para\n[ref]: http://x.test\n\n- item\n\n  <!-- loose item comment -->\n\n\n\n   <!-- three space -->\n\n```\nunclosed fence"
+    },
+    {
+      "input": "---\nname: x\n---\n<br>\r\n***\r\n-\ttab after bullet\r\n<div>\nblock\n</div>\r\n   <!-- three space -->\r\n<!--tight-->\r\n<!--tight-->\r\npara\n[ref]: http://x.test\r\n<!DOCTYPE html>",
+      "formatted": "<br>\n***\n-\ttab after bullet\n<div>\nblock\n</div>\n   <!-- three space -->\n<!--tight-->\n<!--tight-->\npara\n[ref]: http://x.test\n<!DOCTYPE html>"
+    },
+    {
+      "input": "text <!-- inline --> text\n> quoted line\n<!-- comment -->\n- [Alpha](alpha.md) — hook\n\tcode with tab\n\n\t- tab item",
+      "formatted": "text <!-- inline --> text\n> quoted line\n- [Alpha](alpha.md) — hook\n\tcode with tab\n\n\t- tab item"
+    },
+    {
+      "input": "Setext two\n------\n\n```\nfenced <!-- keep -->\n```\n\n    indented code\n\n-\ttab after bullet\n\n<br>\n\nжурнал — 日本語 😀\n\n[ref]: http://y.test",
+      "formatted": "Setext two\n------\n\n```\nfenced <!-- keep -->\n```\n\n    indented code\n\n-\ttab after bullet\n\n<br>\n\nжурнал — 日本語 😀\n\n[ref]: http://y.test"
+    },
+    {
+      "input": "\n\n# Heading\r\n## Sub heading\r\n- item\n  <!-- item comment -->\r\n[other]: <http://z.test> \"title\"\r\n<div>\n<!-- in div -->\n</div>\n\n\n",
+      "formatted": "# Heading\n## Sub heading\n- item\n  <!-- item comment -->\n[other]: <http://z.test> \"title\"\n<div>\n<!-- in div -->\n</div>"
+    },
+    {
+      "input": "* star item\n\n    - deeper item\n\n\t<!-- tab -->\n\n<custom-tag attr=\"v\">\n\n<![CDATA[ x ]]>\n\n> quote\n<!-- lazy after quote -->\n\n\n\n",
+      "formatted": "* star item\n\n    - deeper item\n\n\t<!-- tab -->\n\n<custom-tag attr=\"v\">\n\n<![CDATA[ x ]]>\n\n> quote"
+    },
+    {
+      "input": "\n\n>> nested quote\n\n- [Alpha](alpha.md) — hook\n\n> quote <!-- inside quote -->\n\npara\n<!-- after para -->\nmore\n\n<!---->\n\n  - nested item\n\n<!--tight-->",
+      "formatted": ">> nested quote\n\n- [Alpha](alpha.md) — hook\n\n> quote <!-- inside quote -->\n\npara\nmore\n\n  - nested item"
+    },
+    {
+      "input": "<p>para html</p>\n\n<script>\nvar a = 1;\n</script>\n\n```\nunclosed fence\n\n<!-- unclosed\n\n<?php echo 1; ?>\n\n<pre>\n<!-- in pre -->\n</pre>\n\n    <!-- four space -->\n\n[ref]: http://y.test\n\n",
+      "formatted": "<p>para html</p>\n\n<script>\nvar a = 1;\n</script>\n\n```\nunclosed fence\n\n<!-- unclosed\n\n<?php echo 1; ?>\n\n<pre>\n<!-- in pre -->\n</pre>\n\n    <!-- four space -->\n\n[ref]: http://y.test"
+    },
+    {
+      "input": "\n\n<div>\nblock\n</div>\n\n<!-- two -->\n<!-- lines -->\n\n",
+      "formatted": "<div>\nblock\n</div>"
+    },
+    {
+      "input": "text <!-- inline --> text\n<p>para html</p>\n",
+      "formatted": "text <!-- inline --> text\n<p>para html</p>"
+    },
+    {
+      "input": "```\nfenced <!-- keep -->\n```\n\n```\nfenced <!-- keep -->\n```\n\n- item\n  <!-- item comment -->\n\n    - deeper item\n\n<![CDATA[ x ]]>\n\n> quoted line",
+      "formatted": "```\nfenced <!-- keep -->\n```\n\n```\nfenced <!-- keep -->\n```\n\n- item\n  <!-- item comment -->\n\n    - deeper item\n\n<![CDATA[ x ]]>\n\n> quoted line"
+    },
+    {
+      "input": "- [Beta](beta.md) — hook two\n\n",
+      "formatted": "- [Beta](beta.md) — hook two"
+    },
+    {
+      "input": "\n\n2) second\n___\n<div>\nblock\n</div>\n    <!-- four space -->\n- [Beta](beta.md) — hook two\n\t<!-- tab -->",
+      "formatted": "2) second\n___\n<div>\nblock\n</div>\n    <!-- four space -->\n- [Beta](beta.md) — hook two\n\t<!-- tab -->"
+    },
+    {
+      "input": "1. first\r\n- item\n  <!-- item comment -->\r\n<script>\nvar a = 1;\n</script>\r\n## Sub heading\r\n[other]: <http://z.test> \"title\"\r\n\t<!-- tab -->\r\n    indented code\r\n<!-- unclosed\r\n\t- tab item\r\n",
+      "formatted": "1. first\n- item\n  <!-- item comment -->\n<script>\nvar a = 1;\n</script>\n## Sub heading\n[other]: <http://z.test> \"title\"\n\t<!-- tab -->\n    indented code\n<!-- unclosed\n\t- tab item"
+    },
+    {
+      "input": "## Sub heading\n    <!-- four space -->\n1. first\n___\n",
+      "formatted": "## Sub heading\n    <!-- four space -->\n1. first\n___"
+    },
+    {
+      "input": "Setext\n======\n  <!-- two space -->\n\n- item\n  <!-- item comment -->\n```\nfenced <!-- keep -->\n```\n> quote\n<!-- lazy after quote -->\n",
+      "formatted": "Setext\n======\n- item\n  <!-- item comment -->\n```\nfenced <!-- keep -->\n```\n> quote"
+    },
+    {
+      "input": "text <!-- inline --> text\n\n\n",
+      "formatted": "text <!-- inline --> text"
+    },
+    {
+      "input": "\tcode with tab\n\n",
+      "formatted": "code with tab"
+    },
+    {
+      "input": "<!-- comment -->\n<br>\n* star item\n\n\n* star item",
+      "formatted": "<br>\n* star item\n\n\n* star item"
+    },
+    {
+      "input": "журнал — 日本語 😀\n```\nfenced <!-- keep -->\n```",
+      "formatted": "журнал — 日本語 😀\n```\nfenced <!-- keep -->\n```"
+    },
+    {
+      "input": "Setext two\n------\n \n- item\n\n  <!-- loose item comment -->\n   <!-- three space -->\n- item\n<!-- after item -->\ntext <!-- inline --> text\n## Sub heading\n## Sub heading",
+      "formatted": "Setext two\n------\n \n- item\n\n  <!-- loose item comment -->\n   <!-- three space -->\n- item\ntext <!-- inline --> text\n## Sub heading\n## Sub heading"
+    },
+    {
+      "input": "\n\n<![CDATA[ x ]]>",
+      "formatted": "<![CDATA[ x ]]>"
+    },
+    {
+      "input": "<!---->\n- item\n  <!-- item comment -->\n",
+      "formatted": "- item\n  <!-- item comment -->"
+    },
+    {
+      "input": "\n\n    indented code\n\n<div>\nblock\n</div>\n\n\n",
+      "formatted": "indented code\n\n<div>\nblock\n</div>"
+    },
+    {
+      "input": "    - deeper item\n\t<!-- tab -->\n## Sub heading\n```\nfenced <!-- keep -->\n```\n1. first\n<!--tight-->\n \n<!--tight-->\n",
+      "formatted": "- deeper item\n\t<!-- tab -->\n## Sub heading\n```\nfenced <!-- keep -->\n```\n1. first"
+    },
+    {
+      "input": "---\nname: x\n---\n> quote\n<!-- lazy after quote -->\ntext <!-- inline --> text\n",
+      "formatted": "> quote\ntext <!-- inline --> text"
+    },
+    {
+      "input": ">> nested quote\n| a | b |\n|---|---|\n| 1 | 2 |\n[ref]: http://x.test\n<![CDATA[ x ]]>\npara\n<!-- after para -->\nmore\n- item\n\n  <!-- loose item comment -->",
+      "formatted": ">> nested quote\n| a | b |\n|---|---|\n| 1 | 2 |\n[ref]: http://x.test\n<![CDATA[ x ]]>\npara\nmore\n- item\n\n  <!-- loose item comment -->"
+    },
+    {
+      "input": "# Heading\n<![CDATA[ x ]]>\nжурнал — 日本語 😀\n<div>\n<!-- in div -->\n</div>\n> quote\n<!-- lazy after quote -->\n1. first\n",
+      "formatted": "# Heading\n<![CDATA[ x ]]>\nжурнал — 日本語 😀\n<div>\n<!-- in div -->\n</div>\n> quote\n<!-- lazy after quote -->\n1. first"
+    },
+    {
+      "input": "\n\n   <!-- three space -->\n\n    <!-- four space -->",
+      "formatted": "<!-- four space -->"
+    },
+    {
+      "input": "\n\nplain text line\nжурнал — 日本語 😀\nSetext\n======\n<div>\nblock\n</div>\n<!-- a --> trailing text\n- item\n  <!-- item comment -->\n<p>para html</p>\n>> nested quote\nsecond plain line",
+      "formatted": "plain text line\nжурнал — 日本語 😀\nSetext\n======\n<div>\nblock\n</div>\n<!-- a --> trailing text\n- item\n  <!-- item comment -->\n<p>para html</p>\n>> nested quote\nsecond plain line"
+    },
+    {
+      "input": "2) second\n\n<!-- unclosed\n\n## Sub heading\n\n```\nunclosed fence\n\n~~~js\ntilde fence\n~~~\n\n<![CDATA[ x ]]>\n\n",
+      "formatted": "2) second\n\n<!-- unclosed\n\n## Sub heading\n\n```\nunclosed fence\n\n~~~js\ntilde fence\n~~~\n\n<![CDATA[ x ]]>"
+    },
+    {
+      "input": "___\n1. item\n   <!-- ordered item comment -->\n<!-- comment -->",
+      "formatted": "___\n1. item\n   <!-- ordered item comment -->"
+    },
+    {
+      "input": "    <!-- four space -->\r\n  <!-- two space -->\r\npara\n[ref]: http://x.test\r\n<div>\n<!-- in div -->\n</div>\r\n<!--tight-->\r\n",
+      "formatted": "<!-- four space -->\npara\n[ref]: http://x.test\n<div>\n<!-- in div -->\n</div>\n<!--tight-->"
+    },
+    {
+      "input": "<!--\nmulti\nline\n-->\n\t<!-- tab -->",
+      "formatted": "<!-- tab -->"
+    },
+    {
+      "input": "\n\n***\n```\nfenced <!-- keep -->\n```\n<script>\nvar a = 1;\n</script>\n",
+      "formatted": "***\n```\nfenced <!-- keep -->\n```\n<script>\nvar a = 1;\n</script>"
+    },
+    {
+      "input": "журнал — 日本語 😀\n \n***\n* star item\n",
+      "formatted": "журнал — 日本語 😀\n \n***\n* star item"
+    },
+    {
+      "input": "\n\n+ plus item\n```\nunclosed fence\n\n\n",
+      "formatted": "+ plus item\n```\nunclosed fence"
+    },
+    {
+      "input": "Setext two\n------\n\n> quote\n<!-- lazy after quote -->\n\n\n\n- item\n  <!-- item comment -->\n\n<br>\n\n",
+      "formatted": "Setext two\n------\n\n> quote\n- item\n  <!-- item comment -->\n\n<br>"
+    },
+    {
+      "input": "- item\n\n  <!-- loose item comment -->\r\nsecond plain line\r\n<!DOCTYPE html>\r\n- [Alpha](alpha.md) — hook\r\n<?php echo 1; ?>\r\n-\ttab after bullet\r\npara\n<!-- after para -->\nmore\r\nSetext two\n------\n\n\n",
+      "formatted": "- item\n\n  <!-- loose item comment -->\nsecond plain line\n<!DOCTYPE html>\n- [Alpha](alpha.md) — hook\n<?php echo 1; ?>\n-\ttab after bullet\npara\nmore\nSetext two\n------"
+    },
+    {
+      "input": "<!DOCTYPE html>\n1. first\n    <!-- four space -->\n<![CDATA[ x ]]>\n    indented code\n<div>\n<!-- in div -->\n</div>\n",
+      "formatted": "<!DOCTYPE html>\n1. first\n    <!-- four space -->\n<![CDATA[ x ]]>\n    indented code\n<div>\n<!-- in div -->\n</div>"
+    },
+    {
+      "input": "---\nname: x\n---\n<div>\n<!-- in div -->\n</div>\n<!DOCTYPE html>\npara\n<!-- after para -->\nmore\n| a | b |\n|---|---|\n| 1 | 2 |\n>> nested quote\n- item\n<!-- after item -->\n   <!-- three space -->\n<!-- comment -->\n \n",
+      "formatted": "<div>\n<!-- in div -->\n</div>\n<!DOCTYPE html>\npara\n<!-- after para -->\nmore\n| a | b |\n|---|---|\n| 1 | 2 |\n>> nested quote\n- item\n<!-- after item -->\n   <!-- three space -->\n<!-- comment -->"
+    },
+    {
+      "input": "---\nname: x\n---\n[other]: <http://z.test> \"title\"\n\n***\n\n\n",
+      "formatted": "[other]: <http://z.test> \"title\"\n\n***"
+    },
+    {
+      "input": "second plain line\r\n# Heading\r\n```\nunclosed fence\r\n***",
+      "formatted": "second plain line\r\n# Heading\r\n```\nunclosed fence\r\n***"
+    },
+    {
+      "input": "<script>\nvar a = 1;\n</script>\npara\n[ref]: http://x.test\ntext <!-- inline --> text\n<!--tight-->\n<!-- two -->\n<!-- lines -->\npara\n[ref]: http://x.test\n    <!-- four space -->",
+      "formatted": "<script>\nvar a = 1;\n</script>\npara\n[ref]: http://x.test\ntext <!-- inline --> text\npara\n[ref]: http://x.test\n    <!-- four space -->"
+    },
+    {
+      "input": "<div>\n<!-- in div -->\n</div>\npara\n<!-- after para -->\nmore\nжурнал — 日本語 😀\n<script>\nvar a = 1;\n</script>",
+      "formatted": "<div>\n<!-- in div -->\n</div>\npara\n<!-- after para -->\nmore\nжурнал — 日本語 😀\n<script>\nvar a = 1;\n</script>"
+    },
+    {
+      "input": "> quoted line\r\n\t- tab item\r\n<!-- unclosed",
+      "formatted": "> quoted line\n\t- tab item\n<!-- unclosed"
+    },
+    {
+      "input": "<!-- two -->\n<!-- lines -->\r\n[other]: <http://z.test> \"title\"\r\n",
+      "formatted": "[other]: <http://z.test> \"title\""
+    },
+    {
+      "input": "# Heading\r\nжурнал — 日本語 😀\r\n",
+      "formatted": "# Heading\r\nжурнал — 日本語 😀"
+    },
+    {
+      "input": "plain text line\n",
+      "formatted": "plain text line"
+    },
+    {
+      "input": "\t<!-- tab -->\n\n\n",
+      "formatted": "<!-- tab -->"
+    },
+    {
+      "input": "\n\n<!-- a --> trailing text\n\t- tab item\n# Heading\n\t- tab item\n- item\n  <!-- item comment -->\npara\n<!-- after para -->\nmore\n| a | b |\n|---|---|\n| 1 | 2 |\n***\n",
+      "formatted": "trailing text\n\t- tab item\n# Heading\n\t- tab item\n- item\n  <!-- item comment -->\npara\nmore\n| a | b |\n|---|---|\n| 1 | 2 |\n***"
+    },
+    {
+      "input": "## Sub heading\n\n<custom-tag attr=\"v\">\n\n<!-- a --> trailing text\n\n+ plus item\n\n___",
+      "formatted": "## Sub heading\n\n<custom-tag attr=\"v\">\n\n trailing text\n\n+ plus item\n\n___"
+    },
+    {
+      "input": "<!-- two -->\n<!-- lines -->\nSetext two\n------\npara\n<!-- after para -->\nmore\nSetext\n======\npara\n<!-- after para -->\nmore\n",
+      "formatted": "Setext two\n------\npara\nmore\nSetext\n======\npara\nmore"
+    },
+    {
+      "input": "## Sub heading\n<![CDATA[ x ]]>",
+      "formatted": "## Sub heading\n<![CDATA[ x ]]>"
+    },
+    {
+      "input": "<custom-tag attr=\"v\">\r\n\r\n",
+      "formatted": "<custom-tag attr=\"v\">"
+    },
+    {
+      "input": "<script>\nvar a = 1;\n</script>\n# Heading\n<!-- a --> trailing text\n> quoted line\n",
+      "formatted": "<script>\nvar a = 1;\n</script>\n# Heading\n trailing text\n> quoted line"
+    },
+    {
+      "input": "---\nname: x\n---\n<custom-tag attr=\"v\">\n<!-- a --> trailing text\n<custom-tag attr=\"v\">\n<!--\nmulti\nline\n-->\npara\n<!-- after para -->\nmore\n> quote\n<!-- lazy after quote -->\n",
+      "formatted": "<custom-tag attr=\"v\">\n<!-- a --> trailing text\n<custom-tag attr=\"v\">\n<!--\nmulti\nline\n-->\npara\n<!-- after para -->\nmore\n> quote\n<!-- lazy after quote -->"
+    },
+    {
+      "input": " \r\nSetext\n======\r\n    - deeper item\r\n <!-- one space -->\r\n\r\n\t- tab item\r\n    indented code",
+      "formatted": "Setext\n======\n    - deeper item\n\t- tab item\n    indented code"
+    },
+    {
+      "input": "\n\n- item\n\n  <!-- loose item comment -->\n\n> quote\n<!-- lazy after quote -->\n\n```\nfenced <!-- keep -->\n```\n\n  <!-- two space -->\n\nжурнал — 日本語 😀\n\n  <!-- two space -->\n\n[other]: <http://z.test> \"title\"\n\n```\nfenced <!-- keep -->\n```\n\ntext <!-- inline --> text",
+      "formatted": "- item\n\n  <!-- loose item comment -->\n\n> quote\n```\nfenced <!-- keep -->\n```\n\nжурнал — 日本語 😀\n\n[other]: <http://z.test> \"title\"\n\n```\nfenced <!-- keep -->\n```\n\ntext <!-- inline --> text"
+    },
+    {
+      "input": "<!-- unclosed\n<script>\nvar a = 1;\n</script>\n",
+      "formatted": "<!-- unclosed\n<script>\nvar a = 1;\n</script>"
+    },
+    {
+      "input": "# Heading\r\n  <!-- two space -->\r\n    indented code\r\nsecond plain line\r\n# Heading\r\n- [Alpha](alpha.md) — hook",
+      "formatted": "# Heading\n    indented code\nsecond plain line\n# Heading\n- [Alpha](alpha.md) — hook"
+    },
+    {
+      "input": "> quoted line\n\nжурнал — 日本語 😀\n\n<!-- comment -->\n\n<!--->\n\n- item\n  <!-- item comment -->\n\n***",
+      "formatted": "> quoted line\n\nжурнал — 日本語 😀\n\n<!--->\n\n- item\n  <!-- item comment -->\n\n***"
+    },
+    {
+      "input": "<div>\nblock\n</div>\n\n1. item\n   <!-- ordered item comment -->\n\n\n\n>> nested quote\n\n```\nfenced <!-- keep -->\n```\n\n> quoted line\n\n~~~js\ntilde fence\n~~~\n\n<!-- unclosed\n\n",
+      "formatted": "<div>\nblock\n</div>\n\n1. item\n   <!-- ordered item comment -->\n\n\n\n>> nested quote\n\n```\nfenced <!-- keep -->\n```\n\n> quoted line\n\n~~~js\ntilde fence\n~~~\n\n<!-- unclosed"
+    },
+    {
+      "input": "<!-- a --> trailing text\r\n* star item\r\n    <!-- four space -->\r\n<div>\nblock\n</div>\r\n> quote\n<!-- lazy after quote -->\r\n<script>\nvar a = 1;\n</script>\r\n    indented code\r\nSetext\n======\r\n<!-- comment -->\r\n",
+      "formatted": "trailing text\n* star item\n    <!-- four space -->\n<div>\nblock\n</div>\n> quote\n<!-- lazy after quote -->\n<script>\nvar a = 1;\n</script>\n    indented code\nSetext\n======\n<!-- comment -->"
+    },
+    {
+      "input": "<!-- unclosed\n<!-- a --> trailing text\n<!-- unclosed",
+      "formatted": "trailing text\n<!-- unclosed"
+    },
+    {
+      "input": "2) second\r\n2) second\r\n   <!-- three space -->\r\n<!-- comment -->\r\nSetext\n======\n\n\n",
+      "formatted": "2) second\n2) second\n   <!-- three space -->\nSetext\n======"
+    },
+    {
+      "input": "<!--tight-->\r\n<!-- a --> trailing text\r\n",
+      "formatted": "trailing text"
+    },
+    {
+      "input": "* star item\r\n\r\n- item\n<!-- after item -->\r\n<!-- unclosed\r\n<!--tight-->\r\n---\r\npara\n<!-- after para -->\nmore\r\n<div>\n<!-- in div -->\n</div>\r\n <!-- one space -->\n\n\n",
+      "formatted": "* star item\n\n- item\n---\npara\nmore\n<div>\n<!-- in div -->\n</div>\n <!-- one space -->"
+    },
+    {
+      "input": "  <!-- two space -->\r\n<![CDATA[ x ]]>\r\n- item\n  <!-- item comment -->\r\n<p>para html</p>\r\n",
+      "formatted": "<![CDATA[ x ]]>\n- item\n  <!-- item comment -->\n<p>para html</p>"
+    },
+    {
+      "input": "<div>\n<!-- in div -->\n</div>\r\n",
+      "formatted": "<div>\n<!-- in div -->\n</div>"
+    },
+    {
+      "input": "> quote\n<!-- lazy after quote -->\r\n-\ttab after bullet\r\n\t<!-- tab -->\r\n+ plus item\r\n<!--\nmulti\nline\n-->\r\nжурнал — 日本語 😀\r\nplain text line\r\n",
+      "formatted": "> quote\n-\ttab after bullet\n\t<!-- tab -->\n+ plus item\nжурнал — 日本語 😀\nplain text line"
+    },
+    {
+      "input": "-\ttab after bullet\n- item\n  <!-- item comment -->\n# Heading\n\n> quote\n<!-- lazy after quote -->\nSetext two\n------\n<![CDATA[ x ]]>\n[ref]: http://x.test\n",
+      "formatted": "-\ttab after bullet\n- item\n  <!-- item comment -->\n# Heading\n\n> quote\nSetext two\n------\n<![CDATA[ x ]]>\n[ref]: http://x.test"
+    },
+    {
+      "input": "- item\n  <!-- item comment -->\n\n<!--tight-->\n\n<p>para html</p>\n\nSetext two\n------\n\n    <!-- four space -->\n\n+ plus item\n\n<custom-tag attr=\"v\">\n\n",
+      "formatted": "- item\n  <!-- item comment -->\n\n<p>para html</p>\n\nSetext two\n------\n\n    <!-- four space -->\n\n+ plus item\n\n<custom-tag attr=\"v\">"
+    },
+    {
+      "input": "<!---->\n> quoted line\n\n- [Alpha](alpha.md) — hook\n\n<![CDATA[ x ]]>\n  - nested item\n<!--\nmulti\nline\n-->\n  - nested item\n",
+      "formatted": "> quoted line\n\n- [Alpha](alpha.md) — hook\n\n<![CDATA[ x ]]>\n  - nested item\n  - nested item"
+    },
+    {
+      "input": "   <!-- three space -->\r\n    <!-- four space -->\r\n ",
+      "formatted": "<!-- four space -->"
+    },
+    {
+      "input": "- item\n  <!-- item comment -->\n\nSetext\n======\n\nжурнал — 日本語 😀\n\n<!---->\n\n    indented code",
+      "formatted": "- item\n  <!-- item comment -->\n\nSetext\n======\n\nжурнал — 日本語 😀\n\n    indented code"
+    },
+    {
+      "input": "<!DOCTYPE html>\n\n\t- tab item\n\n<!--->",
+      "formatted": "<!DOCTYPE html>\n\n\t- tab item\n\n<!--->"
+    },
+    {
+      "input": "<!--tight-->\n\n+ plus item\n\n<!-- comment -->\n\npara\n<!-- after para -->\nmore\n\n\n\n  - nested item",
+      "formatted": "+ plus item\n\npara\nmore\n\n\n\n  - nested item"
+    },
+    {
+      "input": "\n\n   <!-- three space -->\r\n-\ttab after bullet\r\n- [Alpha](alpha.md) — hook\r\n<!--->\r\n- item\n\n  <!-- loose item comment -->\r\n- item\n\n  <!-- loose item comment -->\r\n<!-- comment -->\r\n<!---->\r\n<!-- a --> trailing text",
+      "formatted": "-\ttab after bullet\n- [Alpha](alpha.md) — hook\n<!--->\n- item\n\n  <!-- loose item comment -->\n- item\n\n  <!-- loose item comment -->\n trailing text"
+    },
+    {
+      "input": "[other]: <http://z.test> \"title\"\n\n",
+      "formatted": "[other]: <http://z.test> \"title\""
+    },
+    {
+      "input": "<pre>\n<!-- in pre -->\n</pre>\r\n\r\n\t- tab item\r\n# Heading\r\n- item\n<!-- after item -->\r\n",
+      "formatted": "<pre>\n<!-- in pre -->\n</pre>\n\n\t- tab item\n# Heading\n- item"
+    },
+    {
+      "input": "<custom-tag attr=\"v\">\n\t- tab item\n<!-- a --> trailing text\n<!--->\n# Heading\nSetext two\n------",
+      "formatted": "<custom-tag attr=\"v\">\n\t- tab item\n<!-- a --> trailing text\n<!--->\n# Heading\nSetext two\n------"
+    },
+    {
+      "input": "<!DOCTYPE html>\n- [Alpha](alpha.md) — hook\n<custom-tag attr=\"v\">",
+      "formatted": "<!DOCTYPE html>\n- [Alpha](alpha.md) — hook\n<custom-tag attr=\"v\">"
+    },
+    {
+      "input": "> quote <!-- inside quote -->\n\n# Heading\n\n- item\n  <!-- item comment -->\n\n<!-- two -->\n<!-- lines -->\n\n<div>\n<!-- in div -->\n</div>\n\n\n",
+      "formatted": "> quote <!-- inside quote -->\n\n# Heading\n\n- item\n  <!-- item comment -->\n\n<div>\n<!-- in div -->\n</div>"
+    },
+    {
+      "input": "```\nunclosed fence\n```\nunclosed fence\n<pre>\n<!-- in pre -->\n</pre>\n<script>\nvar a = 1;\n</script>\n1. item\n   <!-- ordered item comment -->\n>> nested quote\n\n\n",
+      "formatted": "```\nunclosed fence\n```\nunclosed fence\n<pre>\n<!-- in pre -->\n</pre>\n<script>\nvar a = 1;\n</script>\n1. item\n   <!-- ordered item comment -->\n>> nested quote"
+    },
+    {
+      "input": "## Sub heading\n\n- item\n\n  <!-- loose item comment -->\n\n~~~js\ntilde fence\n~~~\n\n<br>\n\n<br>\n\n",
+      "formatted": "## Sub heading\n\n- item\n\n  <!-- loose item comment -->\n\n~~~js\ntilde fence\n~~~\n\n<br>\n\n<br>"
+    },
+    {
+      "input": "<div>\nblock\n</div>\r\n- [Beta](beta.md) — hook two\r\n<!DOCTYPE html>\r\n",
+      "formatted": "<div>\nblock\n</div>\r\n- [Beta](beta.md) — hook two\r\n<!DOCTYPE html>"
+    },
+    {
+      "input": "---\n\n",
+      "formatted": "---"
+    },
+    {
+      "input": "  <!-- two space -->\n    - deeper item\n[other]: <http://z.test> \"title\"\n<!--tight-->\n<p>para html</p>\n",
+      "formatted": "- deeper item\n[other]: <http://z.test> \"title\"\n<p>para html</p>"
+    },
+    {
+      "input": "1. item\n   <!-- ordered item comment -->\n- [Alpha](alpha.md) — hook\n- [Beta](beta.md) — hook two",
+      "formatted": "1. item\n   <!-- ordered item comment -->\n- [Alpha](alpha.md) — hook\n- [Beta](beta.md) — hook two"
+    },
+    {
+      "input": "1. item\n   <!-- ordered item comment -->\n- item\n<!-- after item -->\nsecond plain line\n\tcode with tab\n    indented code\n<!-- two -->\n<!-- lines -->\n<custom-tag attr=\"v\">",
+      "formatted": "1. item\n   <!-- ordered item comment -->\n- item\nsecond plain line\n\tcode with tab\n    indented code\n<custom-tag attr=\"v\">"
+    },
+    {
+      "input": "    indented code",
+      "formatted": "indented code"
+    },
+    {
+      "input": "---\nname: x\n---\n2) second\n<p>para html</p>\n```\nfenced <!-- keep -->\n```\nSetext two\n------\n    indented code\n<!-- unclosed\n<pre>\n<!-- in pre -->\n</pre>\n",
+      "formatted": "2) second\n<p>para html</p>\n```\nfenced <!-- keep -->\n```\nSetext two\n------\n    indented code\n<!-- unclosed\n<pre>\n<!-- in pre -->\n</pre>"
+    },
+    {
+      "input": "# Heading\r\n1. item\n   <!-- ordered item comment -->",
+      "formatted": "# Heading\n1. item\n   <!-- ordered item comment -->"
+    },
+    {
+      "input": "[ref]: http://x.test\r\n<!--\nmulti\nline\n-->",
+      "formatted": "[ref]: http://x.test"
+    },
+    {
+      "input": "<!--tight-->\r\n<!-- two -->\n<!-- lines -->\r\n- [Beta](beta.md) — hook two\r\n<custom-tag attr=\"v\">\r\n+ plus item\r\n- [Alpha](alpha.md) — hook\r\n> quote <!-- inside quote -->",
+      "formatted": "- [Beta](beta.md) — hook two\n<custom-tag attr=\"v\">\n+ plus item\n- [Alpha](alpha.md) — hook\n> quote <!-- inside quote -->"
+    },
+    {
+      "input": "---\npara\n<!-- after para -->\nmore\n\n\n\n",
+      "formatted": "---\npara\nmore"
+    },
+    {
+      "input": "Setext two\n------\n\n1. item\n   <!-- ordered item comment -->\n\n    - deeper item\n\n~~~js\ntilde fence\n~~~\n\n\t- tab item\n\n* star item\n\n    - deeper item\n\n<![CDATA[ x ]]>\n\n<p>para html</p>",
+      "formatted": "Setext two\n------\n\n1. item\n   <!-- ordered item comment -->\n\n    - deeper item\n\n~~~js\ntilde fence\n~~~\n\n\t- tab item\n\n* star item\n\n    - deeper item\n\n<![CDATA[ x ]]>\n\n<p>para html</p>"
+    },
+    {
+      "input": ">> nested quote\n\n",
+      "formatted": ">> nested quote"
+    },
+    {
+      "input": "2) second\n\n```\nfenced <!-- keep -->\n```\n\n- item\n\n  <!-- loose item comment -->",
+      "formatted": "2) second\n\n```\nfenced <!-- keep -->\n```\n\n- item\n\n  <!-- loose item comment -->"
+    },
+    {
+      "input": "<script>\nvar a = 1;\n</script>\r\nplain text line\r\n",
+      "formatted": "<script>\nvar a = 1;\n</script>\r\nplain text line"
+    },
+    {
+      "input": " <!-- one space -->\r\n<![CDATA[ x ]]>\r\n* star item\r\n\r\n___\r\n  - nested item\r\n<div>\n<!-- in div -->\n</div>\r\n",
+      "formatted": "<![CDATA[ x ]]>\n* star item\n\n___\n  - nested item\n<div>\n<!-- in div -->\n</div>"
+    },
+    {
+      "input": "[ref]: http://x.test\n <!-- one space -->\n<![CDATA[ x ]]>\n> quote\n<!-- lazy after quote -->\n1. first\nplain text line\n- item\n  <!-- item comment -->\n| a | b |\n|---|---|\n| 1 | 2 |\n```\nfenced <!-- keep -->\n```\n",
+      "formatted": "[ref]: http://x.test\n<![CDATA[ x ]]>\n> quote\n1. first\nplain text line\n- item\n  <!-- item comment -->\n| a | b |\n|---|---|\n| 1 | 2 |\n```\nfenced <!-- keep -->\n```"
+    },
+    {
+      "input": "para\n<!-- after para -->\nmore\r\n\tcode with tab\r\n[ref]: http://x.test\r\n<custom-tag attr=\"v\">\r\n1. first\r\n",
+      "formatted": "para\nmore\n\tcode with tab\n[ref]: http://x.test\n<custom-tag attr=\"v\">\n1. first"
+    },
+    {
+      "input": "\n\n---\nname: x\n---\nplain text line\n<?php echo 1; ?>\n***\n<!-- a --> trailing text\n<p>para html</p>\n<div>\nblock\n</div>\n  <!-- two space -->\n| a | b |\n|---|---|\n| 1 | 2 |",
+      "formatted": "---\nname: x\n---\nplain text line\n<?php echo 1; ?>\n***\n trailing text\n<p>para html</p>\n<div>\nblock\n</div>\n  <!-- two space -->\n| a | b |\n|---|---|\n| 1 | 2 |"
+    },
+    {
+      "input": "Setext two\n------\r\n\tcode with tab\r\n <!-- one space -->\r\n    indented code\r\n",
+      "formatted": "Setext two\n------\n\tcode with tab\n    indented code"
+    },
+    {
+      "input": "2) second\n<p>para html</p>\n\t- tab item",
+      "formatted": "2) second\n<p>para html</p>\n\t- tab item"
+    },
+    {
+      "input": "<![CDATA[ x ]]>\n\n\n",
+      "formatted": "<![CDATA[ x ]]>"
+    },
+    {
+      "input": "---\n2) second\n<!-- comment -->\n>> nested quote\n<!-- two -->\n<!-- lines -->\n  <!-- two space -->\n\t- tab item\n",
+      "formatted": "---\n2) second\n>> nested quote\n\t- tab item"
+    },
+    {
+      "input": "```\nunclosed fence\n\n    <!-- four space -->\n\n| a | b |\n|---|---|\n| 1 | 2 |",
+      "formatted": "```\nunclosed fence\n\n    <!-- four space -->\n\n| a | b |\n|---|---|\n| 1 | 2 |"
+    },
+    {
+      "input": "\n\n<!DOCTYPE html>\r\n+ plus item\r\n  - nested item",
+      "formatted": "<!DOCTYPE html>\r\n+ plus item\r\n  - nested item"
+    },
+    {
+      "input": "- [Alpha](alpha.md) — hook\n[other]: <http://z.test> \"title\"\n\n\n",
+      "formatted": "- [Alpha](alpha.md) — hook\n[other]: <http://z.test> \"title\""
+    },
+    {
+      "input": "<div>\nblock\n</div>\n<pre>\n<!-- in pre -->\n</pre>\n[ref]: http://x.test\n<!---->\n2) second\n",
+      "formatted": "<div>\nblock\n</div>\n<pre>\n<!-- in pre -->\n</pre>\n[ref]: http://x.test\n<!---->\n2) second"
+    },
+    {
+      "input": "<?php echo 1; ?>\n\nжурнал — 日本語 😀\n\nжурнал — 日本語 😀\n\n\t<!-- tab -->\n\n\n",
+      "formatted": "<?php echo 1; ?>\n\nжурнал — 日本語 😀\n\nжурнал — 日本語 😀\n\n\t<!-- tab -->"
+    },
+    {
+      "input": "<!-- unclosed\n\n+ plus item\n\n1. item\n   <!-- ordered item comment -->\n\n<script>\nvar a = 1;\n</script>\n\n<!-- a --> trailing text\n\n***\n\nsecond plain line",
+      "formatted": "<script>\nvar a = 1;\n</script>\n\n trailing text\n\n***\n\nsecond plain line"
+    },
+    {
+      "input": "---\nname: x\n---\n\t- tab item\n<!-- unclosed\n<!-- unclosed\n## Sub heading\n1. item\n   <!-- ordered item comment -->\n<![CDATA[ x ]]>\n\t- tab item\n___",
+      "formatted": "- tab item\n<![CDATA[ x ]]>\n\t- tab item\n___"
+    },
+    {
+      "input": "    indented code\n> quoted line\n<div>\nblock\n</div>\n  - nested item\n<pre>\n<!-- in pre -->\n</pre>\n-\ttab after bullet\n <!-- one space -->\n- [Alpha](alpha.md) — hook\n- item\n  <!-- item comment -->",
+      "formatted": "indented code\n> quoted line\n<div>\nblock\n</div>\n  - nested item\n<pre>\n<!-- in pre -->\n</pre>\n-\ttab after bullet\n <!-- one space -->\n- [Alpha](alpha.md) — hook\n- item\n  <!-- item comment -->"
+    },
+    {
+      "input": "\n\n    - deeper item\n- [Beta](beta.md) — hook two\n\tcode with tab\n***\nplain text line\n<!---->\n- item\n<!-- after item -->\n<!DOCTYPE html>\n\t- tab item",
+      "formatted": "- deeper item\n- [Beta](beta.md) — hook two\n\tcode with tab\n***\nplain text line\n- item\n<!DOCTYPE html>\n\t- tab item"
+    },
+    {
+      "input": "<p>para html</p>\n<pre>\n<!-- in pre -->\n</pre>\n***\nsecond plain line\n> quote <!-- inside quote -->\nSetext\n======\npara\n<!-- after para -->\nmore\n| a | b |\n|---|---|\n| 1 | 2 |",
+      "formatted": "<p>para html</p>\n<pre>\n<!-- in pre -->\n</pre>\n***\nsecond plain line\n> quote <!-- inside quote -->\nSetext\n======\npara\n<!-- after para -->\nmore\n| a | b |\n|---|---|\n| 1 | 2 |"
+    },
+    {
+      "input": "<!-- two -->\n<!-- lines -->\npara\n<!-- after para -->\nmore\n  <!-- two space -->\n<!--\nmulti\nline\n-->\n\n\t- tab item\n",
+      "formatted": "para\nmore\n  <!-- two space -->\n\t- tab item"
+    },
+    {
+      "input": "---\nname: x\n---\n<pre>\n<!-- in pre -->\n</pre>",
+      "formatted": "<pre>\n<!-- in pre -->\n</pre>"
+    },
+    {
+      "input": "<div>\nblock\n</div>\r\n- [Alpha](alpha.md) — hook\r\n[ref]: http://y.test",
+      "formatted": "<div>\nblock\n</div>\r\n- [Alpha](alpha.md) — hook\r\n[ref]: http://y.test"
+    },
+    {
+      "input": "\n\npara\n[ref]: http://x.test\n## Sub heading\n<!-- comment -->\n<br>\n- [Beta](beta.md) — hook two\n<!-- a --> trailing text",
+      "formatted": "para\n[ref]: http://x.test\n## Sub heading\n<br>\n- [Beta](beta.md) — hook two\n<!-- a --> trailing text"
+    },
+    {
+      "input": "---\nname: x\n---\n  - nested item\r\n- [Alpha](alpha.md) — hook\r\n```\nunclosed fence\r\n",
+      "formatted": "- nested item\r\n- [Alpha](alpha.md) — hook\r\n```\nunclosed fence"
+    },
+    {
+      "input": "## Sub heading\r\n> quoted line\r\n* star item\r\n <!-- one space -->\r\n    <!-- four space -->\r\n <!-- one space -->\r\n",
+      "formatted": "## Sub heading\n> quoted line\n* star item\n    <!-- four space -->"
+    },
+    {
+      "input": "<pre>\n<!-- in pre -->\n</pre>\r\n# Heading\r\n",
+      "formatted": "<pre>\n<!-- in pre -->\n</pre>\n# Heading"
+    },
+    {
+      "input": "- item\n<!-- after item -->\n> quote <!-- inside quote -->\n> quote\n<!-- lazy after quote -->",
+      "formatted": "- item\n> quote <!-- inside quote -->\n> quote"
+    },
+    {
+      "input": "```\nfenced <!-- keep -->\n```\n\n<br>\n\n<p>para html</p>\n\n* star item\n\nжурнал — 日本語 😀\n\n<!-- two -->\n<!-- lines -->\n\n\t- tab item\n\n  <!-- two space -->",
+      "formatted": "```\nfenced <!-- keep -->\n```\n\n<br>\n\n<p>para html</p>\n\n* star item\n\nжурнал — 日本語 😀\n\n\t- tab item"
+    },
+    {
+      "input": "журнал — 日本語 😀\r\n>> nested quote\r\n> quoted line\r\n[other]: <http://z.test> \"title\"\r\nplain text line\r\n<!-- two -->\n<!-- lines -->\r\n<pre>\n<!-- in pre -->\n</pre>",
+      "formatted": "журнал — 日本語 😀\n>> > nested quote\nquoted line\n[other]: <http://z.test> \"title\"\nplain text line\n<pre>\n<!-- in pre -->\n</pre>"
+    },
+    {
+      "input": "    - deeper item\n    <!-- four space -->\n    <!-- four space -->\n\n\n",
+      "formatted": "- deeper item\n    <!-- four space -->\n    <!-- four space -->"
+    },
+    {
+      "input": "<![CDATA[ x ]]>\n\n2) second\n\n  - nested item\n\n>> nested quote\n\npara\n<!-- after para -->\nmore",
+      "formatted": "<![CDATA[ x ]]>\n\n2) second\n\n  - nested item\n\n>> nested quote\n\npara\nmore"
+    },
+    {
+      "input": "text <!-- inline --> text\n\n- [Beta](beta.md) — hook two\n\n",
+      "formatted": "text <!-- inline --> text\n\n- [Beta](beta.md) — hook two"
+    },
+    {
+      "input": " \r\n- item\n\n  <!-- loose item comment -->\r\n<p>para html</p>\r\n",
+      "formatted": "- item\n\n  <!-- loose item comment -->\n<p>para html</p>"
+    },
+    {
+      "input": "<!-- unclosed\r\n\t- tab item\r\n<div>\n<!-- in div -->\n</div>\r\n  - nested item\r\n+ plus item\r\n",
+      "formatted": "</div>\n  - nested item\n+ plus item"
+    },
+    {
+      "input": "- item\n\n  <!-- loose item comment -->\npara\n<!-- after para -->\nmore\npara\n[ref]: http://x.test\n<custom-tag attr=\"v\">\n<div>\nblock\n</div>\nжурнал — 日本語 😀\n \npara\n<!-- after para -->\nmore\n<!-- two -->\n<!-- lines -->\n",
+      "formatted": "- item\n\n  <!-- loose item comment -->\npara\nmore\npara\n[ref]: http://x.test\n<custom-tag attr=\"v\">\n<div>\nblock\n</div>\nжурнал — 日本語 😀\n \npara\nmore"
+    },
+    {
+      "input": "<!DOCTYPE html>\r\n<!--tight-->\r\n[ref]: http://x.test\r\n2) second\r\npara\n<!-- after para -->\nmore\r\n    - deeper item\r\n```\nfenced <!-- keep -->\n```\r\n# Heading",
+      "formatted": "<!DOCTYPE html>\n[ref]: http://x.test\n2) second\npara\nmore\n    - deeper item\n```\nfenced <!-- keep -->\n```\n# Heading"
+    },
+    {
+      "input": "second plain line\n> quote <!-- inside quote -->\n> quote <!-- inside quote -->\n* star item",
+      "formatted": "second plain line\n> quote <!-- inside quote -->\n> quote <!-- inside quote -->\n* star item"
+    },
+    {
+      "input": "> quoted line\n<pre>\n<!-- in pre -->\n</pre>\n  <!-- two space -->\n- item\n\n  <!-- loose item comment -->\n| a | b |\n|---|---|\n| 1 | 2 |",
+      "formatted": "> quoted line\n<pre>\n<!-- in pre -->\n</pre>\n- item\n\n  <!-- loose item comment -->\n| a | b |\n|---|---|\n| 1 | 2 |"
+    },
+    {
+      "input": "___\r\n> quote\n<!-- lazy after quote -->\r\n<!DOCTYPE html>\r\n* star item\r\n<!---->\r\n- item\n  <!-- item comment -->\r\n",
+      "formatted": "___\n> quote\n<!DOCTYPE html>\n* star item\n- item\n  <!-- item comment -->"
+    },
+    {
+      "input": "<div>\nblock\n</div>\n\n---\n\n> quote\n<!-- lazy after quote -->\n\n- item\n  <!-- item comment -->\n\nSetext\n======\n\n<script>\nvar a = 1;\n</script>\n\n+ plus item\n\nsecond plain line\n\n",
+      "formatted": "<div>\nblock\n</div>\n\n---\n\n> quote\n- item\n  <!-- item comment -->\n\nSetext\n======\n\n<script>\nvar a = 1;\n</script>\n\n+ plus item\n\nsecond plain line"
+    },
+    {
+      "input": "\n| a | b |\n|---|---|\n| 1 | 2 |\n",
+      "formatted": "| a | b |\n|---|---|\n| 1 | 2 |"
+    },
+    {
+      "input": "\t- tab item\n\n[ref]: http://y.test\n\nSetext\n======\n\n## Sub heading\n\n",
+      "formatted": "- tab item\n\n[ref]: http://y.test\n\nSetext\n======\n\n## Sub heading"
+    },
+    {
+      "input": "<custom-tag attr=\"v\">\n\n",
+      "formatted": "<custom-tag attr=\"v\">"
+    },
+    {
+      "input": "~~~js\ntilde fence\n~~~\n\n\n\n\n\n",
+      "formatted": "~~~js\ntilde fence\n~~~"
+    },
+    {
+      "input": "- item\n  <!-- item comment -->\n- item\n  <!-- item comment -->\nSetext two\n------\n---\n<!--\nmulti\nline\n-->\n",
+      "formatted": "- item\n  <!-- item comment -->\n- item\n  <!-- item comment -->\nSetext two\n------\n---"
+    },
+    {
+      "input": "<!--tight-->\r\n    <!-- four space -->\r\nsecond plain line\r\n+ plus item\r\n",
+      "formatted": "<!-- four space -->\nsecond plain line\n+ plus item"
+    },
+    {
+      "input": "> quote\n<!-- lazy after quote -->\ntext <!-- inline --> text\n- item\n\n  <!-- loose item comment -->\n<!-- two -->\n<!-- lines -->",
+      "formatted": "> quote\ntext <!-- inline --> text\n- item\n\n  <!-- loose item comment -->"
+    },
+    {
+      "input": "* star item\r\n***\r\n",
+      "formatted": "* star item\r\n***"
+    },
+    {
+      "input": "<custom-tag attr=\"v\">\n[ref]: http://x.test\n[ref]: http://y.test\npara\n<!-- after para -->\nmore\n<!--->\ntext <!-- inline --> text",
+      "formatted": "<custom-tag attr=\"v\">\n[ref]: http://x.test\n[ref]: http://y.test\npara\n<!-- after para -->\nmore\n<!--->\ntext <!-- inline --> text"
+    },
+    {
+      "input": "<!--tight-->\r\n<!-- comment -->\r\n<p>para html</p>\r\n    indented code\r\n<script>\nvar a = 1;\n</script>",
+      "formatted": "<p>para html</p>\n    indented code\n<script>\nvar a = 1;\n</script>"
+    },
+    {
+      "input": " <!-- one space -->\r\n    indented code\r\n<!-- a --> trailing text\r\n<!-- a --> trailing text\r\n## Sub heading\r\npara\n<!-- after para -->\nmore\r\n<!--tight-->\r\n",
+      "formatted": "indented code\n trailing text\n trailing text\n## Sub heading\npara\nmore"
+    },
+    {
+      "input": "\n\n-\ttab after bullet\n\npara\n<!-- after para -->\nmore\n\n```\nfenced <!-- keep -->\n```\n\n <!-- one space -->\n\n> quoted line\n\nplain text line\n\n1. item\n   <!-- ordered item comment -->",
+      "formatted": "-\ttab after bullet\n\npara\nmore\n\n```\nfenced <!-- keep -->\n```\n\n> quoted line\n\nplain text line\n\n1. item\n   <!-- ordered item comment -->"
+    },
+    {
+      "input": "second plain line\n<br>\n\tcode with tab\n| a | b |\n|---|---|\n| 1 | 2 |\n    - deeper item\ntext <!-- inline --> text\n~~~js\ntilde fence\n~~~\n    <!-- four space -->\n",
+      "formatted": "second plain line\n<br>\n\tcode with tab\n| a | b |\n|---|---|\n| 1 | 2 |\n    - deeper item\ntext <!-- inline --> text\n~~~js\ntilde fence\n~~~\n    <!-- four space -->"
+    },
+    {
+      "input": "1. item\n   <!-- ordered item comment -->\n<!---->\n<!-- two -->\n<!-- lines -->\n  <!-- two space -->\n\t- tab item\n<!-- unclosed\nsecond plain line\nSetext two\n------\n    <!-- four space -->",
+      "formatted": "1. item\n   <!-- ordered item comment -->\n\t- tab item"
+    },
+    {
+      "input": "  - nested item\r\n<custom-tag attr=\"v\">\r\n<!-- two -->\n<!-- lines -->\r\n  - nested item\r\n<script>\nvar a = 1;\n</script>\r\n",
+      "formatted": "- nested item\n<custom-tag attr=\"v\">\n<!-- two -->\n<!-- lines -->\n  - nested item\n<script>\nvar a = 1;\n</script>"
+    },
+    {
+      "input": "[other]: <http://z.test> \"title\"\r\n  - nested item\r\n[ref]: http://x.test\r\n<custom-tag attr=\"v\">\r\n<pre>\n<!-- in pre -->\n</pre>\r\n\n\n\n",
+      "formatted": "[other]: <http://z.test> \"title\"\n  - nested item\n[ref]: http://x.test\n<custom-tag attr=\"v\">\n<pre>\n<!-- in pre -->\n</pre>"
+    },
+    {
+      "input": "<!--\nmulti\nline\n-->\n  <!-- two space -->\n[ref]: http://y.test\n\tcode with tab\n\n    indented code\n",
+      "formatted": "[ref]: http://y.test\n\tcode with tab\n\n    indented code"
+    },
+    {
+      "input": "[ref]: http://y.test\n<!-- unclosed",
+      "formatted": "[ref]: http://y.test\n<!-- unclosed"
+    },
+    {
+      "input": "- item\n\n  <!-- loose item comment -->\n\n<!DOCTYPE html>\n\n1. item\n   <!-- ordered item comment -->\n\n- [Beta](beta.md) — hook two\n\n- item\n<!-- after item -->\n\n<div>\n<!-- in div -->\n</div>\n\n  <!-- two space -->",
+      "formatted": "- item\n\n  <!-- loose item comment -->\n\n<!DOCTYPE html>\n\n1. item\n   <!-- ordered item comment -->\n\n- [Beta](beta.md) — hook two\n\n- item\n<div>\n<!-- in div -->\n</div>"
+    },
+    {
+      "input": "~~~js\ntilde fence\n~~~\n\n[ref]: http://x.test\n\n<!--->\n\n<custom-tag attr=\"v\">",
+      "formatted": "~~~js\ntilde fence\n~~~\n\n[ref]: http://x.test\n\n<!--->\n\n<custom-tag attr=\"v\">"
+    },
+    {
+      "input": "---\nname: x\n---\n<!---->\n\n    indented code\n\n<!-- comment -->\n\n<!-- two -->\n<!-- lines -->\n\n",
+      "formatted": "indented code"
+    },
+    {
+      "input": "---\nname: x\n---\ntext <!-- inline --> text\n- item\n\n  <!-- loose item comment -->\n- [Beta](beta.md) — hook two\nSetext\n======\n<br>\n- item\n\n  <!-- loose item comment -->\n",
+      "formatted": "text <!-- inline --> text\n- item\n\n  <!-- loose item comment -->\n- [Beta](beta.md) — hook two\nSetext\n======\n<br>\n- item"
+    },
+    {
+      "input": "```\nunclosed fence\n \n <!-- one space -->\n```\nunclosed fence\n```\nunclosed fence\n```\nunclosed fence\n-\ttab after bullet\n",
+      "formatted": "```\nunclosed fence\n \n <!-- one space -->\n```\nunclosed fence\n```\nunclosed fence\n```\nunclosed fence\n-\ttab after bullet"
+    },
+    {
+      "input": "- item\n<!-- after item -->\n[ref]: http://y.test\nSetext\n======\n* star item\nSetext two\n------\n\n<!-- a --> trailing text\n<p>para html</p>\n ",
+      "formatted": "- item\n[ref]: http://y.test\nSetext\n======\n* star item\nSetext two\n------\n\n trailing text\n<p>para html</p>"
+    },
+    {
+      "input": "1. first\r\npara\n[ref]: http://x.test\r\n---\r\n> quoted line\r\n<!-- comment -->",
+      "formatted": "1. first\npara\n[ref]: http://x.test\n---\n> quoted line"
+    },
+    {
+      "input": "\n\n<!--\nmulti\nline\n-->\r\n> quoted line\r\n<br>\r\n# Heading\r\n<!-- a --> trailing text\r\n",
+      "formatted": "> quoted line\n<br>\n# Heading\n trailing text"
+    },
+    {
+      "input": "- [Alpha](alpha.md) — hook\n\n<!-- two -->\n<!-- lines -->\n\n",
+      "formatted": "- [Alpha](alpha.md) — hook"
+    },
+    {
+      "input": "---\nname: x\n---\n<!--\nmulti\nline\n-->\n1. item\n   <!-- ordered item comment -->\n<!---->\n\t<!-- tab -->\n  <!-- two space -->\n```\nunclosed fence\n<!--tight-->\n",
+      "formatted": "1. item\n   <!-- ordered item comment -->\n\t<!-- tab -->\n```\nunclosed fence\n<!--tight-->"
+    },
+    {
+      "input": "\n\n    - deeper item\n```\nfenced <!-- keep -->\n```\n___\nSetext\n======\n- [Beta](beta.md) — hook two\n<!--->\n- item\n\n  <!-- loose item comment -->\n",
+      "formatted": "- deeper item\n```\nfenced <!-- keep -->\n```\n___\nSetext\n======\n- [Beta](beta.md) — hook two\n<!--->\n- item\n\n  <!-- loose item comment -->"
+    },
+    {
+      "input": " \n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n<!---->\n\n <!-- one space -->\n\n",
+      "formatted": "| a | b |\n|---|---|\n| 1 | 2 |"
+    },
+    {
+      "input": "---\nname: x\n---\n- item\n  <!-- item comment -->\n<!-- comment -->\n***\n<!--\nmulti\nline\n-->\n2) second\n\n-\ttab after bullet",
+      "formatted": "- item\n  <!-- item comment -->\n***\n2) second\n\n-\ttab after bullet"
+    },
+    {
+      "input": "Setext two\n------\n  - nested item\n```\nfenced <!-- keep -->\n```\n<!-- comment -->\n<?php echo 1; ?>\npara\n[ref]: http://x.test\n  - nested item\n    <!-- four space -->\n",
+      "formatted": "Setext two\n------\n  - nested item\n```\nfenced <!-- keep -->\n```\n<?php echo 1; ?>\npara\n[ref]: http://x.test\n  - nested item\n    <!-- four space -->"
+    },
+    {
+      "input": "   <!-- three space -->\r\nжурнал — 日本語 😀\r\n",
+      "formatted": "журнал — 日本語 😀"
+    },
+    {
+      "input": "[other]: <http://z.test> \"title\"\n<pre>\n<!-- in pre -->\n</pre>\n- item\n\n  <!-- loose item comment -->\n    indented code\nsecond plain line\n-\ttab after bullet\n\n\n",
+      "formatted": "[other]: <http://z.test> \"title\"\n<pre>\n<!-- in pre -->\n</pre>\n- item\n\n  <!-- loose item comment -->\n    indented code\nsecond plain line\n-\ttab after bullet"
+    },
+    {
+      "input": "---\nname: x\n---\nplain text line\n    indented code\n> quote <!-- inside quote -->\n# Heading\n# Heading\n[ref]: http://x.test",
+      "formatted": "plain text line\n    indented code\n> quote <!-- inside quote -->\n# Heading\n# Heading\n[ref]: http://x.test"
+    },
+    {
+      "input": "---\nname: x\n---\nSetext\n======\n\n\n",
+      "formatted": "Setext\n======"
+    },
+    {
+      "input": "- [Beta](beta.md) — hook two\n[ref]: http://x.test\n  <!-- two space -->\n# Heading\n<!DOCTYPE html>\n```\nfenced <!-- keep -->\n```\n## Sub heading\n <!-- one space -->",
+      "formatted": "- [Beta](beta.md) — hook two\n[ref]: http://x.test\n  <!-- two space -->\n# Heading\n<!DOCTYPE html>\n```\nfenced <!-- keep -->\n```\n## Sub heading"
+    },
+    {
+      "input": "<!DOCTYPE html>\n<script>\nvar a = 1;\n</script>\n",
+      "formatted": "<!DOCTYPE html>\n<script>\nvar a = 1;\n</script>"
+    },
+    {
+      "input": "<!---->\n> quote\n<!-- lazy after quote -->\n[other]: <http://z.test> \"title\"\n\tcode with tab\n    <!-- four space -->\n    - deeper item",
+      "formatted": "> quote\n[other]: <http://z.test> \"title\"\n\tcode with tab\n    <!-- four space -->\n    - deeper item"
+    },
+    {
+      "input": "\t- tab item\r\n- item\n<!-- after item -->\r\n> quote <!-- inside quote -->",
+      "formatted": "- tab item\n- item\n> quote <!-- inside quote -->"
+    },
+    {
+      "input": "- item\n<!-- after item -->\n\n   <!-- three space -->\n\n\t- tab item\n\n___\n\n## Sub heading\n\n1. item\n   <!-- ordered item comment -->",
+      "formatted": "- item\n\t- tab item\n\n___\n\n## Sub heading\n\n1. item\n   <!-- ordered item comment -->"
+    },
+    {
+      "input": "    - deeper item\n\n- [Beta](beta.md) — hook two\n\n# Heading\n\n1. item\n   <!-- ordered item comment -->\n\n<![CDATA[ x ]]>\n\n",
+      "formatted": "- deeper item\n\n- [Beta](beta.md) — hook two\n\n# Heading\n\n1. item\n   <!-- ordered item comment -->\n\n<![CDATA[ x ]]>"
+    },
+    {
+      "input": "<!---->\n    indented code\n+ plus item\n___\ntext <!-- inline --> text\n\n\n",
+      "formatted": "indented code\n+ plus item\n___\ntext <!-- inline --> text"
+    },
+    {
+      "input": "журнал — 日本語 😀\n[other]: <http://z.test> \"title\"\n\tcode with tab\n<!--->\n",
+      "formatted": "журнал — 日本語 😀\n[other]: <http://z.test> \"title\"\n\tcode with tab\n<!--->"
+    },
+    {
+      "input": "* star item\n\tcode with tab\n    indented code",
+      "formatted": "* star item\n\tcode with tab\n    indented code"
+    },
+    {
+      "input": "<custom-tag attr=\"v\">\n\n- item\n<!-- after item -->\n\n# Heading\n\n<script>\nvar a = 1;\n</script>\n\n<p>para html</p>",
+      "formatted": "<custom-tag attr=\"v\">\n\n- item\n# Heading\n\n<script>\nvar a = 1;\n</script>\n\n<p>para html</p>"
+    },
+    {
+      "input": "---\nname: x\n---\n<!--->\n```\nunclosed fence\n\t<!-- tab -->\n",
+      "formatted": "<!--->\n```\nunclosed fence\n\t<!-- tab -->"
+    },
+    {
+      "input": "> quoted line\n <!-- one space -->",
+      "formatted": "> quoted line\n <!-- one space -->"
+    },
+    {
+      "input": "[ref]: http://y.test\n<!---->\n```\nunclosed fence\nжурнал — 日本語 😀\nsecond plain line\nsecond plain line\n+ plus item\n- [Alpha](alpha.md) — hook\n___\n",
+      "formatted": "[ref]: http://y.test\n```\nunclosed fence\nжурнал — 日本語 😀\nsecond plain line\nsecond plain line\n+ plus item\n- [Alpha](alpha.md) — hook\n___"
+    },
+    {
+      "input": "- [Alpha](alpha.md) — hook",
+      "formatted": "- [Alpha](alpha.md) — hook"
+    },
+    {
+      "input": "<custom-tag attr=\"v\">\n<?php echo 1; ?>\n<div>\n<!-- in div -->\n</div>\n   <!-- three space -->\n <!-- one space -->\n<div>\nblock\n</div>\n- [Alpha](alpha.md) — hook\npara\n[ref]: http://x.test\n",
+      "formatted": "<custom-tag attr=\"v\">\n<?php echo 1; ?>\n<div>\n<!-- in div -->\n</div>\n   <!-- three space -->\n <!-- one space -->\n<div>\nblock\n</div>\n- [Alpha](alpha.md) — hook\npara\n[ref]: http://x.test"
+    },
+    {
+      "input": "<![CDATA[ x ]]>\n    indented code\npara\n[ref]: http://x.test\n<!-- unclosed\n\nSetext two\n------\n\n\n",
+      "formatted": "<![CDATA[ x ]]>\n    indented code\npara\n[ref]: http://x.test\n<!-- unclosed\n\nSetext two\n------"
+    },
+    {
+      "input": "  - nested item\n<?php echo 1; ?>",
+      "formatted": "- nested item\n<?php echo 1; ?>"
+    },
+    {
+      "input": "~~~js\ntilde fence\n~~~\n",
+      "formatted": "~~~js\ntilde fence\n~~~"
+    },
+    {
+      "input": "para\n<!-- after para -->\nmore\n<br>\n> quote\n<!-- lazy after quote -->\n<!DOCTYPE html>\n\t<!-- tab -->\n## Sub heading\n<!---->\n___",
+      "formatted": "para\nmore\n<br>\n> quote\n<!DOCTYPE html>\n\t<!-- tab -->\n## Sub heading\n___"
+    },
+    {
+      "input": "    <!-- four space -->\r\nSetext\n======\r\n-\ttab after bullet\r\n    - deeper item\r\n<div>\nblock\n</div>\r\n\t- tab item",
+      "formatted": "<!-- four space -->\nSetext\n======\n-\ttab after bullet\n    - deeper item\n<div>\nblock\n</div>\n\t- tab item"
+    },
+    {
+      "input": "> quoted line\r\n<!-- two -->\n<!-- lines -->\r\n~~~js\ntilde fence\n~~~\r\n```\nfenced <!-- keep -->\n```\r\n<!--->\r\n  - nested item\r\nsecond plain line\r\n2) second\r\n",
+      "formatted": "> quoted line\n~~~js\ntilde fence\n~~~\n```\nfenced <!-- keep -->\n```\n<!--->\n  - nested item\nsecond plain line\n2) second"
+    },
+    {
+      "input": "| a | b |\n|---|---|\n| 1 | 2 |\n\n---",
+      "formatted": "| a | b |\n|---|---|\n| 1 | 2 |\n\n---"
+    },
+    {
+      "input": "    - deeper item\n> quoted line\nSetext\n======\n[other]: <http://z.test> \"title\"\n\n\n",
+      "formatted": "- deeper item\n> quoted line\nSetext\n======\n[other]: <http://z.test> \"title\""
+    },
+    {
+      "input": "---\nname: x\n---\n[ref]: http://x.test\r\n[ref]: http://x.test\r\n<br>\r\n",
+      "formatted": "[ref]: http://x.test\r\n[ref]: http://x.test\r\n<br>"
+    },
+    {
+      "input": "---\nname: x\n---\n<!-- unclosed\n\n- [Alpha](alpha.md) — hook\n<!DOCTYPE html>\n1. item\n   <!-- ordered item comment -->\n1. first\n",
+      "formatted": "1. first"
+    },
+    {
+      "input": "---\nname: x\n---\n<!-- two -->\n<!-- lines -->\n***\n",
+      "formatted": "***"
+    },
+    {
+      "input": "2) second\r\n<custom-tag attr=\"v\">\r\n<!DOCTYPE html>\r\n",
+      "formatted": "2) second\r\n<custom-tag attr=\"v\">\r\n<!DOCTYPE html>"
+    },
+    {
+      "input": "```\nfenced <!-- keep -->\n```\n> quote <!-- inside quote -->\npara\n[ref]: http://x.test\n<div>\nblock\n</div>\n[ref]: http://y.test\n<custom-tag attr=\"v\">\n",
+      "formatted": "```\nfenced <!-- keep -->\n```\n> quote <!-- inside quote -->\npara\n[ref]: http://x.test\n<div>\nblock\n</div>\n[ref]: http://y.test\n<custom-tag attr=\"v\">"
+    },
+    {
+      "input": "```\nunclosed fence\r\n<!DOCTYPE html>\r\nSetext\n======\r\n<!DOCTYPE html>\r\n<p>para html</p>\r\n",
+      "formatted": "```\nunclosed fence\r\n<!DOCTYPE html>\r\nSetext\n======\r\n<!DOCTYPE html>\r\n<p>para html</p>"
+    },
+    {
+      "input": "<br>\r\n+ plus item\r\n<p>para html</p>\r\n>> nested quote",
+      "formatted": "<br>\r\n+ plus item\r\n<p>para html</p>\r\n>> nested quote"
+    },
+    {
+      "input": "<custom-tag attr=\"v\">\n---\n> quote <!-- inside quote -->\n    - deeper item\n<br>",
+      "formatted": "<custom-tag attr=\"v\">\n---\n> quote <!-- inside quote -->\n    - deeper item\n<br>"
+    },
+    {
+      "input": "1. item\n   <!-- ordered item comment -->\n<br>\n# Heading\n- item\n\n  <!-- loose item comment -->\n[other]: <http://z.test> \"title\"\n- item\n  <!-- item comment -->\ntext <!-- inline --> text",
+      "formatted": "1. item\n   <!-- ordered item comment -->\n<br>\n# Heading\n- item\n\n[other]: <http://z.test> \"title\"\n- item\n  <!-- item comment -->\ntext <!-- inline --> text"
+    },
+    {
+      "input": "\n\n<!--\nmulti\nline\n-->\n<script>\nvar a = 1;\n</script>\n* star item\n```\nunclosed fence\n",
+      "formatted": "<script>\nvar a = 1;\n</script>\n* star item\n```\nunclosed fence"
+    },
+    {
+      "input": "1. item\n   <!-- ordered item comment -->\r\n***\r\n***\r\n- [Alpha](alpha.md) — hook\r\n<!-- unclosed\r\n- [Alpha](alpha.md) — hook\r\n- [Beta](beta.md) — hook two\r\n",
+      "formatted": "1. item\n   <!-- ordered item comment -->\n***\n***\n- [Alpha](alpha.md) — hook\n<!-- unclosed\n- [Alpha](alpha.md) — hook\n- [Beta](beta.md) — hook two"
+    },
+    {
+      "input": "---\nname: x\n---\n- [Alpha](alpha.md) — hook\n\n<!---->\n\n",
+      "formatted": "- [Alpha](alpha.md) — hook"
+    },
+    {
+      "input": "```\nfenced <!-- keep -->\n```\n \n___\n<!DOCTYPE html>\n \n| a | b |\n|---|---|\n| 1 | 2 |\n# Heading\n<script>\nvar a = 1;\n</script>",
+      "formatted": "```\nfenced <!-- keep -->\n```\n \n___\n<!DOCTYPE html>\n \n| a | b |\n|---|---|\n| 1 | 2 |\n# Heading\n<script>\nvar a = 1;\n</script>"
+    },
+    {
+      "input": "[other]: <http://z.test> \"title\"\n- item\n\n  <!-- loose item comment -->\n<?php echo 1; ?>\n<div>\nblock\n</div>\n[ref]: http://x.test\n    - deeper item\n\n\n",
+      "formatted": "[other]: <http://z.test> \"title\"\n- item\n\n  <!-- loose item comment -->\n<?php echo 1; ?>\n<div>\nblock\n</div>\n[ref]: http://x.test\n    - deeper item"
+    },
+    {
+      "input": "~~~js\ntilde fence\n~~~\n## Sub heading\n# Heading\n",
+      "formatted": "~~~js\ntilde fence\n~~~\n## Sub heading\n# Heading"
+    },
+    {
+      "input": "1. first\n\n1. item\n   <!-- ordered item comment -->\n\n- item\n  <!-- item comment -->\n\ntext <!-- inline --> text\n\n    <!-- four space -->\n\n    <!-- four space -->\n\n",
+      "formatted": "1. first\n\n1. item\n   <!-- ordered item comment -->\n\n- item\n  <!-- item comment -->\n\ntext <!-- inline --> text\n\n    <!-- four space -->\n\n    <!-- four space -->"
+    },
+    {
+      "input": "---\nname: x\n---\n <!-- one space -->\n<script>\nvar a = 1;\n</script>\n<![CDATA[ x ]]>\n> quoted line\n\t<!-- tab -->\n<div>\nblock\n</div>\nжурнал — 日本語 😀",
+      "formatted": "<script>\nvar a = 1;\n</script>\n<![CDATA[ x ]]>\n> quoted line\n\t<!-- tab -->\n<div>\nblock\n</div>\nжурнал — 日本語 😀"
+    },
+    {
+      "input": "\n\n  <!-- two space -->\n<!-- two -->\n<!-- lines -->\n<!-- a --> trailing text\n- item\n<!-- after item -->\n+ plus item\n<!DOCTYPE html>",
+      "formatted": "trailing text\n- item\n+ plus item\n<!DOCTYPE html>"
+    },
+    {
+      "input": " \n1. item\n   <!-- ordered item comment -->\n[ref]: http://y.test\ntext <!-- inline --> text\n<custom-tag attr=\"v\">\n",
+      "formatted": "1. item\n   <!-- ordered item comment -->\n[ref]: http://y.test\ntext <!-- inline --> text\n<custom-tag attr=\"v\">"
+    },
+    {
+      "input": "~~~js\ntilde fence\n~~~\n",
+      "formatted": "~~~js\ntilde fence\n~~~"
+    },
+    {
+      "input": "plain text line\n\n<!-- a --> trailing text\n\n1. item\n   <!-- ordered item comment -->\n\nSetext\n======",
+      "formatted": "plain text line\n\n trailing text\n\n1. item\n   <!-- ordered item comment -->\n\nSetext\n======"
+    },
+    {
+      "input": "\n\n<!DOCTYPE html>\n| a | b |\n|---|---|\n| 1 | 2 |\n  - nested item\n<!DOCTYPE html>\n1. first\n```\nfenced <!-- keep -->\n```\n<!-- a --> trailing text\nSetext\n======",
+      "formatted": "<!DOCTYPE html>\n| a | b |\n|---|---|\n| 1 | 2 |\n  - nested item\n<!DOCTYPE html>\n1. first\n```\nfenced <!-- keep -->\n```\n trailing text\nSetext\n======"
+    },
+    {
+      "input": "---\nname: x\n---\n\n- item\n  <!-- item comment -->\n- [Beta](beta.md) — hook two\n1. first\n<div>\nblock\n</div>\n<!-- two -->\n<!-- lines -->\n~~~js\ntilde fence\n~~~\n<!DOCTYPE html>",
+      "formatted": "- item\n  <!-- item comment -->\n- [Beta](beta.md) — hook two\n1. first\n<div>\nblock\n</div>\n<!-- two -->\n<!-- lines -->\n~~~js\ntilde fence\n~~~\n<!DOCTYPE html>"
+    },
+    {
+      "input": "## Sub heading\n- [Alpha](alpha.md) — hook\n[ref]: http://y.test\n<!-- two -->\n<!-- lines -->\n",
+      "formatted": "## Sub heading\n- [Alpha](alpha.md) — hook\n[ref]: http://y.test"
+    },
+    {
+      "input": "   <!-- three space -->\n\n<pre>\n<!-- in pre -->\n</pre>\n\n    - deeper item\n\n<!--\nmulti\nline\n-->\n\n    <!-- four space -->\n\n- [Alpha](alpha.md) — hook\n\n\t<!-- tab -->\n\n<!DOCTYPE html>\n\n",
+      "formatted": "<pre>\n<!-- in pre -->\n</pre>\n\n    - deeper item\n\n    <!-- four space -->\n\n- [Alpha](alpha.md) — hook\n\n\t<!-- tab -->\n\n<!DOCTYPE html>"
+    },
+    {
+      "input": "```\nfenced <!-- keep -->\n```\n\n```\nunclosed fence\n\n",
+      "formatted": "```\nfenced <!-- keep -->\n```\n\n```\nunclosed fence"
+    },
+    {
+      "input": "[other]: <http://z.test> \"title\"\n\n## Sub heading\n\n2) second\n\n+ plus item",
+      "formatted": "[other]: <http://z.test> \"title\"\n\n## Sub heading\n\n2) second\n\n+ plus item"
+    },
+    {
+      "input": "plain text line\r\n<p>para html</p>\r\n- [Beta](beta.md) — hook two\r\n| a | b |\n|---|---|\n| 1 | 2 |\r\n  <!-- two space -->\r\n\r\n<!-- unclosed\r\nSetext two\n------\r\n",
+      "formatted": "plain text line\n<p>para html</p>\n- [Beta](beta.md) — hook two\n| a | b |\n|---|---|\n| 1 | 2 |\n  <!-- two space -->\n\n<!-- unclosed\nSetext two\n------"
+    },
+    {
+      "input": "## Sub heading\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n<!-- a --> trailing text\n\n-\ttab after bullet\n\npara\n[ref]: http://x.test\n\nжурнал — 日本語 😀\n\n<!-- unclosed\n\n",
+      "formatted": "## Sub heading\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n trailing text\n\n-\ttab after bullet\n\npara\n[ref]: http://x.test\n\nжурнал — 日本語 😀\n\n<!-- unclosed"
+    },
+    {
+      "input": "<!-- comment -->\r\n[other]: <http://z.test> \"title\"\r\n***\r\n- item\n  <!-- item comment -->\r\n[ref]: http://y.test",
+      "formatted": "[other]: <http://z.test> \"title\"\n***\n- item\n  <!-- item comment -->\n[ref]: http://y.test"
+    },
+    {
+      "input": "- [Beta](beta.md) — hook two\n\n\n",
+      "formatted": "- [Beta](beta.md) — hook two"
+    },
+    {
+      "input": "<!-- comment -->\n<!-- a --> trailing text\n   <!-- three space -->\ntext <!-- inline --> text\n***\n---\n<!-- two -->\n<!-- lines -->\n<div>\n<!-- in div -->\n</div>\n## Sub heading\n\n\n",
+      "formatted": "trailing text\ntext <!-- inline --> text\n***\n---\n<div>\n<!-- in div -->\n</div>\n## Sub heading"
+    },
+    {
+      "input": "---\n\n> quoted line\n\n___\n\nжурнал — 日本語 😀\n\nsecond plain line\n\n\tcode with tab",
+      "formatted": "---\n\n> quoted line\n\n___\n\nжурнал — 日本語 😀\n\nsecond plain line\n\n\tcode with tab"
+    },
+    {
+      "input": "```\nunclosed fence\n<!DOCTYPE html>\nsecond plain line\n",
+      "formatted": "```\nunclosed fence\n<!DOCTYPE html>\nsecond plain line"
+    },
+    {
+      "input": "1. item\n   <!-- ordered item comment -->\n<div>\n<!-- in div -->\n</div>\n<!---->\n> quote <!-- inside quote -->\n<!-- unclosed\nSetext\n======\n",
+      "formatted": "1. item\n   <!-- ordered item comment -->\n<div>\n<!-- in div -->\n</div>\n<!---->\n> quote <!-- inside quote -->\n<!-- unclosed\nSetext\n======"
+    },
+    {
+      "input": "<!--->\r\n",
+      "formatted": "<!--->"
+    },
+    {
+      "input": "1. item\n   <!-- ordered item comment -->\n<pre>\n<!-- in pre -->\n</pre>\n- item\n<!-- after item -->\n  <!-- two space -->\n<!---->",
+      "formatted": "1. item\n   <!-- ordered item comment -->\n<pre>\n<!-- in pre -->\n</pre>\n- item"
+    },
+    {
+      "input": "[other]: <http://z.test> \"title\"\n\n<p>para html</p>\n\n[other]: <http://z.test> \"title\"",
+      "formatted": "[other]: <http://z.test> \"title\"\n\n<p>para html</p>\n\n[other]: <http://z.test> \"title\""
+    },
+    {
+      "input": "\n<!--\nmulti\nline\n-->\n[ref]: http://x.test\n<!-- two -->\n<!-- lines -->\n~~~js\ntilde fence\n~~~\n<script>\nvar a = 1;\n</script>",
+      "formatted": "[ref]: http://x.test\n~~~js\ntilde fence\n~~~\n<script>\nvar a = 1;\n</script>"
+    },
+    {
+      "input": "[ref]: http://y.test\n<!-- a --> trailing text\n2) second\n\n<custom-tag attr=\"v\">\n___\n",
+      "formatted": "[ref]: http://y.test\n trailing text\n2) second\n\n<custom-tag attr=\"v\">\n___"
+    },
+    {
+      "input": "<br>\n    - deeper item\n\n<pre>\n<!-- in pre -->\n</pre>\n<!-- comment -->\n## Sub heading\n<![CDATA[ x ]]>\n```\nfenced <!-- keep -->\n```\n\n\n",
+      "formatted": "<br>\n    - deeper item\n\n<pre>\n<!-- in pre -->\n</pre>\n## Sub heading\n<![CDATA[ x ]]>\n```\nfenced <!-- keep -->\n```"
+    },
+    {
+      "input": "---\nname: x\n---\nplain text line\n>> nested quote\n## Sub heading\n<![CDATA[ x ]]>\n<![CDATA[ x ]]>\n| a | b |\n|---|---|\n| 1 | 2 |\npara\n[ref]: http://x.test\n<!--tight-->\n",
+      "formatted": "plain text line\n>> nested quote\n## Sub heading\n<![CDATA[ x ]]>\n<![CDATA[ x ]]>\n| a | b |\n|---|---|\n| 1 | 2 |\npara\n[ref]: http://x.test"
+    },
+    {
+      "input": "    - deeper item\n[ref]: http://x.test\n",
+      "formatted": "- deeper item\n[ref]: http://x.test"
+    },
+    {
+      "input": "<!-- unclosed\n",
+      "formatted": "<!-- unclosed"
+    },
+    {
+      "input": "---\nname: x\n---\n```\nunclosed fence\r\n  - nested item\r\n    indented code\r\npara\n[ref]: http://x.test\r\n***\r\n>> nested quote\r\n> quote <!-- inside quote -->\r\n    <!-- four space -->",
+      "formatted": "```\nunclosed fence\n  - nested item\n    indented code\npara\n[ref]: http://x.test\n***\n>> nested quote\n> quote <!-- inside quote -->\n    <!-- four space -->"
+    },
+    {
+      "input": "[ref]: http://y.test\n\n>> nested quote\n\npara\n<!-- after para -->\nmore\n\n- [Beta](beta.md) — hook two\n\n# Heading\n\n   <!-- three space -->\n\n***\n\n<pre>\n<!-- in pre -->\n</pre>",
+      "formatted": "[ref]: http://y.test\n\n>> nested quote\n\npara\nmore\n\n- [Beta](beta.md) — hook two\n\n# Heading\n\n***\n\n<pre>\n<!-- in pre -->\n</pre>"
+    },
+    {
+      "input": "| a | b |\n|---|---|\n| 1 | 2 |\n\n<!---->\n\n\n",
+      "formatted": "| a | b |\n|---|---|\n| 1 | 2 |"
+    },
+    {
+      "input": "+ plus item\n## Sub heading\n",
+      "formatted": "+ plus item\n## Sub heading"
+    },
+    {
+      "input": "second plain line\n\n1. item\n   <!-- ordered item comment -->\n\n<!---->\n\n<p>para html</p>\n\n",
+      "formatted": "second plain line\n\n1. item\n   <!-- ordered item comment -->\n\n<p>para html</p>"
+    },
+    {
+      "input": "| a | b |\n|---|---|\n| 1 | 2 |\n<br>\n<!-- unclosed\n<!-- unclosed\n~~~js\ntilde fence\n~~~\n<pre>\n<!-- in pre -->\n</pre>",
+      "formatted": "| a | b |\n|---|---|\n| 1 | 2 |\n<br>\n</pre>"
+    },
+    {
+      "input": "- item\n\n  <!-- loose item comment -->\n<!--->\n1. item\n   <!-- ordered item comment -->\n<!-- a --> trailing text\n<!---->\n- [Beta](beta.md) — hook two\n```\nunclosed fence\n[ref]: http://y.test\n<!-- unclosed",
+      "formatted": "- item\n\n  <!-- loose item comment -->\n<!--->\n1. item\n   <!-- ordered item comment -->\n trailing text\n- [Beta](beta.md) — hook two\n```\nunclosed fence\n[ref]: http://y.test\n<!-- unclosed"
+    },
+    {
+      "input": "- item\n  <!-- item comment -->\n\n## Sub heading",
+      "formatted": "- item\n  <!-- item comment -->\n\n## Sub heading"
+    },
+    {
+      "input": "```\nfenced <!-- keep -->\n```\r\n",
+      "formatted": "```\nfenced <!-- keep -->\n```"
+    },
+    {
+      "input": "~~~js\ntilde fence\n~~~\n\n-\ttab after bullet\n\n# Heading\n\n \n\n- item\n<!-- after item -->\n\n    - deeper item",
+      "formatted": "~~~js\ntilde fence\n~~~\n\n-\ttab after bullet\n\n# Heading\n\n \n\n- item\n    - deeper item"
+    },
+    {
+      "input": "---\n\n* star item\n\n   <!-- three space -->",
+      "formatted": "---\n\n* star item\n\n   <!-- three space -->"
+    },
+    {
+      "input": "[ref]: http://x.test\nplain text line\n<p>para html</p>\n<!DOCTYPE html>\n## Sub heading\nsecond plain line\n\n\n",
+      "formatted": "[ref]: http://x.test\nplain text line\n<p>para html</p>\n<!DOCTYPE html>\n## Sub heading\nsecond plain line"
+    },
+    {
+      "input": "\t- tab item\n1. item\n   <!-- ordered item comment -->\n\n\n",
+      "formatted": "- tab item\n1. item\n   <!-- ordered item comment -->"
+    },
+    {
+      "input": "[ref]: http://y.test\n   <!-- three space -->\n+ plus item\n   <!-- three space -->\n<![CDATA[ x ]]>\n<!--\nmulti\nline\n-->\n\n\n",
+      "formatted": "[ref]: http://y.test\n+ plus item\n   <!-- three space -->\n<![CDATA[ x ]]>"
+    },
+    {
+      "input": "---\nname: x\n---\n<pre>\n<!-- in pre -->\n</pre>\n\n<div>\nblock\n</div>\n\n```\nunclosed fence\n\n<!DOCTYPE html>\n\nplain text line\n\n1. item\n   <!-- ordered item comment -->\n\nsecond plain line\n\n```\nunclosed fence\n\n---",
+      "formatted": "<pre>\n<!-- in pre -->\n</pre>\n\n<div>\nblock\n</div>\n\n```\nunclosed fence\n\n<!DOCTYPE html>\n\nplain text line\n\n1. item\n   <!-- ordered item comment -->\n\nsecond plain line\n\n```\nunclosed fence\n\n---"
+    },
+    {
+      "input": "1. item\n   <!-- ordered item comment -->\n\n> quote <!-- inside quote -->\n\n- item\n\n  <!-- loose item comment -->",
+      "formatted": "1. item\n   <!-- ordered item comment -->\n\n> quote <!-- inside quote -->\n\n- item\n\n  <!-- loose item comment -->"
+    },
+    {
+      "input": "<![CDATA[ x ]]>\n- item\n  <!-- item comment -->\n___\n  - nested item\n  - nested item\n<![CDATA[ x ]]>\n<!-- a --> trailing text\n```\nunclosed fence",
+      "formatted": "<![CDATA[ x ]]>\n- item\n  <!-- item comment -->\n___\n  - nested item\n  - nested item\n<![CDATA[ x ]]>\n trailing text\n```\nunclosed fence"
+    },
+    {
+      "input": "---\nname: x\n---\n    - deeper item\n    indented code\n<![CDATA[ x ]]>\n- item\n<!-- after item -->\n| a | b |\n|---|---|\n| 1 | 2 |\n",
+      "formatted": "- deeper item\n    indented code\n<![CDATA[ x ]]>\n- item\n| a | b |\n|---|---|\n| 1 | 2 |"
+    },
+    {
+      "input": "  <!-- two space -->\n| a | b |\n|---|---|\n| 1 | 2 |\n```\nfenced <!-- keep -->\n```\nplain text line\n   <!-- three space -->\n## Sub heading\n<!-- unclosed\n\n\n",
+      "formatted": "| a | b |\n|---|---|\n| 1 | 2 |\n```\nfenced <!-- keep -->\n```\nplain text line\n   <!-- three space -->\n## Sub heading\n<!-- unclosed"
+    },
+    {
+      "input": "~~~js\ntilde fence\n~~~\n```\nunclosed fence\n| a | b |\n|---|---|\n| 1 | 2 |\n    <!-- four space -->\n- [Alpha](alpha.md) — hook",
+      "formatted": "~~~js\ntilde fence\n~~~\n```\nunclosed fence\n| a | b |\n|---|---|\n| 1 | 2 |\n    <!-- four space -->\n- [Alpha](alpha.md) — hook"
+    },
+    {
+      "input": "plain text line\r\n<!--tight-->\r\n- [Alpha](alpha.md) — hook\r\n> quote\n<!-- lazy after quote -->\r\n\t- tab item\r\n___\r\n",
+      "formatted": "plain text line\n- [Alpha](alpha.md) — hook\n> quote\n\t- tab item\n___"
+    },
+    {
+      "input": "<script>\nvar a = 1;\n</script>\n\n- [Alpha](alpha.md) — hook\n\n```\nfenced <!-- keep -->\n```\n\n<script>\nvar a = 1;\n</script>\n\n---\n\n\t- tab item\n\n",
+      "formatted": "<script>\nvar a = 1;\n</script>\n\n- [Alpha](alpha.md) — hook\n\n```\nfenced <!-- keep -->\n```\n\n<script>\nvar a = 1;\n</script>\n\n---\n\n\t- tab item"
+    },
+    {
+      "input": "second plain line",
+      "formatted": "second plain line"
+    },
+    {
+      "input": "<!-- a --> trailing text\n\nplain text line\n   <!-- three space -->\nSetext two\n------\n~~~js\ntilde fence\n~~~\n- [Alpha](alpha.md) — hook",
+      "formatted": "trailing text\n\nplain text line\n   <!-- three space -->\nSetext two\n------\n~~~js\ntilde fence\n~~~\n- [Alpha](alpha.md) — hook"
+    },
+    {
+      "input": "1. item\n   <!-- ordered item comment -->\r\n<!-- comment -->\r\n## Sub heading\r\n<pre>\n<!-- in pre -->\n</pre>\r\n| a | b |\n|---|---|\n| 1 | 2 |",
+      "formatted": "1. item\n   <!-- ordered item comment -->\n## Sub heading\n<pre>\n<!-- in pre -->\n</pre>\n| a | b |\n|---|---|\n| 1 | 2 |"
+    },
+    {
+      "input": "\n\nSetext\n======\n-\ttab after bullet\n| a | b |\n|---|---|\n| 1 | 2 |\n \n- [Beta](beta.md) — hook two\n   <!-- three space -->\n- item\n\n  <!-- loose item comment -->\n",
+      "formatted": "Setext\n======\n-\ttab after bullet\n| a | b |\n|---|---|\n| 1 | 2 |\n \n- [Beta](beta.md) — hook two\n   <!-- three space -->\n- item\n\n  <!-- loose item comment -->"
+    },
+    {
+      "input": "```\nunclosed fence\n<!-- a --> trailing text\n~~~js\ntilde fence\n~~~\n| a | b |\n|---|---|\n| 1 | 2 |\n<!-- two -->\n<!-- lines -->\n# Heading\n    <!-- four space -->\n    - deeper item\n",
+      "formatted": "```\nunclosed fence\n<!-- a --> trailing text\n~~~js\ntilde fence\n~~~\n| a | b |\n|---|---|\n| 1 | 2 |\n<!-- two -->\n<!-- lines -->\n# Heading\n    <!-- four space -->\n    - deeper item"
+    },
+    {
+      "input": "<br>\n\n\n",
+      "formatted": "<br>"
+    },
+    {
+      "input": "   <!-- three space -->\r\n- item\n  <!-- item comment -->\r\n| a | b |\n|---|---|\n| 1 | 2 |\r\n<!---->\r\n- [Beta](beta.md) — hook two\r\n-\ttab after bullet\r\ntext <!-- inline --> text\r\n",
+      "formatted": "- item\n  <!-- item comment -->\n| a | b |\n|---|---|\n| 1 | 2 |\n- [Beta](beta.md) — hook two\n-\ttab after bullet\ntext <!-- inline --> text"
+    },
+    {
+      "input": "\n\n> quoted line\n\n\n\n<![CDATA[ x ]]>\n\n<![CDATA[ x ]]>\n\n <!-- one space -->\n\n- item\n<!-- after item -->\n\n   <!-- three space -->\n\n",
+      "formatted": "> quoted line\n\n\n\n<![CDATA[ x ]]>\n\n<![CDATA[ x ]]>\n\n- item"
+    },
+    {
+      "input": "## Sub heading\nSetext\n======\n[ref]: http://y.test\n1. item\n   <!-- ordered item comment -->\n- item\n  <!-- item comment -->\nsecond plain line\n<p>para html</p>\n***\n- item\n\n  <!-- loose item comment -->",
+      "formatted": "## Sub heading\nSetext\n======\n[ref]: http://y.test\n1. item\n   <!-- ordered item comment -->\n- item\n  <!-- item comment -->\nsecond plain line\n<p>para html</p>\n***\n- item"
+    },
+    {
+      "input": "<custom-tag attr=\"v\">\n\n\n\n\n",
+      "formatted": "<custom-tag attr=\"v\">"
+    },
+    {
+      "input": "   <!-- three space -->\n\n    - deeper item\n<script>\nvar a = 1;\n</script>\n\t- tab item\n\n",
+      "formatted": "- deeper item\n<script>\nvar a = 1;\n</script>\n\t- tab item"
+    },
+    {
+      "input": "\n\nSetext\n======\n<!--->\n[ref]: http://y.test\n<!-- a --> trailing text\n| a | b |\n|---|---|\n| 1 | 2 |\n<?php echo 1; ?>\n---\n  <!-- two space -->",
+      "formatted": "Setext\n======\n<!--->\n[ref]: http://y.test\n trailing text\n| a | b |\n|---|---|\n| 1 | 2 |\n<?php echo 1; ?>\n---"
+    },
+    {
+      "input": "* star item\n",
+      "formatted": "* star item"
+    },
+    {
+      "input": "\n\n## Sub heading\r\n- [Alpha](alpha.md) — hook\r\n",
+      "formatted": "## Sub heading\r\n- [Alpha](alpha.md) — hook"
+    },
+    {
+      "input": "<!-- two -->\n<!-- lines -->\n| a | b |\n|---|---|\n| 1 | 2 |\n<!-- two -->\n<!-- lines -->\n<!--tight-->\nSetext two\n------\n[ref]: http://x.test\n---\n~~~js\ntilde fence\n~~~",
+      "formatted": "| a | b |\n|---|---|\n| 1 | 2 |\nSetext two\n------\n[ref]: http://x.test\n---\n~~~js\ntilde fence\n~~~"
+    },
+    {
+      "input": "- [Beta](beta.md) — hook two\n[ref]: http://x.test\n<script>\nvar a = 1;\n</script>\n<div>\n<!-- in div -->\n</div>\n \nSetext two\n------\n",
+      "formatted": "- [Beta](beta.md) — hook two\n[ref]: http://x.test\n<script>\nvar a = 1;\n</script>\n<div>\n<!-- in div -->\n</div>\n \nSetext two\n------"
+    },
+    {
+      "input": "<!-- two -->\n<!-- lines -->\r\n<div>\n<!-- in div -->\n</div>\r\n1. first",
+      "formatted": "<div>\n<!-- in div -->\n</div>\n1. first"
+    },
+    {
+      "input": "<!--->\n\n  - nested item\n\n  - nested item\n\n> quote\n<!-- lazy after quote -->\n\n    <!-- four space -->\n\n<!--->\n\n\n",
+      "formatted": "<!--->\n\n  - nested item\n\n  - nested item\n\n> quote\n    <!-- four space -->\n\n<!--->"
+    },
+    {
+      "input": "* star item\r\n<!-- a --> trailing text\r\nжурнал — 日本語 😀\r\n- item\n  <!-- item comment -->\r\n___\r\n___\r\n> quote <!-- inside quote -->",
+      "formatted": "* star item\n trailing text\nжурнал — 日本語 😀\n- item\n  <!-- item comment -->\n___\n___\n> quote <!-- inside quote -->"
+    },
+    {
+      "input": "~~~js\ntilde fence\n~~~\r\n",
+      "formatted": "~~~js\ntilde fence\n~~~"
+    },
+    {
+      "input": "<p>para html</p>",
+      "formatted": "<p>para html</p>"
+    },
+    {
+      "input": "\n<!--\nmulti\nline\n-->\ntext <!-- inline --> text\n  <!-- two space -->",
+      "formatted": "text <!-- inline --> text\n  <!-- two space -->"
+    },
+    {
+      "input": "---\nname: x\n---\n## Sub heading\r\n\r\n1. item\n   <!-- ordered item comment -->",
+      "formatted": "## Sub heading\n\n1. item\n   <!-- ordered item comment -->"
+    },
+    {
+      "input": "-\ttab after bullet\n  - nested item\n<![CDATA[ x ]]>\n  <!-- two space -->\n```\nunclosed fence\n[other]: <http://z.test> \"title\"\n## Sub heading\n<div>\n<!-- in div -->\n</div>\n\t- tab item\n",
+      "formatted": "-\ttab after bullet\n  - nested item\n<![CDATA[ x ]]>\n  <!-- two space -->\n```\nunclosed fence\n[other]: <http://z.test> \"title\"\n## Sub heading\n<div>\n<!-- in div -->\n</div>\n\t- tab item"
+    },
+    {
+      "input": "<?php echo 1; ?>\n\n<!-- unclosed\n- [Beta](beta.md) — hook two\n  - nested item\nSetext two\n------\n",
+      "formatted": "<?php echo 1; ?>\n\n<!-- unclosed\n- [Beta](beta.md) — hook two\n  - nested item\nSetext two\n------"
+    },
+    {
+      "input": "---\nname: x\n---\n   <!-- three space -->\r\n> quoted line\r\n- item\n\n  <!-- loose item comment -->\r\n\t<!-- tab -->\r\n\t<!-- tab -->\r\n",
+      "formatted": "> quoted line\n- item\n\n  <!-- loose item comment -->\n\t<!-- tab -->\n\t<!-- tab -->"
+    },
+    {
+      "input": "```\nunclosed fence\n>> nested quote\n| a | b |\n|---|---|\n| 1 | 2 |\n1. item\n   <!-- ordered item comment -->\n***",
+      "formatted": "```\nunclosed fence\n>> nested quote\n| a | b |\n|---|---|\n| 1 | 2 |\n1. item\n   <!-- ordered item comment -->\n***"
+    },
+    {
+      "input": "<!-- unclosed\n\n<!--\nmulti\nline\n-->\n  <!-- two space -->\n",
+      "formatted": ""
+    },
+    {
+      "input": "- [Beta](beta.md) — hook two\r\nжурнал — 日本語 😀\r\nsecond plain line\r\n<!--->\r\n[ref]: http://x.test\r\n  - nested item\r\n<?php echo 1; ?>\r\n<!--\nmulti\nline\n-->\r\n    - deeper item",
+      "formatted": "- [Beta](beta.md) — hook two\nжурнал — 日本語 😀\nsecond plain line\n<!--->\n[ref]: http://x.test\n  - nested item\n<?php echo 1; ?>\n    - deeper item"
+    },
+    {
+      "input": "> quote <!-- inside quote -->\n<!--\nmulti\nline\n-->\n1. first\n***\n  - nested item\nSetext\n======\n",
+      "formatted": "> quote <!-- inside quote -->\n1. first\n***\n  - nested item\nSetext\n======"
+    },
+    {
+      "input": "\tcode with tab\r\n- [Alpha](alpha.md) — hook\r\n<br>\r\n> quote\n<!-- lazy after quote -->\r\n2) second\r\n    indented code\r\n[ref]: http://x.test\r\n- item\n\n  <!-- loose item comment -->\r\n<pre>\n<!-- in pre -->\n</pre>\r\n",
+      "formatted": "code with tab\n- [Alpha](alpha.md) — hook\n<br>\n> quote\n<!-- lazy after quote -->\n2) second\n    indented code\n[ref]: http://x.test\n- item\n\n<pre>\n<!-- in pre -->\n</pre>"
+    },
+    {
+      "input": "---\n1. item\n   <!-- ordered item comment -->\n- item\n  <!-- item comment -->\n",
+      "formatted": "---\n1. item\n   <!-- ordered item comment -->\n- item\n  <!-- item comment -->"
+    },
+    {
+      "input": "second plain line\n~~~js\ntilde fence\n~~~\n> quote\n<!-- lazy after quote -->\n    - deeper item\n## Sub heading\n    indented code\n* star item\n<?php echo 1; ?>\n# Heading",
+      "formatted": "second plain line\n~~~js\ntilde fence\n~~~\n> quote\n    - deeper item\n## Sub heading\n    indented code\n* star item\n<?php echo 1; ?>\n# Heading"
+    },
+    {
+      "input": "plain text line\n<!DOCTYPE html>\n- item\n  <!-- item comment -->\n- [Beta](beta.md) — hook two\n<br>\n-\ttab after bullet\n<script>\nvar a = 1;\n</script>\n",
+      "formatted": "plain text line\n<!DOCTYPE html>\n- item\n  <!-- item comment -->\n- [Beta](beta.md) — hook two\n<br>\n-\ttab after bullet\n<script>\nvar a = 1;\n</script>"
+    },
+    {
+      "input": "1. first\n> quote\n<!-- lazy after quote -->\n<!---->\nжурнал — 日本語 😀\n",
+      "formatted": "1. first\n> quote\nжурнал — 日本語 😀"
+    },
+    {
+      "input": "---\r\n+ plus item\r\n\tcode with tab\r\nжурнал — 日本語 😀\r\n  - nested item",
+      "formatted": "---\r\n+ plus item\r\n\tcode with tab\r\nжурнал — 日本語 😀\r\n  - nested item"
+    },
+    {
+      "input": "---\nname: x\n---\n   <!-- three space -->\n[ref]: http://y.test\n```\nfenced <!-- keep -->\n```\n\n\n",
+      "formatted": "[ref]: http://y.test\n```\nfenced <!-- keep -->\n```"
+    },
+    {
+      "input": "<!--->\n\n<!-- two -->\n<!-- lines -->\n\n[ref]: http://y.test\n\n<script>\nvar a = 1;\n</script>\n\n<!--\nmulti\nline\n-->\n\n    indented code\n\n    - deeper item\n\n<!--tight-->",
+      "formatted": "<!--->\n\n[ref]: http://y.test\n\n<script>\nvar a = 1;\n</script>\n\n    indented code\n\n    - deeper item"
+    },
+    {
+      "input": "second plain line\n    <!-- four space -->\n- [Alpha](alpha.md) — hook\n  - nested item\n",
+      "formatted": "second plain line\n    <!-- four space -->\n- [Alpha](alpha.md) — hook\n  - nested item"
+    },
+    {
+      "input": "<?php echo 1; ?>\nsecond plain line\n~~~js\ntilde fence\n~~~\n\t<!-- tab -->\n<!-- comment -->\n<!-- comment -->\n    <!-- four space -->\npara\n[ref]: http://x.test\n",
+      "formatted": "<?php echo 1; ?>\nsecond plain line\n~~~js\ntilde fence\n~~~\n\t<!-- tab -->\n    <!-- four space -->\npara\n[ref]: http://x.test"
+    },
+    {
+      "input": "---\n\nSetext two\n------\n\n> quote\n<!-- lazy after quote -->\n\n-\ttab after bullet\n\n<p>para html</p>\n\npara\n<!-- after para -->\nmore\n\n+ plus item\n\n   <!-- three space -->\n\n",
+      "formatted": "---\n\n> quote\n-\ttab after bullet\n\n<p>para html</p>\n\npara\nmore\n\n+ plus item\n\n   <!-- three space -->"
+    },
+    {
+      "input": "\r\npara\n<!-- after para -->\nmore\r\n<?php echo 1; ?>\r\n<div>\n<!-- in div -->\n</div>\r\n    - deeper item\r\n",
+      "formatted": "para\nmore\n<?php echo 1; ?>\n<div>\n<!-- in div -->\n</div>\n    - deeper item"
+    },
+    {
+      "input": "---\nname: x\n---\n> quote\n<!-- lazy after quote -->\n\n\tcode with tab\n\n <!-- one space -->",
+      "formatted": "> quote\n\tcode with tab"
+    },
+    {
+      "input": "<script>\nvar a = 1;\n</script>\ntext <!-- inline --> text\n<!-- unclosed\n[ref]: http://y.test\ntext <!-- inline --> text\n1. item\n   <!-- ordered item comment -->\n## Sub heading\n[ref]: http://x.test\n    - deeper item\n",
+      "formatted": "<script>\nvar a = 1;\n</script>\ntext <!-- inline --> text\n text\n1. item\n   <!-- ordered item comment -->\n## Sub heading\n[ref]: http://x.test\n    - deeper item"
+    },
+    {
+      "input": "<div>\n<!-- in div -->\n</div>\r\n\tcode with tab\r\n<!DOCTYPE html>\r\n    indented code\r\n   <!-- three space -->\r\nSetext two\n------\r\n",
+      "formatted": "<div>\n<!-- in div -->\n</div>\n\tcode with tab\n<!DOCTYPE html>\n    indented code\n   <!-- three space -->\nSetext two\n------"
+    },
+    {
+      "input": "2) second\n---\n- [Beta](beta.md) — hook two\n  - nested item\n",
+      "formatted": "2) second\n---\n- [Beta](beta.md) — hook two\n  - nested item"
+    },
+    {
+      "input": "<pre>\n<!-- in pre -->\n</pre>\n\n- item\n  <!-- item comment -->\n\n<!--\nmulti\nline\n-->\n\nжурнал — 日本語 😀\n\n<!--tight-->\n\n~~~js\ntilde fence\n~~~",
+      "formatted": "<pre>\n<!-- in pre -->\n</pre>\n\n- item\n  <!-- item comment -->\n\nжурнал — 日本語 😀\n\n~~~js\ntilde fence\n~~~"
+    },
+    {
+      "input": "\n\n- item\n  <!-- item comment -->\n\n <!-- one space -->\n\n+ plus item\n\n+ plus item\n\n> quote <!-- inside quote -->\n\n",
+      "formatted": "- item\n  <!-- item comment -->\n\n+ plus item\n\n+ plus item\n\n> quote <!-- inside quote -->"
+    },
+    {
+      "input": "---\nname: x\n---\n<!-- a --> trailing text\n# Heading\n-\ttab after bullet\n<![CDATA[ x ]]>\n> quoted line\n<script>\nvar a = 1;\n</script>\n## Sub heading\n\n",
+      "formatted": "trailing text\n# Heading\n-\ttab after bullet\n<![CDATA[ x ]]>\n> quoted line\n<script>\nvar a = 1;\n</script>\n## Sub heading"
+    },
+    {
+      "input": "\nSetext\n======\n---\n> quote\n<!-- lazy after quote -->\n> quote\n<!-- lazy after quote -->\n> quote <!-- inside quote -->",
+      "formatted": "Setext\n======\n---\n> quote\n> quote\n> quote <!-- inside quote -->"
+    },
+    {
+      "input": "> quote\n<!-- lazy after quote -->",
+      "formatted": "> quote"
+    },
+    {
+      "input": "[ref]: http://x.test\n\n <!-- one space -->\n\n    indented code\n\n<div>\n<!-- in div -->\n</div>\n\n    - deeper item",
+      "formatted": "[ref]: http://x.test\n\n    indented code\n\n<div>\n<!-- in div -->\n</div>\n\n    - deeper item"
+    },
+    {
+      "input": "___\n \nplain text line\n",
+      "formatted": "___\n \nplain text line"
+    },
+    {
+      "input": "---\nname: x\n---\n<script>\nvar a = 1;\n</script>\n[other]: <http://z.test> \"title\"\n<div>\nblock\n</div>\n",
+      "formatted": "<script>\nvar a = 1;\n</script>\n[other]: <http://z.test> \"title\"\n<div>\nblock\n</div>"
+    },
+    {
+      "input": "- [Alpha](alpha.md) — hook\n- item\n<!-- after item -->\n* star item\n# Heading\n```\nfenced <!-- keep -->\n```\n| a | b |\n|---|---|\n| 1 | 2 |\n <!-- one space -->\n> quote <!-- inside quote -->\n[ref]: http://x.test\n",
+      "formatted": "- [Alpha](alpha.md) — hook\n- item\n* star item\n# Heading\n```\nfenced <!-- keep -->\n```\n| a | b |\n|---|---|\n| 1 | 2 |\n <!-- one space -->\n> quote <!-- inside quote -->\n[ref]: http://x.test"
+    },
+    {
+      "input": "[ref]: http://y.test\r\n> quote\n<!-- lazy after quote -->\r\nжурнал — 日本語 😀\r\n<!---->\r\n<p>para html</p>\r\n<script>\nvar a = 1;\n</script>\r\ntext <!-- inline --> text\r\n| a | b |\n|---|---|\n| 1 | 2 |\r\n  - nested item\r\n",
+      "formatted": "[ref]: http://y.test\n> quote\nжурнал — 日本語 😀\n<p>para html</p>\n<script>\nvar a = 1;\n</script>\ntext <!-- inline --> text\n| a | b |\n|---|---|\n| 1 | 2 |\n  - nested item"
+    },
+    {
+      "input": "<div>\n<!-- in div -->\n</div>\n\tcode with tab\n\t- tab item\n\n> quote\n<!-- lazy after quote -->\n[other]: <http://z.test> \"title\"\n\n\n",
+      "formatted": "<div>\n<!-- in div -->\n</div>\n\tcode with tab\n\t- tab item\n\n> quote\n[other]: <http://z.test> \"title\""
+    },
+    {
+      "input": "~~~js\ntilde fence\n~~~\n",
+      "formatted": "~~~js\ntilde fence\n~~~"
+    },
+    {
+      "input": "<br>\n~~~js\ntilde fence\n~~~\n\n\n",
+      "formatted": "<br>\n~~~js\ntilde fence\n~~~"
+    },
+    {
+      "input": "<!--\nmulti\nline\n-->\n\n\t- tab item\n\nSetext\n======\n\n  <!-- two space -->\n\n> quote <!-- inside quote -->\n\n  - nested item\n\ntext <!-- inline --> text\n\ntext <!-- inline --> text\n\n~~~js\ntilde fence\n~~~",
+      "formatted": "- tab item\n\nSetext\n======\n\n> quote <!-- inside quote -->\n\n  - nested item\n\ntext <!-- inline --> text\n\ntext <!-- inline --> text\n\n~~~js\ntilde fence\n~~~"
+    },
+    {
+      "input": "\t- tab item\n\n    - deeper item\n\n<script>\nvar a = 1;\n</script>\n\n",
+      "formatted": "- tab item\n\n    - deeper item\n\n<script>\nvar a = 1;\n</script>"
+    },
+    {
+      "input": "<!-- unclosed\r\n<!--tight-->\r\n<?php echo 1; ?>\r\n",
+      "formatted": "<?php echo 1; ?>"
+    },
+    {
+      "input": "\tcode with tab\n\n",
+      "formatted": "code with tab"
+    },
+    {
+      "input": "<!-- comment -->\n\n\n",
+      "formatted": ""
+    },
+    {
+      "input": "    - deeper item\n\n",
+      "formatted": "- deeper item"
+    },
+    {
+      "input": "* star item\n  - nested item\n <!-- one space -->\nSetext two\n------\n- item\n  <!-- item comment -->\n1. item\n   <!-- ordered item comment -->\n<!--tight-->\n",
+      "formatted": "* star item\n  - nested item\nSetext two\n------\n- item\n  <!-- item comment -->\n1. item\n   <!-- ordered item comment -->"
+    },
+    {
+      "input": "- item\n  <!-- item comment -->\nplain text line\n<!--->\n <!-- one space -->\n<p>para html</p>\n1. first\n <!-- one space -->\nSetext two\n------\n",
+      "formatted": "- item\n  <!-- item comment -->\nplain text line\n<!--->\n<p>para html</p>\n1. first\n <!-- one space -->\nSetext two\n------"
+    },
+    {
+      "input": "second plain line\r\n\t<!-- tab -->\r\n \r\npara\n[ref]: http://x.test\r\n<pre>\n<!-- in pre -->\n</pre>\r\n<div>\n<!-- in div -->\n</div>",
+      "formatted": "second plain line\n\t<!-- tab -->\n \npara\n[ref]: http://x.test\n<pre>\n<!-- in pre -->\n</pre>\n<div>\n<!-- in div -->\n</div>"
+    },
+    {
+      "input": "\n\n[ref]: http://x.test\n\n   <!-- three space -->\n\n---\n\n    - deeper item\n\n> quote <!-- inside quote -->\n\n<div>\n<!-- in div -->\n</div>\n\n   <!-- three space -->\n\n\n",
+      "formatted": "[ref]: http://x.test\n\n---\n\n    - deeper item\n\n> quote <!-- inside quote -->\n\n<div>\n<!-- in div -->\n</div>"
+    },
+    {
+      "input": "<pre>\n<!-- in pre -->\n</pre>\npara\n[ref]: http://x.test\n```\nunclosed fence\n***\n   <!-- three space -->\n- item\n<!-- after item -->\n<!--tight-->\n[other]: <http://z.test> \"title\"",
+      "formatted": "<pre>\n<!-- in pre -->\n</pre>\npara\n[ref]: http://x.test\n```\nunclosed fence\n***\n   <!-- three space -->\n- item\n<!-- after item -->\n<!--tight-->\n[other]: <http://z.test> \"title\""
+    },
+    {
+      "input": "- item\n<!-- after item -->\n## Sub heading\n>> nested quote\n<!-- unclosed\n<!-- unclosed\n[ref]: http://x.test\n<p>para html</p>\nSetext\n======\npara\n<!-- after para -->\nmore",
+      "formatted": "- item\n## Sub heading\n>> nested quote\nmore"
+    },
+    {
+      "input": "\n\n\nSetext two\n------\n<!-- comment -->\n___\npara\n<!-- after para -->\nmore\n\t- tab item\ntext <!-- inline --> text\n<!-- comment -->",
+      "formatted": "Setext two\n------\n___\npara\nmore\n\t- tab item\ntext <!-- inline --> text"
+    },
+    {
+      "input": "~~~js\ntilde fence\n~~~\n\t- tab item\n",
+      "formatted": "~~~js\ntilde fence\n~~~\n\t- tab item"
+    },
+    {
+      "input": "<?php echo 1; ?>\n***\n***\n-\ttab after bullet\nplain text line\n    - deeper item\n- item\n  <!-- item comment -->\n<!-- comment -->\n",
+      "formatted": "<?php echo 1; ?>\n***\n***\n-\ttab after bullet\nplain text line\n    - deeper item\n- item\n  <!-- item comment -->"
+    },
+    {
+      "input": "text <!-- inline --> text\r\n   <!-- three space -->\r\n<custom-tag attr=\"v\">\r\n<custom-tag attr=\"v\">\r\n\t<!-- tab -->\r\n<p>para html</p>",
+      "formatted": "text <!-- inline --> text\n   <!-- three space -->\n<custom-tag attr=\"v\">\n<custom-tag attr=\"v\">\n\t<!-- tab -->\n<p>para html</p>"
+    },
+    {
+      "input": "\r\n",
+      "formatted": ""
+    },
+    {
+      "input": "+ plus item\n   <!-- three space -->\n\n\n",
+      "formatted": "+ plus item\n   <!-- three space -->"
+    },
+    {
+      "input": "1. item\n   <!-- ordered item comment -->\n- item\n<!-- after item -->\n***",
+      "formatted": "1. item\n   <!-- ordered item comment -->\n- item\n***"
+    },
+    {
+      "input": " \r\n<div>\n<!-- in div -->\n</div>\r\ntext <!-- inline --> text\r\n<custom-tag attr=\"v\">\r\nжурнал — 日本語 😀\r\n\r\n<!--\nmulti\nline\n-->\r\n",
+      "formatted": "<div>\n<!-- in div -->\n</div>\ntext <!-- inline --> text\n<custom-tag attr=\"v\">\nжурнал — 日本語 😀"
+    },
+    {
+      "input": "1. first\n\n[ref]: http://y.test",
+      "formatted": "1. first\n\n[ref]: http://y.test"
+    },
+    {
+      "input": "[ref]: http://y.test\n<?php echo 1; ?>",
+      "formatted": "[ref]: http://y.test\n<?php echo 1; ?>"
+    },
+    {
+      "input": "***\r\n> quote\n<!-- lazy after quote -->\r\n  - nested item",
+      "formatted": "***\n> quote\n  - nested item"
+    },
+    {
+      "input": "<!--\nmulti\nline\n-->\n-\ttab after bullet\n  - nested item\n<!---->\n",
+      "formatted": "-\ttab after bullet\n  - nested item"
+    },
+    {
+      "input": "<div>\n<!-- in div -->\n</div>\n\n<div>\nblock\n</div>\n\n> quoted line\n\n<!--->\n\npara\n[ref]: http://x.test",
+      "formatted": "<div>\n<!-- in div -->\n</div>\n\n<div>\nblock\n</div>\n\n> quoted line\n\n<!--->\n\npara\n[ref]: http://x.test"
+    },
+    {
+      "input": "\n\n---\nname: x\n---\n***\n<!--->\n1. item\n   <!-- ordered item comment -->\n[other]: <http://z.test> \"title\"\n- item\n  <!-- item comment -->\npara\n[ref]: http://x.test",
+      "formatted": "---\nname: x\n---\n***\n<!--->\n1. item\n   <!-- ordered item comment -->\n[other]: <http://z.test> \"title\"\n- item\n  <!-- item comment -->\npara\n[ref]: http://x.test"
+    },
+    {
+      "input": "Setext\n======\nжурнал — 日本語 😀\n```\nunclosed fence\n___\n2) second\n> quote\n<!-- lazy after quote -->\nplain text line\n```\nunclosed fence\n[other]: <http://z.test> \"title\"\n",
+      "formatted": "Setext\n======\nжурнал — 日本語 😀\n```\nunclosed fence\n___\n2) second\n> quote\n<!-- lazy after quote -->\nplain text line\n```\nunclosed fence\n[other]: <http://z.test> \"title\""
+    },
+    {
+      "input": "<div>\n<!-- in div -->\n</div>\n\n1. first\n\n***\n\n## Sub heading\n\n***\n\n    - deeper item\n\n- item\n\n  <!-- loose item comment -->\n\npara\n[ref]: http://x.test\n\n<!--tight-->",
+      "formatted": "<div>\n<!-- in div -->\n</div>\n\n1. first\n\n***\n\n## Sub heading\n\n***\n\n    - deeper item\n\n- item\n\n  <!-- loose item comment -->\n\npara\n[ref]: http://x.test"
+    },
+    {
+      "input": "para\n<!-- after para -->\nmore\r\n> quoted line\r\n<!-- unclosed\r\n<div>\n<!-- in div -->\n</div>\r\n- item\n<!-- after item -->\r\n",
+      "formatted": "para\nmore\n> quoted line\n</div>\n- item\n<!-- after item -->"
+    },
+    {
+      "input": "Setext\n======\n\t<!-- tab -->\n<br>\nжурнал — 日本語 😀\n> quote\n<!-- lazy after quote -->\nSetext two\n------\npara\n<!-- after para -->\nmore\n- item\n<!-- after item -->\n",
+      "formatted": "Setext\n======\n\t<!-- tab -->\n<br>\nжурнал — 日本語 😀\n> quote\n<!-- lazy after quote -->\nSetext two\n------\npara\n<!-- after para -->\nmore\n- item\n<!-- after item -->"
+    },
+    {
+      "input": "    indented code\r\n- [Alpha](alpha.md) — hook\r\n~~~js\ntilde fence\n~~~\r\nsecond plain line\r\n<!--\nmulti\nline\n-->\r\n    indented code\r\nsecond plain line\r\n",
+      "formatted": "indented code\n- [Alpha](alpha.md) — hook\n~~~js\ntilde fence\n~~~\nsecond plain line\n    indented code\nsecond plain line"
+    },
+    {
+      "input": "<!---->\n\n\n\n***\n\n\n\n <!-- one space -->\n\nSetext\n======\n\n",
+      "formatted": "***\n\n\n\nSetext\n======"
+    },
+    {
+      "input": "<!DOCTYPE html>\n\n\tcode with tab\n\n\t<!-- tab -->\n\n1. first\n\n<?php echo 1; ?>\n\n<!---->\n\n<!--->\n\n# Heading\n\n\tcode with tab\n\n",
+      "formatted": "<!DOCTYPE html>\n\n\tcode with tab\n\n\t<!-- tab -->\n\n1. first\n\n<?php echo 1; ?>\n\n<!--->\n\n# Heading\n\n\tcode with tab"
+    },
+    {
+      "input": "\n\n<br>\n\n    - deeper item\n\n- item\n\n  <!-- loose item comment -->\n\n```\nunclosed fence\n\n+ plus item\n\n\n\n",
+      "formatted": "<br>\n\n    - deeper item\n\n- item\n\n  <!-- loose item comment -->\n\n```\nunclosed fence\n\n+ plus item"
+    },
+    {
+      "input": "---\nname: x\n---\nSetext two\n------\n\n",
+      "formatted": "Setext two\n------"
+    },
+    {
+      "input": "___\n---",
+      "formatted": "___\n---"
+    },
+    {
+      "input": "plain text line\n2) second\n<!-- comment -->\n<script>\nvar a = 1;\n</script>\n\t- tab item\n<div>\nblock\n</div>\n",
+      "formatted": "plain text line\n2) second\n<script>\nvar a = 1;\n</script>\n\t- tab item\n<div>\nblock\n</div>"
+    },
+    {
+      "input": "\n\n<!DOCTYPE html>",
+      "formatted": "<!DOCTYPE html>"
+    },
+    {
+      "input": "- [Beta](beta.md) — hook two\n>> nested quote\n\n\n",
+      "formatted": "- [Beta](beta.md) — hook two\n>> nested quote"
+    },
+    {
+      "input": "```\nunclosed fence\r\n[ref]: http://x.test\r\n\r\n- [Alpha](alpha.md) — hook\r\n-\ttab after bullet\r\n\r\n<p>para html</p>\r\n>> nested quote",
+      "formatted": "```\nunclosed fence\r\n[ref]: http://x.test\r\n\r\n- [Alpha](alpha.md) — hook\r\n-\ttab after bullet\r\n\r\n<p>para html</p>\r\n>> nested quote"
+    },
+    {
+      "input": "<!--tight-->\r\n---\r\n[ref]: http://x.test\r\n2) second\r\n<!--tight-->\r\n<?php echo 1; ?>\r\nsecond plain line\r\n<!-- comment -->\r\n",
+      "formatted": "---\n[ref]: http://x.test\n2) second\n<?php echo 1; ?>\nsecond plain line"
+    },
+    {
+      "input": "---\nname: x\n---\n<?php echo 1; ?>\r\n* star item\r\n<!-- comment -->\r\n> quote <!-- inside quote -->\r\ntext <!-- inline --> text\r\n<div>\n<!-- in div -->\n</div>",
+      "formatted": "<?php echo 1; ?>\n* star item\n> quote <!-- inside quote -->\ntext <!-- inline --> text\n<div>\n<!-- in div -->\n</div>"
+    },
+    {
+      "input": "1. first\r\n<script>\nvar a = 1;\n</script>\r\n<script>\nvar a = 1;\n</script>\r\n\t- tab item\r\n---\r\npara\n[ref]: http://x.test\r\n+ plus item\r\n",
+      "formatted": "1. first\r\n<script>\nvar a = 1;\n</script>\r\n<script>\nvar a = 1;\n</script>\r\n\t- tab item\r\n---\r\npara\n[ref]: http://x.test\r\n+ plus item"
+    },
+    {
+      "input": "> quote\n<!-- lazy after quote -->\n\n<!--tight-->\n\n\tcode with tab\n\n[ref]: http://y.test\n\n<!-- two -->\n<!-- lines -->\n\n> quoted line\n\n  <!-- two space -->\n\npara\n[ref]: http://x.test",
+      "formatted": "> quote\n\tcode with tab\n\n[ref]: http://y.test\n\n> quoted line\n\npara\n[ref]: http://x.test"
+    },
+    {
+      "input": "<!--->\n<!-- comment -->\n> quoted line\n> quoted line\n",
+      "formatted": "<!--->\n> quoted line\n> quoted line"
+    },
+    {
+      "input": "Setext\n======\n\t- tab item\n1. first\n<!-- comment -->\n<div>\nblock\n</div>\n\n <!-- one space -->\nжурнал — 日本語 😀\n```\nunclosed fence",
+      "formatted": "Setext\n======\n\t- tab item\n1. first\n<div>\nblock\n</div>\n\nжурнал — 日本語 😀\n```\nunclosed fence"
+    },
+    {
+      "input": "---\nname: x\n---\n## Sub heading\n<custom-tag attr=\"v\">\n- item\n  <!-- item comment -->\nSetext\n======\n",
+      "formatted": "## Sub heading\n<custom-tag attr=\"v\">\n- item\n  <!-- item comment -->\nSetext\n======"
+    },
+    {
+      "input": "<!DOCTYPE html>\n\n",
+      "formatted": "<!DOCTYPE html>"
+    },
+    {
+      "input": "  <!-- two space -->\r\n~~~js\ntilde fence\n~~~\r\n> quoted line\r\n***\r\n  - nested item\r\n```\nunclosed fence\r\n## Sub heading\r\n\t- tab item\r\n",
+      "formatted": "~~~js\ntilde fence\n~~~\n> quoted line\n***\n  - nested item\n```\nunclosed fence\n## Sub heading\n\t- tab item"
+    },
+    {
+      "input": "second plain line\n\n<!DOCTYPE html>\n\n<!-- comment -->\n\n<![CDATA[ x ]]>\n\npara\n<!-- after para -->\nmore\n\n<div>\n<!-- in div -->\n</div>\n\n<!--tight-->\n\n<!-- unclosed\n\n[ref]: http://y.test",
+      "formatted": "second plain line\n\n<!DOCTYPE html>\n\n<![CDATA[ x ]]>\n\npara\nmore\n\n<div>\n<!-- in div -->\n</div>\n\n<!-- unclosed\n\n[ref]: http://y.test"
+    },
+    {
+      "input": "    <!-- four space -->\n\t- tab item\n- item\n<!-- after item -->\n<br>\n",
+      "formatted": "<!-- four space -->\n\t- tab item\n- item\n<br>"
+    },
+    {
+      "input": "---\nname: x\n---\n```\nfenced <!-- keep -->\n```\n<!DOCTYPE html>\n+ plus item\n    <!-- four space -->\n <!-- one space -->\n- item\n<!-- after item -->\n",
+      "formatted": "```\nfenced <!-- keep -->\n```\n<!DOCTYPE html>\n+ plus item\n    <!-- four space -->\n- item"
+    },
+    {
+      "input": "    indented code",
+      "formatted": "indented code"
+    },
+    {
+      "input": "```\nfenced <!-- keep -->\n```\n<!-- a --> trailing text\n-\ttab after bullet\n1. first\n    indented code\n<!-- unclosed\n___\n",
+      "formatted": "```\nfenced <!-- keep -->\n```\n trailing text\n-\ttab after bullet\n1. first\n    indented code\n<!-- unclosed\n___"
+    },
+    {
+      "input": "-\ttab after bullet\r\n ",
+      "formatted": "-\ttab after bullet"
+    },
+    {
+      "input": "\n\n[other]: <http://z.test> \"title\"\n\n<!---->\n```\nfenced <!-- keep -->\n```\n\n<p>para html</p>\n\t<!-- tab -->",
+      "formatted": "[other]: <http://z.test> \"title\"\n\n```\nfenced <!-- keep -->\n```\n\n<p>para html</p>\n\t<!-- tab -->"
+    },
+    {
+      "input": "  - nested item\r\n\r\n[ref]: http://y.test",
+      "formatted": "- nested item\r\n\r\n[ref]: http://y.test"
+    },
+    {
+      "input": "plain text line\n2) second\n\t- tab item\n",
+      "formatted": "plain text line\n2) second\n\t- tab item"
+    },
+    {
+      "input": "[ref]: http://y.test\n \n+ plus item\n- [Alpha](alpha.md) — hook\nSetext\n======\n<p>para html</p>\n    - deeper item\n```\nfenced <!-- keep -->\n```\n> quote\n<!-- lazy after quote -->\n",
+      "formatted": "[ref]: http://y.test\n \n+ plus item\n- [Alpha](alpha.md) — hook\nSetext\n======\n<p>para html</p>\n    - deeper item\n```\nfenced <!-- keep -->\n```\n> quote\n<!-- lazy after quote -->"
+    },
+    {
+      "input": "\n<p>para html</p>\n<pre>\n<!-- in pre -->\n</pre>\n    - deeper item\n",
+      "formatted": "<p>para html</p>\n<pre>\n<!-- in pre -->\n</pre>\n    - deeper item"
+    },
+    {
+      "input": "\t- tab item\r\n___\r\n- item\n\n  <!-- loose item comment -->\r\n<!-- comment -->\r\n \r\npara\n<!-- after para -->\nmore\r\n~~~js\ntilde fence\n~~~\r\n<![CDATA[ x ]]>\r\n<!--\nmulti\nline\n-->",
+      "formatted": "- tab item\n___\n- item\n\n  <!-- loose item comment -->\n \npara\nmore\n~~~js\ntilde fence\n~~~\n<![CDATA[ x ]]>"
+    },
+    {
+      "input": "---\n***\n<?php echo 1; ?>\n\tcode with tab\n    indented code\n",
+      "formatted": "---\n***\n<?php echo 1; ?>\n\tcode with tab\n    indented code"
+    },
+    {
+      "input": "# Heading\n<![CDATA[ x ]]>\npara\n[ref]: http://x.test\nSetext two\n------\n",
+      "formatted": "# Heading\n<![CDATA[ x ]]>\npara\n[ref]: http://x.test\nSetext two\n------"
+    },
+    {
+      "input": " <!-- one space -->\n<script>\nvar a = 1;\n</script>\n    - deeper item\n| a | b |\n|---|---|\n| 1 | 2 |",
+      "formatted": "<script>\nvar a = 1;\n</script>\n    - deeper item\n| a | b |\n|---|---|\n| 1 | 2 |"
+    },
+    {
+      "input": " \r\n    indented code\r\n> quoted line\r\n___\r\n~~~js\ntilde fence\n~~~\n\n\n",
+      "formatted": "indented code\r\n> quoted line\r\n___\r\n~~~js\ntilde fence\n~~~"
+    },
+    {
+      "input": "## Sub heading\r\n ",
+      "formatted": "## Sub heading"
+    },
+    {
+      "input": " <!-- one space -->\n<custom-tag attr=\"v\">\n1. item\n   <!-- ordered item comment -->\n2) second\n<!-- unclosed\n  <!-- two space -->\nSetext\n======\n***\n ",
+      "formatted": "<custom-tag attr=\"v\">\n1. item\n   <!-- ordered item comment -->\n2) second\n<!-- unclosed\n  <!-- two space -->\nSetext\n======\n***"
+    },
+    {
+      "input": "```\nfenced <!-- keep -->\n```\n# Heading\n<!-- a --> trailing text\n- [Beta](beta.md) — hook two\n| a | b |\n|---|---|\n| 1 | 2 |\n<!---->\n<?php echo 1; ?>\n<custom-tag attr=\"v\">\n",
+      "formatted": "```\nfenced <!-- keep -->\n```\n# Heading\n trailing text\n- [Beta](beta.md) — hook two\n| a | b |\n|---|---|\n| 1 | 2 |\n<?php echo 1; ?>\n<custom-tag attr=\"v\">"
+    },
+    {
+      "input": "2) second\n<!-- unclosed\n<!--tight-->\n<!--tight-->\ntext <!-- inline --> text\n> quote <!-- inside quote -->\n1. first\n",
+      "formatted": "2) second\ntext <!-- inline --> text\n> quote <!-- inside quote -->\n1. first"
+    },
+    {
+      "input": "---\nname: x\n---\n<!-- comment -->\n[other]: <http://z.test> \"title\"\npara\n<!-- after para -->\nmore\n-\ttab after bullet\n<p>para html</p>\n<!DOCTYPE html>\n    <!-- four space -->\n<!---->\n",
+      "formatted": "[other]: <http://z.test> \"title\"\npara\nmore\n-\ttab after bullet\n<p>para html</p>\n<!DOCTYPE html>\n    <!-- four space -->\n<!---->"
+    },
+    {
+      "input": "---\nname: x\n---\n\t- tab item\n\n    - deeper item\n\n> quote <!-- inside quote -->\n\n- item\n<!-- after item -->\n\n<!--\nmulti\nline\n-->\n\n<!--tight-->\n\n<script>\nvar a = 1;\n</script>\n\n\n",
+      "formatted": "- tab item\n\n    - deeper item\n\n> quote <!-- inside quote -->\n\n- item\n<script>\nvar a = 1;\n</script>"
+    },
+    {
+      "input": " <!-- one space -->\r\n- [Alpha](alpha.md) — hook\r\n  <!-- two space -->\r\n   <!-- three space -->\r\n<!-- a --> trailing text\r\n- item\n\n  <!-- loose item comment -->\r\n-\ttab after bullet\r\n<div>\nblock\n</div>\r\n<custom-tag attr=\"v\">",
+      "formatted": "- [Alpha](alpha.md) — hook\n  <!-- two space -->\n   <!-- three space -->\n trailing text\n- item\n\n  <!-- loose item comment -->\n-\ttab after bullet\n<div>\nblock\n</div>\n<custom-tag attr=\"v\">"
+    },
+    {
+      "input": "\n\n \r\nSetext\n======\r\npara\n[ref]: http://x.test\r\n1. item\n   <!-- ordered item comment -->",
+      "formatted": "Setext\n======\npara\n[ref]: http://x.test\n1. item\n   <!-- ordered item comment -->"
+    },
+    {
+      "input": "second plain line\n\n<!--tight-->\n\n<!-- a --> trailing text\n\n<?php echo 1; ?>\n\n<script>\nvar a = 1;\n</script>\n\n<!-- a --> trailing text\n\n<div>\n<!-- in div -->\n</div>\n\n",
+      "formatted": "second plain line\n\n trailing text\n\n<?php echo 1; ?>\n\n<script>\nvar a = 1;\n</script>\n\n trailing text\n\n<div>\n<!-- in div -->\n</div>"
+    },
+    {
+      "input": "\tcode with tab\n\n\n",
+      "formatted": "code with tab"
+    },
+    {
+      "input": "\n\n\n\n   <!-- three space -->\n\n<div>\nblock\n</div>\n\n[other]: <http://z.test> \"title\"\n\n- item\n  <!-- item comment -->\n\nжурнал — 日本語 😀",
+      "formatted": "<div>\nblock\n</div>\n\n[other]: <http://z.test> \"title\"\n\n- item\n  <!-- item comment -->\n\nжурнал — 日本語 😀"
+    },
+    {
+      "input": ">> nested quote\n\n",
+      "formatted": ">> nested quote"
+    },
+    {
+      "input": "\n\n> quote\n<!-- lazy after quote -->\n<pre>\n<!-- in pre -->\n</pre>\n<!--\nmulti\nline\n-->\nSetext two\n------\n<?php echo 1; ?>\n\t- tab item\nSetext\n======\n<!-- comment -->\n<!--tight-->\n\n\n",
+      "formatted": "> quote\n<pre>\n<!-- in pre -->\n</pre>\nSetext two\n------\n<?php echo 1; ?>\n\t- tab item\nSetext\n======"
+    },
+    {
+      "input": "    <!-- four space -->\n<!DOCTYPE html>\ntext <!-- inline --> text\n <!-- one space -->\n\n<?php echo 1; ?>\n",
+      "formatted": "<!-- four space -->\n<!DOCTYPE html>\ntext <!-- inline --> text\n <!-- one space -->\n\n<?php echo 1; ?>"
+    },
+    {
+      "input": "---\nname: x\n---\nSetext\n======\n[ref]: http://x.test\n<custom-tag attr=\"v\">\n  - nested item\n<!DOCTYPE html>\nSetext two\n------",
+      "formatted": "Setext\n======\n[ref]: http://x.test\n<custom-tag attr=\"v\">\n  - nested item\n<!DOCTYPE html>\nSetext two\n------"
+    },
+    {
+      "input": "\tcode with tab\n* star item\n___\n\tcode with tab\n***\n> quote <!-- inside quote -->",
+      "formatted": "code with tab\n* star item\n___\n\tcode with tab\n***\n> quote <!-- inside quote -->"
+    },
+    {
+      "input": "\n\n\n",
+      "formatted": ""
+    },
+    {
+      "input": "Setext\n======\n",
+      "formatted": "Setext\n======"
+    },
+    {
+      "input": "- [Beta](beta.md) — hook two\nSetext\n======\n   <!-- three space -->\n> quote\n<!-- lazy after quote -->\n2) second",
+      "formatted": "- [Beta](beta.md) — hook two\nSetext\n======\n   <!-- three space -->\n> quote\n2) second"
+    },
+    {
+      "input": "---\r\n***\r\n+ plus item\r\n-\ttab after bullet\r\n~~~js\ntilde fence\n~~~\r\n- item\n  <!-- item comment -->\r\npara\n<!-- after para -->\nmore\r\n>> nested quote",
+      "formatted": "---\n***\n+ plus item\n-\ttab after bullet\n~~~js\ntilde fence\n~~~\n- item\n  <!-- item comment -->\npara\nmore\n>> nested quote"
+    },
+    {
+      "input": "<custom-tag attr=\"v\">\n<script>\nvar a = 1;\n</script>\n\t- tab item\n",
+      "formatted": "<custom-tag attr=\"v\">\n<script>\nvar a = 1;\n</script>\n\t- tab item"
+    },
+    {
+      "input": "\n\n---\nname: x\n---\n# Heading\n-\ttab after bullet\nSetext\n======",
+      "formatted": "---\nname: x\n---\n# Heading\n-\ttab after bullet\nSetext\n======"
+    },
+    {
+      "input": "   <!-- three space -->\n\n\t<!-- tab -->\n\n- item\n\n  <!-- loose item comment -->\n\n    - deeper item\n\n<script>\nvar a = 1;\n</script>\n\n\t<!-- tab -->\n\n[ref]: http://y.test\n\n",
+      "formatted": "<!-- tab -->\n\n- item\n\n  <!-- loose item comment -->\n\n    - deeper item\n\n<script>\nvar a = 1;\n</script>\n\n\t<!-- tab -->\n\n[ref]: http://y.test"
+    },
+    {
+      "input": "```\nunclosed fence\r\n2) second\r\n  <!-- two space -->\r\n<!-- two -->\n<!-- lines -->\r\n<!--tight-->\r\n  - nested item",
+      "formatted": "```\nunclosed fence\n2) second\n  <!-- two space -->\n<!-- two -->\n<!-- lines -->\n<!--tight-->\n  - nested item"
+    },
+    {
+      "input": "<!-- two -->\n<!-- lines -->\n\n<p>para html</p>\n\n[ref]: http://x.test\n\n> quoted line\n\n  - nested item\n\n<!-- unclosed\n\n<![CDATA[ x ]]>\n\n<!--\nmulti\nline\n-->\n\n<pre>\n<!-- in pre -->\n</pre>",
+      "formatted": "<p>para html</p>\n\n[ref]: http://x.test\n\n> quoted line\n\n  - nested item\n\n<pre>\n<!-- in pre -->\n</pre>"
+    },
+    {
+      "input": "---\nname: x\n---\n<script>\nvar a = 1;\n</script>\n    - deeper item\n<!-- comment -->",
+      "formatted": "<script>\nvar a = 1;\n</script>\n    - deeper item"
+    },
+    {
+      "input": "## Sub heading\n[other]: <http://z.test> \"title\"\n",
+      "formatted": "## Sub heading\n[other]: <http://z.test> \"title\""
+    },
+    {
+      "input": "\n\n1. item\n   <!-- ordered item comment -->\n    <!-- four space -->\n    indented code\n  - nested item\n \n\t<!-- tab -->\n<?php echo 1; ?>\n\t- tab item\n",
+      "formatted": "1. item\n   <!-- ordered item comment -->\n    <!-- four space -->\n    indented code\n  - nested item\n \n\t<!-- tab -->\n<?php echo 1; ?>\n\t- tab item"
+    },
+    {
+      "input": "   <!-- three space -->\n\n    - deeper item\n\nsecond plain line\n\n1. item\n   <!-- ordered item comment -->\n\n    indented code\n\n\n\n",
+      "formatted": "- deeper item\n\nsecond plain line\n\n1. item\n   <!-- ordered item comment -->\n\n    indented code"
+    },
+    {
+      "input": "<!--->\n~~~js\ntilde fence\n~~~\n<!-- a --> trailing text\n- item\n  <!-- item comment -->\n <!-- one space -->\n> quote <!-- inside quote -->\n<!-- a --> trailing text\n> quote <!-- inside quote -->",
+      "formatted": "<!--->\n~~~js\ntilde fence\n~~~\n trailing text\n- item\n  <!-- item comment -->\n> quote <!-- inside quote -->\n trailing text\n> quote <!-- inside quote -->"
+    },
+    {
+      "input": "```\nfenced <!-- keep -->\n```\n  - nested item\n    <!-- four space -->\n[other]: <http://z.test> \"title\"\n>> nested quote\nplain text line\n>> nested quote\npara\n<!-- after para -->\nmore\n <!-- one space -->",
+      "formatted": "```\nfenced <!-- keep -->\n```\n  - nested item\n    <!-- four space -->\n[other]: <http://z.test> \"title\"\n>> nested quote\nplain text line\n>> nested quote\npara\nmore\n <!-- one space -->"
+    },
+    {
+      "input": "<?php echo 1; ?>\r\n<!--\nmulti\nline\n-->\r\n- item\n  <!-- item comment -->\r\n1. item\n   <!-- ordered item comment -->\r\n",
+      "formatted": "<?php echo 1; ?>\n- item\n  <!-- item comment -->\n1. item\n   <!-- ordered item comment -->"
+    },
+    {
+      "input": "<![CDATA[ x ]]>\n[ref]: http://x.test\n<!DOCTYPE html>\n<p>para html</p>\n<!-- comment -->\n- [Beta](beta.md) — hook two\n    indented code\n",
+      "formatted": "<![CDATA[ x ]]>\n[ref]: http://x.test\n<!DOCTYPE html>\n<p>para html</p>\n<!-- comment -->\n- [Beta](beta.md) — hook two\n    indented code"
+    },
+    {
+      "input": "<?php echo 1; ?>\n\n[other]: <http://z.test> \"title\"\n\n",
+      "formatted": "<?php echo 1; ?>\n\n[other]: <http://z.test> \"title\""
+    },
+    {
+      "input": "\n\n```\nunclosed fence\n<pre>\n<!-- in pre -->\n</pre>\n- [Beta](beta.md) — hook two\n  <!-- two space -->\n___\n> quoted line\n<!--->\n> quote\n<!-- lazy after quote -->\n",
+      "formatted": "```\nunclosed fence\n<pre>\n<!-- in pre -->\n</pre>\n- [Beta](beta.md) — hook two\n  <!-- two space -->\n___\n> quoted line\n<!--->\n> quote\n<!-- lazy after quote -->"
+    },
+    {
+      "input": " <!-- one space -->\n<div>\nblock\n</div>\n\t<!-- tab -->\n2) second\n~~~js\ntilde fence\n~~~\n+ plus item\n\t- tab item\n",
+      "formatted": "<div>\nblock\n</div>\n\t<!-- tab -->\n2) second\n~~~js\ntilde fence\n~~~\n+ plus item\n\t- tab item"
+    },
+    {
+      "input": "- [Beta](beta.md) — hook two\n\n1. first\n\nжурнал — 日本語 😀\n\n- [Beta](beta.md) — hook two\n\n<!-- unclosed\n\n- item\n  <!-- item comment -->\n\n<custom-tag attr=\"v\">\n\n",
+      "formatted": "- [Beta](beta.md) — hook two\n\n1. first\n\nжурнал — 日本語 😀\n\n- [Beta](beta.md) — hook two\n\n<custom-tag attr=\"v\">"
+    },
+    {
+      "input": "<pre>\n<!-- in pre -->\n</pre>\n[other]: <http://z.test> \"title\"\n<!DOCTYPE html>\n- [Beta](beta.md) — hook two\npara\n<!-- after para -->\nmore\n<!-- unclosed\n[ref]: http://x.test\n---\n",
+      "formatted": "<pre>\n<!-- in pre -->\n</pre>\n[other]: <http://z.test> \"title\"\n<!DOCTYPE html>\n- [Beta](beta.md) — hook two\npara\nmore\n<!-- unclosed\n[ref]: http://x.test\n---"
+    },
+    {
+      "input": "---\nname: x\n---\ntext <!-- inline --> text\n\n| a | b |\n|---|---|\n| 1 | 2 |\n```\nunclosed fence\n<div>\nblock\n</div>\n",
+      "formatted": "text <!-- inline --> text\n\n| a | b |\n|---|---|\n| 1 | 2 |\n```\nunclosed fence\n<div>\nblock\n</div>"
+    },
+    {
+      "input": "    indented code\nSetext\n======\n<br>\n\t- tab item\n2) second\n<!-- two -->\n<!-- lines -->\n    <!-- four space -->",
+      "formatted": "indented code\nSetext\n======\n<br>\n\t- tab item\n2) second\n<!-- two -->\n<!-- lines -->\n    <!-- four space -->"
+    },
+    {
+      "input": "para\n[ref]: http://x.test\n\n\n",
+      "formatted": "para\n[ref]: http://x.test"
+    },
+    {
+      "input": "- [Beta](beta.md) — hook two\r\n> quote <!-- inside quote -->\r\n  <!-- two space -->\r\n  - nested item\r\n<!DOCTYPE html>\r\n<!-- unclosed\r\n",
+      "formatted": "- [Beta](beta.md) — hook two\n> quote <!-- inside quote -->\n  <!-- two space -->\n  - nested item\n<!DOCTYPE html>\n<!-- unclosed"
+    },
+    {
+      "input": "---\nname: x\n---\nSetext\n======\n>> nested quote\n \n<!--tight-->\n<!DOCTYPE html>\n1. first\n",
+      "formatted": "Setext\n======\n>> nested quote\n \n<!DOCTYPE html>\n1. first"
+    },
+    {
+      "input": "---\nname: x\n---\n    <!-- four space -->\r\n<div>\nblock\n</div>\r\n- item\n<!-- after item -->\r\n[ref]: http://y.test\r\n<!---->\r\n<br>\r\n\t<!-- tab -->\r\n<div>\nblock\n</div>\r\n <!-- one space -->\r\n",
+      "formatted": "<div>\nblock\n</div>\n- item\n<!-- after item -->\n[ref]: http://y.test\n<!---->\n<br>\n\t<!-- tab -->\n<div>\nblock\n</div>\n <!-- one space -->"
+    },
+    {
+      "input": "- item\n  <!-- item comment -->\n>> nested quote\nsecond plain line\n<!-- two -->\n<!-- lines -->\nplain text line\n---\n\n",
+      "formatted": "- item\n  <!-- item comment -->\n>> nested quote\nsecond plain line\nplain text line\n---"
+    },
+    {
+      "input": "---\nname: x\n---\n <!-- one space -->\r\n# Heading\r\n<!--->\r\n- item\n<!-- after item -->\r\n<![CDATA[ x ]]>\r\n- item\n  <!-- item comment -->\r\n<script>\nvar a = 1;\n</script>\r\n+ plus item\r\n* star item\r\n",
+      "formatted": "# Heading\n<!--->\n- item\n<![CDATA[ x ]]>\n- item\n  <!-- item comment -->\n<script>\nvar a = 1;\n</script>\n+ plus item\n* star item"
+    },
+    {
+      "input": "- item\n  <!-- item comment -->",
+      "formatted": "- item\n  <!-- item comment -->"
+    },
+    {
+      "input": "- [Alpha](alpha.md) — hook\n\n<!--tight-->\n\n<!DOCTYPE html>\n\n",
+      "formatted": "- [Alpha](alpha.md) — hook\n\n<!DOCTYPE html>"
+    },
+    {
+      "input": "\n\t<!-- tab -->\npara\n[ref]: http://x.test\n\n* star item\nSetext\n======\nSetext\n======\n",
+      "formatted": "<!-- tab -->\npara\n[ref]: http://x.test\n\n* star item\nSetext\n======\nSetext\n======"
+    },
+    {
+      "input": "1. item\n   <!-- ordered item comment -->\r\n2) second\r\n---\r\n<script>\nvar a = 1;\n</script>\r\ntext <!-- inline --> text\r\n```\nunclosed fence\r\n<!--->\r\n<!DOCTYPE html>",
+      "formatted": "1. item\n   <!-- ordered item comment -->\n2) second\n---\n<script>\nvar a = 1;\n</script>\ntext <!-- inline --> text\n```\nunclosed fence\n<!--->\n<!DOCTYPE html>"
+    },
+    {
+      "input": "<!-- comment -->\r\n \r\n\r\n    <!-- four space -->\r\n\t- tab item\r\n<!-- a --> trailing text\r\n- item\n<!-- after item -->",
+      "formatted": "<!-- four space -->\n\t- tab item\n trailing text\n- item"
+    },
+    {
+      "input": "<!--\nmulti\nline\n-->\n\nSetext\n======\n\n<p>para html</p>\n\n<pre>\n<!-- in pre -->\n</pre>\n\nSetext\n======\n\n",
+      "formatted": "Setext\n======\n\n<p>para html</p>\n\n<pre>\n<!-- in pre -->\n</pre>\n\nSetext\n======"
+    },
+    {
+      "input": "---\nname: x\n---\n<!-- two -->\n<!-- lines -->\n\nsecond plain line\n\nplain text line\n\n<p>para html</p>\n\n> quote\n<!-- lazy after quote -->\n\n",
+      "formatted": "second plain line\n\nplain text line\n\n<p>para html</p>\n\n> quote"
+    },
+    {
+      "input": "```\nfenced <!-- keep -->\n```\n\n- [Alpha](alpha.md) — hook\n\n<custom-tag attr=\"v\">\n\n<!-- comment -->\n\n    <!-- four space -->\n\n- item\n\n  <!-- loose item comment -->\n\n[ref]: http://x.test\n\n- item\n\n  <!-- loose item comment -->\n\n",
+      "formatted": "```\nfenced <!-- keep -->\n```\n\n- [Alpha](alpha.md) — hook\n\n<custom-tag attr=\"v\">\n\n    <!-- four space -->\n\n- item\n\n  <!-- loose item comment -->\n\n[ref]: http://x.test\n\n- item\n\n  <!-- loose item comment -->"
+    },
+    {
+      "input": "---\nname: x\n---\n\t<!-- tab -->\n```\nunclosed fence\n<!-- unclosed\n> quote <!-- inside quote -->\n<div>\n<!-- in div -->\n</div>\nSetext\n======\n",
+      "formatted": "```\nunclosed fence\n<!-- unclosed\n> quote <!-- inside quote -->\n<div>\n<!-- in div -->\n</div>\nSetext\n======"
+    },
+    {
+      "input": "- item\n\n  <!-- loose item comment -->\n---\n",
+      "formatted": "- item\n\n  <!-- loose item comment -->\n---"
+    },
+    {
+      "input": "---\nname: x\n---\n<!--tight-->\r\n<p>para html</p>\r\nSetext\n======\r\n+ plus item\r\n- item\n<!-- after item -->\r\n<![CDATA[ x ]]>\r\n<!-- comment -->",
+      "formatted": "<p>para html</p>\nSetext\n======\n+ plus item\n- item\n<!-- after item -->\n<![CDATA[ x ]]>\n<!-- comment -->"
+    },
+    {
+      "input": "    - deeper item\r\n<!--tight-->\r\n",
+      "formatted": "- deeper item"
+    },
+    {
+      "input": "---\nname: x\n---\n[other]: <http://z.test> \"title\"\n<!---->\n- item\n  <!-- item comment -->\n\t<!-- tab -->\n\n\n\n",
+      "formatted": "[other]: <http://z.test> \"title\"\n- item\n  <!-- item comment -->\n\t<!-- tab -->"
+    },
+    {
+      "input": "> quoted line\n\n",
+      "formatted": "> quoted line"
+    },
+    {
+      "input": "<div>\n<!-- in div -->\n</div>\n\n<?php echo 1; ?>\n\nжурнал — 日本語 😀\n\n<!-- a --> trailing text\n\ntext <!-- inline --> text\n\n* star item\n\n   <!-- three space -->\n\n",
+      "formatted": "<div>\n<!-- in div -->\n</div>\n\n<?php echo 1; ?>\n\nжурнал — 日本語 😀\n\n trailing text\n\ntext <!-- inline --> text\n\n* star item\n\n   <!-- three space -->"
+    },
+    {
+      "input": "<script>\nvar a = 1;\n</script>\r\n| a | b |\n|---|---|\n| 1 | 2 |\r\n   <!-- three space -->\r\n   <!-- three space -->\r\n<p>para html</p>\r\n<!DOCTYPE html>",
+      "formatted": "<script>\nvar a = 1;\n</script>\n| a | b |\n|---|---|\n| 1 | 2 |\n   <!-- three space -->\n   <!-- three space -->\n<p>para html</p>\n<!DOCTYPE html>"
+    },
+    {
+      "input": "```\nfenced <!-- keep -->\n```\n<script>\nvar a = 1;\n</script>\n   <!-- three space -->\n* star item\n> quote\n<!-- lazy after quote -->\n- item\n  <!-- item comment -->\n[other]: <http://z.test> \"title\"\n<div>\nblock\n</div>\n ",
+      "formatted": "```\nfenced <!-- keep -->\n```\n<script>\nvar a = 1;\n</script>\n* star item\n> quote\n- item\n  <!-- item comment -->\n[other]: <http://z.test> \"title\"\n<div>\nblock\n</div>"
+    },
+    {
+      "input": "<!---->\n\n---",
+      "formatted": "---"
+    },
+    {
+      "input": "* star item\n\n",
+      "formatted": "* star item"
+    },
+    {
+      "input": "2) second\n\n1. first\n\n~~~js\ntilde fence\n~~~\n\ntext <!-- inline --> text\n\n- item\n  <!-- item comment -->\n\n   <!-- three space -->\n\n<pre>\n<!-- in pre -->\n</pre>\n\n<!-- unclosed",
+      "formatted": "2) second\n\n1. first\n\n~~~js\ntilde fence\n~~~\n\ntext <!-- inline --> text\n\n- item\n  <!-- item comment -->\n\n   <!-- three space -->\n\n<pre>\n<!-- in pre -->\n</pre>\n\n<!-- unclosed"
+    },
+    {
+      "input": "> quote <!-- inside quote -->\n<?php echo 1; ?>\n",
+      "formatted": "> quote <!-- inside quote -->\n<?php echo 1; ?>"
+    },
+    {
+      "input": "\n\n- [Alpha](alpha.md) — hook\n---\npara\n<!-- after para -->\nmore\n<custom-tag attr=\"v\">\n<!--->\n    indented code\n  - nested item",
+      "formatted": "- [Alpha](alpha.md) — hook\n---\npara\nmore\n<custom-tag attr=\"v\">\n<!--->\n    indented code\n  - nested item"
+    },
+    {
+      "input": "---\nname: x\n---\n   <!-- three space -->\n\n## Sub heading\n\n \n\nplain text line\n\n- item\n\n  <!-- loose item comment -->\n\n[ref]: http://x.test\n\n\tcode with tab\n\n* star item\n\npara\n<!-- after para -->\nmore",
+      "formatted": "## Sub heading\n\n \n\nplain text line\n\n- item\n\n  <!-- loose item comment -->\n\n[ref]: http://x.test\n\n\tcode with tab\n\n* star item\n\npara\nmore"
+    },
+    {
+      "input": " <!-- one space -->\r\n",
+      "formatted": ""
+    },
+    {
+      "input": "<![CDATA[ x ]]>\r\n<br>\r\n~~~js\ntilde fence\n~~~\r\n> quote <!-- inside quote -->\r\n***\r\n  - nested item\r\n[ref]: http://x.test\r\n",
+      "formatted": "<![CDATA[ x ]]>\n<br>\n~~~js\ntilde fence\n~~~\n> quote <!-- inside quote -->\n***\n  - nested item\n[ref]: http://x.test"
+    },
+    {
+      "input": "<pre>\n<!-- in pre -->\n</pre>\nSetext\n======\n<!DOCTYPE html>\n- item\n<!-- after item -->\n~~~js\ntilde fence\n~~~\n  - nested item\n<!-- two -->\n<!-- lines -->\n* star item\n+ plus item\n",
+      "formatted": "<pre>\n<!-- in pre -->\n</pre>\nSetext\n======\n<!DOCTYPE html>\n- item\n~~~js\ntilde fence\n~~~\n  - nested item\n* star item\n+ plus item"
+    },
+    {
+      "input": "- [Beta](beta.md) — hook two\n\t<!-- tab -->\n[other]: <http://z.test> \"title\"\n<div>\n<!-- in div -->\n</div>\nжурнал — 日本語 😀\n___\n\n    indented code\n<!DOCTYPE html>",
+      "formatted": "- [Beta](beta.md) — hook two\n\t<!-- tab -->\n[other]: <http://z.test> \"title\"\n<div>\n<!-- in div -->\n</div>\nжурнал — 日本語 😀\n___\n\n    indented code\n<!DOCTYPE html>"
+    },
+    {
+      "input": "<p>para html</p>\n",
+      "formatted": "<p>para html</p>"
+    },
+    {
+      "input": "2) second\n  <!-- two space -->\n<!--\nmulti\nline\n-->\ntext <!-- inline --> text\n> quote\n<!-- lazy after quote -->\nSetext\n======\n  <!-- two space -->\n---\n  - nested item\n",
+      "formatted": "2) second\ntext <!-- inline --> text\n> quote\nSetext\n======\n---\n  - nested item"
+    },
+    {
+      "input": "text <!-- inline --> text\n\n  <!-- two space -->\n\n> quoted line\n\n- item\n\n  <!-- loose item comment -->\n\n",
+      "formatted": "text <!-- inline --> text\n\n> quoted line\n\n- item\n\n  <!-- loose item comment -->"
+    },
+    {
+      "input": "Setext\n======\n\n[ref]: http://x.test\n\n```\nfenced <!-- keep -->\n```\n\npara\n[ref]: http://x.test\n\n---\n\n- [Alpha](alpha.md) — hook\n\nжурнал — 日本語 😀\n\npara\n[ref]: http://x.test\n\n",
+      "formatted": "Setext\n======\n\n[ref]: http://x.test\n\n```\nfenced <!-- keep -->\n```\n\npara\n[ref]: http://x.test\n\n---\n\n- [Alpha](alpha.md) — hook\n\nжурнал — 日本語 😀\n\npara\n[ref]: http://x.test"
+    },
+    {
+      "input": "<!-- two -->\n<!-- lines -->\n\n[ref]: http://y.test\n\n-\ttab after bullet\n\n<?php echo 1; ?>\n\n",
+      "formatted": "[ref]: http://y.test\n\n-\ttab after bullet\n\n<?php echo 1; ?>"
+    },
+    {
+      "input": "<!--\nmulti\nline\n-->\n\n\n",
+      "formatted": ""
+    },
+    {
+      "input": "1. first\n\n<!-- comment -->\n\n    indented code\n\n```\nunclosed fence\n\npara\n<!-- after para -->\nmore\n\n<br>\n\n",
+      "formatted": "1. first\n\n    indented code\n\n```\nunclosed fence\n\npara\n<!-- after para -->\nmore\n\n<br>"
+    },
+    {
+      "input": "-\ttab after bullet\n\npara\n<!-- after para -->\nmore\n\n<!--->\n\n<!DOCTYPE html>\n\n<custom-tag attr=\"v\">\n\npara\n<!-- after para -->\nmore\n\n2) second\n\n<!-- a --> trailing text\n\n",
+      "formatted": "-\ttab after bullet\n\npara\nmore\n\n<!--->\n\n<!DOCTYPE html>\n\n<custom-tag attr=\"v\">\n\npara\nmore\n\n2) second\n\n trailing text"
+    },
+    {
+      "input": "  <!-- two space -->\r\n    - deeper item\r\n <!-- one space -->\r\n\t- tab item\r\n",
+      "formatted": "- deeper item\n\t- tab item"
+    },
+    {
+      "input": "    indented code",
+      "formatted": "indented code"
+    },
+    {
+      "input": "<!DOCTYPE html>\n___",
+      "formatted": "<!DOCTYPE html>\n___"
+    },
+    {
+      "input": "-\ttab after bullet\n<!-- a --> trailing text\n",
+      "formatted": "-\ttab after bullet\n trailing text"
+    },
+    {
+      "input": "[ref]: http://x.test\n\n- [Alpha](alpha.md) — hook\n- item\n\n  <!-- loose item comment -->\n___\n\tcode with tab\n-\ttab after bullet\n\n\n",
+      "formatted": "[ref]: http://x.test\n\n- [Alpha](alpha.md) — hook\n- item\n\n  <!-- loose item comment -->\n___\n\tcode with tab\n-\ttab after bullet"
+    },
+    {
+      "input": "  <!-- two space -->\r\n<script>\nvar a = 1;\n</script>\r\nSetext two\n------\r\n___\n\n\n",
+      "formatted": "<script>\nvar a = 1;\n</script>\nSetext two\n------\n___"
+    },
+    {
+      "input": "---\nname: x\n---\n1. first\r\n<!--\nmulti\nline\n-->\r\n",
+      "formatted": "1. first"
+    },
+    {
+      "input": "\n\n- item\n\n  <!-- loose item comment -->\n>> nested quote\ntext <!-- inline --> text\n<custom-tag attr=\"v\">",
+      "formatted": "- item\n\n  <!-- loose item comment -->\n>> nested quote\ntext <!-- inline --> text\n<custom-tag attr=\"v\">"
+    },
+    {
+      "input": "\n\n- item\n<!-- after item -->\n# Heading\npara\n<!-- after para -->\nmore\n-\ttab after bullet\n  - nested item\n\t<!-- tab -->\n[other]: <http://z.test> \"title\"\n",
+      "formatted": "- item\n# Heading\npara\nmore\n-\ttab after bullet\n  - nested item\n\t<!-- tab -->\n[other]: <http://z.test> \"title\""
+    },
+    {
+      "input": "1. item\n   <!-- ordered item comment -->\n-\ttab after bullet\n[ref]: http://y.test\n<br>\n    - deeper item\n  - nested item\n",
+      "formatted": "1. item\n   <!-- ordered item comment -->\n-\ttab after bullet\n[ref]: http://y.test\n<br>\n    - deeper item\n  - nested item"
+    },
+    {
+      "input": "<script>\nvar a = 1;\n</script>\n<!--\nmulti\nline\n-->\nsecond plain line\n+ plus item\n<p>para html</p>\n \n>> nested quote\n<!--tight-->\n\tcode with tab\n",
+      "formatted": "<script>\nvar a = 1;\n</script>\nsecond plain line\n+ plus item\n<p>para html</p>\n \n>> nested quote\n\tcode with tab"
+    },
+    {
+      "input": "---\nname: x\n---\n \r\n<![CDATA[ x ]]>\r\n[ref]: http://y.test\r\nplain text line\r\nSetext two\n------\r\n<br>\r\nSetext\n======\r\n<!-- comment -->\r\n<!--\nmulti\nline\n-->",
+      "formatted": "<![CDATA[ x ]]>\n[ref]: http://y.test\nplain text line\nSetext two\n------\n<br>\nSetext\n======\n<!-- comment -->\n<!--\nmulti\nline\n-->"
+    },
+    {
+      "input": "second plain line\n## Sub heading\n- item\n\n  <!-- loose item comment -->\n",
+      "formatted": "second plain line\n## Sub heading\n- item\n\n  <!-- loose item comment -->"
+    },
+    {
+      "input": "1. item\n   <!-- ordered item comment -->\n<?php echo 1; ?>\nsecond plain line\n- item\n  <!-- item comment -->\n    - deeper item\n    - deeper item\n",
+      "formatted": "1. item\n   <!-- ordered item comment -->\n<?php echo 1; ?>\nsecond plain line\n- item\n  <!-- item comment -->\n    - deeper item\n    - deeper item"
+    },
+    {
+      "input": "<!-- two -->\n<!-- lines -->\r\n| a | b |\n|---|---|\n| 1 | 2 |\r\n- [Alpha](alpha.md) — hook\r\n<script>\nvar a = 1;\n</script>\r\n",
+      "formatted": "| a | b |\n|---|---|\n| 1 | 2 |\n- [Alpha](alpha.md) — hook\n<script>\nvar a = 1;\n</script>"
+    },
+    {
+      "input": "| a | b |\n|---|---|\n| 1 | 2 |\r\n \r\n* star item\r\n \r\n+ plus item\r\n[other]: <http://z.test> \"title\"\r\n",
+      "formatted": "| a | b |\n|---|---|\n| 1 | 2 |\r\n \r\n* star item\r\n \r\n+ plus item\r\n[other]: <http://z.test> \"title\""
+    },
+    {
+      "input": "Setext two\n------\n<div>\n<!-- in div -->\n</div>\nplain text line\n",
+      "formatted": "Setext two\n------\n<div>\n<!-- in div -->\n</div>\nplain text line"
+    },
+    {
+      "input": "\n\n<div>\nblock\n</div>\n\n<!--tight-->\n\n<?php echo 1; ?>\n\n- [Alpha](alpha.md) — hook\n\npara\n[ref]: http://x.test\n\n    indented code\n\n> quote <!-- inside quote -->",
+      "formatted": "<div>\nblock\n</div>\n\n<?php echo 1; ?>\n\n- [Alpha](alpha.md) — hook\n\npara\n[ref]: http://x.test\n\n    indented code\n\n> quote <!-- inside quote -->"
+    },
+    {
+      "input": "1. first",
+      "formatted": "1. first"
+    },
+    {
+      "input": "",
+      "formatted": ""
+    },
+    {
+      "input": "1. first\r\n[other]: <http://z.test> \"title\"\r\n## Sub heading",
+      "formatted": "1. first\r\n[other]: <http://z.test> \"title\"\r\n## Sub heading"
+    },
+    {
+      "input": "\t<!-- tab -->\n\n1. item\n   <!-- ordered item comment -->\n\n<p>para html</p>\n\n- item\n<!-- after item -->\n\n[ref]: http://y.test\n\n2) second\n\n<!-- a --> trailing text\n\n   <!-- three space -->",
+      "formatted": "<!-- tab -->\n\n1. item\n   <!-- ordered item comment -->\n\n<p>para html</p>\n\n- item\n[ref]: http://y.test\n\n2) second\n\n trailing text"
+    },
+    {
+      "input": "    - deeper item\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- item\n<!-- after item -->\n\n1. item\n   <!-- ordered item comment -->",
+      "formatted": "- deeper item\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- item\n1. item\n   <!-- ordered item comment -->"
+    },
+    {
+      "input": "<!---->\n\n<!DOCTYPE html>\n\n[ref]: http://x.test\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nplain text line\n\n___\n\n<?php echo 1; ?>\n\n\n",
+      "formatted": "<!DOCTYPE html>\n\n[ref]: http://x.test\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nplain text line\n\n___\n\n<?php echo 1; ?>"
+    },
+    {
+      "input": "+ plus item\n\n## Sub heading\n\n<!---->\n\n<![CDATA[ x ]]>\n\n<!DOCTYPE html>\n\n\tcode with tab\n\n\t<!-- tab -->\n\n    - deeper item\n\n<?php echo 1; ?>",
+      "formatted": "+ plus item\n\n## Sub heading\n\n<![CDATA[ x ]]>\n\n<!DOCTYPE html>\n\n\tcode with tab\n\n\t<!-- tab -->\n\n    - deeper item\n\n<?php echo 1; ?>"
+    },
+    {
+      "input": "para\n[ref]: http://x.test\n<?php echo 1; ?>\n+ plus item\n-\ttab after bullet\n<!-- two -->\n<!-- lines -->\n  - nested item\n***\n",
+      "formatted": "para\n[ref]: http://x.test\n<?php echo 1; ?>\n+ plus item\n-\ttab after bullet\n  - nested item\n***"
+    },
+    {
+      "input": "---\nname: x\n---\n-\ttab after bullet\n```\nfenced <!-- keep -->\n```\n    - deeper item",
+      "formatted": "-\ttab after bullet\n```\nfenced <!-- keep -->\n```\n    - deeper item"
+    },
+    {
+      "input": "---\nname: x\n---\n<!DOCTYPE html>\nSetext\n======\n* star item\n    indented code\n```\nunclosed fence\n<!--\nmulti\nline\n-->\n<!-- unclosed\n  - nested item",
+      "formatted": "<!DOCTYPE html>\nSetext\n======\n* star item\n    indented code\n```\nunclosed fence\n<!--\nmulti\nline\n-->\n<!-- unclosed\n  - nested item"
+    },
+    {
+      "input": "  - nested item\n<![CDATA[ x ]]>\n  - nested item\n```\nunclosed fence\n<div>\nblock\n</div>\npara\n<!-- after para -->\nmore\n\tcode with tab",
+      "formatted": "- nested item\n<![CDATA[ x ]]>\n  - nested item\n```\nunclosed fence\n<div>\nblock\n</div>\npara\n<!-- after para -->\nmore\n\tcode with tab"
+    },
+    {
+      "input": "~~~js\ntilde fence\n~~~\n\n[ref]: http://x.test\n\n\n\n- item\n\n  <!-- loose item comment -->\n\n\n\n",
+      "formatted": "~~~js\ntilde fence\n~~~\n\n[ref]: http://x.test\n\n\n\n- item\n\n  <!-- loose item comment -->"
+    },
+    {
+      "input": "---\nname: x\n---\ntext <!-- inline --> text\r\n  - nested item\r\n>> nested quote\r\n- [Beta](beta.md) — hook two",
+      "formatted": "text <!-- inline --> text\n  - nested item\n>> nested quote\n- [Beta](beta.md) — hook two"
+    },
+    {
+      "input": "---\nname: x\n---\n\t- tab item\n- item\n  <!-- item comment -->\n```\nfenced <!-- keep -->\n```\n<div>\n<!-- in div -->\n</div>",
+      "formatted": "- tab item\n- item\n  <!-- item comment -->\n```\nfenced <!-- keep -->\n```\n<div>\n<!-- in div -->\n</div>"
+    },
+    {
+      "input": "second plain line\r\n| a | b |\n|---|---|\n| 1 | 2 |\r\n***\r\nжурнал — 日本語 😀\r\n",
+      "formatted": "second plain line\r\n| a | b |\n|---|---|\n| 1 | 2 |\r\n***\r\nжурнал — 日本語 😀"
+    },
+    {
+      "input": "<pre>\n<!-- in pre -->\n</pre>\n \n+ plus item\n> quote\n<!-- lazy after quote -->\npara\n<!-- after para -->\nmore\n<!-- two -->\n<!-- lines -->\n<!-- comment -->\n## Sub heading\n1. item\n   <!-- ordered item comment -->",
+      "formatted": "<pre>\n<!-- in pre -->\n</pre>\n \n+ plus item\n> quote\npara\nmore\n## Sub heading\n1. item\n   <!-- ordered item comment -->"
+    },
+    {
+      "input": "---\nname: x\n---\npara\n<!-- after para -->\nmore\n  - nested item\n   <!-- three space -->\n- [Alpha](alpha.md) — hook\n",
+      "formatted": "para\nmore\n  - nested item\n- [Alpha](alpha.md) — hook"
+    },
+    {
+      "input": "para\n<!-- after para -->\nmore\n\n<br>\n- item\n  <!-- item comment -->\n> quote <!-- inside quote -->\n\n\n",
+      "formatted": "para\nmore\n\n<br>\n- item\n  <!-- item comment -->\n> quote <!-- inside quote -->"
+    },
+    {
+      "input": "<!-- two -->\n<!-- lines -->\npara\n<!-- after para -->\nmore\n- [Alpha](alpha.md) — hook\n[other]: <http://z.test> \"title\"\n+ plus item",
+      "formatted": "para\nmore\n- [Alpha](alpha.md) — hook\n[other]: <http://z.test> \"title\"\n+ plus item"
+    },
+    {
+      "input": "~~~js\ntilde fence\n~~~\n\npara\n<!-- after para -->\nmore\n\n",
+      "formatted": "~~~js\ntilde fence\n~~~\n\npara\nmore"
+    },
+    {
+      "input": ">> nested quote\n<br>\n  <!-- two space -->\npara\n<!-- after para -->\nmore",
+      "formatted": ">> nested quote\n<br>\n  <!-- two space -->\npara\nmore"
+    },
+    {
+      "input": "[other]: <http://z.test> \"title\"\n\n- [Beta](beta.md) — hook two\n\n<!-- two -->\n<!-- lines -->\n\nplain text line\n\npara\n<!-- after para -->\nmore\n\n\n",
+      "formatted": "[other]: <http://z.test> \"title\"\n\n- [Beta](beta.md) — hook two\n\nplain text line\n\npara\nmore"
+    },
+    {
+      "input": "- [Alpha](alpha.md) — hook\r\n    indented code\r\n[other]: <http://z.test> \"title\"\r\n",
+      "formatted": "- [Alpha](alpha.md) — hook\r\n    indented code\r\n[other]: <http://z.test> \"title\""
+    },
+    {
+      "input": "- item\n\n  <!-- loose item comment -->\n\n<custom-tag attr=\"v\">\n\n***\n\n <!-- one space -->\n\npara\n[ref]: http://x.test\n\n- [Beta](beta.md) — hook two\n\n> quote\n<!-- lazy after quote -->\n\n    - deeper item\n\n",
+      "formatted": "- item\n\n  <!-- loose item comment -->\n\n<custom-tag attr=\"v\">\n\n***\n\npara\n[ref]: http://x.test\n\n- [Beta](beta.md) — hook two\n\n> quote\n    - deeper item"
+    },
+    {
+      "input": "<!---->\nжурнал — 日本語 😀\n<!-- comment -->\n<script>\nvar a = 1;\n</script>\n[ref]: http://x.test\n",
+      "formatted": "журнал — 日本語 😀\n<script>\nvar a = 1;\n</script>\n[ref]: http://x.test"
+    },
+    {
+      "input": "<br>\n\n1. item\n   <!-- ordered item comment -->\n\n1. item\n   <!-- ordered item comment -->\n\n***\n\n\n\n    - deeper item\n\n\n",
+      "formatted": "<br>\n\n1. item\n   <!-- ordered item comment -->\n\n1. item\n   <!-- ordered item comment -->\n\n***\n\n\n\n    - deeper item"
+    },
+    {
+      "input": " \n- [Beta](beta.md) — hook two\n[ref]: http://y.test\npara\n[ref]: http://x.test\n<!--->\n> quote\n<!-- lazy after quote -->\n<p>para html</p>\n- [Alpha](alpha.md) — hook\n[other]: <http://z.test> \"title\"\n",
+      "formatted": "- [Beta](beta.md) — hook two\n[ref]: http://y.test\npara\n[ref]: http://x.test\n<!--->\n> quote\n<p>para html</p>\n- [Alpha](alpha.md) — hook\n[other]: <http://z.test> \"title\""
+    },
+    {
+      "input": " <!-- one space -->\n   <!-- three space -->\n[ref]: http://x.test\n<!-- two -->\n<!-- lines -->\n```\nunclosed fence\n## Sub heading\n    - deeper item\n\n\n",
+      "formatted": "[ref]: http://x.test\n```\nunclosed fence\n## Sub heading\n    - deeper item"
+    },
+    {
+      "input": "Setext two\n------\r\n\tcode with tab\r\n2) second\r\ntext <!-- inline --> text\r\n-\ttab after bullet\r\n## Sub heading\r\n-\ttab after bullet\r\nSetext\n======\r\n  - nested item\n\n\n",
+      "formatted": "Setext two\n------\n\tcode with tab\n2) second\ntext <!-- inline --> text\n-\ttab after bullet\n## Sub heading\n-\ttab after bullet\nSetext\n======\n  - nested item"
+    },
+    {
+      "input": "___\r\ntext <!-- inline --> text\r\n    - deeper item\r\n<script>\nvar a = 1;\n</script>\r\n<!--tight-->\r\n<!DOCTYPE html>\r\n-\ttab after bullet\n\n\n",
+      "formatted": "___\ntext <!-- inline --> text\n    - deeper item\n<script>\nvar a = 1;\n</script>\n<!DOCTYPE html>\n-\ttab after bullet"
+    },
+    {
+      "input": "\tcode with tab\n<!--->\n\n> quoted line",
+      "formatted": "code with tab\n<!--->\n\n> quoted line"
+    },
+    {
+      "input": "  - nested item\n- item\n<!-- after item -->\n<!--tight-->\n",
+      "formatted": "- nested item\n- item"
+    },
+    {
+      "input": "***\r\n> quote\n<!-- lazy after quote -->\r\n<p>para html</p>\r\n- item\n\n  <!-- loose item comment -->\r\n<div>\n<!-- in div -->\n</div>\r\n<!---->\r\npara\n<!-- after para -->\nmore\r\npara\n<!-- after para -->\nmore\r\n<!-- a --> trailing text\r\n",
+      "formatted": "***\n> quote\n<p>para html</p>\n- item\n\n<div>\n<!-- in div -->\n</div>\n<!---->\npara\n<!-- after para -->\nmore\npara\n<!-- after para -->\nmore\n<!-- a --> trailing text"
+    },
+    {
+      "input": "plain text line\n    - deeper item\n<!-- unclosed\n<?php echo 1; ?>\n<!--\nmulti\nline\n-->\n\tcode with tab",
+      "formatted": "plain text line\n    - deeper item\n\tcode with tab"
+    },
+    {
+      "input": "---\nname: x\n---\npara\n<!-- after para -->\nmore\n",
+      "formatted": "para\nmore"
+    },
+    {
+      "input": "<?php echo 1; ?>\r\n[ref]: http://y.test\r\n[ref]: http://y.test\r\n  - nested item\r\n- item\n  <!-- item comment -->\r\n    <!-- four space -->",
+      "formatted": "<?php echo 1; ?>\n[ref]: http://y.test\n  - nested item\n- item\n  <!-- item comment -->\n    <!-- four space -->"
+    },
+    {
+      "input": "***\r\n***",
+      "formatted": "***\r\n***"
+    },
+    {
+      "input": "  <!-- two space -->\n<br>\nжурнал — 日本語 😀\n> quoted line\n[ref]: http://x.test\n[ref]: http://x.test\n-\ttab after bullet\n1. item\n   <!-- ordered item comment -->",
+      "formatted": "<br>\nжурнал — 日本語 😀\n> quoted line\n[ref]: http://x.test\n[ref]: http://x.test\n-\ttab after bullet\n1. item\n   <!-- ordered item comment -->"
+    },
+    {
+      "input": "## Sub heading\r\n```\nfenced <!-- keep -->\n```\r\n> quoted line",
+      "formatted": "## Sub heading\n```\nfenced <!-- keep -->\n```\n> quoted line"
+    },
+    {
+      "input": "```\nfenced <!-- keep -->\n```\r\n <!-- one space -->\r\nplain text line\r\n<!-- two -->\n<!-- lines -->\r\n    - deeper item",
+      "formatted": "```\nfenced <!-- keep -->\n```\nplain text line\n    - deeper item"
+    },
+    {
+      "input": "---\nname: x\n---\n \n\n",
+      "formatted": ""
+    },
+    {
+      "input": "\t- tab item\n- item\n\n  <!-- loose item comment -->\n# Heading\n> quote <!-- inside quote -->\n<!-- a --> trailing text\n## Sub heading",
+      "formatted": "- tab item\n- item\n\n  <!-- loose item comment -->\n# Heading\n> quote <!-- inside quote -->\n trailing text\n## Sub heading"
+    },
+    {
+      "input": "\n\n<!---->\n\n    indented code\n\n<script>\nvar a = 1;\n</script>\n\n",
+      "formatted": "indented code\n\n<script>\nvar a = 1;\n</script>"
+    },
+    {
+      "input": "---\nname: x\n---\nplain text line\n<script>\nvar a = 1;\n</script>\n___\ntext <!-- inline --> text\n   <!-- three space -->\ntext <!-- inline --> text\n<!DOCTYPE html>\n___\nжурнал — 日本語 😀\n",
+      "formatted": "plain text line\n<script>\nvar a = 1;\n</script>\n___\ntext <!-- inline --> text\n   <!-- three space -->\ntext <!-- inline --> text\n<!DOCTYPE html>\n___\nжурнал — 日本語 😀"
+    },
+    {
+      "input": "[ref]: http://x.test\r\npara\n<!-- after para -->\nmore\r\n- item\n<!-- after item -->\n\n\n",
+      "formatted": "[ref]: http://x.test\npara\nmore\n- item"
+    },
+    {
+      "input": "<!-- a --> trailing text\r\n-\ttab after bullet\r\n\t<!-- tab -->\r\n| a | b |\n|---|---|\n| 1 | 2 |\r\n\r\n  - nested item",
+      "formatted": "trailing text\n-\ttab after bullet\n\t<!-- tab -->\n| a | b |\n|---|---|\n| 1 | 2 |\n\n  - nested item"
+    },
+    {
+      "input": "---\nname: x\n---\nSetext two\n------\n    indented code\npara\n[ref]: http://x.test\n\tcode with tab\n<!-- a --> trailing text\n<!-- unclosed\n",
+      "formatted": "Setext two\n------\n    indented code\npara\n[ref]: http://x.test\n\tcode with tab\n trailing text\n<!-- unclosed"
+    },
+    {
+      "input": "[other]: <http://z.test> \"title\"\n\n[other]: <http://z.test> \"title\"\n\n[ref]: http://y.test\n\n- [Alpha](alpha.md) — hook\n\n[other]: <http://z.test> \"title\"\n\n",
+      "formatted": "[other]: <http://z.test> \"title\"\n\n[other]: <http://z.test> \"title\"\n\n[ref]: http://y.test\n\n- [Alpha](alpha.md) — hook\n\n[other]: <http://z.test> \"title\""
+    },
+    {
+      "input": "[other]: <http://z.test> \"title\"\n\npara\n<!-- after para -->\nmore",
+      "formatted": "[other]: <http://z.test> \"title\"\n\npara\nmore"
+    },
+    {
+      "input": "---\nname: x\n---\n- item\n  <!-- item comment -->\n<!-- two -->\n<!-- lines -->\n- [Alpha](alpha.md) — hook\n~~~js\ntilde fence\n~~~",
+      "formatted": "- item\n  <!-- item comment -->\n- [Alpha](alpha.md) — hook\n~~~js\ntilde fence\n~~~"
+    },
+    {
+      "input": "```\nfenced <!-- keep -->\n```\n\nplain text line\n\n<pre>\n<!-- in pre -->\n</pre>\n\n> quote <!-- inside quote -->\n\n# Heading",
+      "formatted": "```\nfenced <!-- keep -->\n```\n\nplain text line\n\n<pre>\n<!-- in pre -->\n</pre>\n\n> quote <!-- inside quote -->\n\n# Heading"
+    },
+    {
+      "input": "---\n- [Alpha](alpha.md) — hook\n- item\n<!-- after item -->\n    <!-- four space -->\n\t<!-- tab -->\n```\nunclosed fence\n<!--tight-->\n<!--->\n",
+      "formatted": ">"
+    },
+    {
+      "input": "---\n\n>> nested quote\n- item\n\n  <!-- loose item comment -->\n<custom-tag attr=\"v\">\n\n> quote <!-- inside quote -->\n<!-- two -->\n<!-- lines -->\n\n\n",
+      "formatted": "---\n\n>> nested quote\n- item\n\n  <!-- loose item comment -->\n<custom-tag attr=\"v\">\n\n> quote <!-- inside quote -->"
+    },
+    {
+      "input": "\tcode with tab\npara\n<!-- after para -->\nmore\n<!-- comment -->\n    - deeper item\n\n\n",
+      "formatted": "code with tab\npara\nmore\n    - deeper item"
+    },
+    {
+      "input": "\n<custom-tag attr=\"v\">\npara\n<!-- after para -->\nmore\n<div>\nblock\n</div>\n- item\n\n  <!-- loose item comment -->\n-\ttab after bullet\n\n\n",
+      "formatted": "<custom-tag attr=\"v\">\npara\n<!-- after para -->\nmore\n<div>\nblock\n</div>\n- item\n\n-\ttab after bullet"
+    },
+    {
+      "input": "***\r\n <!-- one space -->\r\n    indented code\r\n1. item\n   <!-- ordered item comment -->\r\n\t- tab item\r\n***",
+      "formatted": "***\n    indented code\n1. item\n   <!-- ordered item comment -->\n\t- tab item\n***"
+    },
+    {
+      "input": "<!--\nmulti\nline\n-->",
+      "formatted": ""
+    },
+    {
+      "input": "> quote\n<!-- lazy after quote -->\r\n\t- tab item\r\n- [Alpha](alpha.md) — hook\r\n---",
+      "formatted": "> quote\n\t- tab item\n- [Alpha](alpha.md) — hook\n---"
+    },
+    {
+      "input": "> quoted line\n___\n",
+      "formatted": "> quoted line\n___"
+    },
+    {
+      "input": "| a | b |\n|---|---|\n| 1 | 2 |\n  <!-- two space -->\n> quote\n<!-- lazy after quote -->",
+      "formatted": "| a | b |\n|---|---|\n| 1 | 2 |\n  <!-- two space -->\n> quote"
+    },
+    {
+      "input": "    indented code\n\n<!DOCTYPE html>\n\n\tcode with tab\n\n<div>\nblock\n</div>\n\nжурнал — 日本語 😀\n\n+ plus item\n\n<!-- unclosed\n\n",
+      "formatted": "indented code\n\n<!DOCTYPE html>\n\n\tcode with tab\n\n<div>\nblock\n</div>\n\nжурнал — 日本語 😀\n\n+ plus item\n\n<!-- unclosed"
+    },
+    {
+      "input": "\tcode with tab\n> quoted line\n1. first\n> quoted line\n<div>\nblock\n</div>\n<!-- comment -->",
+      "formatted": "code with tab\n> quoted line\n1. first\n> quoted line\n<div>\nblock\n</div>\n<!-- comment -->"
+    }
+  ]
+}

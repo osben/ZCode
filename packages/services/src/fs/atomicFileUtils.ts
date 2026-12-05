@@ -62,7 +62,7 @@ function getErrorCode(error: unknown): string | undefined {
   return typeof code === "string" ? code : undefined;
 }
 
-/** 路径本身是否存在（lstat，不跟随软链：悬空软链也算存在）。其他错误原样抛出。 */
+/** Whether the path itself exists (lstat, not following symlinks: a dangling symlink also counts as existing). Other errors are rethrown as they are. */
 export async function pathExists(path: string): Promise<boolean> {
   try {
     await lstat(path);
@@ -74,8 +74,8 @@ export async function pathExists(path: string): Promise<boolean> {
 }
 
 /**
- * 同目录临时文件（`.` 开头，扫描会跳过）+ rename，原子替换目标文件；传入 mode 时保留原文件权限位。
- * 写临时文件用 `wx`，不会覆盖已有文件；失败时删除临时文件。不加锁、不重试。
+ * A temporary file in the same directory (starts with `.`, which scans skip) + rename atomically replaces the target file; when mode is passed, the original file's permission bits are kept.
+ * The temporary file is written with `wx`, so it never overwrites an existing file; on failure the temporary file is deleted. No locking and no retries.
  */
 export async function writeFileAtomically(
   path: string,
@@ -161,10 +161,9 @@ async function cleanupStaleTempFilesForTarget(
 }
 
 /**
- * 使用临时文件 + rename 实现原子写入。
- * rename 在同文件系统上是原子的，避免读者看到半份内容；read-modify-write 需由调用方
- * 用 withAtomicFileLock 包住读取、合并及写入，并给内部原子写传 useFileLock: false。
- * 临时文件写在目标文件同目录下，避免 Windows 跨卷 rename 失败。
+ * Perform an atomic write with a temporary file and rename.
+ * rename is atomic on the same filesystem and prevents data-overwrite risks during concurrent read-modify-write operations.
+ * Place the temporary file in the target's directory to avoid cross-volume rename failures on Windows.
  */
 export async function atomicWriteText(
   filePath: string,
@@ -178,9 +177,9 @@ export async function atomicWriteText(
   );
   maybeThrowInjectedFsFault({ operation: "mkdir", path: dir });
   await mkdir(dir, { recursive: true });
-  // Windows 上多个窗口/host process 可能同时保存同一个 task JSON，
-  // 进程内 writeChains 无法覆盖这种抢写，最终在 rename 替换目标文件时高频 EPERM。
-  // 这里用同目录 lock 文件做 ZCode 进程间协作串行化，再保留 rename 重试处理杀软/索引器的短暂占用。
+  // On Windows, multiple windows/host processes may save the same task JSON at once.
+  // In-process writeChains cannot prevent this race, which often causes EPERM when rename replaces the target file.
+  // Use a same-directory lock file to serialize ZCode processes, and retain rename retries for brief antivirus/indexer locks.
   const releaseLock =
     options?.useFileLock === false
       ? null
@@ -191,8 +190,8 @@ export async function atomicWriteText(
           options?.lockMaxWaitMs ?? DEFAULT_LOCK_MAX_WAIT_MS,
         );
   try {
-    // 旧版本或崩溃后的失败 rename 会留下 config.json.*.tmp。
-    // 只清理同一目标文件且超过阈值的临时文件，避免误删另一个进程刚创建的 active temp。
+    // A failed rename from an older version or a crash can leave config.json.*.tmp files behind.
+    // Clean only temporary files for this target that exceed the age threshold, avoiding another process's active temp file.
     await cleanupStaleTempFilesForTarget(
       filePath,
       tempFile,
@@ -201,9 +200,9 @@ export async function atomicWriteText(
     maybeThrowInjectedFsFault({ operation: "writeFile", path: tempFile });
     await writeFile(tempFile, content, "utf-8");
     await options?.beforeRename?.();
-    // Windows Defender、索引服务或另一个窗口可能短暂占用目标 JSON，
-    // 导致原子替换 rename 抛 EPERM/EBUSY/EACCES。这里只对这类临时锁做短暂重试，
-    // 仍然把真实权限问题原样抛出，避免静默丢失会话快照。
+    // Windows Defender, indexing services, or another window may briefly hold the target JSON,
+    // causing the atomic-replace rename to throw EPERM/EBUSY/EACCES. Retry briefly only for these transient locks,
+    // while propagating real permission errors to avoid silently losing a session snapshot.
     const renameFile = () => renameWithRetry(tempFile, filePath, options?.renameRetryDelaysMs);
     if (options?.runRename) {
       await options.runRename(renameFile);
@@ -229,8 +228,8 @@ export async function atomicWriteJson(
 }
 
 /**
- * 配置文件存在但读不出来、不是合法 JSON 或根节点不是对象时抛出。
- * 调用方必须中止写入，把错误交给界面现有的失败反馈。
+ * Thrown when a config file exists but cannot be read, is not valid JSON, or its root node is not an object.
+ * Callers must abort the write and surface the error through the existing failure feedback in the UI.
  */
 export class JsonObjectFileUnreadableError extends Error {
   constructor(
@@ -248,8 +247,10 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * 写入前读取 JSON 对象文件：不存在视为空对象；读失败、JSON 无效或根节点不是对象时抛错。
- * 只读展示路径可以把损坏文件当作空配置，写入路径不行，否则会把整份文件写回成只剩自己的字段。
+ * Reads a JSON object file before writing: a missing file is treated as an empty object; read failures,
+ * invalid JSON, or a non-object root node throw. Read-only display paths may treat a corrupt file as an
+ * empty config; write paths must not, otherwise the whole file would be written back with only the
+ * writer's own fields left in it.
  */
 export async function readJsonObjectFileForUpdate(
   filePath: string,
@@ -282,13 +283,15 @@ export async function readJsonObjectFileForUpdate(
 }
 
 /**
- * `~/.zcode/cli/config.json` 有多个写入方（命令、钩子、技能、MCP、插件、同步导入，以及 CLI 自身），彼此不加锁。
- * 每个写入方都按「写前重读 → 只改自己的字段 → 原子替换」执行：
- * - update 拿到的是读取那一刻磁盘上的内容，只能改自己负责的字段；
- * - 临时文件 + rename 替换，写入中途失败不会留下半截文件；
- * - 不做 rename 重试，失败直接抛给调用方。
- * 已知限制：读取与替换之间没有任何锁。两个写入方同时执行时，后替换的一方会覆盖前一方刚写入的字段
- * （进程内并发同样如此）。见 docs/remote/data-sync.md「写入安全加固」。
+ * `~/.zcode/cli/config.json` has multiple writers (commands, hooks, skills, MCP, plugins, sync import, and
+ * the CLI itself) that do not lock against each other. Every writer follows "re-read before write → change
+ * only its own fields → atomic replace":
+ * - update receives the on-disk content as of the moment of the read and must only change its own fields;
+ * - the temp file + rename replaces the target, so a mid-write failure never leaves a truncated file behind;
+ * - no rename retries; failures propagate directly to the caller.
+ * Known limitation: there is no lock between the read and the replace. When two writers run concurrently,
+ * the one that renames later overwrites the fields the other just wrote (the same applies to in-process
+ * concurrency).
  */
 export async function updateJsonObjectFile(
   filePath: string,

@@ -53,7 +53,7 @@ export class CodingPlanApiKeyError extends Error {
   }
 }
 
-/** CLI 进程内唯一换证入口；保留旧导出名兼容调用方，返回值已是短期 Token。 */
+/** The single token-exchange entry point inside the CLI process; old export name kept for callers, the return value is already a short-term token. */
 export function createCodingPlanApiKeyResolver(
   options: CodingPlanApiKeyResolverOptions,
 ): CodingPlanApiKeyResolver {
@@ -92,9 +92,14 @@ export function createCodingPlanApiKeyResolver(
       });
     if (response.status === 401 && new URL(url).pathname.startsWith("/api/biz/")) {
       const run = execution.getStore();
+      // Upstream 3.15.2 header parity: getCustomerInfo (and team api_keys) send the raw business
+      // token without the Bearer prefix, so a metadata 401 presents it in that form. The
+      // invalidate guard keeps stale-late 401s safe via token object identity.
+      const authorization = new Headers(init.headers).get("Authorization");
       if (
         run?.business &&
-        new Headers(init.headers).get("Authorization") === `Bearer ${run.business.token}`
+        (authorization === run.business.token ||
+          authorization === `Bearer ${run.business.token}`)
       )
         businessTokens.invalidate(run.business);
     }
@@ -174,7 +179,7 @@ export function createCodingPlanApiKeyResolver(
           throw new CodingPlanApiKeyError("project_token_scope_invalidated");
         return result;
       } catch (error) {
-        // 只恢复业务 JWT 的明确 HTTP 401；不把模型 401、403 或网络故障猜成过期。
+        // Refresh only on an explicit HTTP 401 for the business JWT; do not guess expiry from model 401s, 403s, or network failures.
         if (!business || !businessTokens.wasRejected(business)) throw error;
         businessTokens.invalidate(business);
         if (attempt + 1 === maxAttempts) throw error;
@@ -195,7 +200,7 @@ export function createCodingPlanApiKeyResolver(
       () =>
         execution.run(
           {
-            // 单飞属于鉴权 owner，不继承会话 signal 或 context.abortSignal；只保留观测上下文。
+            // The single-flight belongs to the auth owner and inherits no session signal or context.abortSignal; keep only observability context.
             context: runOptions?.context
               ? { trace: runOptions.context.trace, logger: runOptions.context.logger }
               : undefined,
@@ -219,7 +224,7 @@ export function createCodingPlanApiKeyResolver(
   };
 }
 
-/** 仅取消当前调用方的等待；底层 Promise 始终有拒绝处理器，不误伤共享换证。 */
+/** Cancels only the current caller's wait; the underlying Promise always has a rejection handler, so the shared exchange is not harmed. */
 async function waitForProjectToken<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return run();
   signal.throwIfAborted();

@@ -12,6 +12,8 @@ import type {
   PluginHookDetail,
   PluginLoadOutcome,
   PluginManifest,
+  LspServerConfig,
+  ResolvedLspServer,
   PluginUiSurfaceDefinition,
   PluginMetadata,
   PluginPort,
@@ -40,6 +42,11 @@ import {
 } from "./helpers.js";
 import { parsePluginManifest, pluginManifestName } from "./discovery/index.js";
 import { loadPluginMcpServerDefinitions, resolvePluginMcpServers } from "./mcp.js";
+import {
+  loadPluginLspServerDefinitions,
+  resolveLspExtensionConflicts,
+  resolvePluginLspServers,
+} from "./lsp.js";
 import { parsePluginUiSurfaces } from "./ui-surfaces.js";
 import { createHookPluginContext, listPluginHookSources } from "./hook-sources.js";
 import {
@@ -124,7 +131,7 @@ const PRIORITY_STEP = 10;
 /** 插件 skill 根的优先级区间；实时 skill 目录按与启动发现相同的候选顺序分配。 */
 export const PLUGIN_SKILL_ROOT_PRIORITY = { first: FIRST_PLUGIN_PRIORITY, step: PRIORITY_STEP };
 const PLUGIN_DISCOVERY_REBUILD_LIMIT = 3;
-const UNSUPPORTED_COMPONENT_KEYS = ["channels", "lspServers", "outputStyles", "settings"] as const;
+const UNSUPPORTED_COMPONENT_KEYS = ["channels", "outputStyles", "settings"] as const;
 const SUPPORTED_HOOK_EVENTS = new Set<string>(Object.values(HookEventNameValue));
 
 interface PluginHookInspection {
@@ -195,6 +202,9 @@ export class NodePluginAdapter implements PluginPort {
     const commandRoots: CustomCommandRoot[] = [];
     const hooks: PluginLoadOutcome["hooks"] = {};
     const mcpServers: PluginLoadOutcome["mcpServers"] = {};
+    // Collected across plugins, then conflict-resolved once all enabled plugins are known.
+    const lspServers: ResolvedLspServer[] = [];
+    const lspManifestPaths = new Map<string, string>();
     const plugins: PluginMetadata[] = [];
     const seen = new Set<string>();
     const skillRoots: SkillRoot[] = [];
@@ -204,10 +214,10 @@ export class NodePluginAdapter implements PluginPort {
       throwIfAborted(options);
       const loaded = await loadPlugin(candidate, diagnostics, materials);
       if (!loaded) continue;
-      // 内置（官方）插件被「卸载」后只在 user config 写 suppressedBuiltins 标记。这里在发现层
-      // 用插件的权威 id（manifest 名 @ marketplace）过滤，不依赖缓存文件是否已被物理删除——
-      // 这样即便 app 升级遗留了旧版本缓存目录、或会话内 facade 持有过时配置，被卸载的内置插件
-      // 也不会被重新发现。仅作用于 official 源，inline/cache（市场安装）不受影响。
+      // Uninstalling a built-in (official) plugin writes only a suppressedBuiltins marker to user config. Filter it at
+      // discovery time using the plugin's authoritative id (manifest name @ marketplace), without relying on the cache
+      // directory having been physically deleted. This also prevents rediscovery if an app upgrade leaves an old cache
+      // directory or a session facade holds stale config. Apply this only to the official source; inline/cache (marketplace installs) are unaffected.
       if (loaded.source === "official" && request.config.suppressedBuiltins.includes(loaded.id)) {
         continue;
       }
@@ -226,21 +236,24 @@ export class NodePluginAdapter implements PluginPort {
       try {
         warnUnsupportedComponents(loaded, diagnostics);
 
-        // candidate.defaultEnabled 在 candidate 构造时无法访问 plugin id,
-        // 这里再叠加 bootstrap 提供的 "默认开" 名单 (按 `<name>@<marketplace>` 匹配)。
+        // candidate.defaultEnabled cannot access the plugin id while constructing the candidate,
+        // so also apply the bootstrap-provided default-enabled list here (matched by
+        // `<name>@<marketplace>`).
         const candidateDefaultEnabled =
           candidate.defaultEnabled ||
           (request.officialPluginsEnabledByDefault?.has(loaded.id) ?? false);
-        // 待信任的项目插件强制停用：不解析 Hook、MCP、技能、命令，停用插件也不会加载 Agent。
+        // A project plugin awaiting trust is forced disabled: Hook, MCP, skills and commands are not
+        // resolved, and a disabled plugin does not load its Agent either.
         const workspaceTrust = await workspacePlugins.trustOf(request, candidate, loaded);
         const enabled =
           workspaceTrust?.state !== "pending" &&
           resolveEnabled(request.config, loaded.id, candidateDefaultEnabled);
         const dataPath = join(dataRoot, sanitizePluginId(loaded.id));
-        // 只从启用后解析出的 component.mcpServers 生成 mcpServerNames，
-        // 未启用插件的内置 MCP 就会在管理页完全不可见。这里先读取声明名给 UI 只读展示，
-        // 实际 runtime 注入仍只使用 enabled 分支解析出的 component.mcpServers。
+        // Building mcpServerNames only from components resolved after enabling would hide built-in MCP
+        // servers from the management page for disabled plugins. Read the declared names for read-only UI
+        // display; runtime injection still uses only component.mcpServers resolved by the enabled branch.
         const mcpServerDefinitions = await loadPluginMcpServerDefinitions({ diagnostics, loaded });
+        const lspServerDefinitions = loadPluginLspServerDefinitions({ diagnostics, loaded });
         const hooksRunnable = canRunPluginHooks(loaded);
         const hookInspection = await inspectPluginHooks({
           dataPath,
@@ -256,6 +269,7 @@ export class NodePluginAdapter implements PluginPort {
               hookEvents: hooksRunnable ? hookInspection.events : {},
               hookDetails: hookInspection.details,
               loaded,
+              lspServerDefinitions,
               mcpServerDefinitions,
               options: request.config.options[loaded.id] ?? {},
               priority,
@@ -269,13 +283,16 @@ export class NodePluginAdapter implements PluginPort {
           dataPath,
           enabled,
           declaredMcpServerNames,
+          Object.keys(lspServerDefinitions),
           request.config.options[loaded.id] ?? {},
-          // 插件 UI 面板入口（A5）：与启用态无关地解析，禁用插件的入口由 listUiSurfaces 过滤。
+          // Plugin UI panel entry (A5): resolve regardless of enabled state; listUiSurfaces filters entries for disabled plugins.
           parsePluginUiSurfaces({ loaded, declaredMcpServerNames, diagnostics }),
         );
         // 全部解析成功后才合入共享结果，失败的插件不留下部分组件。
         priority += PRIORITY_STEP;
         Object.assign(mcpServers, component.mcpServers);
+        lspServers.push(...component.lspServers);
+        lspManifestPaths.set(loaded.id, loaded.manifestPath);
         mergeHookEvents(hooks, component.hooks);
         skillRoots.push(...component.skillRoots);
         commandRoots.push(...component.commandRoots);
@@ -293,10 +310,16 @@ export class NodePluginAdapter implements PluginPort {
       }
     }
 
+    const lspResolution = resolveLspExtensionConflicts(lspServers, {
+      diagnostics,
+      manifestPathByPluginId: lspManifestPaths,
+    });
+
     return {
       commandRoots,
       diagnostics,
       hooks,
+      lspServers: lspResolution.servers,
       mcpServers,
       plugins,
       skillRoots,
@@ -382,6 +405,7 @@ async function createPluginMetadata(
   dataPath: string,
   enabled: boolean,
   declaredMcpServerNames: string[],
+  declaredLspServerNames: string[],
   configuredOptions: Record<string, string | number | boolean>,
   uiSurfaces: PluginUiSurfaceDefinition[],
 ): Promise<PluginMetadata> {
@@ -410,6 +434,7 @@ async function createPluginMetadata(
     id: loaded.id,
     manifestPath: loaded.manifestPath,
     marketplace: loaded.marketplace,
+    lspServerNames: declaredLspServerNames,
     mcpServerNames: Object.keys(component.mcpServers),
     name: loaded.manifest.name,
     hookDetails: component.hookDetails,
@@ -430,6 +455,7 @@ async function resolveEnabledComponents(input: {
   hookDetails: PluginHookDetail[];
   hookEvents: Partial<Record<HookEventName, HookMatcherConfig[]>>;
   loaded: LoadedPlugin;
+  lspServerDefinitions: Record<string, LspServerConfig>;
   mcpServerDefinitions: Record<string, unknown>;
   options: Record<string, string | number | boolean>;
   priority: number;
@@ -442,6 +468,10 @@ async function resolveEnabledComponents(input: {
     commandRoots: await resolveCommandRoots(input, input.priority + 1),
     hooks: input.hookEvents,
     hookDetails: input.hookDetails,
+    lspServers: resolvePluginLspServers({
+      ...input,
+      definitions: input.lspServerDefinitions,
+    }),
     mcpServers: resolvePluginMcpServers({
       ...input,
       definitions: input.mcpServerDefinitions,
@@ -454,9 +484,10 @@ async function resolveEnabledComponents(input: {
 }
 
 function canRunPluginHooks(_loaded: LoadedPlugin): boolean {
-  // 三方 marketplace 插件 hook 默认放行（与内置/官方一致）。
-  // 上限：放弃了「仅官方可执行 hook」的信任边界，三方插件 hook 会直接执行；
-  // 升级路径：需要逐插件 trust（如 user config 白名单）时，把判断收回这里。
+  // Allow hooks from third-party marketplace plugins by default, matching built-in and official
+  // plugins. This gives up the trust boundary that only official plugins can execute hooks, so
+  // third-party plugin hooks will run directly. If trust needs to be configured per plugin later
+  // (for example, through a user-configured allowlist), move the check back here.
   return true;
 }
 
@@ -822,7 +853,7 @@ async function findManifest(
     return zcodePath;
   }
 
-  // 兼容不同 manifest 目录约定，发现阶段按稳定优先级回退。
+  // Support different manifest directory conventions by trying stable fallbacks during discovery.
   const claudePath = join(rootPath, CLAUDE_MANIFEST_PATH);
   if (await materials.fileExists(claudePath)) {
     return claudePath;
@@ -862,6 +893,7 @@ function emptyOutcome(): PluginLoadOutcome {
     commandRoots: [],
     diagnostics: [],
     hooks: {},
+    lspServers: [],
     mcpServers: {},
     plugins: [],
     skillRoots: [],
@@ -873,6 +905,7 @@ function emptyComponents(hookDetails: PluginHookDetail[] = []): PluginComponents
     commandRoots: [],
     hooks: {},
     hookDetails,
+    lspServers: [],
     mcpServers: {},
     skillCount: 0,
     skillRoots: [],

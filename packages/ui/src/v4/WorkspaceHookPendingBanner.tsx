@@ -31,8 +31,9 @@ import {
 } from "@/store/workspaceHookReviewStore.js";
 import { sendWorkspaceHookCommand } from "@/settings/workspaceHookReviewCommands.js";
 
-// 已读和忽略只属于 renderer 展示状态，不能改写 Runtime admission 或 Trust。
-// 使用同一订阅源，避免同一会话多 pane 的图标显示互相矛盾。
+// Read/dismissed is renderer display state only and must not rewrite Runtime admission or
+// Trust. A single subscription source keeps icons consistent across multiple panes of the same
+// session.
 type ReminderState = "read" | "dismissed";
 const reminderStates = new Map<string, ReminderState>();
 const reminderListeners = new Set<() => void>();
@@ -62,7 +63,8 @@ export interface WorkspaceHookPendingIndicatorProps {
   admission: WorkspaceHookAdmissionInfo | null;
 }
 
-/** composer 权限右侧的待审核提醒；审核动作继续复用原 command binding。 */
+/** Pending-review reminder beside the composer permissions; review actions keep reusing the
+ *  original command binding. */
 export const WorkspaceHookPendingIndicator = memo(function WorkspaceHookPendingIndicator({
   sessionId,
   workspacePath,
@@ -85,9 +87,9 @@ export const WorkspaceHookPendingIndicator = memo(function WorkspaceHookPendingI
 
   const handleReview = useCallback(() => {
     setOpen(false);
-    // 两行式打开设置页：设置 intent 再 open tab（仿 V4ComposerToolbar 的 handleOpenModelProviderSettings）
-    // ZP-20261110-06：worktree 任务的 Hook 从会话 cwd 发现，只传 section 时设置页按项目目录
-    // 发现，看不到 worktree 中待审核的声明。带上项目范围与 cwd，设置页按 cwd 发现（D23）。
+    // Open settings in two steps: set the settings intent, then open the tab (following V4ComposerToolbar's handleOpenModelProviderSettings).
+    // ZP-20261110-06: hooks of a worktree task are discovered from the session cwd; passing only the section makes the settings page
+    // discover from the project directory, so it cannot see declarations awaiting review in the worktree. Pass the project scope and cwd so the settings page discovers by cwd (D23).
     setPendingSettingsSectionIntent("hooks", {
       ...(worktreeCwd
         ? {
@@ -98,8 +100,8 @@ export const WorkspaceHookPendingIndicator = memo(function WorkspaceHookPendingI
     });
     openSettingsTab?.();
 
-    // 通过 command binding 发送 requestWorkspaceHookReview 命令。
-    // 该通道正是为无 pending review interaction 时保留命令通道而设。
+    // Send requestWorkspaceHookReview through the command binding.
+    // This channel exists to preserve command access when there is no pending-review interaction.
     const binding = findWorkspaceHookCommandBinding(
       commandBindings,
       workspacePath,
@@ -117,7 +119,7 @@ export const WorkspaceHookPendingIndicator = memo(function WorkspaceHookPendingI
         "requestWorkspaceHookReview",
         payload,
       ).catch((error) => {
-        // 命令发送失败不阻断导航（容错）——用户已到达设置页，可手动操作。
+        // Command failure does not block navigation — the user has reached settings and can continue manually.
         logger.warn("[workspace-hook-pending] requestWorkspaceHookReview 发送失败", {
           sessionId,
           bundleDigest: admission.bundleDigest,
@@ -227,7 +229,8 @@ export const WorkspaceMcpPendingIndicator = memo(function WorkspaceMcpPendingInd
   const openSettingsTab = useOptionalTabStore((state) => state.openSettingsTab);
   const [open, setOpen] = useState(false);
   const workspaceKey = getWorkspaceKey(workspacePath, workspaceIdentity);
-  // MCP 与 Hook 共用 renderer 订阅机制；类型和工作区参与 key，避免已读/忽略互相覆盖。
+  // MCP and Hook share the renderer subscription machinery; the kind and workspace take part
+  // in the key so read/dismissed states do not overwrite each other.
   const reminderKey = JSON.stringify(["mcp", workspaceKey, sessionId, admission.bundleDigest]);
   const reminderState = useSyncExternalStore(subscribeReminder, () =>
     reminderStates.get(reminderKey),
@@ -301,7 +304,8 @@ export const WorkspaceMcpPendingIndicator = memo(function WorkspaceMcpPendingInd
             disabled={!openSettingsTab}
             onClick={() => {
               setOpen(false);
-              // 导航固定到当前工作区，不能沿用设置页上一次查看的其它目标。
+              // Pin the navigation to the current workspace; do not reuse whatever other target
+              // the settings page last viewed.
               setPendingSettingsPluginIntent("mcps", { scopeKey: workspaceKey });
               openSettingsTab?.();
               logger.info("[workspace-mcp-pending] open settings", { sessionId, workspaceKey });

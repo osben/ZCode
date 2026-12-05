@@ -49,7 +49,7 @@ import { getWorkspaceFileRelativePath } from "@/workspace-file-tree/model.js";
 import { resolveWorkspaceEditorSelection } from "@/lib/workspaceEditorSelection.js";
 import { logger } from "@/logger.js";
 
-// 导出类型供共用时间线以 import type 引用（构建期擦除，不把 open-with 子树带进公开页 bundle）。
+// Export the type for the shared timeline to import as a type (erased at build time, so the open-with subtree is not included in the public-page bundle).
 export type OpenSplitButtonTarget =
   | {
       type: "website";
@@ -74,13 +74,13 @@ interface OpenSplitButtonProps {
   onOpenCodeViewer?: (source: CodeViewerSource) => void;
   hideOpenWithMenu?: boolean;
   openDefaultOnPrimary?: boolean;
-  /** 预览专属的显示选项，追加在统一文件动作之后，不复制文件操作。 */
+  /** Preview-specific display options appended after the unified file actions; do not duplicate file operations. */
   viewMenuItems?: ReactNode;
   stopPropagation?: boolean;
-  /** 整张卡片复用按钮的操作与状态，右键和下拉不会维护两套动作。 */
+  /** The whole card reuses the button's actions and state; context menu and dropdown do not keep a second set. */
   renderCard?: (
     button: ReactNode,
-    /** 卡片主体整卡点击复用主按钮的预览动作与可用状态。 */
+    /** Whole-card click reuses the primary button's preview action and availability. */
     actions: { handlePreview: () => void; canPreview: boolean },
   ) => ReactElement;
 }
@@ -124,9 +124,7 @@ export function OpenSplitButton({
   // 只有落在本机（或 WSL）的文件产物能定位到所在目录：文件卡用自身路径，file:// HTML 用 localPath，
   // localhost 预览只有映射到本轮写出的本机 HTML 时才带 sourcePath；纯网址没有文件可找。
   const revealPath = target.type === "file" ? target.path : (target.localPath ?? target.sourcePath);
-  const canReveal = Boolean(
-    revealPath && fileActions.canRevealInFileManager({ path: revealPath }),
-  );
+  const canReveal = Boolean(revealPath && fileActions.canRevealInFileManager({ path: revealPath }));
   const fileManagerLabel = getFileManagerLabel(intl);
   const handleReveal = () => {
     // macOS / Windows 定位并选中文件；无系统定位能力时 hook 内部回退为打开所在目录。
@@ -176,7 +174,7 @@ export function OpenSplitButton({
     setEditors([]);
     setEditorsLoaded(false);
     setLoadingEditors(false);
-    // 卡片虚拟行重用时旧目标的异步应用结果不能覆盖新目标。
+    // When a virtualized card row is reused, async app results for the old target must not overwrite the new one.
     editorRequest.current += 1;
     return () => {
       editorRequest.current += 1;
@@ -223,8 +221,8 @@ export function OpenSplitButton({
   }, [editorsLoaded, loadingEditors, platform, target, isRemoteSource, fileApplications.load]);
 
   useEffect(() => {
-    // 远端主按钮也需要提前获取可用编辑器；不能等用户先打开下拉才解除禁用。
-    // 每个来源只自动请求一次，失败后仍可由用户打开菜单重试，避免渲染循环重试。
+    // The remote primary button also needs available editors fetched early; do not wait for the user to open the dropdown to enable it.
+    // Auto-request once per source; after a failure the user can still reopen the menu to retry, avoiding render-loop retries.
     if (
       openDefaultOnPrimary &&
       isRemoteSource &&
@@ -287,7 +285,7 @@ export function OpenSplitButton({
       return;
     }
     persistLastSelectedEditorId(editor.id);
-    // 返回失败和 IPC 拒绝都必须有可见反馈，不能只写日志后静默结束。
+    // Both a failed result and an IPC rejection must produce visible feedback, not just a log line that ends silently.
     void platform
       .openInEditor(editor.id, target.path, {
         pathKind: "file",
@@ -333,7 +331,7 @@ export function OpenSplitButton({
     void fileApplications.openDefault();
   };
 
-  // 卡片右键和 Open 下拉共用应用查询与保存动作。
+  // Card context menu and the Open dropdown share app queries and save actions.
   const renderContextActions = () => {
     const Item = ContextMenuItem;
     const Separator = ContextMenuSeparator;
@@ -507,7 +505,7 @@ export function OpenSplitButton({
   );
 }
 
-// 下拉保持紧凑的平铺应用列表，保存副本与路径动作都可以直接发现。
+// The dropdown keeps a compact flat app list; save-copy and path actions stay directly discoverable.
 function OpenSplitButtonDropdownActions({
   target,
   sortedEditors,

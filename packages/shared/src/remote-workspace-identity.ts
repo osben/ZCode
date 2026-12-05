@@ -1,30 +1,31 @@
-// 远程 workspace identity 的统一解析工具（Workspace Identity 约束：构造与解析
-// 必须复用统一工具，禁止业务代码手写拼接/拆解规则）。
-// 构造侧（对偶）：packages/ui/src/lib/remoteWorkspaceHistory.ts 的
-// buildRemoteWorkspaceIdentity —— 格式契约：
+// Unified parser for remote workspace identities (Workspace Identity constraint: both construction and parsing
+// must use this shared utility; business code must not assemble or split the format itself).
+// Construction counterpart: buildRemoteWorkspaceIdentity in packages/ui/src/lib/remoteWorkspaceHistory.ts.
+// Format contract:
 //   remote:ssh:<host>:<port>:<username>:<posixPath>
 //   remote:wsl:<distro>[:<user>]:<posixPath>
 //   remote:docker:<container>:<posixPath>
-// path 段经 normalizeWorkspacePathForIdentity 归一（分隔符 → "/"，去收尾斜杠，
-// 空 → "/"），因此恒以 "/" 开头；authority 各段不含 "/"（host 小写、port 数字、
-// docker 容器名/wsl 发行版名的合法字符集均不含 ":" 与 "/"）。
-// 消费方：CLI v4 createSession 的 workspaceId（远程 pane 里 workspaceKey =
-// identity）需要还原出真实 workspacePath 作为会话 workingDirectory。
+// The path segment is normalized by normalizeWorkspacePathForIdentity (separators become "/", trailing
+// slashes are removed, and an empty path becomes "/"), so it always starts with "/". Authority segments
+// contain no "/" (hosts are lowercase, ports numeric, and valid Docker container / WSL distribution names
+// contain neither ":" nor "/").
+// Consumer: CLI v4 createSession receives workspaceId (workspaceKey = identity in a remote pane) and must
+// recover the real workspacePath for the session workingDirectory.
 import type { RemoteTarget } from "./remoteTarget.js";
 
 export type RemoteWorkspaceIdentityKind = "ssh" | "wsl" | "docker" | "server";
 
 export interface ParsedRemoteWorkspaceIdentity {
   kind: RemoteWorkspaceIdentityKind;
-  /** kind=server 时的稳定 Source Server id。 */
+  /** Stable Source Server id when kind=server. */
   sourceServerId?: string;
-  /** 远端真实路径（posix 归一形态）。 */
+  /** Real path on the remote (posix-normalized form). */
   workspacePath: string;
 }
 
 const REMOTE_IDENTITY_PREFIX = "remote:";
 
-/** authority 必选段数（不含 kind）：ssh = host/port/username，其余远端类型 = 单段。 */
+/** Required authority segments (excluding kind): ssh = host/port/username; all other remote types = one segment. */
 const AUTHORITY_SEGMENTS: Record<RemoteWorkspaceIdentityKind, number> = {
   ssh: 3,
   wsl: 1,
@@ -80,8 +81,8 @@ export function buildServerRemoteWorkspaceIdentity(
 }
 
 /**
- * 统一构造远程 workspace identity。Host、Main 和 UI 禁止自行拼接 authority；
- * `workspacePath` 只在这里归一后进入身份键，实际 IO 仍使用调用方原路径。
+ * Construct a remote workspace identity in one place. Host, Main, and UI must not assemble authority themselves.
+ * `workspacePath` is normalized here only for the identity key; actual I/O continues to use the caller's original path.
  */
 export function buildRemoteWorkspaceIdentity(workspacePath: string, target: RemoteTarget): string {
   const normalizedPath = normalizeWorkspacePathForIdentity(workspacePath);
@@ -106,9 +107,9 @@ export function buildRemoteWorkspaceIdentity(workspacePath: string, target: Remo
 }
 
 /**
- * 解析远程 workspace identity；非法/非远程 identity 返回 null（调用方回落
- * 「按本地 workspacePath 处理」）。只提取 workspacePath——authority 细节
- * （host/port 等）对消费方（CLI 运行在远端机器上）无意义，不透出。
+ * Parse a remote workspace identity; return null for invalid or non-remote identities (the caller falls back
+ * to handling it as a local workspacePath). Extract only workspacePath; authority details (host/port, etc.)
+ * are irrelevant to consumers because the CLI runs on the remote machine, so do not expose them.
  */
 export function parseRemoteWorkspaceIdentity(
   identity: string,
@@ -125,13 +126,15 @@ export function parseRemoteWorkspaceIdentity(
   if (!isRemoteWorkspaceIdentityKind(kind)) {
     return null;
   }
-  // 逐段消费 authority；path 段可能含 ":"（理论上 posix 路径允许），
-  // 因此不能整体 split——按段推进后取剩余整段为 path。
+  // Consume authority one segment at a time; the path can contain ":" (POSIX paths allow it in theory),
+  // so do not split the whole identity. Advance by segment, then take the remainder as the path.
   let cursor = kindEnd + 1;
   let sourceServerId: string | undefined;
   for (let i = 0; i < AUTHORITY_SEGMENTS[kind]; i++) {
-    // SSH 用户名可能含冒号；按单个冒号截断会让连接准入和目录状态读取误报身份非法。
-    // 第三段以绝对路径前的 ":/" 收口，保留原身份字符串及用户名，不改凭据或存量键。
+    // An SSH username may contain colons; cutting at the first single colon would make connection
+    // admission and directory-state reads falsely reject the identity. The third segment ends at the
+    // ":/" before the absolute path, preserving the original identity string and username without
+    // changing credentials or existing keys.
     const separator = kind === "ssh" && i === 2 ? ":/" : ":";
     const next = rest.indexOf(separator, cursor);
     if (next <= cursor) {
@@ -140,9 +143,9 @@ export function parseRemoteWorkspaceIdentity(
     if (kind === "server" && i === 0) sourceServerId = rest.slice(cursor, next);
     cursor = next + 1;
   }
-  // WSL identity 为区分默认用户与显式用户增加了可选 user 段，旧解析器
-  // 仍只消费 distro，导致 user 被误判为路径并让 identity 整体解析失败。远端路径
-  // 必须以 "/" 开头，因此可以无歧义地区分 legacy 无 user 格式与显式 user 格式。
+  // WSL identities added an optional user segment to distinguish the default user from an explicit user.
+  // The old parser consumed only the distro, so it mistook user for the path and rejected the identity.
+  // Remote paths must start with "/", which unambiguously distinguishes the legacy format without user from the explicit-user format.
   if (kind === "wsl" && rest[cursor] !== "/") {
     const userEnd = rest.indexOf(":", cursor);
     if (userEnd <= cursor) {
@@ -158,14 +161,14 @@ export function parseRemoteWorkspaceIdentity(
 }
 
 /**
- * 按 identity 授权的场景（Hook Trust）使用的远程身份：保留调用方远程 identity 的 host 命名空间，
- * 路径一律取实际执行目录 workspacePath。不带 `remote:` 前缀的 identity 返回 null，由调用方按本地规则处理。
+ * Remote identity for scenarios that authorize by identity (Hook Trust): keeps the host namespace of the caller's remote identity
+ * and always takes the path from the actual execution directory workspacePath. An identity without the `remote:` prefix returns null, for the caller to handle by local rules.
  *
- * 修复原因（CR-01）：曾在 identity 路径与执行目录不一致时退回本地裸路径，远程请求可命中本地
- * 已有授权，不同服务器也会落到同一个键。远程 identity 永远不能进入本地命名空间；
- * 路径改用执行目录后，identity 中的 `..` 等非规范写法也不再影响结果。
- * 带 `remote:` 前缀但解析失败的 identity 原样返回（第三轮 CR-01）：它同样不能落入本地命名空间；
- * 原样字符串不可能等于合法远程键或本地路径，只会命中它自己的记录，与修复前对非空 identity 的处理一致。
+ * Fix rationale (CR-01): it used to fall back to a bare local path when the identity path and the execution directory differed, so a remote request could hit an existing
+ * local authorization, and different servers could land on the same key. A remote identity must never enter the local namespace;
+ * with the path taken from the execution directory, non-canonical forms such as `..` in the identity no longer affect the result.
+ * An identity with the `remote:` prefix that fails to parse is returned as is (third-round CR-01): it also cannot fall into the local namespace;
+ * the raw string cannot equal a valid remote key or a local path, so it only hits its own record, consistent with how a non-empty identity was handled before the fix.
  */
 export function remoteWorkspaceTrustIdentity(
   identity: string,
@@ -176,18 +179,45 @@ export function remoteWorkspaceTrustIdentity(
   return hostId === null ? identity : buildRemoteHostWorkspaceIdentity(hostId, workspacePath);
 }
 
-/** identity 是否是远程 workspace identity（可被 parseRemoteWorkspaceIdentity 解析）。 */
+/** Whether the identity is remote and can be parsed by parseRemoteWorkspaceIdentity. */
 export function isRemoteWorkspaceIdentity(identity: string): boolean {
   return parseRemoteWorkspaceIdentity(identity) !== null;
 }
 
-/** 虚拟项目的 host 身份；只在统一 identity 模块裁剪路径，业务层不得自行拆 authority。 */
+/**
+ * Whether the identity claims to be remote by its prefix, even when it does not parse. Callers that
+ * fall back to a local path must check this first: an unparseable remote identity has to fail closed.
+ */
+export function claimsRemoteWorkspaceIdentity(identity: string): boolean {
+  return identity.trim().startsWith(REMOTE_IDENTITY_PREFIX);
+}
+
+/**
+ * Re-point a remote identity at another path on the same remote authority (for example a worktree
+ * of a remote workspace). The path is part of the identity, so the parent identity cannot be reused
+ * verbatim: that would keep the parent path and route the new workspace's sessions to the parent
+ * checkout. Returns null when the identity is not a remote identity.
+ */
+export function rebaseRemoteWorkspaceIdentity(
+  identity: string,
+  workspacePath: string,
+): string | null {
+  const trimmed = identity.trim();
+  const parsed = parseRemoteWorkspaceIdentity(trimmed);
+  if (!parsed) {
+    return null;
+  }
+  const authorityPrefix = trimmed.slice(0, trimmed.length - parsed.workspacePath.length);
+  return `${authorityPrefix}${normalizeWorkspacePathForIdentity(workspacePath)}`;
+}
+
+/** Host identity of a virtual project; only the unified identity module trims the path — business layers must not split the authority themselves. */
 export function remoteHostIdFromWorkspaceIdentity(identity: string): string | null {
   const parsed = parseRemoteWorkspaceIdentity(identity);
   return parsed ? identity.slice(0, -(parsed.workspacePath.length + 1)) : null;
 }
 
-/** 从已登记的 Host 身份构造目录身份；不让业务模块拼接或解析 authority。 */
+/** Build a directory identity from a registered host identity; business modules must not concatenate or parse the authority. */
 export function buildRemoteHostWorkspaceIdentity(hostId: string, workspacePath: string): string {
   const identity = `${hostId}:${normalizeWorkspacePathForIdentity(workspacePath)}`;
   if (remoteHostIdFromWorkspaceIdentity(identity) !== hostId)

@@ -40,14 +40,15 @@ export async function createStdioServices(options: CreateStdioServicesOptions) {
   const env = options.env ?? process.env;
   const authorityModeParseResult = parseServiceAuthorityMode(env);
   const remoteAgentNetwork = resolveRemoteAgentNetworkFromEnv(env);
-  // 旧 stdio 入口也必须在发布 ready 前验证存储，不能在同步到一半时才失败。
-  // cipher 与 createLocalServices 内的凭据服务共用同一路径解析入口。
+  // The stdio entry must also verify storage before it publishes ready, so a failure
+  // cannot surface after sync has already started.
+  // The cipher and the credential service inside createLocalServices share one path resolver.
   const credentialCipherProvider = await createServerCredentialCipher({
     filePath: getCredentialsFilePath(),
     env,
   });
-  // 远程 Desktop 的呈现能力必须从 stdio 入口收到的 authority mode 进入 Services 推导链。
-  // 测试注入 resolver 只用于在 spawn 前观察最终命令，不改变生产默认 resolver。
+  // Remote Desktop presentation capabilities must enter the Services derivation chain through the authority mode received by the stdio entry point.
+  // The test-injected resolver only observes the final command before spawn; it does not change the production default resolver.
   const services = createLocalServices({
     credentialCipherProvider,
     zcodeBuiltinProviderConfigFilePath: options.zcodeBuiltinProviderConfigFilePath,

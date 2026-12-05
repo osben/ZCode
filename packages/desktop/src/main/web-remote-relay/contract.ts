@@ -7,7 +7,8 @@ export type WebRemoteControlRegisteredDevice = NonNullable<
 export interface WebRemoteControlDeviceStorage {
   load(): Promise<WebRemoteControlRegisteredDevice | undefined>;
   save(device: WebRemoteControlRegisteredDevice): Promise<void>;
-  clearLegacy(): Promise<void>;
+  /** Removes pre-V2 pairing material; resolves to true when some was present (re-pair needed). */
+  clearLegacy(): Promise<boolean>;
 }
 
 export interface WebRemoteControlLogin {
@@ -37,7 +38,7 @@ export interface WebRemoteControlDeviceTransportOptions {
   };
   onStateChange(state: WebRemoteControlDeviceTransportState): void;
   onPayload(payload: WebRemoteControlAppPayload): void;
-  /** schema 不认识的 payload；由上层决定是否回 unsupported-action，transport 不理解业务语义。 */
+  /** Payloads the schema does not recognize; the upper layer decides whether to reply unsupported-action — the transport does not understand business semantics. */
   onUnrecognizedPayload?(payload: unknown): void;
   onRawTransportPayload?(payload: unknown): boolean;
   onRawTransportFault?(reasonCode: string): void;

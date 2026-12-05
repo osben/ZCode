@@ -180,7 +180,7 @@ export function createMobileUnreadScenario() {
       viewport: { width, height: 900 },
       isMobile: width < 768,
       hasTouch: width < 768,
-      locale: "zh-CN",
+      locale: "en-US",
     });
     if (staleBootstrap) {
       bootstrapReplay = await replayStaleBootstrapAfterReconnect(context);
@@ -215,7 +215,7 @@ export function createMobileUnreadScenario() {
     await prepareSSHConnectionPage(CASE);
     await ensureUpstreamProviderForE2E({ skipToolbarSelection: true });
     await startNewV4Draft();
-    // 回放种子声明 high/max；未读断言不依赖档位，显式选目录中的 high。
+    // The replay seed declares high/max; unread assertions do not depend on the tier, so explicitly select high from the catalog.
     await selectUpstreamModel();
     await selectUpstreamThoughtLevelValue("high");
     await installHandoffRpcProbe();
@@ -267,7 +267,7 @@ export function createMobileUnreadScenario() {
       };
 
       if (width === 390) {
-        // 桌面手动未读是用户提醒；Web 持续查看同一任务时，断点变化不能伪造离开和返回。
+        // Desktop manual unread is a user reminder; while Web keeps viewing the same task, checkpoint changes must not fabricate a leave-and-return.
         const row = $(`[data-testid=${JSON.stringify(testId(TID_TASK_ITEM, address.taskId))}]`);
         await row.click({ button: "right" });
         let marked = false;
@@ -286,7 +286,7 @@ export function createMobileUnreadScenario() {
             (narrow) => Boolean(document.querySelector('[data-mobile-page="chat"]')) === narrow,
             nextWidth < 768,
           );
-          // 对持久 marker 做有界稳定性断言，捕获 resize 后异步到达的错误已读命令。
+          // Bounded stability assertion on the persistent marker, catching a wrongly-issued read command arriving async after the resize.
           const start = Date.now();
           await browser.waitUntil(
             async () => {
@@ -306,7 +306,7 @@ export function createMobileUnreadScenario() {
       }
 
       await beginDesktopTurn(address, `${CASE}_HOME`);
-      // 远控已隐藏插件市场；宽屏以空草稿离开原任务，仍以实际查看上报而非聊天 DOM 判定。
+      // Remote control hides the plugin market; wide screens leave the original task via an empty draft, and viewing is still judged by the actual view report, not by the chat DOM.
       if (width < 768) await showMobileTaskHome(page);
       else {
         await page.getByTestId(TID_TASK_NEW_BUTTON).first().click();
@@ -320,7 +320,7 @@ export function createMobileUnreadScenario() {
       evidence[`${width}-home`] = { marker: homeMarker, cleared: true };
 
       await beginDesktopTurn(address, `${CASE}_RECONNECT`);
-      // 离开原页会真正关闭relay；返回保留该条浏览器history，不点击任务来代替自动已读。
+      // Leaving the page truly closes the relay; the return keeps that browser history entry and does not click the task in place of auto-read.
       await page.goto("about:blank");
       await waitMobileTaskView(null);
       await releaseControlledReplay("mro03-reconnect");
@@ -343,7 +343,7 @@ export function createMobileUnreadScenario() {
         .first()
         .getAttribute("data-session-id");
       if (!promotedId) throw new Error("MRO03 Web draft did not become a task");
-      // 新未归类草稿可由Host分配新目录，不能复用上一个任务的cwd冒充完整身份。
+      // A new unclassified draft may get a new directory from the Host; reusing the previous task's cwd would not be a full identity.
       const promoted: UnreadTaskAddress = await page.evaluate((taskId) => {
         const tabs = (
           window as Window & {
@@ -379,7 +379,7 @@ export function createMobileUnreadScenario() {
     this.timeout(5 * 60_000);
     if (!artifacts) throw new Error("MRO03 isolated artifacts required");
     if (!backgroundAddress) {
-      // 允许用现有mocha grep单独定位真实可见性场景，仍通过UI建立自己的任务前置。
+      // Allows locating the real-visibility scenario alone with the existing mocha grep, still setting up its own task prerequisites through the UI.
       await prepareSSHConnectionPage(CASE);
       await ensureUpstreamProviderForE2E({ skipToolbarSelection: true });
       await startNewV4Draft();

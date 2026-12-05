@@ -1,17 +1,18 @@
 /**
- * workflow 内的模型侧错误策略表。
+ * Policy table for model-side errors within workflows.
  *
- * 分类器（failure-classifier.ts）回答的是「主对话要不要自动重试」；这张表回答的是
- * 「workflow 要不要停下来找人」。两张表在 3008/3009/3010（并发上限）上答案相反，这正是
- * 本模块存在的理由：workflow 子代理与工具侧请求持有无上限重试预算（`modelRetryBudget`），
- * 在它们身上，只有**确定性的、需要人来解决的**错误才值得停下 run；其余一切（TLS、5xx、限流、
- * 网络错误）一律在内重试，靠 stall 通知做逃生口。分类器不认识的业务码是例外：同一次请求里它
- * **连续**出现到 {@link WORKFLOW_UNRECOGNIZED_CODE_MAX_CONSECUTIVE} 次，就停下。
+ * The classifier (failure-classifier.ts) answers "should the main conversation retry automatically"; this table answers
+ * "should the workflow stop and wait for a human". The two tables give opposite answers on 3008/3009/3010 (concurrency
+ * limits), and that is exactly why this module exists: workflow subagents and tool-side requests hold an unbounded
+ * retry budget (`modelRetryBudget`), so only **deterministic, human-required** errors are worth stopping the run; everything
+ * else (TLS, 5xx, rate limits, network errors) retries in-budget with the stall notification as the escape hatch. The
+ * exception is business codes the classifier does not recognize: once they appear **consecutively**
+ * {@link WORKFLOW_UNRECOGNIZED_CODE_MAX_CONSECUTIVE} times within one request, stop.
  *
- * runner（attempt 循环的重试闸门）与 bootstrap driver（把 reject 归成 stopRun / askFailed）
- * 共用**同一个**函数：runner 判 retry 的失败绝不会以 stop 到 driver；runner 判 stop 的失败
- * 到 driver 时策略表必判 stop（同一函数、同一输入——连续计数随 adapter 错误的
- * `unrecognizedCodeStreak` 带过去）。
+ * The runner (the retry gate of the attempt loop) and the bootstrap driver (which folds rejects into stopRun / askFailed)
+ * share **the same** function: a failure the runner rules retry never reaches the driver as a stop; a failure the runner
+ * rules stop is always ruled stop by the policy table when it reaches the driver (same function, same input — the
+ * consecutive count travels with the adapter error's `unrecognizedCodeStreak`).
  */
 
 import { ModelErrorCode, ModelFailureReason } from "@zcode/contracts";
@@ -20,7 +21,7 @@ import { isRetryableFailure } from "./failure-classifier.js";
 import type { ModelRetryBudget } from "@zcode/contracts";
 import { isUnboundedRetryBudget } from "./retry-budget.js";
 
-/** `ProviderStop` 的判定键：通知文案表按它选句子（不是按 reason）。 */
+/** Classification key for `ProviderStop`; the notification copy table selects text by this key, not reason. */
 export type WorkflowProviderStopKind =
   | "auth"
   | "not_configured"
@@ -30,10 +31,11 @@ export type WorkflowProviderStopKind =
   | "other";
 
 /**
- * 配额类业务码（Stop 集的一行）。与 failure-provider-business-codes.ts 的
- * TERMINAL_RATE_LIMIT_MAPPING 有意**分开维护**：那张表决定主对话不自动重试，这张表决定
- * workflow 停下来等配额重置 / 充值。1005 在分类器里是 invalid_request，这里必须先按码判
- * 配额再看 reason。
+ * Quota-related business codes (one row in the Stop set). Intentionally maintained **separately**
+ * from TERMINAL_RATE_LIMIT_MAPPING in failure-provider-business-codes.ts: that table decides whether
+ * the main conversation retries automatically; this table decides whether a workflow stops and waits
+ * for a quota reset/top-up. The classifier labels 1005 as invalid_request, so this table must check
+ * the code before the reason.
  */
 export const WORKFLOW_QUOTA_PROVIDER_CODES: ReadonlySet<string> = new Set([
   "1005",
@@ -57,18 +59,21 @@ export const WORKFLOW_QUOTA_PROVIDER_CODES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * 分类器不认识的业务码（reason = unknown 且带业务码）在同一次请求里**连续**出现的上限，含首次。
+ * Cap on how many times an unrecognized business code (reason = unknown with a business code) may appear
+ * **consecutively** within one request, counting the first occurrence.
  *
- * 根因（2026-10-16 事故）：服务端对一批账号确定性地返回 1113，分类器不认识它，workflow 无上限
- * 预算于是一直重试，run 永远挂着、只剩 stall 通知。不认识的码可能是瞬态的，所以不首次即停；
- * 同一次请求里连续 10 次都是不认识的码（全是它时退避后约 6 分钟），就当它是确定性的，以 kind
- * `other` 停下（可 Resume）。数的是**连续**出现，不是尝试次数：中间夹一次别的失败（网络错误、
- * 5xx、限流）就从零重数——「9 次网络错误后来一次未知码」只算 1 次，不该停（MR !3072 评审）。
- * 与主对话的 `DEFAULT_MAX_RETRIES = 10` 同量级。
+ * Root cause (2026-10-16 incident): the server deterministically returned 1113 for a batch of accounts; the
+ * classifier did not know it, so the workflow's unbounded budget kept retrying and the run hung forever with only
+ * stall notifications. An unrecognized code may be transient, so it does not stop on first sight; 10 consecutive
+ * unrecognized codes within one request (about 6 minutes with backoff when it is the only failure) are treated as
+ * deterministic and the run stops with kind `other` (resumable). What is counted is **consecutive** occurrence, not
+ * attempts: any other failure in between (network error, 5xx, rate limit) resets the count — "9 network errors then
+ * one unknown code" counts as 1 and must not stop (MR !3072 review).
+ * Same order of magnitude as the main conversation's `DEFAULT_MAX_RETRIES = 10`.
  */
 export const WORKFLOW_UNRECOGNIZED_CODE_MAX_CONSECUTIVE = 10;
 
-/** 这一次失败是不是「分类器不认识的业务码」：reason = unknown 且带 provider 业务码。 */
+/** Whether this failure is a "business code the classifier does not recognize": reason = unknown with a provider business code. */
 export function isUnrecognizedProviderCodeFailure(
   failure: Pick<ClassifiedModelFailure, "reason">,
   providerCode: string | undefined,
@@ -77,8 +82,9 @@ export function isUnrecognizedProviderCodeFailure(
 }
 
 /**
- * runner 每次失败后更新连续计数：这一次仍是不认识的业务码就 +1，否则清零。计数只活在一次请求的
- * attempt 循环里（成功即结束循环），runner 把它传给策略表，并随 adapter 错误带给 driver。
+ * The runner updates the consecutive count after each failure: +1 if this failure is again an unrecognized business
+ * code, otherwise reset to zero. The count lives only inside one request's attempt loop (success ends the loop); the
+ * runner passes it to the policy table and carries it to the driver on the adapter error.
  */
 export function nextUnrecognizedCodeStreak(
   previous: number,
@@ -88,7 +94,7 @@ export function nextUnrecognizedCodeStreak(
   return isUnrecognizedProviderCodeFailure(failure, providerCode) ? previous + 1 : 0;
 }
 
-/** 「provider 没配好 / 选型无效」一族的 ModelErrorCode（reason 不一定是 provider_not_configured）。 */
+/** ModelErrorCode values for "provider misconfigured / invalid selection" (reason is not always provider_not_configured). */
 const NOT_CONFIGURED_ERROR_CODES: ReadonlySet<string> = new Set([
   ModelErrorCode.ProviderNotFound,
   ModelErrorCode.ProviderNotConfigured,
@@ -100,16 +106,17 @@ const NOT_CONFIGURED_ERROR_CODES: ReadonlySet<string> = new Set([
 export type WorkflowModelFailurePolicy =
   | { decision: "retry" }
   | { decision: "stop"; kind: WorkflowProviderStopKind }
-  /** core 已压缩失败才会到这里：节点以 `ContextLimit` 失败，脚本可 catch，未 catch 则 errored。 */
+  /** Reached only after core compression failed: the node fails with `ContextLimit`, which a script can catch; otherwise it is errored. */
   | { decision: "context_exceeded" }
   | { decision: "cancelled" };
 
 /**
- * 策略表本体。输入是分类器的结果（只读 code / reason / retryable）、provider 业务码，以及
- * 不认识的业务码在同一次请求里连续出现了几次、含这一次（缺省 1；只有不认识的业务码读它，见
- * {@link nextUnrecognizedCodeStreak}）。
- * 顺序有意义：取消最先（它不是错误）；配额按**码**判，先于 reason（1005 的 reason 是
- * invalid_request）；其余按 reason / code；表外一切 = retry。
+ * The policy table itself. Inputs are the classifier's result (reads only code / reason / retryable), the provider
+ * business code, and how many times the unrecognized business code has appeared consecutively within this request,
+ * counting this one (default 1; only unrecognized business codes read it, see
+ * {@link nextUnrecognizedCodeStreak}).
+ * Order matters: cancellation first (it is not an error); quota is decided by **code** before reason (1005's reason
+ * is invalid_request); the rest by reason / code; everything outside the table = retry.
  */
 export function resolveWorkflowModelFailurePolicy(
   failure: Pick<ClassifiedModelFailure, "code" | "reason" | "retryable">,
@@ -132,8 +139,9 @@ export function resolveWorkflowModelFailurePolicy(
   }
   if (failure.reason === ModelFailureReason.ContextExceeded)
     return { decision: "context_exceeded" };
-  // 「请求无效」只认 provider 对**请求**的拒绝（3001、HTTP 400/422）。`invalid_model_response`
-  // 也被分类器标成 invalid_request，但那是**响应**解析失败——再问一次很可能就好，归 retry。
+  // "Invalid request" means only a provider rejection of the **request** (3001, HTTP 400/422).
+  // `invalid_model_response` is also classified as invalid_request, but it is a **response** parsing
+  // failure that may succeed on retry, so classify it as retry.
   if (
     failure.reason === ModelFailureReason.InvalidRequest &&
     failure.code !== ModelErrorCode.InvalidModelResponse
@@ -150,9 +158,10 @@ export function resolveWorkflowModelFailurePolicy(
 }
 
 /**
- * runner 重试闸门的替换点：有界预算照旧读分类器的 `retryable`（主对话一字不动）；无上限
- * 预算（workflow 流量）改读策略表——`retry` 即可重试，`stop` / `context_exceeded` 不重试。
- * 取消由调用方在此之前单独短路（两处 runner 都已如此）。
+ * Replacement point for the runner retry gate: bounded budgets continue to use the classifier's
+ * `retryable` (main conversation behavior remains unchanged); unbounded budgets (workflow traffic)
+ * use this policy table — `retry` retries, while `stop` / `context_exceeded` do not. Callers handle
+ * cancellation separately beforehand (both runners already do so).
  */
 export function retryAllowedByFailurePolicy(
   failure: ClassifiedModelFailure,
@@ -167,30 +176,31 @@ export function retryAllowedByFailurePolicy(
   );
 }
 
-/** driver 侧从 adapter 错误读出的事实：策略裁决 + 拼 `ProviderStopDetails` 要的字段。 */
+/** Facts read from an adapter error on the driver side: policy decision and fields needed to construct `ProviderStopDetails`. */
 export interface WorkflowModelFailureInspection {
   policy: WorkflowModelFailurePolicy;
-  /** contracts `ModelFailureReason` 的值。 */
+  /** Value from contracts `ModelFailureReason`. */
   reason: string;
   providerCode?: string;
   providerId?: string;
   modelId?: string;
-  /** adapter 错误的 message（映射过的业务码下就是 provider 原文）。 */
+  /** Adapter error message (for mapped business codes, this is the original provider text). */
   rawMessage?: string;
   /**
-   * 配额类时的重置时刻（epoch ms）：Retry-After 优先，否则读 provider 原文（{@link parseQuotaResetAt}）。
-   * 两种来源都要落在 {@link isPlausibleQuotaResetAt} 的窗口里。
+   * Reset time for quota stops (epoch ms): Retry-After wins, otherwise parsed from the provider's raw text ({@link parseQuotaResetAt}).
+   * Both sources must fall inside the {@link isPlausibleQuotaResetAt} window.
    */
   resetAt?: number;
 }
 
-/** 额度重置时刻的合理窗口：过去一天（时钟偏差）到未来 35 天（周、月额度）。窗口外的值不可信。 */
+/** Plausible window for a quota reset time: one day in the past (clock skew) to 35 days ahead (weekly/monthly quotas). Values outside the window are untrusted. */
 const QUOTA_RESET_PAST_TOLERANCE_MS = 24 * 60 * 60 * 1000;
 const QUOTA_RESET_MAX_AHEAD_MS = 35 * 24 * 60 * 60 * 1000;
 
 /**
- * 重置时刻是否落在合理窗口里。Retry-After 与原文两种来源共用这一处判据：异常或恶意的
- * header（例如几年的秒数）不能比原文更容易把一个荒谬的时刻写进停止记录（MR !3072 评审 SG-01）。
+ * Whether the reset time falls inside the plausible window. One shared criterion for both Retry-After and raw-text
+ * sources: an abnormal or malicious header (e.g. seconds spanning years) must not write an absurd time into the stop
+ * record any more easily than the raw text could (MR !3072 review SG-01).
  */
 export function isPlausibleQuotaResetAt(at: number, now: number): boolean {
   return (
@@ -199,20 +209,21 @@ export function isPlausibleQuotaResetAt(at: number, now: number): boolean {
     at <= now + QUOTA_RESET_MAX_AHEAD_MS
   );
 }
-/** 原文里的重置时刻，如「您的限额将在 2026-10-15 18:50:42 重置」（1308 / 1310 / 1316 等）。 */
+/** Reset time in the raw text, e.g. "您的限额将在 2026-10-15 18:50:42 重置" (codes 1308 / 1310 / 1316 etc.). */
 const QUOTA_RESET_TIME_PATTERN = /(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/u;
-/** 只在原文确实在说「重置」时才读时间，避免把别的时间戳当成重置时刻。 */
+/** Read the time only when the raw text is actually about a "reset" (重置), so other timestamps are not mistaken for the reset time. */
 const QUOTA_RESET_WORD_PATTERN = /重置|reset/iu;
 /**
- * 文案来自 bigmodel 服务端，时间不带时区，按北京时间解释。依据（2026-10-15 线上样本）：
- * `[1308][…您的限额将在 2026-10-15 18:50:42 重置。][20261015175300…]`——同一条原文里请求 id 的
- * 时间前缀是 17:53:00，与用户所在的北京时间一致，重置时刻落在其后一小时内。
+ * The copy comes from the bigmodel server; its times carry no timezone and are interpreted as Beijing time. Evidence
+ * (2026-10-15 production sample):
+ * `[1308][…您的限额将在 2026-10-15 18:50:42 重置。][20261015175300…]` — the request id's time prefix in the same
+ * raw text is 17:53:00, matching the user's Beijing time, and the reset time falls within the following hour.
  */
 const QUOTA_RESET_TIME_UTC_OFFSET = "+08:00";
 
 /**
- * 从额度错误的 provider 原文里读出重置时刻（epoch ms）。读不出、或落在合理窗口外时返回
- * undefined——宁可不填，也不让 workflow 在一个荒谬的时刻自动续跑。
+ * Read the reset time (epoch ms) from a quota error's provider raw text. Returns undefined when it cannot be parsed
+ * or falls outside the plausible window — better left unset than letting a workflow auto-resume at an absurd time.
  */
 export function parseQuotaResetAt(message: string, now: number): number | undefined {
   if (!QUOTA_RESET_WORD_PATTERN.test(message)) return undefined;
@@ -223,9 +234,10 @@ export function parseQuotaResetAt(message: string, now: number): number | undefi
 }
 
 /**
- * 按**形状**读 adapter 错误（`AiSdkModelAdapterError`：`name` + `context.reason` …），直接或
- * 一层 `cause` 之内；bootstrap 与 adapters 之间可能存在两份类定义（dist 边界），形状不会漂。
- * 不是模型层错误时返回 undefined（driver 照旧归成 DriverError）。
+ * Read an adapter error by **shape** (`AiSdkModelAdapterError`: `name` + `context.reason` …), either
+ * directly or one `cause` deep. bootstrap and adapters may have separate class definitions across
+ * the dist boundary, but the shape remains stable. Return undefined for non-model errors (the driver
+ * continues to classify them as DriverError).
  */
 export function inspectWorkflowModelFailure(
   error: unknown,
@@ -238,8 +250,8 @@ export function inspectWorkflowModelFailure(
   const reason = stringValue(context.reason);
   if (reason === undefined) return undefined;
   const providerCode = codeValue(context.providerCode);
-  // runner 放弃时不认识的业务码已连续出现几次（runner 随 toAdapterError 写进 context）：与 runner
-  // 闸门读同一个数。
+  // How many consecutive unrecognized business codes had appeared when the runner gave up (the runner writes it into
+  // context via toAdapterError): the same number the runner's gate reads.
   const unrecognizedCodeStreak =
     typeof context.unrecognizedCodeStreak === "number" ? context.unrecognizedCodeStreak : undefined;
   const policy = resolveWorkflowModelFailurePolicy(
@@ -260,9 +272,10 @@ export function inspectWorkflowModelFailure(
   if (modelId !== undefined) inspection.modelId = modelId;
   if (message.length > 0) inspection.rawMessage = message;
   if (policy.decision === "stop" && policy.kind === "quota") {
-    // Retry-After 是 provider 给的相对时长，最准；没有、或算出的时刻落在合理窗口外时，退到原文里的
-    // 绝对时刻。重置时刻是自动续跑的唯一依据（bootstrap 的 dynamic-workflow-quota-resume.ts），两者
-    // 都没有就不续跑、只通知。
+    // Retry-After is a relative duration from the provider and the most accurate; when absent, or when the computed
+    // time falls outside the plausible window, fall back to the absolute time in the raw text. The reset time is the
+    // sole basis for auto-resume (dynamic-workflow-quota-resume.ts in bootstrap); with neither source, do not resume,
+    // just notify.
     const now = Date.now();
     const fromHeader =
       typeof retryAfterMs === "number" &&
@@ -302,7 +315,7 @@ function stringValue(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-/** provider 业务码可能是数字（响应体原样）也可能是字符串；统一成字符串键。 */
+/** Provider business codes may be numbers (as preserved from the response body) or strings; normalize them to string keys. */
 function codeValue(value: unknown): string | undefined {
   if (typeof value === "number" && Number.isFinite(value)) return String(Math.trunc(value));
   return stringValue(value);

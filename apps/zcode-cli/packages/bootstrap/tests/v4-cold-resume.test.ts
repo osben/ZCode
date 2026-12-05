@@ -2,19 +2,20 @@ import { mcpUiInstances } from "../src/zcode-protocol/mcp-ui/instances.js";
 import { createMcpUiHandlers } from "../src/zcode-protocol/mcp-ui/index.js";
 import { createExampleSessionAccess } from "../src/zcode-protocol/mcp-ui/contract.example.js";
 import { DatabaseSync } from "node:sqlite";
-// M5 冷恢复（打开历史会话）验收网：CLI 重启后内存注册表为空，v4 订阅历史会话
-// 必须经 host.resumePersistedSession 把 record 拉起来，而不是抛
-// "Session is not active"（真 bug：桌面重启后点侧栏历史会话永远"连接中"）。
+// M5 cold resume (opening a historical session) acceptance net: after a CLI restart the in-memory
+// registry is empty, and a v4 subscription to a historical session must bring the record up via
+// host.resumePersistedSession instead of throwing "Session is not active" (real bug: after a
+// desktop restart, clicking a sidebar history session stayed "connecting" forever).
 //
-// 两层覆盖：
-// - gateway 单元（stub host）：单飞幂等 / 完整事件日志 hydration 路径 /
-//   notFound vs resumeFailed 错误分型 / 宿主未实现钩子的退化行为。
-// - 集成（真 sqlite sessionStore + ZCodeProtocolAgentServer + binder）：
-//   写 transcript → 关库重开（模拟 CLI 重启，context.sessions 为空）→
-//   v4 subscribe → snapshot 含历史行（transcript 合成路径）→ sendText 再发一轮成功；
-//   restoreWarning 语义保真（workspace 无可用模型时 sendText 被拒）；
-//   store 无此会话 → fault.subscribe.sessionNotFound。
-import { mkdtemp, rm } from "node:fs/promises";
+// Two layers of coverage:
+// - Gateway unit (stub host): single-flight idempotency / full event-log hydration path /
+//   notFound vs resumeFailed error discrimination / degraded behavior when the host hook is unimplemented.
+// - Integration (real sqlite sessionStore + ZCodeProtocolAgentServer + binder):
+//   write transcript → close and reopen the db (simulating a CLI restart, context.sessions empty) →
+//   v4 subscribe → snapshot contains historical rows (transcript synthesis path) → sendText runs another turn successfully;
+//   restoreWarning semantics preserved (sendText rejected when the workspace has no usable model);
+//   session missing from store → fault.subscribe.sessionNotFound.
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { PassThrough } from "node:stream";
 import { join } from "node:path";
@@ -88,7 +89,7 @@ import {
 } from "../../adapters/tests/fixtures/session-transaction-race.js";
 import { answerReplyLanguageRequest } from "./helpers/fake-host-requests.js";
 
-// ── gateway 单元层（stub host，模式对齐 v4-gateway.test.ts）──────────────────
+// ── Gateway unit layer (stub host, patterns aligned with v4-gateway.test.ts) ──────────
 
 interface ColdHostStub {
   sessions: Set<string>;
@@ -111,7 +112,7 @@ function makeColdHost(): ColdHostStub {
     resumeCalls: [],
     debugMessages: [],
     resumeThoughtLevels: [],
-    // 默认打桩：恢复成功 = 会话进入内存注册表（对应 binder 的 resumeSession 建 record）。
+    // Default stub: resume success = the session enters the in-memory registry (matching the binder's resumeSession creating the record).
     resumeImpl: async (sessionId) => {
       host.sessions.add(sessionId);
       return { status: "resumed" };
@@ -290,7 +291,6 @@ describe("v4 冷恢复（gateway 单元）", () => {
             contextWindow: {
               usedTokens: 29908,
               maxTokens: 1_000_000,
-              autoCompactThresholdTokens: null,
             },
           },
         };
@@ -323,6 +323,15 @@ describe("v4 冷恢复（gateway 单元）", () => {
         usedTokens: 730,
         maxTokens: 500_000,
       });
+      expect(
+        result.initialFrame.payload.snapshot.usage.contextWindow?.autoCompactThresholdTokens,
+      ).toBeNull();
+      expect(result.initialFrame.payload.snapshot.usage.contextWindow).not.toHaveProperty(
+        "autoCompactThresholdAuthoritative",
+      );
+      expect(result.initialFrame.payload.snapshot.usage.contextWindow).not.toHaveProperty(
+        "microcompactThresholdTokens",
+      );
       expect(getSessionUsageSeed).not.toHaveBeenCalled();
     } finally {
       release.resolve();
@@ -338,8 +347,9 @@ describe("v4 冷恢复（gateway 单元）", () => {
     let simulateWireProjectionBuild = false;
     const gateway = makeColdGateway(host, {
       now: () => {
-        // publisher 构建 initial frame 时会写 sentAt；借该公开时钟缝隙推进 monotonic clock，
-        // 可确定性验证构建耗时是否包含在 initialFrameEncodeMs，而不依赖真实 CPU 速度。
+        // The publisher writes sentAt while building the initial frame; use that public clock seam
+        // to advance the monotonic clock, deterministically verifying whether build time is
+        // included in initialFrameEncodeMs without depending on real CPU speed.
         if (simulateWireProjectionBuild) monotonicTime += 25;
         return 1_700_000_999_000;
       },
@@ -384,8 +394,9 @@ describe("v4 冷恢复（gateway 单元）", () => {
     const resumeEntered = deferred();
     const resumeGate = deferred();
     host.resumeImpl = async (sessionId) => {
-      // production 在 app.resume() 前先注册 record；第二个订阅此时会观察到 live，
-      // 但仍必须加入 activation flight，不能用空 materialization 抢跑 hydration。
+      // Production registers the record before app.resume(); a second subscription at that point
+      // observes live but must still join the activation flight — it cannot race ahead of
+      // hydration with an empty materialization.
       host.sessions.add(sessionId);
       resumeEntered.resolve();
       await resumeGate.promise;
@@ -415,7 +426,7 @@ describe("v4 冷恢复（gateway 单元）", () => {
       clientMode: "web-remote-replayable",
       connectionId: "conn-cold-2",
     });
-    // 等真实恢复进入 barrier 后再放行，避免依赖内部 Promise 链的 microtask 层数。
+    // Wait until the real resume reaches the barrier before releasing, avoiding dependence on the internal Promise chain's microtask depth.
     await resumeEntered.promise;
     resumeGate.resolve();
 
@@ -442,7 +453,7 @@ describe("v4 冷恢复（gateway 单元）", () => {
     const queryCommandId = "cmd-query-cold-ready";
     let discardedReady = false;
     host.resumeImpl = async (sessionId) => {
-      // 复现 production：record 先入册，遗留 admitted input 在 resume 收尾时才变成 discarded。
+      // Reproduces production: the record registers first, and leftover admitted input becomes discarded only at resume finalization.
       host.sessions.add(sessionId);
       resumeStarted.resolve();
       await resumeGate.promise;
@@ -687,14 +698,14 @@ describe("v4 冷恢复（gateway 单元）", () => {
     expect(failure).toBeInstanceOf(V4SubscribeSessionUnavailableError);
     const typed = failure as V4SubscribeSessionUnavailableError;
     expect(typed.reasonCode).toBe("fault.subscribe.sessionNotFound");
-    // renderer 订阅错误块直显 message → reasonCode 必须随文透出。
+    // The renderer's subscription error block shows the message directly → the reasonCode must surface in the text.
     expect(typed.message).toContain("fault.subscribe.sessionNotFound");
   });
 
   it("record 入册前恢复失败：保留原始 cause，并释放 rejected READY entry", async () => {
     const host = makeColdHost();
     host.resumeImpl = async () => {
-      // 只代表 production 中 record 入册前的失败；入册后的 lifecycle 恢复不属于 READY 的职责。
+      // Represents only a pre-registration failure in production; post-registration lifecycle recovery is not READY's responsibility.
       throw new Error("sqlite is on fire");
     };
     const gateway = makeColdGateway(host);
@@ -711,7 +722,7 @@ describe("v4 冷恢复（gateway 单元）", () => {
     expect(host.errors.some((entry) => entry.scope === "v4.subscribe.resume")).toBe(true);
     expect(host.resumeCalls).toEqual(["sess-cold"]);
 
-    // 这里只证明 rejected READY promise 没被缓存；不宣称 record 入册后的 activation 可自动重试。
+    // This only proves the rejected READY promise is not cached; it does not claim that post-registration activation auto-retries.
     host.resumeImpl = async (sessionId) => {
       host.sessions.add(sessionId);
       return { status: "resumed" };
@@ -797,7 +808,7 @@ describe("v4 冷恢复（gateway 单元）", () => {
   });
 });
 
-// ── 集成层（真 sqlite store + ZCodeProtocolAgentServer + binder）─────────────
+// ── Integration layer (real sqlite store + ZCodeProtocolAgentServer + binder) ─────────────
 
 const WORKSPACE_PATH = "/workspace/cold-resume";
 const workspace = { workspacePath: WORKSPACE_PATH, workspaceKey: WORKSPACE_PATH };
@@ -893,7 +904,7 @@ async function saveAssistantTextMessage(
   });
 }
 
-/** 冷恢复集成用最小 fake app（子集自 zcode-protocol.test.ts createFakeApp）。 */
+/** Minimal fake app for cold-resume integration (subset of zcode-protocol.test.ts createFakeApp). */
 interface ColdFakeAppProbe {
   getWorkflowActivityHistory?: ZCodeApp["getWorkflowActivityHistory"];
   pluginDiscoveryInputs?: boolean[];
@@ -1033,14 +1044,19 @@ function createColdFakeApp(
     },
     runtime: {
       beginShutdown: () => undefined,
-      // TTL pool 在 resident 未超水位时也要读取权威 idle facts；冷恢复 fake 必须和
-      // 生产 runtime 一样显式声明没有前台或后台工作，不能再依赖旧容量分支短路。
+      // The TTL pool reads authoritative idle facts even when residents are under the watermark;
+      // the cold-resume fake must declare no foreground/background work explicitly, like the
+      // production runtime — no more relying on the old capacity-branch short-circuit.
       hasActiveOrQueuedTurnWork: () => false,
       hasRunningBackgroundTasks: () => false,
       hasResidencyBlockingWork: () => false,
-      // 合并后 sendText 的 afterLegacyStateMutation 会经 auto-drain 读前台执行位；
-      // 与上面同一条论证：fake 必须显式声明没有前台工作，而不是让属性缺席变成 TypeError。
+      // After the merge, sendText's afterLegacyStateMutation reads the foreground execution slot
+      // via auto-drain; same argument as above: the fake must explicitly declare no foreground
+      // work rather than letting the missing property become a TypeError.
       getActiveForegroundExecutionId: () => undefined,
+      getExecutionWorktree: () => options?.runtimeConfig?.executionWorktree ?? null,
+      // The session index reads the incognito marker from the runtime; the fake reports the configured profile.
+      isIncognito: () => Boolean(options?.runtimeConfig?.incognito),
       getSessionModelSelection: () => {
         const separator = model.indexOf("/");
         return {
@@ -1197,7 +1213,7 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
     await rm(tempRoot, { force: true, recursive: true });
   });
 
-  /** 第一段人生：往 store 写入一段 user/assistant transcript 后关库（模拟 CLI 退出）。 */
+  /** First incarnation: write a user/assistant transcript to the store, then close the db (simulating a CLI exit). */
   async function seedPersistedSession(
     dbPath: string,
     workspaceIdentity?: WorkspaceId,
@@ -1208,6 +1224,7 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
       | "workflow_child"
       | "nested_workflow_child"
       | "selection_side_chat" = "interactive",
+    executionWorktree?: { path: string; branchName?: string },
   ): Promise<void> {
     const store = await createSqliteSessionStore({ dbPath });
     try {
@@ -1220,6 +1237,12 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
         slug: "cold-resume-session",
         directory: WORKSPACE_PATH,
         path: WORKSPACE_PATH,
+        ...(executionWorktree
+          ? {
+              executionDirectory: executionWorktree.path,
+              executionBranch: executionWorktree.branchName,
+            }
+          : {}),
         title: "Cold resume session",
         version: "test-version",
         time: { created: 1, updated: 4 },
@@ -1312,7 +1335,7 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
     }
   }
 
-  /** 第二段人生：同一 db 文件重开 → 新 server（内存注册表为空 = CLI 重启）。 */
+  /** Second incarnation: reopen the same db file → a new server (empty in-memory registry = CLI restart). */
   async function bootRestartedServer(
     dbPath: string,
     sentInputs: Array<{ text: string }>,
@@ -1351,7 +1374,7 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
           method: V4_METHODS.conversationSubscribe,
           params: { ...subscribeParams(SESSION_ID), historyFirst: true },
         });
-        // 历史已准备，下一次 getSession 是启动信息读取；barrier 不阻塞后续查询。
+        // History is seeded; the next getSession is the startup info read; the barrier must not block later queries.
         const getSession = store.getSession.bind(store);
         vi.spyOn(store, "getSession").mockImplementationOnce(async (id) => {
           entered.resolve();
@@ -1377,7 +1400,7 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
             response = value;
             completed = true;
           });
-        // 确保生命周期请求已登记，不能靠调度速度碰巧避开读取窗口。
+        // Ensure the lifecycle request is registered; do not rely on scheduling speed to luckily miss the read window.
         await requestResult(server, {
           id: "observing",
           method: zcodeProtocolMethods.sessionLifecycleGetState,
@@ -1398,7 +1421,7 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
         ).toMatchObject({ state: "ready" });
       } finally {
         release.resolve();
-        // 失败探针也必须能退出；不能在被测等待环里再等待 shutdown。
+        // The failure probe must also be able to exit; do not await shutdown again inside the wait loop under test.
         if (completed) await server.shutdown();
         server.disposeProjections();
         store.close();
@@ -1439,9 +1462,9 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
     }
   });
 
-  // 模型恢复须走真实 App，不能让生命周期测试替身复制生产迁移逻辑。
+  // Model recovery must go through the real App; the lifecycle test double must not duplicate production migration logic.
   function prepareLegacySelectionUpgrade(dbPath: string) {
-    // 旧格式 fixture 必须走首次升级；新版 Reader 不再通过读取消息隐式补迁会话选择。
+    // Old-format fixtures must go through the first upgrade; the new Reader no longer implicitly backfills session selection while reading messages.
     const db = new DatabaseSync(dbPath);
     try {
       db.exec(
@@ -1643,6 +1666,34 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
       }
     } finally {
       await close();
+    }
+  });
+
+  it("creates a cold-resumed app with the persisted execution worktree", async () => {
+    const dbPath = join(tempRoot, "sessions.db");
+    const executionWorktree = {
+      path: join(tempRoot, "worktree-checkout"),
+      branchName: "zcode/sleepy-capybara",
+    };
+    // A resume of a missing worktree carries `missing: true`; this test covers the healthy path.
+    await mkdir(executionWorktree.path, { recursive: true });
+    await seedPersistedSession(dbPath, undefined, "interactive", executionWorktree);
+    const createdAppOptions: ZCodeAppOptions[] = [];
+    const { server, store } = await bootRestartedServer(dbPath, [], undefined, createdAppOptions);
+    try {
+      await requestResult(server, {
+        id: "cold-resume-worktree",
+        method: V4_METHODS.conversationSubscribe,
+        params: {
+          topic: conversationTopic(SESSION_ID),
+          connectionId: "conn-cold-resume-worktree",
+          clientMode: "desktop-continuous",
+        },
+      });
+
+      expect(createdAppOptions[0]?.runtimeConfig?.executionWorktree).toEqual(executionWorktree);
+    } finally {
+      store.close();
     }
   });
 
@@ -2247,8 +2298,9 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
         workspaceID: foreignWorkspaceIdentity,
       });
 
-      // 未被当前 identity 的 task index 证明归属的空 identity 会话不得迁移；
-      // 同一���据库里的本地路径订阅仍只能看到这条未归属记录。
+      // An empty-identity session not proven to belong by the current identity's task index must
+      // not be migrated; a local-path subscription in the same database still sees only this
+      // unattributed record.
       await requestResult(server, {
         id: "local-index-after-remote",
         method: V4_METHODS.conversationSubscribe,
@@ -2311,7 +2363,7 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
           topic: sessionsIndexTopic(WORKSPACE_PATH),
           connectionId: "conn-local-index",
           clientMode: "desktop-continuous",
-          // 防御旧/混合版本客户端误传：本地 topic 必须完全忽略远端迁移 allowlist。
+          // Defense against old/mixed-version clients passing it wrongly: local topics must fully ignore the remote migration allowlist.
           legacyTaskIds: [SESSION_ID],
         },
       });
@@ -2750,7 +2802,7 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
             output,
             handleMessage: (message) => server.handleMessage(message),
           });
-          // 经过真实 NDJSON 串行队列：反向请求必须直接应答，不能再向 CLI 查询父链。
+          // Through the real NDJSON serial queue: a reverse request must be answered directly, not query the CLI for the parent chain again.
           output.on("data", (chunk: Buffer) => {
             const message = JSON.parse(chunk.toString()) as ZCodeProtocolMessage;
             if (!("id" in message)) return;
@@ -2964,14 +3016,14 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
             method: zcodeProtocolMethods.sessionList,
             params: { workspace: remoteWorkspace, sessionIds: [SESSION_ID] },
           }) as Promise<{ sessions: Array<{ directorySessionId?: string }> }>;
-        // 旧 Host 没有声明能力时，严格的旧元数据 schema 不会收到新字段。
+        // When the old Host has not declared the capability, the strict legacy metadata schema must not receive new fields.
         expect((await read()).sessions[0]).not.toHaveProperty("directorySessionId");
         await requestResult(server, {
           id: "enable",
           method: zcodeProtocolMethods.runtimeCapabilities,
           params: { hostCapabilities: { sessionDirectorySource: true } },
         });
-        // 普通能力探测不能撤销同一进程已确认的合同。
+        // A plain capability probe must not revoke a contract already confirmed in the same process.
         await requestResult(server, {
           id: "probe",
           method: zcodeProtocolMethods.runtimeCapabilities,
@@ -3064,13 +3116,14 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
         throw new Error("Expected snapshot initial frame");
       }
       const snapshot = frame.payload.snapshot;
-      // Bug 根因：旧 cold hydration 固定合成 20 万，导致首帧在后续 live 事件纠正前
-      // 已触发满载/压缩。首个原始 snapshot 必须直接使用当前 registry 的 1M。
+      // Bug root cause: old cold hydration synthesized a fixed 200K, so the first frame already
+      // triggered full-load/compaction before later live events corrected it. The first raw
+      // snapshot must use the current registry's 1M directly.
       expect(snapshot.usage.contextWindow).toMatchObject({
         maxTokens: 1_000_000,
         usedTokens: 2,
       });
-      // 历史行齐全（transcript→event 合成路径：重启后 record 的内存事件日志为空）。
+      // All historical rows present (transcript→event synthesis path: the record's in-memory event log is empty after restart).
       const texts = snapshot.rows.window
         .filter((row) => row.kind === "userInput" || row.kind === "assistantText")
         .map((row) => ("text" in row ? row.text : ""));
@@ -3085,12 +3138,12 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
         toolCallId: "call_cold_read",
         toolName: "Read",
       });
-      // control 可交互：完成态 + 输入直发（composer 不该禁用）。
+      // Control is interactive: completed phase + direct input send (the composer must not be disabled).
       expect(snapshot.control.phase).toBe("completedSuccess");
       expect(snapshot.control.canStop).toBe(false);
       expect(snapshot.inputRouting.mode).toBe("startNow");
 
-      // 再发一轮：sendText 必须 accepted 并落到 runtime sendInput。
+      // One more turn: sendText must be accepted and land on runtime sendInput.
       const ack = commandAckSchema.parse(
         await requestResult(server, {
           id: 3,
@@ -3109,7 +3162,7 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(sentInputs).toEqual([{ text: "重启后的新问题" }]);
 
-      // sessions-index 联动：恢复后的会话进入 live 注册表，列表订阅可见。
+      // sessions-index linkage: the resumed session enters the live registry and is visible to list subscriptions.
       const indexResult = v4SessionsIndexSubscribeResultSchema.parse(
         await requestResult(server, {
           id: 4,
@@ -3130,7 +3183,7 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
       );
       expect(resumedSummary?.parentSessionId).toBe(PARENT_SESSION_ID);
 
-      // 幂等：再次订阅同一会话不再重建 record（无重复恢复副作用），直接出帧。
+      // Idempotent: resubscribing the same session does not rebuild the record (no duplicate resume side effects) and emits frames directly.
       const resubscribed = v4ConversationSubscribeResultSchema.parse(
         await requestResult(server, {
           id: 5,
@@ -3206,7 +3259,7 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
   });
 
   it.each(["desktop-continuous", "web-remote-replayable"] as const)(
-    "historyFirst 在真实持久库读出正文后才启动 runtime，失败清理且重试保留正文 (%s)",
+    "historyFirst starts the runtime only after the body is read from the real persisted store; failure cleans up and a retry keeps the body (%s)",
     async (clientMode) => {
       const dbPath = join(tempRoot, "history-first.db");
       await seedPersistedSession(dbPath);
@@ -3219,7 +3272,7 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
         failResume: true,
       };
       const apps: ZCodeAppOptions[] = [];
-      // 存储迁移已异步化；新增历史用例必须等待夹具就绪，不能解构尚未完成的 Promise。
+      // Storage migration is async now; new history cases must await fixture readiness and cannot destructure a pending Promise.
       const { server, store } = await bootRestartedServer(dbPath, [], probe, apps);
       const journal = store.workflowJournalStore();
       journal.createRun({
@@ -3344,18 +3397,20 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
       );
       if (frame.payload.kind !== "snapshot") throw new Error("Expected snapshot frame");
 
-      // Bug 根因：旧 V4 resume 钩子会先构建一份无人消费的 legacy snapshot，
-      // usage seed 随后又构建第二份。readTodos 只属于 full snapshot，可作为稳定 seam
-      // 证明 V4 现在只做 activation + 自己的 durable hydration。
+      // Bug root cause: the old V4 resume hook first built a legacy snapshot nobody consumed,
+      // then the usage seed built a second one. readTodos belongs only to the full snapshot and
+      // serves as a stable seam proving V4 now does activation + its own durable hydration only.
       expect(probe).toEqual({ readTodosCalls: 0, resumeCalls: 1 });
-      // 性能根因：同一份父会话 messages 过去又被 hydration、subagent seed、usage seed
-      // 各读一次。正常冷订阅必须只在 activation 起点物化一次。
+      // Perf root cause: the same parent-session messages used to be read once each by
+      // hydration, subagent seed, and usage seed. A normal cold subscription must materialize
+      // exactly once at the activation start.
       expect(
         messagesSpy.mock.calls.filter(([input]) => input.sessionID === SESSION_ID),
       ).toHaveLength(1);
       expect(frame.payload.snapshot.usage.contextWindow).toMatchObject({
-        // 当前分支的模型 registry 是 context-window 权威；窄读只替换 usage 取数，
-        // 不能把冷 runtime projection 的旧 128k 分母重新覆盖到 V4 首帧。
+        // The current branch's model registry is the context-window authority; the narrow read
+        // only replaces usage figures and must not overwrite the V4 first frame with the cold
+        // runtime projection's old 128k denominator.
         maxTokens: 1_000_000,
         usedTokens: 2,
       });
@@ -3530,7 +3585,7 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
           topic: conversationTopic(SESSION_ID),
           connectionId: "conn-thought",
           clientMode: "desktop-continuous",
-          // 即便 host 的 legacy hint 迟到/过期，Agent 自己的 durable selection 仍优先。
+          // Even if the host's legacy hint arrives late or is stale, the Agent's own durable selection wins.
           resumeThoughtLevel: "medium",
         },
       });
@@ -3756,7 +3811,7 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
         if (resumed.payload.kind !== "snapshot") throw new Error("Expected snapshot");
         let revision = resumed.payload.snapshot.revision;
 
-        // 打开历史会话会自动同步全局偏好；重复同步和反向切换都只改变配置。
+        // Opening a history session auto-syncs global preferences; repeated syncs and reverse switches only change config.
         for (const [index, mode] of (["guide", "guide", "queue"] as const).entries()) {
           const commandId = `followup-config-${index}`;
           expect(
@@ -3831,7 +3886,7 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
           topic: conversationTopic(SESSION_ID),
           connectionId: "conn-legacy-thought",
           clientMode: "desktop-continuous",
-          // 旧消息没有档位，桌面提示不能替用户补选。
+          // Old messages carry no thought level; the desktop hint must not pick one on the user's behalf.
           resumeThoughtLevel: "deep",
         },
       });

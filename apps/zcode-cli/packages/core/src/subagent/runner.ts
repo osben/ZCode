@@ -1,4 +1,4 @@
-/* eslint-disable max-lines -- subagent runner 集中维护前台/后台生命周期、registry 与 notification 顺序，拆分前需要先稳定生命周期边界。 */
+/* eslint-disable max-lines -- the subagent runner centralizes foreground/background lifecycle, registry, and notification ordering; stabilize lifecycle boundaries before splitting it. */
 // ============================================================
 // Subagent Runner
 // ============================================================
@@ -84,13 +84,13 @@ export interface ExploreSubagentRuntimeRequest {
   executionId?: string;
   agentType: string;
   allowedTools: readonly string[];
-  /** 每次读取都返回 runtime task registry 的当前 foreground/background 状态。 */
+  /** Return the runtime task registry's current foreground/background state on every read. */
   background: boolean;
   disallowedTools?: readonly string[];
   sessionId: SessionId;
   description: string;
   maxTurns?: number;
-  /** child session 已持久化且可被 projection/query 读取后、首次模型执行前调用。 */
+  /** Called after the child session is persisted and available to projection/query, but before its first model execution. */
   onSessionReady?: () => Promise<void>;
   /** child runtime 每条已落库事件的旁路通知；runner 只用它收集本次运行的模型用量事件。 */
   onEvent?: (event: SessionEvent) => void;
@@ -124,15 +124,15 @@ export type EnqueueParentTaskNotification = (
 ) => undefined;
 
 export interface ExploreSubagentPortOptions {
-  /** runtime 工厂保留的子实例（含 turn 已结束但仍有辅助工作）由同一 owner 释放。 */
+  /** Child instances retained by the runtime factory (turn finished but auxiliary work remaining) are released by the same owner. */
   closeOwnedRuntimes?: () => Promise<void>;
   runExploreAgent: (
     request: ExploreSubagentRuntimeRequest,
     options?: SubagentRunOptions,
   ) => Promise<ExploreSubagentRuntimeResult>;
   emitParentEvent: (event: SessionEvent, traceContext: TraceContext) => Promise<void>;
-  // background completion 必须同步写入父 runtime command queue；
-  // 返回 undefined 可让 TypeScript 拒绝 async enqueue，避免 fake-notified。
+  // Background completion must be written synchronously to the parent runtime command queue;
+  // returning undefined lets TypeScript reject async enqueue and prevents fake-notified results.
   enqueueParentTaskNotification?: EnqueueParentTaskNotification;
   outputRootDir?: string;
   /**
@@ -232,7 +232,7 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
         rawRequest.runInBackground === true || profile.background === true;
       if (backgroundRequested) {
         if (launchOptions?.modelOverride?.background === "deny") {
-          // 单次执行的模型与动态鉴权不能脱离父 loop 生命周期进入后台。
+          // A model and dynamic credentials used for one execution must not outlive the parent loop in the background.
           throw createCoreError(
             CoreErrorType.ToolExecutionFailed,
             "Idle-time tasks do not support background agents. Run this agent in the foreground.",
@@ -271,8 +271,8 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
       try {
         await writeAgentMetadataFile(lifecycle, request, "running");
       } catch (error) {
-        // 启动元数据写入失败时，child runtime 还没有开始执行；
-        // 保留 running task 会让父 runtime 误以为仍有后台任务并持续 defer。
+        // If writing startup metadata fails, the child runtime has not started executing yet.
+        // Keeping a running task would make the parent runtime think background work still exists and keep deferring.
         registry.remove(lifecycle.agentId);
         throw error;
       }
@@ -708,7 +708,7 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
       try {
         await writeAgentMetadataFile(lifecycle, request, "running");
       } catch (error) {
-        // setup 失败时移除 registry 记录，避免 fake running background task。
+        // Remove the registry entry when setup fails to avoid a fake running background task.
         registry.remove(lifecycle.agentId);
         throw error;
       }
@@ -861,7 +861,7 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
     },
   };
 
-  // 后台只脱离父 turn；owner 始终持有真实执行和收尾链，不能把 abort guard 返回当作关闭完成。
+  // Background only detaches from the parent turn; the owner always holds the real execution and cleanup chain, so an abort-guard return must not be treated as close completion.
   const admit =
     <A extends unknown[], R>(operation: (...args: A) => Promise<R>) =>
     (...args: A): Promise<R> => {
@@ -877,8 +877,9 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
     close: () => {
       closed = true;
       closePromise ??= (async () => {
-        // 沿单任务停止链先提交终态再取消，避免 abort guard 与停止入口竞争发布终态。
-        // 全部 stop 并行发起；某个终态写入失败也必须继续广播 owner 取消。
+        // Follow the single-task stop chain — commit the terminal state before cancelling — so the
+        // abort guard and the stop entry do not race to publish it. Stops are issued in parallel;
+        // even if one terminal-state write fails, the owner cancellation must still be broadcast.
         const stopped = await Promise.allSettled(
           Object.values(registry.all())
             .filter((task) => task.type === "local_agent" && !isTerminalRuntimeTask(task))
@@ -888,7 +889,7 @@ export function createExploreSubagentPort(options: ExploreSubagentPortOptions): 
         for (const controller of abortControllers.values())
           controller.abort(shutdown.signal.reason);
         while (pending.size > 0) await Promise.allSettled(pending);
-        // 释放失败属于本次尝试；不能把它写入永久事件错误账，否则重试成功也无法关闭。
+        // A release failure belongs to this attempt; it must not be written to the permanent event error ledger, or a successful retry could still never close.
         const errors = [...cleanupErrors];
         try {
           await options.closeOwnedRuntimes?.();
@@ -1040,8 +1041,8 @@ function resolveAgentProfileForRequest(
           ? request
           : {
               ...request,
-              // 模型可能按大小写/分隔符近似写 subagent_type；后续
-              // toolset、事件和 metadata 都依赖 canonical agentType，必须在入口统一收敛。
+              // The model may write subagent_type with approximate casing/separators; later
+              // toolsets, events, and metadata depend on canonical agentType, so normalize it at the entry point.
               agentType: profile.name,
             },
     };
@@ -1346,8 +1347,9 @@ async function resumeTerminalAgentInBackground(
     turnId: request.turnId,
     parentToolCallId: request.parentToolCallId,
     agentType: task.agentType,
-    // summary 只用于预览，不改任务描述。
-    // 修复原因：恢复时用 summary 作描述，完成通知和卡片标题都会变成这次消息的摘要。
+    // The summary is for preview only and never replaces the task description.
+    // Fix reason: restoring with the summary as the description turned the completion notification
+    // and card title into this message's digest.
     description: task.description,
     prompt: request.message,
     workingDirectory: request.workingDirectory,
@@ -1378,8 +1380,8 @@ async function resumeTerminalAgentInBackground(
       resumedFromMessageId: message.id,
     });
   } catch (error) {
-    // SendMessage resume setup 失败不能覆盖原 terminal task；
-    // 还原旧 snapshot，避免一个未启动的新 turn 卡成 running。
+    // A failed SendMessage resume setup must not overwrite the original terminal task;
+    // restore the old snapshot so a turn that never started is not left running.
     registry.register(previousTask);
     throw error;
   }
@@ -1435,8 +1437,8 @@ async function resumeTerminalAgentInBackground(
     registry.register(previousTask);
     throw error;
   }
-  // terminal 状态属于旧 snapshot，但 resume 输出路径属于新 lifecycle；
-  // 旧 snapshot 的可选 outputFile 不能用于本次 provider-visible 结果。
+  // The terminal state belongs to the old snapshot, but the resume output path belongs to the new lifecycle;
+  // the old snapshot's optional outputFile must not be used for this provider-visible result.
   return createSendMessageSuccess(
     { ...task, outputFile: lifecycle.outputFile },
     message,
@@ -1619,10 +1621,10 @@ async function runAgentToCompletion(
       executionId: lifecycle.executionId,
       agentType: request.agentType,
       allowedTools: resolveAllowedTools(lifecycle.profile, options),
-      // 显式 background Agent 的 child tool 会被镜像到父会话；
-      // 过去丢失这个来源会让父 turn 把仍在运行的 child tool 误当前台孤儿收口。这里必须
-      // 保留 getter，foreground 后续转后台时，每条 mirror event 才会读取 registry 当前值，
-      // 而不是继续携带 child 启动时的 false 快照。
+      // Child tools from an explicitly backgrounded Agent are mirrored into the parent session.
+      // Previously, losing this source made the parent turn incorrectly close a still-running child tool as a foreground orphan. Keep
+      // the getter so each mirror event reads the current registry value when foreground work later moves to the background,
+      // rather than carrying the false snapshot from child startup.
       get background() {
         return registry.get(lifecycle.agentId)?.isBackgrounded === true;
       },
@@ -1645,8 +1647,8 @@ async function runAgentToCompletion(
     },
     runOptions,
   );
-  // 测试桩和旧注入实现可能尚未主动调用 readiness hook；真实 AgentRuntime 会在
-  // persist 后调用。回落只保证兼容，不改变生产链路的 persist-before-spawn 顺序。
+  // Test doubles and older injected implementations may not call the readiness hook; the real AgentRuntime calls it after
+  // persistence. The fallback is for compatibility only and does not change the production persist-before-spawn order.
   await notifySessionReady();
 
   const usage = aggregateModelUsage(childResult.events);
@@ -1770,8 +1772,8 @@ function guardSubagentPromiseWithAbort<T>(
 ): Promise<T> {
   if (!signal) return promise;
 
-  // 子运行时或模型适配器在 abort 后可能永不 settle；外层 Agent 必须自己监听
-  // 父 signal，否则 `Agent` 工具会一直停在 running，直到用户手动 Stop。
+  // A child runtime or model adapter may never settle after abort; the outer Agent must listen to
+  // the parent signal itself, or the `Agent` tool will remain running until the user presses Stop.
   return new Promise<T>((resolve, reject) => {
     let settled = false;
 
@@ -2092,9 +2094,9 @@ async function finalizeBackgroundFailure(
   if (!current || current.executionId !== lifecycle.executionId || isTerminalRuntimeTask(current))
     return;
 
-  // background runner 收到的通常是 Turn failure wrapper，直接读 message
-  // 会把 provider 的 429 原文替换成通用的 “Turn execution failed”；这里只选择
-  // wrapper 下的根因 message，不压缩空白或截断 provider 原文。
+  // The background runner usually receives a Turn failure wrapper. Reading its message directly
+  // would replace the provider's original 429 text with generic "Turn execution failed"; select only
+  // the root-cause message inside the wrapper, without collapsing whitespace or truncating provider text.
   const errorMessage = error instanceof Error ? selectExecutionErrorMessage(error) : String(error);
   const completedAt = new Date();
   const totalDurationMs = Date.now() - lifecycle.startedAt;
@@ -2411,7 +2413,7 @@ function enqueueBackgroundNotification(
         backgroundSource: "subagent",
         title: task.description.trim() || taskId,
         workId: taskId,
-        // 通知文本与结构化终态出自同一份输入，App 不解析文本。
+        // Notification text and structured terminal state derive from the same input; the App does not parse the text.
         subagentResult: localAgentSubagentResult(notification),
       },
       taskId,
@@ -2515,7 +2517,7 @@ async function writeCompletedAgentArtifacts(
 ): Promise<void> {
   const text = output.content.map((block) => block.text).join("\n\n");
   await writeAgentOutputFiles(lifecycle, text);
-  // 子 agent 事件已由 session event store 持久化，不再重复写入 transcript sidecar。
+  // Subagent events are already persisted by the session event store; do not write them again to the transcript sidecar.
   await writeAgentMetadataFile(lifecycle, request, "completed", {
     completedAt: new Date().toISOString(),
     totalDurationMs: output.totalDurationMs,
@@ -2809,9 +2811,9 @@ function resolveSubagentToolUseCount(events: SessionEvent[]): number {
     return turnCompleteToolCallCount;
   }
 
-  // ToolCallResult/ToolCallError 会直接 append 到 event store，
-  // 不一定回填进 child TurnResult.events；child TurnComplete 里的 toolCallCount
-  // 才是运行时 loopState 累计出的权威子 agent 工具调用数。
+  // ToolCallResult/ToolCallError are appended directly to the event store
+  // and may not be copied into child TurnResult.events. The toolCallCount in child TurnComplete
+  // is the authoritative subagent tool-call count accumulated by runtime loopState.
   return events.filter(
     (event) =>
       event.type === SessionEventType.ToolCallResult ||

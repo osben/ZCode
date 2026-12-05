@@ -19,14 +19,14 @@ export interface PluginManifestInfo {
   pluginId: string;
   description?: string;
   version?: string;
-  /** manifest 的 userConfig（options schema），原样保留。 */
+  /** The manifest's userConfig (options schema), kept verbatim. */
   userConfig: Record<string, unknown>;
 }
 
 interface UserPluginConfigState {
   dirs: string[];
   enabledOverrides: Map<string, boolean>;
-  /** plugins.options，按 pluginId 原样保留大小写。 */
+  /** plugins.options, case preserved per pluginId. */
   options: Record<string, unknown>;
 }
 
@@ -71,7 +71,7 @@ export function createPluginSyncService(options?: {
 }): IPluginSyncService {
   const maxArchiveBytes = options?.maxArchiveBytes ?? DEFAULT_MAX_ARCHIVE_BYTES;
   return {
-    // 数据同步：单个 inline 插件目录上限 50MB；marketplace 来源镜像归档也用同一上限。
+    // Data sync: 50MB cap per inline plugin directory; marketplace-sourced mirror archives use the same cap.
     ...createInlinePluginDataSyncMethods({ maxItemBytes: maxArchiveBytes }),
     async exportMarketplaceSourceArchive(params) {
       const result = await exportMarketplaceSourceArchiveInternal(params, maxArchiveBytes);
@@ -93,7 +93,7 @@ export function createPluginSyncService(options?: {
           if (error instanceof CrossMarketplaceDependencyError) {
             blocked[pluginName] = "cross-marketplace-dependency";
           }
-          // 其他错误（插件不在清单中等）留到推送时由镜像导出报告，不在列表阶段猜测。
+          // Other errors (plugin not in the manifest, etc.) are left to the mirror export report at push time; no guessing at list stage.
         }
       }
       return { blocked };
@@ -557,8 +557,8 @@ async function resolveLocalMarketplacePluginSourcePath(
 async function assertLocalMarketplacePluginSourceRoot(pluginRoot: string): Promise<string> {
   const manifest = await readPluginManifestInfo(pluginRoot);
   if (!manifest) {
-    // marketplace source mirror 只能复制选中插件目录。先验证 plugin manifest，避免被篡改的 marketplace entry
-    // 指向普通目录后，把本机敏感文件作为“插件源码”打包发送到 SSH 远端。
+    // The marketplace source mirror may copy only the selected plugin directory. Validate the plugin manifest first so a tampered marketplace entry
+    // cannot point to an ordinary directory and cause local sensitive files to be packaged as plugin source and sent to the SSH remote.
     throw new Error(`local marketplace plugin source is missing plugin manifest: ${pluginRoot}`);
   }
   return pluginRoot;
@@ -592,8 +592,8 @@ function buildMirroredMarketplaceManifest(
     ...(manifest.description ? { description: manifest.description } : {}),
     ...(hasMirroredLocalSource
       ? {
-          // agent marketplace 解析只读取 metadata.pluginRoot。
-          // 远端镜像 manifest 如果写顶层 pluginRoot，会把 ./hello-world 误解析到市场根目录。
+          // Agent marketplace parsing reads only metadata.pluginRoot.
+          // If a remote mirror manifest uses a top-level pluginRoot, ./hello-world is incorrectly resolved from the marketplace root.
           metadata: {
             ...rawMetadata,
             pluginRoot: MIRRORED_MARKETPLACE_PLUGIN_ROOT,

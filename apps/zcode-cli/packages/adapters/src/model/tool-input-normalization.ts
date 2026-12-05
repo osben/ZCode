@@ -14,8 +14,8 @@ export function normalizeModelToolInput(
     return {};
   }
   if (input === null) {
-    // 上游会先把合法 JSON 字面量 "null" 解析成原生 null；
-    // 这里必须与 string parse-null 使用相同恢复语义，且不能伪造原始长度。
+    // Upstream first parses the valid JSON literal "null" into native null. Use the same recovery
+    // semantics as parsing a string containing null, and do not fabricate the original length.
     warnAndRecoverMalformedToolInput(new TypeError("Model tool input must not be null"), options, {
       inputType: "null",
     });

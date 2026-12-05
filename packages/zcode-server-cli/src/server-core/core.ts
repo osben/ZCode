@@ -30,10 +30,12 @@ import { resolveServerLayout } from "../runtime/paths.js";
 declare const __ZCODE_BUILTIN_PROVIDER_CONFIG_JSON__: string | undefined;
 
 export async function runServerCore(generation: number): Promise<void> {
-  // Bug 原因：Agent 的模型请求头从 ZCODE_APP_VERSION 读 App 版本，缺失时回退到 CLI 包版本
-  // （0.17.0）。本地由 Desktop main 注入；远端 Core 由 SSH/WSL/Docker exec → Supervisor fork 拉起，
-  // 整条链都没有这个 env，远端请求于是报 0.17.0（按客户端版本拦截的网关会拒绝）。升级时旧 Supervisor
-  // 会拉起新 release 的 Core，所以只能由 Core 用自身编译期版本写入，Agent spawn 时继承。
+  // Bug cause: the Agent's model request headers read the App version from ZCODE_APP_VERSION and
+  // fall back to the CLI package version (0.17.0) when missing. Locally Desktop main injects it;
+  // remotely the Core is launched via SSH/WSL/Docker exec → Supervisor fork, and no link in that
+  // chain has the env, so remote requests reported 0.17.0 (rejected by gateways that gate on
+  // client version). During upgrades the old Supervisor launches the new release's Core, so only
+  // the Core can write its own compile-time version, which the Agent inherits at spawn.
   process.env[ZCODE_APP_VERSION_ENV] = ZCODE_VERSION;
   let shutdown: ((reason: string) => Promise<void>) | undefined;
   let parentDisconnected = false;
@@ -58,9 +60,10 @@ export async function runServerCore(generation: number): Promise<void> {
   const topicResourcePeers = createTopicResourcePeers();
   const explicitZCodeBuiltinProviderConfigFilePath =
     process.env[ZCODE_BUILTIN_PROVIDER_CONFIG_FILE_ENV]?.trim();
-  // Built-in Config 物化到所属 Environment 配置根（~/.zcode/v2）而不是 release 自带的 runtime 目录：
-  // release 目录是不可变的，同一 releaseId 重装时 assertExistingReleaseMatches 会重算整棵树的
-  // 内容哈希，多出的物化文件会让校验失败。
+  // The Built-in Config is materialized into the owning Environment's config root (~/.zcode/v2),
+  // not the release's own runtime directory: the release directory is immutable, and reinstalling
+  // the same releaseId makes assertExistingReleaseMatches recompute the whole tree's content
+  // hash — extra materialized files would fail that check.
   const zcodeBuiltinProviderConfigFilePath = explicitZCodeBuiltinProviderConfigFilePath
     ? explicitZCodeBuiltinProviderConfigFilePath
     : typeof __ZCODE_BUILTIN_PROVIDER_CONFIG_JSON__ === "string"
@@ -104,13 +107,13 @@ export async function runServerCore(generation: number): Promise<void> {
       try {
         process.send?.(message, () => resolve());
       } catch {
-        // 父进程断连后的最后一条生命周期消息不应阻塞资源释放。
+        // The final lifecycle message after parent disconnect must not block resource cleanup.
         resolve();
       }
     });
   };
-  // ready.version 的语义是 Core 版本；不能误发 Node runtime 版本常量
-  // （22.16.0），否则消费方读取会拿到错误值。
+  // ready.version means the Core version; do not send the Node runtime version constant
+  // (22.16.0), or consumers will read the wrong value.
   await send({
     type: "ready",
     host: http.host,
@@ -179,10 +182,10 @@ export async function runServerCore(generation: number): Promise<void> {
     try {
       process.disconnect?.();
     } catch {
-      // 父进程已断连时 disconnect 可能报告 IPC_CHANNEL_CLOSED；不影响资源已释放后的退出。
+      // After the parent disconnects, disconnect may report IPC_CHANNEL_CLOSED; this does not affect exit after resources are released.
     }
-    // 仅设置 exitCode 无法关闭 Agent/SQLite 等仍持有的事件循环；Supervisor 的有界停止
-    // 会因此等待到超时。资源释放完成后显式退出，确保 stop/restart/uninstall 真正收口。
+    // Setting only exitCode does not close the event loop held by Agent/SQLite; the Supervisor's bounded stop
+    // would then wait until timeout. Exit explicitly after resources are released so stop/restart/uninstall can finish.
     process.exit(0);
   };
   if (parentDisconnected) void shutdown("parent-disconnected");

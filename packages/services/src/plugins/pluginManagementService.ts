@@ -5,10 +5,10 @@ import {
   type RendererTelemetryEventPayload,
 } from "@zcode/shared";
 import type { ConversationTelemetryFact } from "@zcode/shared/zcode-protocol-v4";
-// 设置页插件管理薄服务实现——plugins/* 旧协议词的唯一 host 侧消费点。
-// 插件安装/市场/启停的事实源在 zcode-cli 进程（读写 ~/.zcode 插件目录并热更新
-// 运行态），host 无副本，故实现保持 agent 协议往返；收敛价值在 UI 层不再直触
-// IZCodeAgentService，词表消费面从 UI 散点收拢到本文件一处。
+// Thin service implementation for plugin management in Settings, the only host-side consumer of legacy plugins/* protocol terms.
+// The zcode-cli process is the source of truth for plugin installation, marketplace, and enablement (it reads/writes the ~/.zcode plugin directory and hot-updates
+// runtime state). The host has no copy, so this implementation keeps the agent protocol round trip. Its purpose is to stop the UI from calling
+// IZCodeAgentService directly and centralize consumption of these terms in this file.
 import type { IZCodeAgentService } from "../zcode-agent/zcodeAgent.js";
 import type { IPluginManagementService } from "./pluginManagement.js";
 
@@ -21,14 +21,12 @@ export interface PluginMutationSucceededEvent {
 }
 
 export interface PluginManagementServiceDependencies {
-  reportTelemetryEvent?: (event: RendererTelemetryEventPayload) => void | Promise<void>;
   /**
-   * 插件清单「变了」的 Window Host 侧信号：安装、卸载、启停、配置等变更成功返回后调用。
-   * 扩展进程据此重读插件清单（docs/plugins/extension-host.md §3.4、§13）；配置与重置还通知该插件的
-   * settings.onDidChange（§16.7）。dryRun 不触发。
+   * Window Host signal that the plugin manifest changed: called after a successful install, uninstall, enable/disable, or configuration change.
+   * The extension process re-reads the plugin manifest on this signal (docs/plugins/extension-host.md §3.4, §13); configuration and reset also notify the plugin's
+   * settings.onDidChange (§16.7). dryRun does not trigger it.
    */
   onMutationSucceeded?: (event: PluginMutationSucceededEvent) => void;
-  now?: () => number;
   zcodeAgentService: Pick<
     IZCodeAgentService,
     | "listPlugins"
@@ -49,24 +47,31 @@ export interface PluginManagementServiceDependencies {
     | "validatePlugin"
     | "describePlugin"
     | "setPluginEnabled"
+    | "getLspPreferences"
+    | "setLspPreferences"
+    | "getLspStatus"
     | "setWorkspacePluginTrust"
   >;
+}
+
+// Host-only telemetry (withPluginTelemetry) must not reach the CLI. Returns the same object when no telemetry is attached.
+function withoutTelemetry<T extends object>(params: T): T {
+  if (!("telemetry" in params)) return params;
+  const { telemetry: _telemetry, ...rest } = params as T & { telemetry?: unknown };
+  return rest as T;
 }
 
 export function createPluginManagementService(
   dependencies: PluginManagementServiceDependencies,
 ): IPluginManagementService {
   const agent = dependencies.zcodeAgentService;
-  const now = dependencies.now ?? Date.now;
-  type Params =
-    import("../zcode-agent/zcodeAgentPluginParams.js").ZCodeAgentPluginMutationTarget & {
-      pluginId?: string;
-      pluginName?: string;
-      marketplace?: string;
-      scope?: "user" | "workspace";
-      dryRun?: boolean;
-      removeCache?: boolean;
-    };
+  type MutationObservation = {
+    telemetry?: import("../zcode-agent/zcodeAgentPluginParams.js").ZCodePluginMutationTelemetry;
+    pluginId?: string;
+    marketplace?: string;
+    scope?: "user" | "workspace";
+    dryRun?: boolean;
+  };
   type Result = {
     diagnostics?: Array<{ severity?: string; code?: string }>;
     installedPlugins?: Array<{
@@ -82,123 +87,25 @@ export function createPluginManagementService(
     marketplace?: { id: string };
     plugin?: { id: string; marketplace: string; source: string; version?: string };
   };
-  const report = (
+  // Host-only telemetry was removed in the fork; only the mutation notification remains. A notifier failure never changes a successful result.
+  const observe = async <P extends MutationObservation, T extends Result>(
     action: string,
-    params: Params,
-    startedAt: number,
-    result?: Result,
-    error?: unknown,
-  ) => {
-    if (params.dryRun || !dependencies.reportTelemetryEvent) return;
-    const diagnostics = result?.diagnostics ?? [];
-    const hasError = diagnostics.some((item) => item.severity === "error");
-    // JSON-RPC 保留原始异常类型在 data.name；不能用取消请求的 ACK 或错误文案推断。
-    const errorData =
-      error instanceof Error && "data" in error && error.data && typeof error.data === "object"
-        ? (error.data as { name?: unknown; code?: unknown })
-        : undefined;
-    const cancelled =
-      errorData?.name === "AbortError" ||
-      errorData?.code === "plugin_operation_cancelled" ||
-      (error instanceof Error &&
-        (error.name === "AbortError" ||
-          ("code" in error && error.code === "plugin_operation_cancelled"))) ||
-      diagnostics.some((item) => item.code === "plugin_operation_cancelled");
-    const pluginId =
-      params.pluginId ??
-      (params.pluginName && params.marketplace
-        ? `${params.pluginName}@${params.marketplace}`
-        : result?.pluginId);
-    const installed = result?.installedPlugins?.find((item) => item.id === pluginId);
-    const status = cancelled
-      ? "cancelled"
-      : error
-        ? "failure"
-        : hasError
-          ? action === "update" && !params.pluginId && result?.installedPlugins?.length
-            ? "partial"
-            : "failure"
-          : action === "uninstall" && !result?.removedPlugin
-            ? "noop"
-            : action === "install" && !installed
-              ? "failure"
-              : action === "update" && !result?.installedPlugins?.length
-                ? "noop"
-                : "success";
-    const detail: Record<string, string> = {
-      schema_version: "1",
-      action,
-      result: status,
-      duration_ms: String(Math.max(0, now() - startedAt)),
-      entry: params.telemetry?.entry ?? "unknown",
-      trigger: params.telemetry?.trigger ?? "user",
-      client_kind: params.telemetry?.client_kind ?? "unknown",
-      scope: params.scope ?? installed?.scope ?? "unknown",
-      ...resolveWorkspaceTelemetryDetail(params),
-      ...(pluginId || result?.removedPlugin
-        ? { plugin_id: pluginId ?? result!.removedPlugin!.id }
-        : {}),
-      ...(params.marketplace || installed || result?.removedPlugin || result?.marketplace
-        ? {
-            marketplace:
-              params.marketplace ??
-              installed?.marketplace ??
-              result?.removedPlugin?.marketplace ??
-              result!.marketplace!.id,
-          }
-        : {}),
-      ...(installed?.version ? { version_after: installed.version } : {}),
-      ...(result?.removedPlugin?.version ? { version_before: result.removedPlugin.version } : {}),
-      ...(installed?.listing?.publisherType
-        ? { publisher_type: installed.listing.publisherType }
-        : {}),
-      ...(action === "uninstall" ? { remove_cache: String(params.removeCache ?? true) } : {}),
-      ...(status === "failure" || status === "partial" || status === "cancelled"
-        ? { error_category: cancelled ? "cancelled" : hasError ? "diagnostic" : "transport" }
-        : {}),
-    };
-    // 上报只观察最终结果，不等待网络，失败不得改变原业务返回或触发业务重试。
-    try {
-      void Promise.resolve(
-        dependencies.reportTelemetryEvent({
-          elementName: "plugin_lifecycle",
-          eventRegion: "app",
-          eventType: "result",
-          context: collectTelemetryRendererContext(),
-          eventExtraDetail: detail,
-        }),
-      ).catch(() => {});
-    } catch {
-      /* 观测端故障与业务隔离。 */
-    }
-  };
-  const observe = async <T extends Result>(
-    action: string,
-    params: Params,
-    invoke: (clean: Params) => Promise<T>,
+    params: P,
+    invoke: (clean: P) => Promise<T>,
   ): Promise<T> => {
-    const startedAt = now();
-    const { telemetry: _telemetry, ...clean } = params;
-    try {
-      const result = await invoke(clean);
-      report(action, params, startedAt, result);
-      if (!params.dryRun) {
-        // 通知方故障不能改变已成功的业务返回。
-        try {
-          dependencies.onMutationSucceeded?.({
-            action,
-            ...(params.pluginId ? { pluginId: params.pluginId } : {}),
-            ...(params.scope ? { scope: params.scope } : {}),
-          });
-        } catch {
-          /* 观察者自行记录错误。 */
-        }
+    const result = await invoke(withoutTelemetry(params));
+    if (!params.dryRun) {
+      try {
+        dependencies.onMutationSucceeded?.({
+          action,
+          ...(params.pluginId ? { pluginId: params.pluginId } : {}),
+          ...(params.scope ? { scope: params.scope } : {}),
+        });
+      } catch {
+        /* The observer records its own errors. */
       }
-      return result;
-    } catch (error) {
-      report(action, params, startedAt, undefined, error);
-      throw error;
     }
+    return result;
   };
   return {
     listPlugins: (params) => agent.listPlugins(params),
@@ -208,34 +115,31 @@ export function createPluginManagementService(
       agent.onDynamicPluginOperationProgress(operationId),
     getPluginsOverview: (params) => agent.getPluginsOverview(params),
     addPluginMarketplace: (params) =>
-      observe("source_add", params, (clean) => agent.addPluginMarketplace(clean as typeof params)),
+      observe("source_add", params, (clean) => agent.addPluginMarketplace(clean)),
     removePluginMarketplace: (params) =>
-      observe("source_remove", params, (clean) =>
-        agent.removePluginMarketplace(clean as typeof params),
-      ),
+      observe("source_remove", params, (clean) => agent.removePluginMarketplace(clean)),
     updatePluginMarketplace: (params) =>
-      observe("source_refresh", params, (clean) =>
-        agent.updatePluginMarketplace(clean as typeof params),
-      ),
-    installPlugin: (params) =>
-      observe("install", params, (clean) => agent.installPlugin(clean as typeof params)),
+      observe("source_update", params, (clean) => agent.updatePluginMarketplace(clean)),
+    installPlugin: (params) => observe("install", params, (clean) => agent.installPlugin(clean)),
     cancelPluginOperation: (params) => agent.cancelPluginOperation(params),
     uninstallPlugin: (params) =>
-      observe("uninstall", params, (clean) => agent.uninstallPlugin(clean as typeof params)),
-    updatePlugin: (params) =>
-      observe("update", params, (clean) => agent.updatePlugin(clean as typeof params)),
+      observe("uninstall", params, (clean) => agent.uninstallPlugin(clean)),
+    updatePlugin: (params) => observe("update", params, (clean) => agent.updatePlugin(clean)),
     restoreBuiltinPlugin: (params) =>
-      observe("restore", params, (clean) => agent.restoreBuiltinPlugin(clean as typeof params)),
+      observe("restore", params, (clean) => agent.restoreBuiltinPlugin(clean)),
     configurePlugin: (params) =>
-      observe("configure", params, (clean) => agent.configurePlugin(clean as typeof params)),
+      observe("configure", params, (clean) => agent.configurePlugin(clean)),
     resetPluginConfig: (params) =>
-      observe("reset_config", params, (clean) => agent.resetPluginConfig(clean as typeof params)),
+      observe("reset_config", params, (clean) => agent.resetPluginConfig(clean)),
     validatePlugin: (params) => agent.validatePlugin(params),
     describePlugin: (params) => agent.describePlugin(params),
     setPluginEnabled: (params) =>
       observe(params.enabled ? "enable" : "disable", params, (clean) =>
-        agent.setPluginEnabled(clean as typeof params),
+        agent.setPluginEnabled(clean),
       ),
+    getLspPreferences: (params) => agent.getLspPreferences(params),
+    setLspPreferences: (params) => agent.setLspPreferences(params),
+    getLspStatus: (params) => agent.getLspStatus(params),
     setWorkspacePluginTrust: (params) => agent.setWorkspacePluginTrust(params),
   };
 }
@@ -248,7 +152,7 @@ const DISCOVERY_ACTION = {
   card_resolved: "recommend_decision",
 } as const;
 
-/** Agent 推荐链路的 CLI 事实 → 插件业务埋点；Host 单点调用，见 docs/monitoring/plugin-lifecycle-telemetry.md。 */
+/** CLI facts from the Agent recommendation flow become plugin business telemetry; called from a single place in the Host, see docs/monitoring/plugin-lifecycle-telemetry.md. */
 export function toAgentPluginDiscoveryTelemetry(
   fact: PluginDiscoveryFact,
   workspace: { workspaceIdentity?: string | null; remoteSessionId?: string | null },

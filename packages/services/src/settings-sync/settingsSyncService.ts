@@ -1,4 +1,4 @@
-/* eslint-disable max-lines -- settings-sync 需要集中维护外部 skills/commands/plugins/MCP 扫描、去重和导入状态机，后续按资源类别拆分 */
+/* eslint-disable max-lines -- settings-sync centralizes external skills/commands/plugins/MCP scanning, deduplication, and import state machines; split it by resource type later. */
 import type {
   McpServerConfig,
   SettingsSyncAgent,
@@ -21,9 +21,15 @@ import type {
   SettingsSyncSourceRootSummary,
   SettingsSyncTaskImportResult,
 } from "@zcode/shared";
-import { copyFile, cp, link, lstat, mkdir, readFile, readdir, rm, symlink } from "node:fs/promises";
-import { homedir } from "node:os";
+import { cp, link, lstat, mkdir, readFile, readdir, rm, stat, symlink } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import {
+  atomicWriteFile,
+  getClaudeUserInstructionsFilePath,
+  getUserZcodeAgentsFilePath,
+  resolveAgentUserHomeDir,
+  withFileLock,
+} from "@zcode/shared/node";
 import { parse as parseYaml } from "yaml";
 import { parse as parseToml } from "smol-toml";
 import { CommandFileParser } from "../commands/commandFileParser.js";
@@ -407,10 +413,8 @@ const CLAUDE_PLUGIN_MANIFEST_PATH = [".claude-plugin", "plugin.json"] as const;
 const CODEX_PLUGIN_MANIFEST_PATH = [".codex-plugin", "plugin.json"] as const;
 const INLINE_PLUGIN_MARKETPLACE = "inline";
 
-function resolveUserHomeDir(): string {
-  const envHome = process.env.HOME?.trim() || process.env.USERPROFILE?.trim();
-  return envHome && envHome.length > 0 ? envHome : homedir();
-}
+// Share home-directory resolution with the CLI so migration writes and the Agent's AGENTS.md reads stay consistent.
+const resolveUserHomeDir = resolveAgentUserHomeDir;
 
 function getWorkspaceZcodeSkillRoot(workspacePath: string): string {
   return join(workspacePath, ".zcode", "skills");
@@ -442,14 +446,6 @@ function getUserZcodeCliConfigPath(): string {
 
 function getWorkspaceZcodeConfigPath(workspacePath: string): string {
   return join(workspacePath, ".zcode", "config.json");
-}
-
-function getClaudeUserAgentsFileSourcePath(): string {
-  return join(resolveUserHomeDir(), ".claude", "CLAUDE.md");
-}
-
-function getUserZcodeAgentsFilePath(): string {
-  return join(resolveUserHomeDir(), ".zcode", "AGENTS.md");
 }
 
 function resolveTargetRootForScope(
@@ -562,8 +558,8 @@ export function getCommandFileSymlinkType(): "file" {
 }
 
 async function createDirectorySymlink(sourcePath: string, targetPath: string): Promise<void> {
-  // Windows 创建目录软链需要 junction；其它平台使用 dir。source 使用绝对路径，避免 junction
-  // 在不同 cwd 下解析目标不一致。
+  // Windows requires a junction for directory links; other platforms use dir. Use an absolute source path so the junction
+  // resolves to the same target from different working directories.
   await symlink(resolve(sourcePath), targetPath, getSkillDirectorySymlinkType());
 }
 
@@ -574,9 +570,9 @@ async function importCommandFile(
 ): Promise<void> {
   if (importMode === "symlink") {
     if (process.platform === "win32") {
-      // Windows 创建文件级 symlink 需要管理员权限，改用硬链接。
-      // 硬链接不需要提权，且文件修改能双向同步。
-      // 跨分区（EXDEV）等硬链接失败时回退到复制。
+      // Creating a file symlink on Windows requires administrator privileges, so use a hard link instead.
+      // Hard links require no elevation and file changes are visible in both directions.
+      // Fall back to copying if hard-link creation fails, for example across filesystems (EXDEV).
       try {
         await link(resolve(sourcePath), targetPath);
         log.info(undefined, "[importCommandFile] Windows 硬链接创建成功", {
@@ -585,7 +581,7 @@ async function importCommandFile(
         });
         return;
       } catch (linkError) {
-        // 记录硬链接失败原因（EXDEV 跨分区 / EACCES 权限等），便于排查
+        // Record why hard-link creation failed (for example, EXDEV across filesystems or EACCES permissions) for diagnosis.
         const linkErrorCode = (linkError as NodeJS.ErrnoException)?.code;
         log.warn(undefined, "[importCommandFile] Windows 硬链接失败，回退到复制模式", {
           sourcePath,
@@ -595,7 +591,7 @@ async function importCommandFile(
         });
       }
     } else {
-      // 非 Windows 平台使用 symlink，不需要提权。
+      // On non-Windows platforms, use a symlink; no elevation is required.
       await symlink(resolve(sourcePath), targetPath, getCommandFileSymlinkType());
       return;
     }
@@ -630,7 +626,7 @@ function getExternalSkillRoots(workspacePath?: string): SkillSourceRoot[] {
     scope: "user",
   }));
   if (!workspacePath) {
-    // 全局技能导入不应依赖当前窗口必须打开 workspace。
+    // Importing global skills must not depend on a workspace being open in the current window.
     return userRoots;
   }
   return [
@@ -728,8 +724,8 @@ async function pathExists(path: string): Promise<boolean> {
 }
 
 async function collectSkillMarkdownPaths(rootPath: string): Promise<string[]> {
-  // 复用共享的有界遍历（排除 node_modules 等内容目录、限制深度、软链去重），
-  // 与桌面端技能扫描保持一致，避免设置同步在巨型目录上卡死。
+  // Reuse the shared bounded traversal (exclude content directories such as node_modules, limit depth, and deduplicate symlinks),
+  // matching desktop skill scanning and preventing settings sync from hanging on huge directories.
   const discovered = new Set<string>();
   for await (const skillPath of walkSkillMarkdownPaths(rootPath)) {
     discovered.add(skillPath);
@@ -1096,11 +1092,13 @@ async function collectExistingMcpServerNameKeys(
 }
 
 /**
- * 迁移导入写 config.json（MCP 的 mcp.servers、插件的 plugins.dirs）。
- * 根因：旧实现写入前用 readJsonFileOrEmpty 读取，读失败或 JSON 损坏时返回空对象，再用 writeFile
- * 整文件写回，config.json 里的命令、技能、钩子等其他配置会被冲掉；writeFile 也不是原子写。
- * 修法：改用 updateJsonObjectFile——文件损坏时报错不写，写前重读，只改自己的字段，原子替换。
- * 错误交给 importXxxForAgent 的 catch，按现有方式把该项标为 failed 显示在迁移结果里。
+ * The migration import writes config.json (MCP's mcp.servers, plugins' plugins.dirs).
+ * Root cause: the old code read the file with readJsonFileOrEmpty before writing; on a read failure or corrupt JSON it returned an
+ * empty object and wrote the whole file back with writeFile, wiping other config in config.json such as commands, skills and hooks.
+ * writeFile is also not atomic.
+ * Fix: use updateJsonObjectFile. A corrupt file reports an error without writing, the file is re-read before writing, only this
+ * import's own fields change, and the replacement is atomic.
+ * Errors go to the importXxxForAgent catch, which marks the item as failed in the migration result as before.
  */
 async function addMcpServerToZcodeConfig(
   filePath: string,
@@ -2046,8 +2044,10 @@ async function importPluginsForAgent(
       try {
         await addPluginDirToConfig(selectedConfigPath, targetCandidate.targetPath);
       } catch (error) {
-        // config.json 损坏时登记失败，但插件目录已经放好。目录残留会让用户修好配置后重试时
-        // 被判成 targetExists 而永远无法登记；导入前已确认目标不存在，所以这里只删本次放入的目录或软链。
+        // When config.json is corrupt the item is recorded as failed, but the plugin directory has
+        // already been placed. A leftover directory would make a later retry (after the user fixes
+        // the config) hit the targetExists skip reason and never register; the target was confirmed
+        // absent before the import, so only remove the directory or symlink this import created.
         await rm(targetCandidate.targetPath, { recursive: true, force: true });
         throw error;
       }
@@ -2211,7 +2211,7 @@ function shouldScanMcpServers(request: {
 }
 
 async function getClaudeAgentsFileMigrationStatus(): Promise<SettingsSyncClaudeAgentsFileMigrationStatus> {
-  const sourcePath = getClaudeUserAgentsFileSourcePath();
+  const sourcePath = getClaudeUserInstructionsFilePath();
   const sourceExists = await pathExists(sourcePath);
   const targetPath = getUserZcodeAgentsFilePath();
   const targetExists = await pathExists(targetPath);
@@ -2229,7 +2229,7 @@ async function getClaudeAgentsFileMigrationStatus(): Promise<SettingsSyncClaudeA
 async function copyClaudeAgentsFileToZcodeAgentsFile(params: {
   overwrite?: boolean;
 }): Promise<SettingsSyncClaudeAgentsFileCopyResult> {
-  const sourcePath = getClaudeUserAgentsFileSourcePath();
+  const sourcePath = getClaudeUserInstructionsFilePath();
   const targetPath = getUserZcodeAgentsFilePath();
   const sourceExists = await pathExists(sourcePath);
   const targetExists = await pathExists(targetPath);
@@ -2254,14 +2254,40 @@ async function copyClaudeAgentsFileToZcodeAgentsFile(params: {
     };
   }
 
-  await mkdir(dirname(targetPath), { recursive: true });
-  await copyFile(sourcePath, targetPath);
+  // Share the same file lock as the settings-page Instructions editor to prevent the two write paths from overwriting each other.
+  // targetExists outside the lock is only a fast path; recheck overwrite conditions inside the lock,
+  // or the editor could create a file between the check and copy and then have it overwritten.
+  // Write with atomicWriteFile + rename: if the target is a symlink, in-place copyFile would
+  // follow the link and bypass the editor's checks for regular files.
+  const copyOutcome = await withFileLock(targetPath, async () => {
+    const targetExistsUnderLock = await pathExists(targetPath);
+    if (targetExistsUnderLock && params.overwrite !== true) {
+      return { skipped: true, overwritten: false };
+    }
+    // Match copyFile by preserving the source file's permissions (atomicWriteFile uses umask by default).
+    // Use stat rather than lstat: when the source is a symlink, use the target file's mode;
+    // the link itself always has mode 0777, which could expose file contents to other local users.
+    const sourceBytes = await readFile(sourcePath);
+    const sourceMode = (await stat(sourcePath)).mode & 0o7777;
+    await atomicWriteFile(targetPath, sourceBytes, { mode: sourceMode });
+    return { skipped: false, overwritten: targetExistsUnderLock };
+  });
+
+  if (copyOutcome.skipped) {
+    return {
+      sourcePath,
+      targetPath,
+      status: "skipped",
+      overwritten: false,
+      skippedReason: "targetExists",
+    };
+  }
 
   return {
     sourcePath,
     targetPath,
     status: "copied",
-    overwritten: targetExists,
+    overwritten: copyOutcome.overwritten,
   };
 }
 
@@ -2289,7 +2315,7 @@ export function createSettingsSyncService(
       const result = await copyClaudeAgentsFileToZcodeAgentsFile({
         overwrite: request.overwrite,
       });
-      log.info("[settings-sync] Claude AGENTS.md migration completed", {
+      log.info(undefined, "[settings-sync] Claude AGENTS.md migration completed", {
         workspacePath: request.workspacePath,
         workspaceIdentity: request.workspaceIdentity,
         sourcePath: result.sourcePath,
@@ -2401,8 +2427,8 @@ export function createSettingsSyncService(
 
     async markFirstRunPromptHandled(): Promise<void> {
       await dependencies.settingService.update({
-        // 这里记录的是“首启导入提示是否已经被消费”，不是“导入是否成功”。
-        // 如果把“用户点击跳过”遗漏掉，下次启动还会重复弹窗，造成首启流程打扰感。
+        // This records whether the first-run import prompt has been consumed, not whether the import succeeded.
+        // If skipping the prompt is not recorded, it will appear again on the next launch and disrupt the first-run flow.
         settingsSyncFirstRunPromptHandled: true,
       });
     },

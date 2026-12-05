@@ -13,8 +13,8 @@ import {
   resolveRemoteExitCode,
 } from "@zcode/server/remote/closeEvent.js";
 import {
-  probeDockerDaemon,
   listDockerContainers,
+  probeDockerDaemon,
   resolveDockerCommand,
   type DockerContainerInfo,
 } from "@zcode/server/remote/docker-detect.js";
@@ -41,7 +41,7 @@ function normalizeDockerOutput(raw: string): string {
 }
 
 function buildDockerExecArgs(containerName: string, commandArgs: string[]): string[] {
-  // 直接 exec/read 跳过容器枚举后失去了隐式校验；在组装 argv 处拒绝选项形态和非法引用。
+  // Direct exec/read skips container enumeration, which used to perform implicit validation; reject option shapes and invalid references where argv is assembled.
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(containerName)) {
     throw new Error("Invalid Docker container reference");
   }
@@ -68,8 +68,8 @@ export class DockerBackend implements IRemoteBackend {
     const platform = resolveRemotePlatform(reportedPlatform, kernelOstype);
 
     if (platform !== reportedPlatform) {
-      // 测试容器里可能通过 wrapper 伪造了 uname 输出，
-      // 这里只在发生回退时打一条低频日志，便于排查“为何最终按 Linux 选包”。
+      // Test containers may spoof uname output through a wrapper;
+      // log at low frequency only when fallback occurs, to help diagnose why the Linux package was ultimately selected.
       console.warn(
         `[docker] detect: uname reported ${reportedPlatform}, but kernel ostype is ${kernelOstype}; fallback to ${platform}`,
       );
@@ -91,14 +91,14 @@ export class DockerBackend implements IRemoteBackend {
     const resolvedRemotePath = this.resolveLinuxPath(remotePath, resolvedInfo.homeDir);
     const parentDir = this.dirname(resolvedRemotePath);
 
-    // 上传流不会帮我们创建父目录。
-    // 如果直接写入 `~/.zcode/server/...` 这类首次连接路径，上传会因为目录不存在而失败。
-    // 先显式 `mkdir -p`，再由容器当前用户写入目标文件，和 SSH/WSL 保持一致。
+    // The upload stream does not create parent directories.
+    // On a first connection, uploading directly to a path such as `~/.zcode/server/...` would fail because the directory does not exist.
+    // Run `mkdir -p` explicitly first, then write the target file as the current container user, matching SSH/WSL behavior.
     await this.execSimple(`mkdir -p ${quotePosixShellArg(parentDir)}`);
 
-    // `docker cp` 复制到容器后的文件可能保留宿主 UID/GID，
-    // 非 root 容器用户随后无法 chmod。统一由容器当前用户通过 stdin 写入，
-    // 保证文件 owner 与后续部署命令的执行用户一致。
+    // A file copied into the container with `docker cp` may retain the host UID/GID,
+    // preventing a non-root container user from running chmod afterward. Always write through stdin as the current container user
+    // so file ownership matches the user that runs subsequent deployment commands.
     await this.uploadViaExec(localPath, resolvedRemotePath, options ?? {});
   }
 
@@ -175,11 +175,11 @@ export class DockerBackend implements IRemoteBackend {
   }
 
   async exec(command: string): Promise<StdioStream> {
-    // Bug 原因：`docker exec` 本身接受名称、完整 ID 和 ID 前缀，也会权威报告 daemon/
-    // container 状态。旧实现却在每条命令前先跑 `docker version`，首次再跑两次 `docker ps`
-    // 和一次 home 探测；冷启动 Source 的单 round-trip probe 因而被放大成五条 CLI 命令。
-    // 纯 exec 不解析远端路径，直接使用用户已确认的 container ref；需要 `~` 展开为本地
-    // 路径的 read/upload 仍走 resolveInfo 的严格校验。
+    // Cause: `docker exec` itself accepts names, full IDs and ID prefixes, and authoritatively reports daemon/container state.
+    // The old code ran `docker version` before every command, plus two `docker ps` calls and a home probe on first use, so a
+    // cold-start Source's single round-trip probe was amplified into five CLI commands. Plain exec does not resolve remote paths
+    // and uses the user-confirmed container ref directly; read/upload, which need `~` expanded to a local path, still go through
+    // the strict resolveInfo validation.
     const containerRef = this.options.container.trim();
 
     return new Promise((resolve, reject) => {
@@ -212,7 +212,7 @@ export class DockerBackend implements IRemoteBackend {
           onClose.fire(code);
         };
 
-        // 被信号终止时 code 为 null，不能当作成功，见 resolveRemoteExitCode。
+        // A signal-terminated process has a null code and must not count as success; see resolveRemoteExitCode.
         child.on("exit", (code, signal) => {
           fireOnce(resolveRemoteExitCode(code, signal));
         });
@@ -243,8 +243,8 @@ export class DockerBackend implements IRemoteBackend {
 
   async readFile(remotePath: string): Promise<string> {
     if (remotePath === "~" || remotePath.startsWith("~/")) {
-      // Source ingress token 等内部文件本来就以 home 相对路径表达；shell 在容器内能权威
-      // 展开 `$HOME`，无需先用 docker ps + docker exec 解析同一个 container/home。
+      // Internal files such as the Source ingress token are already expressed as home-relative paths; the shell expands `$HOME`
+      // authoritatively inside the container, so there is no need to resolve the same container/home first with docker ps + docker exec.
       const shellPath =
         remotePath === "~" ? '"$HOME"' : `"$HOME"/${quotePosixShellArg(remotePath.slice(2))}`;
       return normalizeDockerOutput(
@@ -263,33 +263,29 @@ export class DockerBackend implements IRemoteBackend {
   }
 
   dispose(): void {
-    // Docker backend 的命令都是一次性子进程，没有常驻连接需要显式清理。
+    // Docker backend commands are one-shot child processes; there are no persistent connections to clean up explicitly.
   }
 
   async diagnoseExecFailure(): Promise<void> {
-    // exec 为了冷启动预算不预跑 daemon 探测（见 exec 注释），所以只在命令失败后探测一次。
-    // 丢弃之前成功的结果：daemon 可能在那之后停止，旧缓存会把这次失败误判成命令自身失败。
+    // exec skips the daemon probe up front to stay within the cold-start budget (see the exec comment), so it probes once only after a command fails.
+    // Discard any earlier success: the daemon may have stopped since, and a stale cache would misclassify this failure as the command's own failure.
     this.availabilityPromise = null;
     await this.ensureAvailable();
   }
 
   private async ensureAvailable(): Promise<void> {
     if (!this.availabilityPromise) {
-      // Bug 原因：Source probe 内的每条 Docker exec 都重复执行 `docker version`；首次解析
-      // container/home 又重复 `docker ps`。应用冷启动峰值下，四五个 CLI round-trip 会让
-      // 单个本地 Docker Source 在真正 probe 前就耗尽 10 秒预算。Backend 生命周期内只需
-      // 探测一次 daemon；失败清空 promise，后续显式重试仍可重新检测。
+      // Cause: every Docker exec inside the Source probe re-ran `docker version`, and the first container/home resolution re-ran `docker ps`.
+      // At the cold-start peak, four or five CLI round-trips could exhaust the 10-second budget of a single local Docker Source before the
+      // real probe started. The daemon only needs one probe per backend lifecycle; a failure clears the promise so a later explicit retry still re-checks.
+      // The daemon probe error carries the reason (for example "Cannot connect to the Docker daemon"), which is kept in the message.
       this.availabilityPromise = probeDockerDaemon().catch((error: unknown) => {
         this.availabilityPromise = null;
-        // Bug 原因：旧逻辑经 isDockerAvailable 只拿到 false，连接错误只剩“未检测到可用的
-        // Docker 环境”，无法区分 docker 未安装、daemon 未启动与 socket 权限不足。这里保留
-        // docker CLI 原因供详细信息与日志使用；显式标为未分类，避免原因里的 “permission
-        // denied” 等文本被归一化成“没有容器写入权限”这类不相符的分类。
-        const detail = error instanceof Error ? error.message.trim() : String(error);
+        const reason = error instanceof Error ? error.message.trim() : String(error).trim();
         throw Object.assign(
           new Error(
-            detail
-              ? `当前系统未检测到可用的 Docker 环境：${detail}`
+            reason
+              ? `当前系统未检测到可用的 Docker 环境：${reason}`
               : "当前系统未检测到可用的 Docker 环境",
           ),
           { code: "remote-connection-unknown" satisfies PublicZCodeErrorCode },

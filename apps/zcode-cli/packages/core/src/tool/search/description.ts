@@ -1,7 +1,7 @@
 import {
-  TOOL_SEARCH_NAME,
-  LOCAL_TOOL_SEARCH_NAME,
   DEFERRED_TOOL_CALL_NAME,
+  LOCAL_TOOL_SEARCH_NAME,
+  TOOL_SEARCH_NAME,
   toolSearchNameForMode,
   type ResolvedToolSearchMode,
   type ToolSearchMcpDelta,
@@ -31,9 +31,7 @@ export const NATIVE_TOOL_SEARCH_DESCRIPTION = description(
   " — the same encoding as the tool list at the top of this prompt.",
 );
 
-// Local 返回的定义描述目标参数，不能把它误读成已注册的直接调用入口。
-// 示例原为 TodoWrite；它转为常驻后经包装调用会被拒绝，示例改用没有注册门控、未废弃的 deferred 工具 TaskStop。
-// task_id 写占位符：描述是固定文本，没有真实任务 ID，虚构 ID 会被模型照抄成无效调用。
+// Definitions returned in Local mode describe the target parameters; they must not be mistaken for a registered direct-call entry point.
 export const LOCAL_TOOL_SEARCH_DESCRIPTION = `${description(
   "Fetches full schema definitions for deferred tools so they can be called using DeferredToolCall.",
   "Call deferred tools through DeferredToolCall with {name, input}. Call resident tools directly using their normal tool calls, even if their definitions were returned by direct selection.",
@@ -66,10 +64,10 @@ const RETRACTION_REASONS: Record<ToolSearchRetractionCause, string> = {
   not_configured: "MCP server removed from the configuration",
 };
 
-// 公告 metadata 是唯一事实源；模式切换只重新渲染文案，不替换用户或工具结果中的任意文本。
-// hiddenNames 是 removedNames 中仍在 registry、只因本轮限制隐藏的名称，随公告一起持久化，
-// 每次请求按同一份事实渲染出同一段文案。
-// mcpDelta 是同一条公告的 MCP 扩展事实；缺席时输出与只有三数组的公告逐字节一致。
+// Announcement metadata is the single source of truth; a mode switch only re-renders the text and never rewrites arbitrary text in user messages or tool results.
+// hiddenNames are the removedNames that are still in the registry and hidden only by this turn's restrictions; they are persisted with the announcement
+// so every request renders the same text from the same facts.
+// mcpDelta is the MCP extension facts of the same announcement; when absent, the output is byte-identical to an announcement with only the three arrays.
 export function renderToolSearchAnnouncement(
   {
     addedNames,
@@ -93,7 +91,7 @@ export function renderToolSearchAnnouncement(
     paragraphs.push(
       `${mode === "local" ? LOCAL_ADDED_TOOLS_NOTICE : ADDED_TOOLS_NOTICE}\n${listedNames.join("\n")}`,
     );
-  // MCP 与其他工具分段：MCP 段按 server 汇总并写重连，其他工具逗号列名。
+  // MCP and other tools get separate paragraphs: MCP names are summarized per server with the reconnect reason, other tools are listed comma-separated.
   const readdedMcp = readdedNames.filter(isMcpToolName);
   const readdedOther = readdedNames.filter((name) => !isMcpToolName(name));
   const availableAgain = (count: number, reason: string, names: string) =>
@@ -111,13 +109,13 @@ export function renderToolSearchAnnouncement(
   const retractedTools = mcpDelta?.retractedTools ?? [];
   const retracted = new Set(retractedTools.map((item) => item.name));
   if (removedNames.length) {
-    // 仍在目录中、只因本轮限制隐藏的工具不能说成会话内不可用。
+    // Tools still in the catalog that are hidden only by this turn's restrictions must not be reported as unavailable in this session.
     const hiddenSet = new Set(hiddenNames);
     const hidden = removedNames.filter((name) => hiddenSet.has(name));
     const departed = removedNames.filter((name) => !hiddenSet.has(name));
-    // 删除原因按工具区分，非 MCP 工具不能写成 MCP 断连。
-    // 断开只按 mcp__ 名称前缀判断，不读取连接状态；名称事实仍完整保留在 metadata。
-    // 来源已撤销的 MCP 工具原因写在撤销段，这里不能再写成断连。
+    // Removal reasons are distinguished per tool; a non-MCP tool must not be reported as an MCP disconnect.
+    // Disconnects are judged only by the mcp__ name prefix without reading connection state; the full name facts stay in metadata.
+    // The reason for an MCP tool whose source was retracted is written in the retraction section, so it must not be reported as a disconnect here.
     const disconnected = departed.filter((name) => isMcpToolName(name) && !retracted.has(name));
     const gone = [
       ...departed.filter((name) => isMcpToolName(name) && retracted.has(name)),
@@ -136,7 +134,7 @@ export function renderToolSearchAnnouncement(
       );
     }
     if (hidden.length) {
-      // 名称较多时按 server 分组，避免大批删除刷屏。
+      // Group by server when there are many names so a large batch removal does not flood the output.
       paragraphs.push(
         hidden.length > MAX_REMOVED_NAME_LINES
           ? `${hidden.length} deferred tools are no longer available: ${summarizeToolNames(hidden)}. ${noSearchNotice}.`

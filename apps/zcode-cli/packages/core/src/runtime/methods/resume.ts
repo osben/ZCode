@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import { restorePermissionGrantMarker } from "../helpers/permission-grant-resume.js";
 import { executionStateSchema, resolveExecutionState } from "@zcode/shared";
 import { SESSION_ENTRY_EXECUTION_STATE } from "@zcode/contracts";
@@ -92,8 +93,8 @@ export async function resumeFromStore(
 
   const traceContext = options?.traceContext ?? this.rootTraceContext;
   const persistedSession = await this.sessionStore.getSession(this.sessionId);
-  // 删除 = CLI 软删除（time_deleted）。归档已归 Host 组织态，CLI 不再有归档列；
-  // 旧的 time.archived 判断永远为 false，这里改为拒绝恢复已软删除的会话。
+  // Deleted = CLI soft delete (time_deleted). Archiving moved to Host organization state and the CLI has no archive column;
+  // the old time.archived check was always false, so this now refuses to resume soft-deleted sessions instead.
   if (!persistedSession || persistedSession.time.deleted !== undefined) {
     throw createCoreError(CoreErrorType.SessionNotFound, `Session not found: ${this.sessionId}`, {
       context: { sessionId: this.sessionId },
@@ -142,10 +143,40 @@ export async function resumeFromStore(
   }
   // shell 不从会话恢复：resume 入口已按当前设置初始化 selection，变化由环境公告告诉模型。
 
-  this.workingDirectory = session.directory;
+  // Execution-worktree sessions persist their execution cwd separately from the workspace
+  // directory (listing identity); restore the worktree first so the resumed turn runs there.
+  // If it was deleted out-of-band, keep the missing path as cwd and block workspace tools below;
+  // the fact stays on runtime config for the sessions-index badge and environment context.
+  this.workingDirectory = session.executionDirectory ?? session.directory;
+  if (session.executionDirectory) {
+    let executionWorktreeMissing: boolean;
+    try {
+      executionWorktreeMissing = !(await stat(session.executionDirectory)).isDirectory();
+    } catch {
+      executionWorktreeMissing = true;
+    }
+    if (executionWorktreeMissing) {
+      this.logger?.warn(
+        "Session resume execution worktree directory is missing; workspace tools remain blocked until it is restored",
+        {
+          ...traceContextToLogContext(traceContext),
+          event: "session.resume.execution_worktree_missing",
+          module: "core.runtime",
+          path: session.executionDirectory,
+          sessionId: this.sessionId,
+        },
+      );
+    }
+    this.config.executionWorktree = {
+      path: session.executionDirectory,
+      ...(session.executionBranch ? { branchName: session.executionBranch } : {}),
+      ...(executionWorktreeMissing ? { missing: true } : {}),
+      workspacePath: session.directory,
+    };
+  }
   this.config.taskType = session.taskType;
   if (this.config.memory) {
-    // Memory root 必须使用会话落盘时的 workspace identity，不能沿用进程启动 workspace。
+    // The Memory root must use the workspace identity persisted with the session, not the workspace from process startup.
     this.config.memory.workspaceIdentity = session.workspaceID
       ? String(session.workspaceID)
       : undefined;
@@ -177,7 +208,7 @@ export async function resumeFromStore(
   await loadPromptSnapshot(this, traceContext);
   // 恢复的 envInfo 来自存储，不是刚读的 Git，不能当预取；恢复的窗口还没决定过时，下一次请求重新读取。
   this.sessionStartGitPrefetch = false;
-  // 存储里的"是否仓库"不是本 runtime 读的；第一次环境公告重读一次，变化时宣告。
+  // The stored "is repository" flag was not read by this runtime; re-read once for the first environment announcement and announce on change.
   this.repositoryRecheckPending = true;
   const recoveredCompactTimelineCount = await this.recoverInterruptedCompactTimelines(
     messages,
@@ -199,8 +230,8 @@ export async function resumeFromStore(
     rewindKeptMessageIds,
     rewindTargetMessageId,
   });
-  // compact preserved segment 会把 compact 前消息插回 provider 上下文，
-  // 但它不是 compact 后时间线的 latest anchor，不能用于后续 compact parentID。
+  // The compact-preserved segment inserts pre-compact messages back into provider context,
+  // but it is not the latest anchor in the post-compact timeline and cannot be used as a later compact parentID.
   const timelineActiveMessages = activeSessionMessages(messages, {
     branchCutAfterMessageId,
     includeCompactPreservedSegment: false,
@@ -231,12 +262,12 @@ export async function resumeFromStore(
     restoredModeEvents.length > 0 ? this.eventReducer.reduce(restoredModeEvents).mode : undefined;
   const resolvedMode = options?.modeOverride ?? restoredMode ?? session.permission?.mode;
   if (resolvedMode !== undefined) {
-    // cold resume 会先把 checkpoint/rewind 等局部事件恢复到新的内存 eventStore。
-    // 这些事件不携带 mode，若仅按“存在任意事件”reduce，会用默认 build 覆盖 headless yolo。
-    // 只有权威 mode 事件能恢复历史值；本次 invocation 的显式/default mode 仍保持最高优先级。
+    // Cold resume first restores local events such as checkpoint/rewind into the new in-memory eventStore.
+    // These events carry no mode; reducing merely because any event exists would overwrite headless yolo with the default build mode.
+    // Only authoritative mode events restore the historical value; an explicit/default mode for this invocation still has highest priority.
     Object.assign(this.config, resolveExecutionState({ mode: resolvedMode }));
   }
-  // 会话自己的新记录优先于项目偏好；旧记录仅兼容读取，不批量回填。
+  // New session-specific records take precedence over project preferences; read legacy records only for compatibility and do not backfill them in bulk.
   const executionEntries = await this.sessionStore.sessionEntries?.({
     sessionID: this.sessionId,
     type: SESSION_ENTRY_EXECUTION_STATE,
@@ -245,14 +276,14 @@ export async function resumeFromStore(
   if (savedExecution.success && options?.modeOverride === undefined) {
     Object.assign(this.config, savedExecution.data);
   }
-  // 修复原因：子会话恢复曾沿用落盘的执行状态，父会话从 yolo 改为 build 后，恢复的子会话仍免审批执行命令；
-  // 调用方给出的完整执行状态最后生效，覆盖上面的历史 mode 与落盘状态。
+  // Fix reason: subagent resume used to reuse the persisted execution state, so after the parent changed from yolo to build, a resumed child still ran commands without approval.
+  // The full execution state supplied by the caller applies last, overriding the historical mode and persisted state above.
   if (options?.executionStateOverride) Object.assign(this.config, options.executionStateOverride);
-  // onDemand 会话的工具面随记录恢复（launch.md「On demand: activation」）：entry 在场，或历史里
-  // 有过 `/workflow` / 十个工具的调用。要在首轮之前完成，所以放在 resume 里而不是等下一次 turn。
+  // Restore the tool surface for onDemand sessions from persisted state (launch.md, “On demand: activation”): activate if an entry exists or history
+  // contains `/workflow` / one of the ten tool calls. This must finish before the first turn, so do it during resume rather than waiting for the next turn.
   await restoreDynamicWorkflowActivationOnResume.call(this, messages);
-  // 会话能力标签只增不减：entry ∪ 持久化历史，要在首个模型请求之前完成
-  // （docs/design/v2/model/session-features-header.md「继承与恢复」）。
+  // Session feature tags grow but never shrink: entry ∪ persisted history, and this must finish before the first model request
+  // (docs/design/v2/model/session-features-header.md, "Inheritance and resume").
   await restoreSessionFeaturesOnResume.call(this, messages, traceContext);
 
   await restorePermissionGrantMarker(this, traceContext);
@@ -261,7 +292,7 @@ export async function resumeFromStore(
     activeMessages,
     persistedMessages: messages,
   });
-  // 隐藏提醒不是对话消息，不算一轮（与 rewind-message.ts 同一判据）。
+  // Hidden reminders are not conversation messages and do not count as a turn (same criterion as rewind-message.ts).
   this.turnNumber = activeMessages.filter(
     (message) =>
       message.info.role === "user" && !message.info.summary && !isHiddenReminderMessage(message),
@@ -368,8 +399,8 @@ export async function resumeFromStore(
   return {
     ...hydration,
     directory: session.directory,
-    // 中断 compact 恢复会写回 timeline part；bootstrap 不能继续把恢复前
-    // messages 交给 V4，否则首帧会短暂复活 started/retrying 状态。
+    // Interrupted compact recovery writes back a timeline part; bootstrap must not pass pre-recovery
+    // messages to V4, or the first frame will briefly revive the started/retrying state.
     persistedMessagesReloadRequired: recoveredCompactTimelineCount > 0,
     readFileStateRestoredCount: readFileStateHydration.restoredCount,
     readFileStateSkippedUnreadableEditCount: readFileStateHydration.skippedUnreadableEditCount,
@@ -390,8 +421,8 @@ async function syncPersistedSessionTitleForResume(
   const source = input.session.titleSource ?? "generated";
   if (hasRestoredTitleEvent(input.restoredEvents, title, source)) return;
 
-  // fork child 创建时 title 已写进 sessionStore，但复制历史不会复制父会话的
-  // SessionTitleUpdated 事件。v4 live 投影只消费事件流，缺这条事件就会把列表标题降级成"新任务"。
+  // The title is already written to sessionStore when a fork child is created, but copying history does not copy the parent's
+  // SessionTitleUpdated event. The v4 live projection consumes only the event stream, so without this event the list title falls back to "New task."
   await this.appendEvent(
     this.createEvent(
       SessionEventType.SessionTitleUpdated,

@@ -16,10 +16,11 @@ export function createBashProviderDescription(input: {
     `- IMPORTANT: Avoid using this tool to run ${avoidCommands} commands, unless explicitly instructed or after you have verified that a dedicated tool cannot accomplish your task. Instead, use the appropriate dedicated tool as this will provide a much better experience for the user.`,
     "- Command output is displayed to you, not reliably to the user.",
     "- Workspace-controlled adb executables are blocked. Installed SDK adb outside the workspace is allowed; bare adb resolves through SDK paths and absolute PATH entries. Use an SDK absolute path if it is only configured in shell startup files. Android MCP tools are optional.",
-    // 显式后台命令提交后清除前台 deadline，上限只约束前台命令。
+    // An explicitly backgrounded command clears the foreground deadline; the cap constrains foreground commands only.
     `- \`timeout\` is in milliseconds: default ${input.defaultTimeoutMs}, max ${input.maxTimeoutMs} for a foreground command.`,
-    // 前台长 sleep 在 validateInput 被拒（bash-semantics.ts），描述与规则读同一个阈值常量。
+    // A long foreground sleep is rejected in validateInput (bash-semantics.ts); the description and the rule read the same threshold constant.
     `- \`run_in_background\` runs the command detached: it keeps running across turns and re-invokes you when it exits. No \`&\` needed. Foreground \`sleep\` of ${FOREGROUND_SLEEP_MIN_SECONDS} seconds or more is blocked; to wait on a condition, run an until-loop with \`run_in_background\`.`,
+    "- Independent read-only commands (e.g. `git status`, `git diff`, `ls`) can be sent as multiple Bash tool calls in one message so they run in parallel. Chain dependent steps with `&&`; commands that write or `cd` run one at a time.",
     "",
     "# Git",
     "- Interactive flags (`-i`, e.g. `git rebase -i`, `git add -i`) are not supported in this environment.",

@@ -8,6 +8,7 @@ import type {
   SkillContent,
   SkillDiagnostic,
   SkillLoadOutcome,
+  SkillLoadRequest,
   SkillMetadata,
   SkillOperationOptions,
   SkillPort,
@@ -15,7 +16,7 @@ import type {
 } from "@zcode/contracts";
 import { SkillNotFoundError } from "@zcode/contracts";
 import { resolveDefaultSkillRoots, type SkillRootResolutionOptions } from "./roots.js";
-import { scanSkillFilesUnderRoot } from "./scan.js";
+import { scanSkillFilesUnderRoot, type ScanSkillFilesOptions } from "./scan.js";
 
 const MAX_DESCRIPTION_LENGTH = 1024;
 const SAFE_FRONTMATTER_KEYS = new Set([
@@ -35,8 +36,8 @@ const PLUGIN_MANIFEST_RELATIVE_PATHS = [
 ] as const;
 
 export interface NodeSkillAdapterOptions extends SkillRootResolutionOptions {
-  // 被禁用的 SKILL.md 绝对路径集合（来自 config.json 的 skill.<path>.enable=false）。
-  // 命中的 skill 在发现阶段直接剔除，使 discover/load/inspect 全链路保持一致。
+  // Set of disabled SKILL.md absolute paths (from skill.<path>.enable=false in config.json).
+  // Matching skills are removed during discovery so discover/load/inspect stay consistent.
   disabledPaths?: Iterable<string>;
   /** 跨实例共用的插件名缓存：实时目录每次重读都新建 adapter，传同一份避免重复向上查找 manifest。 */
   pluginNameCache?: Map<string, Promise<string | undefined>>;
@@ -73,7 +74,8 @@ export class NodeSkillAdapter implements SkillPort {
         if (!parsed) continue;
         if (await this.isDisabledSkillPath(parsed.path)) continue;
         totalDiscovered++;
-        // 同名技能可能来自不同技能生态或版本，不能只按 name 去重；路径才是安装项身份。
+        // Skills with the same name may come from different ecosystems or versions; deduplicate by
+        // path, which identifies an installation, rather than by name alone.
         if (selected.has(parsed.path)) {
           continue;
         }
@@ -88,10 +90,7 @@ export class NodeSkillAdapter implements SkillPort {
     };
   }
 
-  async loadSkill(
-    request: { name: string; workingDirectory: string; roots?: SkillRoot[]; maxBytes?: number },
-    options?: SkillOperationOptions,
-  ): Promise<SkillContent> {
+  async loadSkill(request: SkillLoadRequest, options?: SkillOperationOptions): Promise<SkillContent> {
     throwIfAborted(options);
 
     const outcome = await this.discoverSkills(
@@ -101,7 +100,12 @@ export class NodeSkillAdapter implements SkillPort {
       },
       options,
     );
-    const metadata = outcome.skills.find((skill) => matchesSkillRequest(skill, request.name));
+    // A path grant names one physical file: select by identity so a same-named skill earlier in
+    // root order cannot shadow it. Without a path, keep the historical first name match.
+    const metadata =
+      request.path === undefined
+        ? outcome.skills.find((skill) => matchesSkillRequest(skill, request.name))
+        : await findSkillByIdentity(outcome.skills, request.path);
     if (!metadata) {
       throw new SkillNotFoundError(request.name);
     }
@@ -114,7 +118,25 @@ export class NodeSkillAdapter implements SkillPort {
     diagnostics: SkillDiagnostic[],
   ): Promise<string[]> {
     try {
-      return await scanSkillRoot(skillRoot);
+      return await scanSkillRoot(skillRoot, {
+        // Plugin roots are untrusted and reported by the plugin layer; only user and project roots
+        // turn an unreadable child entry into a diagnostic. ENOTDIR just means "not a skill dir".
+        onEntryError:
+          skillRoot.source === "plugin"
+            ? undefined
+            : (entryPath, error) => {
+                if (errorCode(error) === "ENOTDIR") return;
+                diagnostics.push({
+                  code: "skill_scan_failed",
+                  severity: "warning",
+                  message:
+                    error instanceof Error
+                      ? error.message
+                      : `Failed to scan skill directory: ${entryPath}`,
+                  path: entryPath,
+                });
+              },
+      });
     } catch (error) {
       if (isNotFoundError(error)) {
         return [];
@@ -150,7 +172,8 @@ export class NodeSkillAdapter implements SkillPort {
     }
 
     const frontmatter = extractFrontmatter(rawContent);
-    // 无 frontmatter 的手写 skill 仍可按目录名加载，避免设置页/CLI 出现无修复价值的错误。
+    // Handwritten skills without frontmatter can still load by directory name, avoiding errors in
+    // Settings/CLI that provide no useful repair guidance.
     const parsed = frontmatter
       ? parseFlatYaml(frontmatter, path, diagnostics)
       : { values: {}, keys: [] };
@@ -188,8 +211,9 @@ export class NodeSkillAdapter implements SkillPort {
       return null;
     }
 
-    // 第三方/旧版 skill 常带 version、homepage 等扩展字段。
-    // 这些字段不影响加载，不再作为 warning 暴露，只保留 safeToAutoLoad 的保守判断。
+    // Third-party/older skills often include extension fields such as version and homepage.
+    // These fields do not affect loading, so do not expose them as warnings; retain only the
+    // conservative safeToAutoLoad check.
     const pluginAlias = await this.resolvePluginSkillAlias(name, root);
 
     return {
@@ -199,6 +223,7 @@ export class NodeSkillAdapter implements SkillPort {
       ...pluginAlias,
       ...(root.namespace ? { qualifiedName: `${root.namespace}/${name}` } : {}),
       path,
+      identity: await canonicalSkillIdentity(path),
       directory: dirname(path),
       rootPath: root.path,
       scope: root.scope,
@@ -218,15 +243,17 @@ export class NodeSkillAdapter implements SkillPort {
       return true;
     }
     const canonicalPath = await realpath(resolvedPath).catch(() => resolvedPath);
-    // UI 可能把 symlink 目标真实路径写入 config，而 agent 从 ~/.zcode/skills 的链接路径扫描。
-    // 同时比对扫描路径和真实路径，避免同一个 SKILL.md 因路径形态不同绕过禁用开关。
+    // The UI may write a symlink target's real path to config while the agent scans through the
+    // linked path in ~/.zcode/skills. Compare both the scanned path and real path so the same
+    // SKILL.md cannot bypass the disable switch because of different path forms.
     return disabledPaths.has(canonicalPath);
   }
 
-  /** 禁用路径连同真实路径登记一次；第一次判定时异步解析。 */
+  /** Disabled paths are registered together with their real paths once; resolved asynchronously on first check. */
   private resolveDisabledPaths(): Promise<ReadonlySet<string>> {
-    // 修复原因：构造函数曾用 realpathSync 解析禁用路径。实时目录每次重读都新建 adapter，
-    // 同步 IO 随重读重复执行并阻塞事件循环。改为第一次判定时异步解析，结果不变。
+    // Fix reason: the constructor used to resolve disabled paths with realpathSync. A live directory builds a new
+    // adapter on every re-read, so the sync IO repeated with each re-read and blocked the event loop. Now resolved
+    // asynchronously on the first check, with the same result.
     this.disabledPaths ??= Promise.all(
       this.disabledPathList.map(async (path) => {
         const resolvedPath = resolve(path);
@@ -283,8 +310,12 @@ export function createNodeSkillAdapter(options: NodeSkillAdapterOptions = {}): N
  * 信任边界：plugin-scope 内容不可信，不跟随符号链接（目录级与文件级逃逸
  * 一并拒绝）；用户级根保持跟随，symlink 技能导入能力不变。
  */
-export function scanSkillRoot(root: Pick<SkillRoot, "path" | "source">): Promise<string[]> {
+export function scanSkillRoot(
+  root: Pick<SkillRoot, "path" | "source">,
+  options: Pick<ScanSkillFilesOptions, "onEntryError"> = {},
+): Promise<string[]> {
   return scanSkillFilesUnderRoot(root.path, {
+    ...options,
     followSymbolicLinks: root.source !== "plugin",
     stopAtSkill: root.source === "plugin",
   });
@@ -362,8 +393,9 @@ function parseFlatYaml(
     keys.push(key);
     const blockStyle = parseBlockScalarStyle(value);
     if (blockStyle) {
-      // Agent 侧只读顶层 `description: >` 会把后续缩进行跳过，
-      // 导致 `.agents/skills` 的合法多行触发说明注入给模型时只剩 `>`。
+      // On the Agent side, reading only the top-level `description: >` skips subsequent indented
+      // lines, leaving only `>` when a valid multiline trigger description from `.agents/skills`
+      // is injected into the model prompt.
       const block = readBlockScalar(lines, index + 1, blockStyle);
       values[key] = block.value;
       index = block.nextIndex - 1;
@@ -453,6 +485,35 @@ export function matchesSkillRequest(skill: SkillMetadata, requestName: string): 
   return skill.name === requestName || skill.qualifiedName === requestName;
 }
 
+async function findSkillByIdentity(
+  skills: SkillMetadata[],
+  path: string,
+): Promise<SkillMetadata | undefined> {
+  const identity = await canonicalSkillIdentity(path);
+  for (const skill of skills) {
+    if ((skill.identity ?? (await canonicalSkillIdentity(skill.path))) === identity) {
+      return skill;
+    }
+  }
+  return undefined;
+}
+
+// The single owner of the skill identity rule (specs/subagent-skill-identity.md); core only
+// compares the `identity` this sets. Exported for the identity unit tests.
+export async function canonicalSkillIdentity(
+  path: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<string> {
+  const resolvedPath = resolve(path);
+  let realPath: string;
+  try {
+    realPath = await realpath(resolvedPath);
+  } catch {
+    realPath = resolvedPath;
+  }
+  return platform === "win32" ? realPath.toLowerCase() : realPath;
+}
+
 async function readPluginNameForSkillRoot(skillRootPath: string): Promise<string | undefined> {
   let current = resolve(skillRootPath);
   for (let depth = 0; depth <= MAX_PLUGIN_MANIFEST_SEARCH_DEPTH; depth++) {
@@ -492,12 +553,13 @@ async function readFirstBytes(path: string, maxBytes: number): Promise<Buffer> {
 }
 
 export function isNotFoundError(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { code?: unknown }).code === "ENOENT"
-  );
+  return errorCode(error) === "ENOENT";
+}
+
+function errorCode(error: unknown): unknown {
+  return typeof error === "object" && error !== null && "code" in error
+    ? (error as { code?: unknown }).code
+    : undefined;
 }
 
 export function throwIfAborted(options: SkillOperationOptions | undefined): void {

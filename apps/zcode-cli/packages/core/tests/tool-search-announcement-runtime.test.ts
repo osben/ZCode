@@ -150,7 +150,7 @@ it("rebuilds the full continuation catalog before manual compact returns", async
     removedNames: [],
     readdedNames: [],
   });
-  // 摘要请求与主循环同一份工具暴露。
+  // The summary request shares the same tool exposure as the main loop.
   expect(requests.find(isCompact)?.toolSearchEnabled).toBe(true);
   await runtime.executeTurn("next");
   expect(announcements(internal)).toHaveLength(1);
@@ -171,7 +171,7 @@ it("uses the continuation scope for the summary request and the announcement", a
   await internal.compactActiveConversation(undefined, createRootTraceContext(), [], {
     getContinuationTools,
   });
-  // 摘要请求前取一次；摘要返回后重新取一次，公告使用最新作用域。
+  // Taken once before the summary request and once again after it returns; the announcement uses the latest scope.
   expect(getContinuationTools).toHaveBeenCalledTimes(2);
   expect(requests.find(isCompact)?.tools?.map((tool) => tool.name)).not.toContain("ToolSearch");
   expect(announcements(internal)).toHaveLength(0);
@@ -185,7 +185,7 @@ it("retains an announcement in the kept tail without appending another", async (
   );
   await runtime.executeTurn("setup one");
   await runtime.executeTurn("setup two");
-  // 模拟保留段已经含正常 attachment 收集提交的公告；旧公告会随更早的段被压缩。
+  // Simulate a kept tail that already contains an announcement committed by normal attachment collection; older ones are compacted away with earlier segments.
   const retained = announcements(internal)[0]!;
   internal.messageHistory.addEntries([retained]);
   const result = await internal.compactActiveConversation(undefined, createRootTraceContext(), [], {
@@ -203,7 +203,7 @@ it("derives summary request tools from the summarized history, not the kept tail
   );
   await runtime.executeTurn("setup one");
   await runtime.executeTurn("setup two");
-  // TaskOutput 只在最后一组（保留段）里被发现，摘要请求的消息不含这次搜索。
+  // WebFetch is discovered only in the last group (the kept tail); the summary request's messages do not include this search.
   internal.messageHistory.addEntries([
     {
       message: {
@@ -396,7 +396,7 @@ it.each(["persist failure", "cancel"])(
   },
 );
 
-// Local 与 Native 共用公告时序；续写只保留已有公告，目录变化延迟到正常收集。
+// Local and Native share the announcement timing; a continuation only keeps existing announcements, and directory changes wait for normal collection.
 it.each(["off", "on"] as const)(
   "Local keeps its snapshot through three continuations (streaming=%s)",
   async (modelStreaming) => {

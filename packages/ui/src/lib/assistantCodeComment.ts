@@ -49,8 +49,9 @@ function parsePriority(value: string | undefined): AssistantCodeCommentPriority 
 
 export function extractAssistantCodeComments(content: string): AssistantCodeComment[] {
   const directives = extractAssistantDirectives(content, CODE_COMMENT_DIRECTIVE_NAME);
-  // Bug 根因：搜索会投影每条历史正文；没有指令也扫描全部 Markdown 代码区造成额外线性开销。
-  // 先确认存在候选，再检查代码区保护，保留代码示例中的指令原文。
+  // Bug root cause: search projects every history body; scanning all Markdown code ranges even
+  // when no directive exists added avoidable linear cost.
+  // Confirm a candidate exists first, then apply code-range protection, keeping directive text inside code examples intact.
   if (directives.length === 0) return [];
   const protectedRanges = findMarkdownCodeRanges(content);
   return directives.flatMap((directive) => {
@@ -129,7 +130,7 @@ export function projectAssistantCodeComments(
       protectedRanges,
     );
     if (unclosedStart !== null) {
-      // 流式尾部如果直接交给 Markdown，会在闭合前把内部协议原文闪给用户。
+      // Passing the streaming tail directly to Markdown can briefly show raw internal protocol text before it closes.
       replacements.push({ start: unclosedStart, end: content.length, replacement: "" });
     } else {
       const prefixStart = findAssistantDirectivePrefixStart(

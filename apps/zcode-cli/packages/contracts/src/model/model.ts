@@ -13,7 +13,7 @@ import type { ToolSearchCapability } from "../tools/tool-search.js";
 
 export type { ModelSelection } from "@zcode/shared/model-selection";
 
-// 仅保留 CLI 公共类型名，字段来自同一数据 Schema，不复制 Provider 配置定义。
+// Retain only the CLI's public type names; fields come from the same data schema, without copying provider configuration definitions.
 export type {
   ModelInputFormatData as ModelInputFormat,
   ModelOutputFormatData as ModelOutputFormat,
@@ -38,15 +38,15 @@ export interface ModelRequest {
   abortSignal?: AbortSignal;
 }
 
-// 第一阶段沿用已经完成 Provider SDK 归一化的结果和流事件字段；
-// 旧名字只保留在 Adapter 兼容边界，业务调用统一使用下面两个名字。
+// The first phase reuses result and stream-event fields already normalized by the Provider SDK.
+// Keep old names only at the Adapter compatibility boundary; business code uses the two names below.
 export type ModelResult = ModelTextResult;
 export type ModelEvent = ModelStreamEvent;
 
 export interface Model {
   readonly requestCapabilities?: {
     readonly toolSearch?: ToolSearchCapability;
-    /** 协议会把 tool result 与其后的 user 文本合成同一条消息时为 true，投影据此把紧随的提醒并入 tool result。 */
+    /** True when the protocol folds a tool result and the user text after it into one message; the projection merges the immediately following reminder into the tool result on this basis. */
     readonly foldRemindersIntoToolResults?: boolean;
     /** 协议的请求不带没有工具调用、没有可见内容（只有思考和空白文字）的回复时为 true，投影第一步删除这类回复。 */
     readonly dropReasoningOnlyOrBlankAssistants?: boolean;
@@ -63,10 +63,10 @@ export interface Model {
   streamText(request: ModelRequest): AsyncIterable<ModelEvent>;
 }
 
-/** Model 的数据字段（不含调用方法）。 */
+/** Model's data fields (invocation methods excluded). */
 export type ModelDescriptor = Omit<Model, "bind" | "generateText" | "streamText">;
 
-// 键表由类型强制写全：Model 新增数据字段而这里没有登记时，类型检查失败。
+// The key table is forced complete by the type: adding a data field to Model without registering it here fails typecheck.
 const MODEL_DESCRIPTOR_KEYS = {
   requestCapabilities: true,
   providerId: true,
@@ -78,9 +78,10 @@ const MODEL_DESCRIPTOR_KEYS = {
 } as const satisfies Record<keyof ModelDescriptor, true>;
 
 /**
- * 包装 Model 的装饰器用它复制全部数据字段，只自己实现调用方法。
- * 修复原因：装饰器逐字段手抄时，闲时包装漏了后加的 requestCapabilities，闲时轮不并入
- * tool_result、ToolSearch 按协议不支持处理，同一会话出现两种请求形态。
+ * Model-wrapping decorators use it to copy all data fields and implement only the invocation methods themselves.
+ * Fix rationale: when decorators hand-copied fields one by one, the idle-time wrapper missed the later-added
+ * requestCapabilities, so idle turns did not fold into tool_result while ToolSearch was handled as
+ * protocol-unsupported — one session showed two request shapes.
  */
 export function modelDescriptorOf(model: Model): ModelDescriptor {
   const descriptor: Partial<Record<keyof ModelDescriptor, unknown>> = {};
@@ -90,7 +91,7 @@ export function modelDescriptorOf(model: Model): ModelDescriptor {
   return descriptor as ModelDescriptor;
 }
 
-/** 校验当前 ModelSelection 值；旧数据库格式只在版本化 migration 转换，不在普通读取时兜底。 */
+/** Validate the current ModelSelection value; convert old database formats only in a versioned migration, not as a fallback during normal reads. */
 export function parseModelSelectionValue(value: unknown): ModelSelection | undefined {
   const parsed = modelSelectionSchema.safeParse(value);
   return parsed.success ? parsed.data : undefined;

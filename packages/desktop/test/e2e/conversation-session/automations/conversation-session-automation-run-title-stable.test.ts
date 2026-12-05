@@ -1,5 +1,7 @@
 import {
   TID_AUTOMATION_CARD,
+  TID_AUTOMATION_CARD_RUN_COUNT,
+  TID_AUTOMATION_CARD_SCHEDULE,
   TID_AUTOMATION_CREATE_MANUALLY,
   TID_AUTOMATION_CREATE_MENU,
   TID_AUTOMATION_FORM_PROMPT,
@@ -52,10 +54,9 @@ describe("automation run keeps the first-input session title", () => {
   it("UI 手动任务立即运行完成后不发起 session_title，标题保持原 prompt", async function () {
     this.timeout(150000);
     await waitForDefaultWorkspaceReady(90_000);
-
     await prepareV4ConversationE2E({ resetDraftBeforeProvider: true });
-    // 首帧跟随宿主语言，mac runner 上是英文；seedSettings 对已启动的 renderer 无效，须用 pinE2ELocale。
-    await pinE2ELocale("zh-CN");
+    // The first frame follows the host language; seedSettings has no effect on an already started renderer, so use pinE2ELocale.
+    await pinE2ELocale("en-US");
     const telemetryFetch = await browser.electron.mock("net", "fetch");
     await telemetryFetch.mockResolvedValue({ ok: true, status: 204 });
     await clickTestIdByDom(TID_AUTOMATIONS_OPEN, {
@@ -82,9 +83,14 @@ describe("automation run keeps the first-input session title", () => {
       timeoutMsg: "定时任务创建按钮不可点击",
     });
 
-    const initialCardText = await waitForAutomationCardText(AUTOMATION_TITLE, "已运行 0 次");
-    expect(initialCardText).toContain("下次运行");
-    expect(initialCardText).not.toMatch(/已运行\s*0\s*\/\s*\d+\s*次/);
+    await waitForAutomationCardChild(AUTOMATION_TITLE, TID_AUTOMATION_CARD_RUN_COUNT);
+    await waitForAutomationCardChildAttribute(
+      AUTOMATION_TITLE,
+      TID_AUTOMATION_CARD_RUN_COUNT,
+      "data-run-count",
+      "0",
+    );
+    await waitForAutomationCardChild(AUTOMATION_TITLE, TID_AUTOMATION_CARD_SCHEDULE);
     await clickAutomationCardByTitle(AUTOMATION_TITLE);
     // 回归边界：编辑页 Run now 必须先保存当前未提交表单，再派发同一 payload，不能执行旧快照。
     await setInputValueByTestIdDom(TID_AUTOMATION_FORM_PROMPT, RUN_PROMPT);
@@ -128,9 +134,14 @@ describe("automation run keeps the first-input session title", () => {
     await clickTestIdByDom(TID_AUTOMATIONS_OPEN, {
       timeoutMsg: "执行完成后无法返回定时任务列表",
     });
-    const dispatchedCardText = await waitForAutomationCardText(AUTOMATION_TITLE, "已运行 1 次");
-    expect(dispatchedCardText).toContain("下次运行");
-    expect(dispatchedCardText).not.toMatch(/已运行\s*1\s*\/\s*\d+\s*次/);
+    await waitForAutomationCardChild(AUTOMATION_TITLE, TID_AUTOMATION_CARD_RUN_COUNT);
+    await waitForAutomationCardChildAttribute(
+      AUTOMATION_TITLE,
+      TID_AUTOMATION_CARD_RUN_COUNT,
+      "data-run-count",
+      "1",
+    );
+    await waitForAutomationCardChild(AUTOMATION_TITLE, TID_AUTOMATION_CARD_SCHEDULE);
   });
 });
 
@@ -252,28 +263,56 @@ async function clickAutomationCardByTitle(title: string): Promise<void> {
   );
 }
 
-async function waitForAutomationCardText(title: string, expectedText: string): Promise<string> {
-  let latestText = "";
+async function waitForAutomationCardChild(title: string, childTestId: string): Promise<void> {
   await browser.waitUntil(
-    async () => {
-      latestText = await browser.execute(
-        (cardTestId, expectedTitle) => {
+    async () =>
+      browser.execute(
+        (cardTestId, childId, expectedTitle) => {
           const cards = Array.from(
             document.querySelectorAll<HTMLElement>(`[data-testid="${cardTestId}"]`),
           );
-          return cards.find((card) => card.innerText.includes(expectedTitle))?.innerText ?? "";
+          const card = cards.find((candidate) => candidate.innerText.includes(expectedTitle));
+          return Boolean(card?.querySelector(`[data-testid="${childId}"]`));
         },
         TID_AUTOMATION_CARD,
+        childTestId,
         title,
-      );
-      return latestText.includes(expectedText);
-    },
+      ),
     {
       timeout: 15000,
-      timeoutMsg: `定时任务 Card 未显示“${expectedText}”：${title}; latest=${latestText}`,
+      timeoutMsg: `定时任务卡片缺少稳定子元素 ${childTestId}：${title}`,
     },
   );
-  return latestText;
+}
+
+async function waitForAutomationCardChildAttribute(
+  title: string,
+  childTestId: string,
+  attribute: string,
+  expectedValue: string,
+): Promise<void> {
+  await browser.waitUntil(
+    async () =>
+      browser.execute(
+        (cardTestId, childId, attributeName, value, expectedTitle) => {
+          const cards = Array.from(
+            document.querySelectorAll<HTMLElement>(`[data-testid="${cardTestId}"]`),
+          );
+          const card = cards.find((candidate) => candidate.innerText.includes(expectedTitle));
+          const child = card?.querySelector<HTMLElement>(`[data-testid="${childId}"]`);
+          return child?.getAttribute(attributeName) === value;
+        },
+        TID_AUTOMATION_CARD,
+        childTestId,
+        attribute,
+        expectedValue,
+        title,
+      ),
+    {
+      timeout: 15000,
+      timeoutMsg: `定时任务卡片子元素 ${childTestId} 的 ${attribute} 未变为 ${expectedValue}：${title}`,
+    },
+  );
 }
 
 async function waitForTaskItemContaining(title: string): Promise<string> {

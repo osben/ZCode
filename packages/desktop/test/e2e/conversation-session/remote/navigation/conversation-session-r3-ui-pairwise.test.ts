@@ -12,7 +12,7 @@ const CASE_MARKER = "E2E_R3_UI_PAIRWISE";
 const artifactDir = resolve(process.env.ZCODE_E2E_ARTIFACT_DIR ?? ".e2e-artifacts/r3-ui-pairwise");
 const NARROW = { width: 960, height: 700 };
 
-/** Electron 下 WebDriver setWindowSize 不可用（Browser.getWindowForTarget 缺失），改经 main 进程设置主窗口尺寸。 */
+/** WebDriver setWindowSize is unavailable under Electron (Browser.getWindowForTarget is missing); set the main window size via the main process instead. */
 async function setWindowSize(width: number, height: number): Promise<number> {
   const startedAt = Date.now();
   await browser.electron.execute(
@@ -46,7 +46,7 @@ async function setWindowSize(width: number, height: number): Promise<number> {
 }
 
 async function setLocaleAndTheme(
-  locale: "zh-CN" | "en-US",
+  locale: "en-US" | "uk-UA",
   theme: "light" | "dark",
 ): Promise<{ locale: string; theme: string }> {
   const read = () =>
@@ -69,7 +69,7 @@ async function setLocaleAndTheme(
     locale,
     theme,
   );
-  // locale/theme 切换为异步状态更新：最多等 10s 收敛。
+  // locale/theme switches are async state updates: wait up to 10s for convergence.
   let state = await read();
   await browser.waitUntil(
     async () => {
@@ -81,7 +81,7 @@ async function setLocaleAndTheme(
   return state;
 }
 
-/** 视口内可见的关键元素是否被裁切/横向溢出，以及焦点是否落在可见元素上。 */
+/** Whether key elements visible in the viewport are clipped/horizontally overflowing, and whether focus lands on a visible element. */
 async function readLayoutHealth(selectors: string[]): Promise<{
   overflowX: boolean;
   clipped: string[];
@@ -137,7 +137,7 @@ describe(`${CASE_MARKER}: 项目导航中英文/深浅主题与窄窗口`, () =>
         width: NARROW.width,
         height: NARROW.height,
       },
-      { locale: "zh-CN" as const, theme: "light" as const, width: 1280, height: 900 },
+      { locale: "uk-UA" as const, theme: "light" as const, width: 1280, height: 900 },
     ];
     let identity: string | undefined;
     for (const scenario of scenarios) {
@@ -160,13 +160,13 @@ describe(`${CASE_MARKER}: 项目导航中英文/深浅主题与窄窗口`, () =>
       const selector = `[data-project-workspace-identity="${identity}"]`;
       const row = $(selector);
       expect(await row.getAttribute("data-connection-state")).toBe("online");
-      // 项目整合后设备标签只负责展示；详情弹层已移除，操作由项目菜单承载。
+      // After project consolidation the device label is display-only; the details popover is gone and actions live in the project menu.
       const deviceName = (await readSettings()).sourceServers?.find(
         (source) => source.sourceServerId === sourceId,
       )?.displayName;
       expect(deviceName).toBeTruthy();
       const device = row.$('[data-testid="project-device"]');
-      // 设备原生 title 已迁入统一身份详情；检查可见名称和真实 hover，避免旧属性让后续矩阵提前失败。
+      // The device's native title moved into the unified identity details; check the visible name and a real hover so a stale attribute does not fail later matrix cases early.
       expect(await device.getText()).toBe(deviceName);
       await row.$('[data-testid="virtual-project-toggle"]').moveTo();
       const details = $('[data-testid="remote-identity-details"]');
@@ -198,7 +198,7 @@ describe(`${CASE_MARKER}: 项目导航中英文/深浅主题与窄窗口`, () =>
       expect(
         await editor.$('[data-testid="virtual-project-root-name"]').getAttribute("title"),
       ).toBe(config.workspacePaths[0]);
-      // 本例验收布局与后续交互；用真实点击建立用户焦点，不要求菜单打开后自动聚焦。
+      // This case verifies layout and the interactions after it; establish user focus with a real click and do not require autofocus after the menu opens.
       await editor.$('[data-testid="virtual-project-name"]').click();
       await browser
         .waitUntil(

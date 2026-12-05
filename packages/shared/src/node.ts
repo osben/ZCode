@@ -5,13 +5,16 @@
  */
 import { userInfo } from "node:os";
 
-/** Server 展示系统用户；容器的数字 UID 无需在 passwd 中有名称条目。 */
+/**
+ * Display name of the OS user running the server; a container's numeric UID
+ * has no passwd entry, and `userInfo()` would otherwise abort Core startup.
+ * This field is display-only: fall back to the effective UID to keep the
+ * "OS user" semantics; every other failure is still the caller's problem.
+ */
 export function resolveServerOsUser(): string {
   try {
     return userInfo().username;
   } catch (error) {
-    // Docker 的数字 UID 可能没有 passwd 条目，userInfo 会抛错并阻断 Core ready。
-    // 此字段只用于展示；用有效 UID 保持 userInfo 的用户语义，其他系统错误仍由调用方处理。
     if (
       error instanceof Error &&
       "info" in error &&
@@ -48,9 +51,12 @@ export {
   migrateSubagentStateFile,
 } from "./node/subagentMarkdownMigration.js";
 export {
+  atomicWriteFile,
   atomicWritePrivateTextFile,
   backupCorruptFile,
+  hashBytes,
   withFileLock,
+  type AtomicWriteFileOptions,
   withCredentialFileRead,
   withCredentialFileMutation,
   withCredentialGeneration,
@@ -59,8 +65,35 @@ export {
   type SharedFileLockOptions,
 } from "./node/privateFilePersistence.js";
 export {
+  getClaudeUserInstructionsFilePath,
+  getUserZcodeAgentsFilePath,
+  resolveAgentUserHomeDir,
+} from "./node/userInstructionsPaths.js";
+export {
   createNodeSelfResourceSampler,
   NODE_SELF_RESOURCE_SAMPLE_INTERVAL_MS,
   type NodeSelfResourceSampler,
   type NodeSelfResourceSamplerOptions,
 } from "./node/nodeSelfResourceTelemetry.js";
+
+export * from "./node/process-tree/processTreeSnapshot.js";
+export * from "./node/process-tree/processTreeTypes.js";
+export * from "./node/process-tree/processTreeTerminator.js";
+export * from "./node/process-tree/processTreeOwnership.js";
+export * from "./node/process-tree/windowsProcessListAsync.js";
+export * from "./node/process-tree/windowsTaskkillRunner.js";
+export * from "./node/process-tree/processTreeSnapshotAsync.js";
+export * from "./node/process-tree/processTreeWaiter.js";
+export { RefreshSingleflight } from "./node/refreshSingleflight.js";
+export {
+  DEFAULT_OAUTH_CALLBACK_APP_URL,
+  buildOAuthCallbackPage,
+  isSafeAppUrl,
+  renderOAuthCallbackPage,
+  respondWithOAuthCallbackPage,
+  type OAuthCallbackFlow,
+  type OAuthCallbackOutcome,
+  type OAuthCallbackPageOptions,
+  type OAuthCallbackSurface,
+  type RenderedOAuthCallbackPage,
+} from "./node/oauthCallbackPage.js";

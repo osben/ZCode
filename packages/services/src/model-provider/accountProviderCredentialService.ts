@@ -31,7 +31,7 @@ export interface AccountProviderCredentialService {
   ): Promise<ProjectAccessTokenMaterial | null>;
 }
 
-/** 旧方法名兼容私有调用契约；返回值现在是请求期 Token，绝不读写长期 Key 缓存。 */
+/** Legacy method name kept for private call contracts; the return value is now a request-time token, and long-term key caches are never read or written. */
 export function createAccountProviderCredentialService(
   options: AccountProviderCredentialServiceOptions,
 ): AccountProviderCredentialService {
@@ -43,7 +43,7 @@ export function createAccountProviderCredentialService(
     async loadCodingPlanMaterial(input) {
       const account = await options.loadOAuthAccountMaterial(input.family);
       if (!account || account.accountIdentity !== input.accountIdentity) return null;
-      // Map 仅存进程内并发状态；登录态变化不能加入旧账号请求。
+      // The Map holds only in-process concurrency state; a login-state change must not join an old account's request.
       const key = JSON.stringify([input.family, account, input.rejectedProjectTokenFingerprint]);
       const existing = pending.get(key);
       if (existing) return existing;
@@ -57,9 +57,13 @@ export function createAccountProviderCredentialService(
         if (
           !isSameOAuthAccountMaterial(account, await options.loadOAuthAccountMaterial(input.family))
         ) {
-          log.warn(undefined, "项目 Token 签发期间登录态变化，丢弃结果", {
-            family: input.family,
-          });
+          log.warn(
+            undefined,
+            "Login state changed while the project token was being issued; discarding the result",
+            {
+              family: input.family,
+            },
+          );
           throw new Error("project_token_scope_invalidated");
         }
         return token ?? null;

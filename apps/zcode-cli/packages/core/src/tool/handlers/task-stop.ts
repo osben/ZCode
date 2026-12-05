@@ -15,8 +15,8 @@ const MAX_TASK_STOP_MODEL_BYTES = 100_000;
 const TASK_STOP_LOOKUP_FAILURE_GUIDANCE =
   "This lookup failure does not mean the task has completed or stopped; use the full task_id returned when the task started to stop it.";
 
-// provider 请求直接使用 metadata.description，内部短说明会让模型看不到
-// 参数、返回值和使用时机。capability 继续保留短说明。
+// Provider requests use metadata.description directly; a short internal summary would hide parameters, return values, and usage
+// context from the model. Keep the short summary for the capability.
 const TASK_STOP_PROVIDER_DESCRIPTION = [
   "",
   "- Stops a running background task by its ID",
@@ -48,8 +48,9 @@ const taskStopHandler: ToolHandler = async (input, context) => {
   }
 
   const result = await context.backgroundTaskControlPort.stopBackgroundTask(taskId, {
-    // 模型自己停的：终态通知按模型发起来写（子 agent 为「was stopped by ZCode」，
-    // workflow 为「was stopped by you (TaskStop)」；后台命令只写「was stopped」），而不是写成用户的决定。
+    // Stopped by the model itself: the terminal notification is written as model-initiated
+    // (sub-agent reads "was stopped by ZCode", workflow reads "was stopped by you (TaskStop)",
+    // background commands just say "was stopped"), not as the user's decision.
     initiator: "model",
     strict: true,
     traceContext: context.traceContext,
@@ -70,7 +71,7 @@ const taskStopHandler: ToolHandler = async (input, context) => {
         toolCallId: context.toolCallId,
       });
     }
-    // 单纯提示未找到任务容易被模型误读为已停止；明确查找失败不代表终态，并要求使用完整 ID。
+    // A bare "task not found" is easily misread by the model as already stopped; state clearly that the lookup failed (not a terminal state) and require the full ID.
     return taskStopFailure(
       1,
       `No task found with ID: ${taskId}. ${TASK_STOP_LOOKUP_FAILURE_GUIDANCE}`,

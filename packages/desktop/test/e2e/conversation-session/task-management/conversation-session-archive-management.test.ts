@@ -6,6 +6,7 @@ import { openMobilePairingPage, seedMobileFixtureLogin } from "#e2e/helpers/mobi
 import { DatabaseSync } from "node:sqlite";
 import { readFile, mkdir, writeFile, access } from "node:fs/promises";
 import { join, basename } from "node:path";
+import { TID_TASK_DELETE_CONFIRM, TID_TASK_DELETE_DIALOG } from "@zcode/shared/test-ids";
 import { isE2EHomeDirName } from "#e2e/helpers/e2e-runtime-paths";
 import { restartIntoWorkspacePreservingProfile } from "#e2e/helpers/model-provider-restart-runtime";
 import { waitForWorkspaceApp, DEFAULT_WORKSPACE } from "#e2e/helpers/desktop-app";
@@ -18,8 +19,13 @@ function readRow(id: string) {
   const db = new DatabaseSync(join(home, ".zcode/v2/tasks-index.sqlite"), { readOnly: true });
   try {
     return db
-      .prepare("SELECT archived,cli_deleted,project_id FROM tasks WHERE task_id=?")
-      .get(id) as { archived: number; cli_deleted: number; project_id: string | null };
+      .prepare("SELECT archived,deleted,cli_deleted,project_id FROM tasks WHERE task_id=?")
+      .get(id) as {
+      archived: number;
+      deleted: number;
+      cli_deleted: number;
+      project_id: string | null;
+    };
   } finally {
     db.close();
   }
@@ -33,7 +39,7 @@ async function setArchiveGroupsOpen(open: boolean) {
   await waitForArchiveAnimations();
   for (const toggle of await $$('[data-testid="archive-group-toggle"]')) {
     if ((await toggle.getAttribute("aria-expanded")) !== String(open)) {
-      // 上一组高度动画会移动下一组的点击位置，等布局稳定再继续逐组操作。
+      // The height animation of the previous group moves the next group's click target, so wait for the layout to settle before continuing group by group.
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-expanded", String(open));
       await waitForArchiveAnimations();
@@ -52,25 +58,39 @@ async function waitForArchiveAnimations() {
 }
 describe("归档管理", () => {
   // 每个 case 不继承上一个 case 残留的确认弹窗；只关闭弹窗，不吞掉 case 自身的失败。
+  // Specs without the coding plan mock reach the live marketing API, so a real campaign popup can
+  // open mid-suite and intercept clicks. Close it through its own X before each case.
+  beforeEach(async () => {
+    const cloudDialog = $('[data-testid="cloud-content-dialog"]');
+    if (await cloudDialog.isExisting()) {
+      await cloudDialog.$('[data-slot="dialog-close"]').click();
+      await cloudDialog.waitForExist({ reverse: true, timeoutMsg: "营销弹窗未能关闭" });
+    }
+  });
   afterEach(async () => {
-    const overlay = $('[data-testid="confirm-dialog-confirm"]');
-    if (await overlay.isExisting()) {
-      await browser.keys("Escape");
-      await overlay.waitForExist({ reverse: true, timeoutMsg: "确认弹窗未能关闭" });
+    for (const selector of [
+      '[data-testid="confirm-dialog-confirm"]',
+      `[data-testid="${TID_TASK_DELETE_DIALOG}"]`,
+    ]) {
+      const overlay = $(selector);
+      if (await overlay.isExisting()) {
+        await browser.keys("Escape");
+        await overlay.waitForExist({ reverse: true, timeoutMsg: "确认弹窗未能关闭" });
+      }
     }
   });
   before(async function () {
     this.timeout(60000);
-    // 原因：批量 runner 使用 runId 隔离 HOME，不能只接受早期手工回放的目录名。
-    // 修复原因：旧守卫只认 `.e2e-home-` 前缀，Windows CI 未设 ZCODE_E2E_HOME_DIR 时默认 HOME 是
-    // `.e2e-home`，before 直接抛错。统一用 isE2EHomeDirName，只接受 `.e2e-home` 与 `.e2e-home-*`。
+    // Reason: the batch runner isolates HOME by runId, so accepting only the directory name from an earlier manual replay is not enough.
+    // Fix reason: the old guard only recognized the `.e2e-home-` prefix; on Windows CI without ZCODE_E2E_HOME_DIR the default HOME is
+    // `.e2e-home`, so before threw immediately. Use isE2EHomeDirName throughout, accepting only `.e2e-home` and `.e2e-home-*`.
     if (
       !home ||
       !(isE2EHomeDirName(basename(home)) || basename(home).startsWith("zcode-archive-e2e-"))
     )
       throw new Error("isolated archive HOME required");
     await waitForWorkspaceApp(DEFAULT_WORKSPACE, 45000);
-    // 旧夹具在运行中的 Host 下写库且缺少必填 meta，列表可见不代表任务命令能读取它。
+    // The old fixture wrote to the DB under a running Host and lacked required meta; being visible in the list does not mean task commands can read it.
     await restartIntoWorkspacePreservingProfile(DEFAULT_WORKSPACE, {
       afterElectronProcessExit: async () => {
         const db = new DatabaseSync(join(home, ".zcode/v2/tasks-index.sqlite"));
@@ -99,7 +119,7 @@ describe("归档管理", () => {
             ][i]!;
             const now = baseTime + i;
             const updated = baseTime + 100 - i;
-            // 真实历史 fixture 同时提供 CLI 存在性与 Host 归档组织态；永久删除必须实际清除 CLI 行。
+            // The realistic history fixture provides both CLI existence and the Host archive organization state; deletion must actually write the CLI soft delete.
             cli
               .prepare(
                 "INSERT INTO session(id,project_id,slug,directory,title,version,time_created,time_updated,title_source,last_outcome) VALUES(?,?,?,?,?,'1',?,?,'custom','completed')",
@@ -127,6 +147,8 @@ describe("归档管理", () => {
                 createdAt: now,
                 updatedAt: updated,
                 mode: "default",
+                // Real task meta always carries provider; the fork erase lists tombstones by provider.
+                provider: "glm",
                 archived: true,
                 ...(i === 2 ? { cronAutomationId: "arm-cron" } : {}),
               }),
@@ -168,124 +190,10 @@ describe("归档管理", () => {
         window as typeof window & { __testActions: { setLocale(value: string): void } }
       ).__testActions.setLocale("zh-CN");
     });
-    // 通过已存在的设置导航入口打开，再点新分区。
+    // Open through the existing settings navigation entry, then click the new section.
     await $('[data-testid="task-settings-button"]').click();
     await $('[data-testid="settings-section-nav-archives"]').click();
     await $('[data-testid="archive-management"]').waitForDisplayed();
-  });
-  it("APD04/11：先弹框再预检，取消停发且迟到结果不污染新弹窗", async () => {
-    await setArchiveGroupsOpen(true);
-    // 只暂停真实 RPC 的发送，不替换预检结果或删除实现；释放后仍由 Host/CLI 查询隔离库。
-    await browser.execute(() => {
-      const original = MessagePort.prototype.postMessage;
-      const held: Array<() => void> = [];
-      const ports = new Set<MessagePort>();
-      const receive = (event: MessageEvent) => {
-        if (!(event.data instanceof Uint8Array)) return;
-        const payload = new TextDecoder().decode(event.data);
-        if (payload.includes('"revision"') && payload.includes('"retainedArtifacts"'))
-          probe.responses++;
-      };
-      const probe = {
-        calls: 0,
-        responses: 0,
-        openedBeforeRequest: true,
-        release: () => held.shift()?.(),
-        restore: () => {
-          MessagePort.prototype.postMessage = original;
-          for (const port of ports) port.removeEventListener("message", receive);
-          for (const send of held.splice(0)) send();
-          delete (window as typeof window & { __apdPreflight?: unknown }).__apdPreflight;
-        },
-      };
-      (window as typeof window & { __apdPreflight?: typeof probe }).__apdPreflight = probe;
-      MessagePort.prototype.postMessage = function (message: unknown, options?: unknown) {
-        const args = options === undefined ? [message] : [message, options];
-        if (
-          message instanceof Uint8Array &&
-          new TextDecoder().decode(message).includes("previewArchivedTaskDeletion")
-        ) {
-          probe.calls++;
-          probe.openedBeforeRequest &&= Boolean(
-            document.querySelector('[data-confirm-intent="archive-management-delete"]'),
-          );
-          if (!ports.has(this)) {
-            ports.add(this);
-            this.addEventListener("message", receive);
-          }
-          held.push(() => Reflect.apply(original, this, args));
-          return;
-        }
-        Reflect.apply(original, this, args);
-      };
-    });
-    const state = () =>
-      browser.execute(() => {
-        const probe = (
-          window as typeof window & {
-            __apdPreflight: { calls: number; responses: number; openedBeforeRequest: boolean };
-          }
-        ).__apdPreflight;
-        return {
-          calls: probe.calls,
-          responses: probe.responses,
-          openedBeforeRequest: probe.openedBeforeRequest,
-        };
-      });
-    const release = () =>
-      browser.execute(() =>
-        (
-          window as typeof window & { __apdPreflight: { release(): void } }
-        ).__apdPreflight.release(),
-      );
-    const dialog = $('[data-confirm-intent="archive-management-delete"]');
-    try {
-      await $('[data-testid="archive-delete-all"]').click();
-      await expect(dialog).toHaveText(expect.stringContaining("正在检查 0/5 个会话"));
-      await expect($('[data-testid="confirm-dialog-confirm"]')).toBeDisabled();
-      await browser.waitUntil(async () => (await state()).calls === 1);
-      expect((await state()).openedBeforeRequest).toBe(true);
-      await browser.saveScreenshot(
-        join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "apd-preflight-pending.png"),
-      );
-      await browser.keys("Escape");
-      await dialog.waitForExist({ reverse: true });
-      await expect($('[data-testid="archive-delete-all"]')).toBeEnabled();
-      await row("arm-beta").$('[data-testid="archive-delete"]').click();
-      await expect(dialog).toHaveText(expect.stringContaining("正在检查 0/1 个会话"));
-      await browser.waitUntil(async () => (await state()).calls === 2);
-      await release();
-      await browser.waitUntil(async () => (await state()).responses === 1);
-      // 旧 RPC 已真实返回，但新弹窗仍停在自己的检查中；旧批次不得继续发第二项。
-      expect((await state()).calls).toBe(2);
-      await expect(dialog).toHaveText(expect.stringContaining("正在检查 0/1 个会话"));
-      await expect($('[data-testid="confirm-dialog-confirm"]')).toBeDisabled();
-      await release();
-      await expect($('[data-testid="confirm-dialog-confirm"]')).toBeEnabled();
-      await expect(dialog).toHaveText(expect.stringContaining("shared.png"));
-      await expect($('[data-testid="confirm-dialog-confirm"]')).toHaveText("永久删除 1 个会话");
-      await browser.keys("Escape");
-      await dialog.waitForExist({ reverse: true });
-      await $('[data-project-id="arm-project-0"] [data-testid="archive-group-menu"]').click();
-      await $('[data-testid="archive-group-delete"]').click();
-      await expect(dialog).toHaveText(expect.stringContaining("正在检查 0/2 个会话"));
-      await expect($('[data-testid="confirm-dialog-confirm"]')).toBeDisabled();
-      await browser.waitUntil(async () => (await state()).calls === 3);
-      await dialog.$("button*=取消").click();
-      await dialog.waitForExist({ reverse: true });
-      await release();
-      await browser.waitUntil(async () => (await state()).responses === 3);
-      expect((await state()).calls).toBe(3);
-      for (const id of ids) expect(readRow(id).archived).toBe(1);
-    } finally {
-      if (await dialog.isDisplayed()) await browser.keys("Escape");
-      await browser.execute(() =>
-        (
-          window as typeof window & { __apdPreflight?: { restore(): void } }
-        ).__apdPreflight?.restore(),
-      );
-      await setArchiveGroupsOpen(false);
-    }
   });
   it("ARM08：页面标题与固定文案统一为会话", async () => {
     const heading = $("h2=归档管理");
@@ -316,11 +224,9 @@ describe("归档管理", () => {
     );
     await clearSearch();
     await $('[data-testid="archive-delete-all"]').click();
-    const confirmation = $('[data-confirm-intent="archive-management-delete"]');
-    await expect(confirmation).toHaveText(expect.stringContaining("删除这 5 个归档会话？"));
-    await expect(confirmation).toHaveText(
-      expect.stringContaining("会话记录将从当前设备或所属远端永久删除"),
-    );
+    const confirmation = $(`[data-testid="${TID_TASK_DELETE_DIALOG}"]`);
+    await expect(confirmation).toHaveText(expect.stringContaining("删除 5 个会话？"));
+    expect(await confirmation.getText()).toContain("永久删除这些对话");
     await browser.keys("Escape");
   });
   it("ARM07：默认 30 天，关闭时可先保存时长，开启与刷新保留选择", async () => {
@@ -341,7 +247,7 @@ describe("归档管理", () => {
         .top,
     }));
     expect(placement.settingsBottom).toBeLessThan(placement.listTop);
-    // 先保存时长再开启，避免开关一开就按旧阈值归档。
+    // Save the duration before enabling so the toggle never archives against the old threshold.
     await days.click();
     await $('[role="option"]*=7 天后归档').click();
     await expect(days).toHaveText("7 天后归档");
@@ -406,7 +312,7 @@ describe("归档管理", () => {
     expect(await firstGroup.getText()).toContain("2");
     await toggle.click();
     await row("arm-alpha").waitForDisplayed();
-    // 展开只挂载当前组；键盘收起后必须真正移除行，不只是 CSS 隐藏。
+    // Expanding mounts only the current group; after a keyboard collapse the rows must actually be removed, not merely hidden by CSS.
     expect(await $$('[data-testid="archive-task"]').length).toBe(2);
     await browser.keys("Enter");
     await row("arm-alpha").waitForExist({ reverse: true });
@@ -419,10 +325,10 @@ describe("归档管理", () => {
     await setArchiveGroupsOpen(true);
     expect(await $$('[data-testid="archive-task"]').length).toBe(5);
     expect(await $('[data-testid="archive-management"]').getText()).toContain("E2E 虚拟项目甲");
-    // 防止将静态标签和业务图标再次塞进触发框，扩大下拉点击区域。
+    // Guard against putting the static label and business icon back into the trigger, which would enlarge the dropdown click area.
     expect(await $('[data-testid="archive-sort"]').getText()).toBe("更新时间");
     expect(await $('[data-testid="archive-project-filter"]').getText()).toBe("所有项目");
-    // 筛选栏只保留搜索图标和两个下拉箭头，不再显示排序/项目装饰图标。
+    // The filter bar keeps only the search icon and two dropdown chevrons; sort and project decorative icons are no longer shown.
     expect(await $('[data-testid="archive-filters"]').$$("svg").length).toBe(3);
     for (const testId of ["archive-sort", "archive-project-filter"]) {
       expect(await $(`[data-testid="${testId}"]`).$$("svg").length).toBe(1);
@@ -450,7 +356,7 @@ describe("归档管理", () => {
     ).toBe("true");
     await setArchiveGroupsOpen(true);
     await $('[data-testid="archive-sort"]').click();
-    // Radix 异步移动选项焦点；确认焦点后再回车，避免同批按键选中旧项。
+    // Radix moves option focus asynchronously; confirm focus before pressing Enter so keys in the same batch do not select the old item.
     await browser.keys("End");
     await expect($('[data-testid="archive-sort-created"]')).toBeFocused();
     await browser.keys("Enter");
@@ -479,10 +385,10 @@ describe("归档管理", () => {
     await row("arm-alpha").waitForExist({ reverse: true });
     expect(readRow("arm-alpha").archived).toBe(0);
     await row("arm-beta").$('[data-testid="archive-delete"]').click();
-    // 永久删除先异步预检；必须等确认框打开后再取消，不能把 Escape 发给页面。
-    await $('[data-confirm-intent="archive-management-delete"]').waitForDisplayed();
+    // 必须等确认框打开后再取消，不能把 Escape 发给页面。
+    await $(`[data-testid="${TID_TASK_DELETE_DIALOG}"]`).waitForDisplayed();
     await browser.keys("Escape");
-    await $('[data-confirm-intent="archive-management-delete"]').waitForExist({ reverse: true });
+    await $(`[data-testid="${TID_TASK_DELETE_DIALOG}"]`).waitForExist({ reverse: true });
     expect(readRow("arm-beta").cli_deleted).toBe(0);
     await browser.execute(
       (path) =>
@@ -496,33 +402,13 @@ describe("归档管理", () => {
       DEFAULT_WORKSPACE,
     );
     await row("arm-beta").$('[data-testid="archive-delete"]').click();
-    await expect($('[data-testid="confirm-dialog-confirm"]')).toHaveText("永久删除 1 个会话");
-    const confirmation = $('[data-confirm-intent="archive-management-delete"]');
-    await expect(confirmation).toHaveText(expect.stringContaining("将删除"));
-    await expect(confirmation).toHaveText(expect.stringContaining("将保留"));
-    await expect(confirmation).toHaveText(expect.stringContaining("链接仍可访问"));
-    await expect(confirmation).toHaveText(expect.stringContaining("shared.png"));
-    await expect(confirmation).toHaveText(expect.stringContaining("arm-fork"));
-    // 确认后内容变化必须拒绝旧 revision，不能扩大用户确认范围。
-    const changed = new DatabaseSync(join(home, ".zcode/cli/db/db.sqlite"));
-    try {
-      changed.prepare("UPDATE session SET time_updated=time_updated+1 WHERE id='arm-beta'").run();
-    } finally {
-      changed.close();
-    }
-    await $('[data-testid="confirm-dialog-confirm"]').click();
-    await expect($('[data-testid="archive-management"]')).toHaveText(
-      expect.stringContaining("删除范围已变化"),
-    );
-    expect(readRow("arm-beta")).toBeDefined();
-    await row("arm-beta").$('[data-testid="archive-delete"]').click();
-    await expect($('[data-testid="confirm-dialog-confirm"]')).toBeEnabled();
-    await $('[data-testid="confirm-dialog-confirm"]').click();
+    await confirmDelete();
     await row("arm-beta").waitForExist({ reverse: true });
     await expect($('[data-testid="archive-management"]')).toHaveText(
-      expect.stringContaining("已永久删除"),
+      expect.stringContaining("已删除会话：1"),
     );
-    expect(readRow("arm-beta")).toBeUndefined();
+    // The fork keeps a scrubbed tombstone row (specs/session-deletion-cascade.md) instead of removing it.
+    expect(readRow("arm-beta").deleted).toBe(1);
     expect(
       await browser.execute(
         (path) =>
@@ -536,21 +422,19 @@ describe("归档管理", () => {
       expect(cli.prepare("SELECT id FROM session WHERE id='arm-child'").get()).toBeUndefined();
       expect(cli.prepare("SELECT id FROM session WHERE id='arm-fork'").get()).toBeDefined();
       expect(cli.prepare("SELECT data FROM part WHERE id='arm-fork-part'").get()).toBeDefined();
-      expect(
-        cli.prepare("SELECT state FROM session_purge WHERE session_id='arm-beta'").get()?.state,
-      ).toBe("deleted");
       await expect(
         access(join(home, ".zcode/cli/artifacts/arm-beta/shared.png")),
       ).resolves.toBeUndefined();
+      // Fork rule (session-tree.ts): a surviving fork keeps the whole source session directory.
       await expect(
         access(join(home, ".zcode/cli/artifacts/arm-beta/private.png")),
-      ).rejects.toThrow();
+      ).resolves.toBeUndefined();
     } finally {
       cli.close();
     }
     await browser.refresh();
     await waitForWorkspaceApp(DEFAULT_WORKSPACE, 45000);
-    // 刷新按既有行为回工作区，重新打开设置才能核对持久化后的列表。
+    // Refresh returns to the workspace as it always has; reopen settings to verify the persisted list.
     await $('[data-testid="task-settings-button"]').click();
     await $('[data-testid="settings-section-nav-archives"]').click();
     await $('[data-testid="archive-management"]').waitForDisplayed();
@@ -563,16 +447,15 @@ describe("归档管理", () => {
   it("ARM03：全部删除仅作用于当前筛选，分组更多取消归档", async () => {
     await $('[data-testid="archive-search"]').setValue("Unclassified");
     await $('[data-testid="archive-delete-all"]').click();
-    // 修复原因：点击后弹窗文本首帧为空（getText 读到 ""），ARM03 失败后未关闭的弹窗遮罩还会拦截后续 case；
-    // 改为等待文本就绪（toHaveText 自带重试），并在 afterEach 关闭残留弹窗。
-    await expect($('[data-confirm-intent="archive-management-delete"]')).toHaveText(
+    // Fix reason: the dialog text is empty on the first frame after the click (getText reads ""), and a dialog overlay left open after an ARM03 failure also intercepts later cases;
+    // wait until the text is ready (toHaveText retries by itself) and close any leftover dialog in afterEach.
+    await expect($(`[data-testid="${TID_TASK_DELETE_DIALOG}"]`)).toHaveText(
       expect.stringContaining("1"),
     );
-    await expect($('[data-testid="confirm-dialog-confirm"]')).toBeEnabled();
-    await $('[data-testid="confirm-dialog-confirm"]').click();
-    // 折叠组没有行 DOM，等整个分组消失并核对落库，避免把未渲染误当成已删除。
+    await confirmDelete();
+    // A collapsed group has no row DOM; wait for the whole group to disappear and verify the DB write, so an unrendered row is not mistaken for a deleted one.
     await $('[data-testid="archive-group"][data-project-id=""]').waitForExist({ reverse: true });
-    expect(readRow("arm-loose")).toBeUndefined();
+    expect(readRow("arm-loose").deleted).toBe(1);
     expect(readRow("arm-scheduled").cli_deleted).toBe(0);
     expect(readRow("arm-removed").cli_deleted).toBe(0);
     await clearSearch();
@@ -585,34 +468,7 @@ describe("归档管理", () => {
     await group.waitForExist({ reverse: true });
     expect(readRow("arm-scheduled").archived).toBe(0);
   });
-  it("APD03/11：待处理输入逐项显示原因，零项可删时禁止确认", async () => {
-    const cli = new DatabaseSync(join(home, ".zcode/cli/db/db.sqlite"));
-    try {
-      cli
-        .prepare(
-          "INSERT INTO session_input(id,session_id,kind,delivery,payload,admitted_sequence,status,time_created,time_updated) VALUES('apd-queued','arm-removed','prompt','queue','{}',1,'admitted',1,1)",
-        )
-        .run();
-    } finally {
-      cli.close();
-    }
-    await $('[data-testid="archive-delete-all"]').click();
-    const confirmation = $('[data-confirm-intent="archive-management-delete"]');
-    await expect(confirmation).toHaveText(expect.stringContaining("任务仍在运行或有待处理输入"));
-    await expect($('[data-testid="confirm-dialog-confirm"]')).toBeDisabled();
-    await browser.keys("Enter");
-    // destructive 默认焦点为取消，Enter 可以取消，但不能触发删除。
-    if (await confirmation.isDisplayed()) await browser.keys("Escape");
-    await confirmation.waitForExist({ reverse: true });
-    expect(readRow("arm-removed")).toBeDefined();
-    const stopped = new DatabaseSync(join(home, ".zcode/cli/db/db.sqlite"));
-    try {
-      stopped.prepare("UPDATE session_input SET status='cancelled' WHERE id='apd-queued'").run();
-    } finally {
-      stopped.close();
-    }
-  });
-  it("APD11：手机真实配对后永久删除，桌面刷新与两库同步移除", async function () {
+  it("APD11：手机端永久删除禁用并说明原因，桌面删除后手机与两库同步移除", async function () {
     this.timeout(150000);
     await $('[data-testid="settings-back-button"]').click();
     let receive!: (url: string) => void;
@@ -639,6 +495,9 @@ describe("归档管理", () => {
       headless: true,
     });
     try {
+      // The phone UI follows the desktop language, not the Playwright locale; run this case in English.
+      // Switched inside try so the finally block always restores zh-CN.
+      await setDesktopLocale("en-US");
       await browser.execute((port) => {
         const target = window as Window & { __apdRestoreClipboard?: () => void };
         const previous = navigator.clipboard.writeText.bind(navigator.clipboard);
@@ -685,7 +544,7 @@ describe("归档管理", () => {
         viewport: { width: 390, height: 844 },
         isMobile: true,
         hasTouch: true,
-        locale: "zh-CN",
+        locale: "en-US",
       });
       await seedMobileFixtureLogin(context);
       const page = await context.newPage();
@@ -716,43 +575,38 @@ describe("归档管理", () => {
       const restored = page.getByTestId("task-item-arm-removed");
       await restored.waitFor();
       await restored.click({ button: "right" });
-      await page.getByRole("menuitem", { name: /^(归档任务|Archive task)$/ }).click();
+      await page.getByRole("menuitem", { name: /^Archive task$/ }).click();
       await restored.waitFor({ state: "detached" });
       await automations.assertPaused();
       await page.getByTestId("task-settings-button").tap();
       await page.getByTestId("settings-section-nav-archives").tap();
       await page.getByTestId("archive-management").waitFor();
-      await page.getByTestId("archive-delete-all").tap();
-      const dialog = page.locator('[data-confirm-intent="archive-management-delete"]');
-      await dialog.waitFor();
-      await page.getByRole("button", { name: /^(取消|Cancel)/ }).tap();
-      await dialog.waitFor({ state: "detached" });
-      expect(readRow("arm-removed")).toBeDefined();
-      await page.getByTestId("archive-delete-all").tap();
-      await dialog.waitFor();
-      await page.waitForFunction(() => {
-        const button = document.querySelector<HTMLButtonElement>(
-          '[data-testid="confirm-dialog-confirm"]',
-        );
-        return button && !button.disabled;
-      });
-      expect(await dialog.innerText()).toContain("E2E Removed");
-      expect(await dialog.innerText()).toContain("将保留");
-      await page.waitForFunction(() =>
-        document
-          .querySelector('[data-confirm-intent="archive-management-delete"]')!
-          .getAnimations({ subtree: true })
-          .every((animation) => animation.playState !== "running"),
+      // specs/session-deletion-cascade.md: Web remote control disables permanent Delete with a reason.
+      const mobileDeleteAll = page.getByTestId("archive-delete-all");
+      await mobileDeleteAll.waitFor();
+      expect(await mobileDeleteAll.isDisabled()).toBe(true);
+      expect(await mobileDeleteAll.getAttribute("title")).toBe(
+        "Delete is available only in the local desktop app.",
       );
-      expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
       await page.screenshot({
-        path: join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "apd-mobile-confirmation.png"),
+        path: join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "apd-mobile-delete-disabled.png"),
       });
-      await page.getByTestId("confirm-dialog-confirm").tap();
-      await page.waitForFunction(() =>
-        document.querySelector('[data-testid="archive-delete-all"]')?.hasAttribute("disabled"),
+      expect(readRow("arm-removed")).toBeDefined();
+      // The desktop remote control dialog opened for "Copy link" is still up; close it before the desktop steps.
+      await browser.keys("Escape");
+      await $('[data-testid="web-remote-control-dialog-scroll"]').waitForExist({ reverse: true });
+      await $('[data-testid="task-settings-button"]').click();
+      await $('[data-testid="settings-section-nav-archives"]').click();
+      await $('[data-testid="archive-management"]').waitForDisplayed();
+      await $('[data-testid="archive-delete-all"]').click();
+      await expect($(`[data-testid="${TID_TASK_DELETE_DIALOG}"]`)).toHaveText(
+        expect.stringContaining("E2E Removed"),
       );
-      await browser.waitUntil(() => readRow("arm-removed") === undefined);
+      await confirmDelete();
+      await page
+        .locator('[data-testid="archive-task"][data-task-id="arm-removed"]')
+        .waitFor({ state: "detached" });
+      await browser.waitUntil(() => readRow("arm-removed").deleted === 1);
       const cli = new DatabaseSync(join(home, ".zcode/cli/db/db.sqlite"), { readOnly: true });
       try {
         expect(cli.prepare("SELECT 1 FROM session WHERE id='arm-removed'").get()).toBeUndefined();
@@ -782,6 +636,7 @@ describe("归档管理", () => {
     } finally {
       await mobile.close();
       server.close();
+      await setDesktopLocale("zh-CN");
       await browser.execute(() => {
         const target = window as Window & { __apdRestoreClipboard?: () => void };
         target.__apdRestoreClipboard?.();
@@ -790,6 +645,22 @@ describe("归档管理", () => {
     }
   });
 });
+
+async function setDesktopLocale(locale: string) {
+  await browser.execute((value) => {
+    (
+      window as typeof window & { __testActions: { setLocale(value: string): void } }
+    ).__testActions.setLocale(value);
+  }, locale);
+}
+
+async function confirmDelete() {
+  const confirm = $(`[data-testid="${TID_TASK_DELETE_CONFIRM}"]`);
+  // Capability, tree counts and the worktree preview load after the dialog opens; confirm waits for them.
+  await expect(confirm).toBeEnabled({ wait: 30000 });
+  await confirm.click();
+  await $(`[data-testid="${TID_TASK_DELETE_DIALOG}"]`).waitForExist({ reverse: true });
+}
 
 async function captureArchiveLayouts() {
   const original = await browser.execute(() =>

@@ -1,6 +1,6 @@
-# 02 · 命令行参考
+# 02 · CLI reference
 
-## 常用入口
+## Common entry points
 
 ```sh
 zcode
@@ -12,34 +12,34 @@ zcode plugins list --json
 zcode hooks trust status --workspace /absolute/path/to/project --json
 ```
 
-无参数进入 TUI。`--prompt`/`-p` 必须带非空文本；不要把 `-p` 当作无需值的开关，也不要用裸位置参数替代 prompt。`app-server` 是协议服务入口，不是批量任务的普通问答命令。
+With no arguments the TUI starts. `--prompt`/`-p` requires non-empty text; do not treat `-p` as a flag without a value, and do not use a bare positional argument in place of the prompt. (In the sample, "任务说明" means "task description".) `app-server` is the protocol server entry, not an ordinary Q&A command for batch tasks.
 
-## 参数
+## Flags
 
-- `--cwd <path>`：本次调用的有效工作目录，用于项目配置、技能发现和会话归属。
-- `--mode plan|build|edit|yolo|guarded`：显式指定权限模式。`--prompt` 缺省为 `yolo`；旧构建可能缺少 guarded。
-- `--attach <path>`：添加本地附件，可重复。实际媒体支持还受所选模型限制。
-- `--resume <sessionId>`：恢复指定会话；`--continue`/`-c` 恢复当前目录最近的会话。两者互斥。
-- `--target <objective>`：设置或推进会话目标，与 `--prompt` 互斥；替换已有目标使用 `--target-replace`。
-- `--disallowed-tools <names>` / `--disallowedTools <names>`：本次运行移除整项工具，逗号或空格分隔；不持久化。`Bash(git *)` 仍移除整个 `Bash`，不是命令匹配规则。
-- `--json`：命令支持时输出 JSON；并非所有子命令或错误路径都返回 JSON。
-- `--output-format text|json|stream-json`：控制普通 prompt 的输出，优先于 `--json`。
-- `--workflow-mode disabled|onDemand|alwaysOn`：当前源码中用于 prompt、target 和 TUI；默认 `disabled`。旧构建可能拒绝此参数。
-- `--memory-bench`：仅配合 `--prompt`，开启自动记忆提取并等待提取结束；须先启用记忆。
-- `--total-tokens-reminder on|off`：用于 prompt、target 和 TUI，默认 `off`。打开后 system 末尾带固定的 token 预算行，收集输入附件时附带剩余量提醒；只控制提醒，不限制实际用量。只对本次启动有效，不写入会话，`app-server` 拒绝此参数。`--resume` / `--continue` 恢复的会话，system 跟随 prompt 快照：关闭时写下的会话在下次压缩或换模型前不带预算行，打开时写下的会话在此之前保留预算行；剩余量提醒按本次参数收集。
-- `--agent-always-background on|off`：用于 prompt、target 和 TUI，默认 `on`。打开时 Agent 工具没有 `run_in_background` 参数，子代理总在后台运行，结果经完成通知在之后的回合送回；关闭时回到可选 `run_in_background`、省略时前台运行的形态。只对本次启动有效，不写入会话，`app-server` 拒绝此参数；同一进程里模型用 CreateSession 新建的根会话不继承它，按缺省开启。规则见 [07-subagent.md](../design/v2/tool/07-subagent.md)「ZCode 当前实现」。不论开关取值，`--prompt` 与 `--target` 都等后台工作（Agent、Bash、workflow）结束、通知回合跑完后才输出结果并退出，不设超时，见 [自动化](13-automation.md)。
-- `--browser-use=headless`：显式启用 CLI 管理的无界面浏览器；可用 `--browser-executable <absolute-path>` 指定浏览器。后者不能单独使用。
-- `--browser-state <path>`：配合 `--browser-use=headless`，在每个会话的浏览器上下文中注入只读的 Playwright storage state 登录态文件；相对路径按启动目录解析。不传时自动加载 `~/.zcode/cli/browser-state.json`（存在时），`--no-browser-state` 关闭默认加载。文件可用 `playwright open --save-storage <file> <url>` 在登录后关闭窗口生成；会话中的登录变化不会写回文件。
-- `--locale auto|en-US|zh-CN`、`--no-color`、`--verbose`：语言、颜色与附加诊断。
-- `--version`/`-v`：版本；`-v` 不是 verbose。
+- `--cwd <path>`: the effective working directory for this call, used for project configuration, skill discovery and session ownership.
+- `--mode plan|build|edit|yolo|guarded`: set the permission mode explicitly. `--prompt` defaults to `yolo`; older builds may lack guarded.
+- `--attach <path>`: add a local attachment, repeatable. Actual media support also depends on the selected model.
+- `--resume <sessionId>`: resume the given session; `--continue`/`-c` resumes the most recent session of the current directory. The two are mutually exclusive.
+- `--target <objective>`: set or advance the session target; mutually exclusive with `--prompt`. Use `--target-replace` to replace an existing target.
+- `--disallowed-tools <names>` / `--disallowedTools <names>`: remove whole tools for this run, comma- or space-separated; not persisted. `Bash(git *)` still removes the entire `Bash`; it is not a command-matching rule.
+- `--json`: output JSON where the command supports it; not every subcommand or error path returns JSON.
+- `--output-format text|json|stream-json`: controls ordinary prompt output; takes precedence over `--json`.
+- `--workflow-mode disabled|onDemand|alwaysOn`: in the current source used for prompt, target and TUI; default `disabled`. Older builds may reject this flag.
+- `--memory-bench`: only with `--prompt`; enables automatic memory extraction and waits for extraction to finish; memory must be enabled first.
+- `--total-tokens-reminder on|off`: for prompt, target and TUI, default `off`. When on, the end of the system prompt carries a fixed token budget line, and a remaining-amount reminder is attached when input attachments are collected; it only controls the reminder and does not limit actual usage. It applies to this launch only, is not written into the session, and `app-server` rejects this flag. For a session restored by `--resume` / `--continue`, the system prompt follows the prompt snapshot: a session written while it was off has no budget line until the next compaction or model switch, and a session written while it was on keeps the budget line until then; the remaining-amount reminder is collected by the flag of this launch.
+- `--agent-always-background on|off`: for prompt, target and TUI, default `on`. When on, the Agent tool has no `run_in_background` parameter, sub-agents always run in the background, and their results come back in a later turn through the completion notification; when off, it returns to the optional `run_in_background` form, running in the foreground when omitted. It applies to this launch only, is not written into the session, and `app-server` rejects this flag; a root session that the model creates with CreateSession in the same process does not inherit it and uses the default (on). The rules are in [07-subagent.md](../design/v2/tool/07-subagent.md), "ZCode current implementation". Whatever the value, `--prompt` and `--target` wait until background work (Agent, Bash, workflow) has finished and the notification turns have run before they print the result and exit, with no timeout; see [Automation](13-automation.md).
+- `--browser-use=headless`: explicitly enable the CLI-managed headless browser; `--browser-executable <absolute-path>` can name the browser. The latter cannot be used alone.
+- `--browser-state <path>`: with `--browser-use=headless`, injects a read-only Playwright storage state (login state) file into the browser context of each session; a relative path is resolved against the launch directory. When omitted, `~/.zcode/cli/browser-state.json` is loaded automatically if it exists, and `--no-browser-state` turns the default load off. The file can be made with `playwright open --save-storage <file> <url>` by closing the window after logging in; login changes during the session are not written back to the file.
+- `--locale auto|en-US|zh-CN`, `--no-color`, `--verbose`: language, color and extra diagnostics.
+- `--version`/`-v`: version; `-v` is not verbose.
 
-插件命令还支持 `--scope`、`--available`、`--all`、`--keep-data` 等选项，见[插件](10-plugins.md)。`--force-mcs` 是 Anthropic 接口的专项诊断选项，不是通用评测开关。
+Plugin commands also support `--scope`, `--available`, `--all`, `--keep-data` and other options; see [Plugins](10-plugins.md). `--force-mcs` is a dedicated diagnostic option for Anthropic interfaces, not a general evaluation switch.
 
-不要使用未经解析器支持的 `--print`、`--model`、`--settings`、`--max-turns`、`--allowed-tools` 或 `--permission-mode`。若需要运行时限，由评测进程管理器控制。除只控制提醒的 `--total-tokens-reminder` 外，没有 CLI token 或轮数预算参数，不要杜撰。
+Do not use `--print`, `--model`, `--settings`, `--max-turns`, `--allowed-tools` or `--permission-mode`, which the parser does not support. If a runtime limit is needed, enforce it in the evaluation process manager. Apart from `--total-tokens-reminder`, which only controls a reminder, there is no CLI token or turn budget flag; do not invent one.
 
-## JSON 与流式输出
+## JSON and streaming output
 
-普通 prompt 的 JSON 示例仅展示结构，具体字段可随构建变化：
+The JSON example for an ordinary prompt shows structure only; the exact fields can change with the build:
 
 ```json
 {
@@ -51,14 +51,14 @@ zcode hooks trust status --workspace /absolute/path/to/project --json
 }
 ```
 
-`stream-json` 是 NDJSON：逐行输出事件，正常结束时输出 `type: "result"` 的结果行。逐行 `JSON.parse`，不要把整个文件当作一个 JSON 对象。遇到未知事件类型应保留原始记录；不要按固定事件数量判断成功。
+`stream-json` is NDJSON: events are output line by line, and a normal end outputs a result line with `type: "result"`. Run `JSON.parse` per line; do not treat the whole file as one JSON object. Keep the raw record of unknown event types; do not judge success by a fixed event count.
 
-`--prompt "/help"` 等本地命令可以提前返回文本，即使传了 `--output-format json` 也不代表一定有普通 prompt 的结果结构。此类调用只能验证参数被接受，不能验证完整输出协议。
+Local commands such as `--prompt "/help"` can return text early; even with `--output-format json` this does not imply the result structure of an ordinary prompt. Such calls only verify that the flags are accepted, not the full output protocol.
 
-stdout 保存业务输出，stderr 单独保存诊断。异常路径可能只有 stderr；先检查进程退出状态，再解析结果。进程成功结束也不等于任务评分通过，须结合工具执行、文件产物和独立判题结果。
+stdout holds business output and stderr holds diagnostics separately. Error paths may have only stderr; check the process exit status before parsing results. A process that ends successfully does not mean the task passed grading; combine tool execution, file artifacts and an independent judging result.
 
-## 退出与取消
+## Exit and cancellation
 
-常见参数或运行错误返回退出码 `1`；成功入口通常返回 `0`。信号取消要记录原始 exit code、signal 和超时标记，不要只归一化为“没有输出”。权限拒绝可能作为工具错误交给模型后继续一轮，因此也不能只靠进程退出码检测工具失败。
+Common flag or runtime errors return exit code `1`; successful entry points usually return `0`. For signal cancellation, record the raw exit code, the signal and the timeout flag; do not normalize them to "no output". A permission denial may be handed to the model as a tool error and the run continues for another round, so tool failure cannot be detected from the process exit code alone.
 
-恢复、goal 和后台工作流的结束语义见[会话](06-sessions.md)。
+For the ending semantics of resume, goal and background workflows, see [Sessions](06-sessions.md).

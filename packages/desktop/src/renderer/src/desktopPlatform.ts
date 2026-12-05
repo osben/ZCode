@@ -38,11 +38,19 @@ export function createDesktopPlatform(options: {
     selectFile: () => window.zcode.selectFile(),
     selectFiles: () => window.zcode.selectFiles?.() ?? Promise.resolve([]),
     createTempTextAttachment: (payload) => window.zcode.createTempTextAttachment(payload),
+    ...(window.zcode.getAppWorktreesDir
+      ? { getAppWorktreesDir: () => window.zcode.getAppWorktreesDir() }
+      : {}),
+    ...(window.zcode.setDictationSystemMute
+      ? {
+          setDictationSystemMute: (active: boolean) => window.zcode.setDictationSystemMute!(active),
+        }
+      : {}),
     materializeWorkflowArtifactFile: (payload) =>
       window.zcode.materializeWorkflowArtifactFile(payload),
     onRemoteConnectionLog: (handler) => window.zcode.onRemoteConnectionLog(handler),
     onRemoteSessionClosed: (handler) => window.zcode.onRemoteSessionClosed(handler),
-    // Source 自动重连会替换 logical session；统一由 preload bridge 转发换代事件。
+    // Source auto-reconnect replaces the logical session; the preload bridge forwards the generation change centrally.
     onRemoteSessionReconnected: (handler) =>
       window.zcode.onRemoteSessionReconnected?.(handler) ?? (() => {}),
     activateOrSetWorkspace: (path) =>
@@ -58,7 +66,7 @@ export function createDesktopPlatform(options: {
       if (!window.zcode.bindRemoteWorkspaceSessionContext) {
         throw new Error("Desktop bindRemoteWorkspaceSessionContext bridge unavailable");
       }
-      // preload 返回结构化结果，在页面一侧还原错误才能保留 code/retryable。
+      // preload returns the structured result; restoring the error on the page side keeps code/retryable.
       return unwrapRemoteWorkspaceBindResult(
         await window.zcode.bindRemoteWorkspaceSessionContext(context),
       );
@@ -135,7 +143,7 @@ export function createDesktopPlatform(options: {
     syncWindowUnreadCount: (count) => window.zcode.syncWindowUnreadCount(count),
     syncActiveTaskSession: (sessionId) => window.zcode.syncActiveTaskSession(sessionId),
     syncAppSettings: (patch) => window.zcode.syncAppSettings?.(patch),
-    // 桥缺失（旧 preload 升级窗口）时按 supported 兜底，与 Windows 现状一致，设置开关可用。
+    // When the bridge is missing (old preload in an upgraded window), fall back to supported, matching Windows, so the settings toggle stays usable.
     getCloseToTrayCapability: () =>
       window.zcode.getCloseToTrayCapability?.() ??
       Promise.resolve({ supported: true, gnomeLikeWithoutTray: false }),
@@ -165,10 +173,12 @@ export function createDesktopPlatform(options: {
       window.zcode.browserViewScreenshotSurfaceReady?.(payload),
     ...desktopBrowserPlatformBridge,
     onNewTask: (handler) => window.zcode.onNewTask(handler),
+    onOpenTaskDraft: (handler) => window.zcode.onOpenTaskDraft?.(handler) ?? (() => {}),
     onOpenWorkspace: (handler) => {
-      // 开发态或升级后的旧窗口可能仍运行未暴露 onOpenWorkspace 的 preload，
-      // renderer 直接调用会在启动时崩溃。这里和 activateOrSetWorkspace 一样做兼容兜底，
-      // 缺少该 bridge 时只禁用原生菜单回调，不影响应用继续打开。
+      // Dev builds or old windows after an upgrade may still run a preload that does not expose
+      // onOpenWorkspace; a direct renderer call would crash at startup. Like activateOrSetWorkspace,
+      // this adds a compatibility fallback. When the bridge is missing, only the native menu callback
+      // is disabled and the app still opens.
       return window.zcode.onOpenWorkspace?.(handler) ?? (() => {});
     },
     onOpenWorkspacePath: (handler) => window.zcode.onOpenWorkspacePath?.(handler) ?? (() => {}),

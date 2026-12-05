@@ -71,8 +71,8 @@ export function getNextTerminalSessionIndex(
       .filter((index): index is number => typeof index === "number") ?? [],
   );
 
-  // 把 nextIndex 作为只增不减的派生状态保存，会让关闭编号 2 后再新建错误地得到 3。
-  // 编号事实已经存在于 session descriptor 中，创建时从现存 session 推导最小空位，避免两份状态漂移。
+  // Persisting nextIndex as a monotonically increasing derived state would incorrectly create session 3 after session 2 was closed.
+  // Session descriptors already contain the numbering facts; derive the smallest available slot from existing sessions to avoid state drift.
   for (let index = 1; ; index += 1) {
     if (!usedIndices.has(index)) {
       return index;

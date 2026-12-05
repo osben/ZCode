@@ -49,6 +49,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     visibility: "all",
   },
   {
+    id: "settings.terminalWebgl",
+    section: "general",
+    description: "settings.terminalWebglDescription",
+    visibility: "all",
+  },
+  {
     id: "settings.integratedTerminalShell",
     section: "general",
     description: "settings.integratedTerminalShellDescription",
@@ -121,6 +127,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     visibility: "desktop",
   },
   {
+    id: "settings.resourceTelemetryEnabled",
+    section: "general",
+    description: "settings.resourceTelemetryEnabledDescription",
+    visibility: "desktop",
+  },
+  {
     id: "settings.dataBaseDir",
     section: "general",
     description: "settings.dataBaseDirDescription",
@@ -173,6 +185,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "settings.askUserQuestionAutoResolution",
     section: "agentBehavior",
     description: "settings.askUserQuestionAutoResolutionDescription",
+    visibility: "all",
+  },
+  {
+    id: "settings.codingPlanLimitAutoContinueDefault",
+    section: "agentBehavior",
+    description: "settings.codingPlanLimitAutoContinueDefaultDescription",
     visibility: "all",
   },
   {

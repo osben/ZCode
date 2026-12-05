@@ -23,6 +23,8 @@ import {
   buildCompactionTelemetryExtraDetail,
   discardPromptTelemetry,
   discardQueuedPromptTelemetry,
+  discardSubagentToolUsageSession,
+  buildSubagentUsageSessionKey,
   finalizePromptTelemetry,
   getActivePromptModelName,
   getActivePromptMessageId,
@@ -598,9 +600,10 @@ export class ConversationTelemetryEngine {
   >();
   /** 每个在飞 run 已登记的子代理会话（run-settled 时逐个结算）。 */
   private readonly workflowActorsByRun = new Map<string, Set<string>>();
+  private readonly subagentUsageSessionKeys = new Set<string>();
   /**
-   * 每个 run 在本窗口见过的子 agent（agentId 去重），供 workflow_run_result 的 actor_count。
-   * 与上面的结算账本分开：账本在 run-settled 后清空、且同一子会话只建一次，这里要跨 resume 累计。
+   * Sub-agents (deduplicated by agentId) seen in this window for each run, used for actor_count of workflow_run_result.
+   * Kept separate from the settlement ledger above: the ledger is cleared after run-settled and builds each child session only once, while this accumulates across resumes.
    */
   private readonly workflowActorIdsByRun = new Map<string, Set<string>>();
   private readonly backgroundSubagentTelemetryByChildSession = new Map<
@@ -626,6 +629,10 @@ export class ConversationTelemetryEngine {
     this.workspaceTelemetryDetail = options.workspaceTelemetryDetail ?? null;
     this.workspaceScopeKey = options.workspaceScopeKey;
     this.now = options.now ?? Date.now;
+  }
+
+  getSubagentUsageSessionKey(sessionId: string): string {
+    return buildSubagentUsageSessionKey(this.workspaceScopeKey, sessionId);
   }
 
   recordComposerFocus(): void {
@@ -1067,8 +1074,11 @@ export class ConversationTelemetryEngine {
   private syncForegroundSubagentToolAttribution(child: ForegroundSubagentUsage): void {
     const lifecycle = this.lifecyclesByCommandId.get(child.parentCommandId);
     if (!lifecycle?.active) return;
+    const usageSessionKey = this.getSubagentUsageSessionKey(lifecycle.sessionId);
+    this.subagentUsageSessionKeys.add(usageSessionKey);
     recordSubagentToolAttribution({
       taskId: lifecycle.taskKey,
+      usageSessionKey,
       toolCallId: child.parentToolCallId,
       requestIds: child.requestIds,
       requestCount: child.requestCount,
@@ -1272,9 +1282,13 @@ export class ConversationTelemetryEngine {
       },
       now: child.startedAt,
     });
+    const usageSessionKey = this.getSubagentUsageSessionKey(child.parentSessionId);
+    this.subagentUsageSessionKeys.add(usageSessionKey);
     recordSubagentToolAttribution({
       taskId: child.taskKey,
+      usageSessionKey,
       toolCallId: toolId,
+      displayToolCallId: child.parentToolCallId,
       agentId: child.agentId,
       agentRole: childAgentRole(child),
       requestIds: child.requestIds,
@@ -1447,6 +1461,10 @@ export class ConversationTelemetryEngine {
     for (const child of this.backgroundSubagentTelemetryByChildSession.values()) {
       discardPromptTelemetry(child.taskKey);
     }
+    for (const sessionKey of this.subagentUsageSessionKeys) {
+      discardSubagentToolUsageSession(sessionKey);
+    }
+    this.subagentUsageSessionKeys.clear();
     // 待渲染的定时器不清会在卸载后继续跑，落定一批没有意义的 render_timeout。
     for (const wait of this.pendingSendRenderWaits.values()) {
       clearTimeout(wait.timer);

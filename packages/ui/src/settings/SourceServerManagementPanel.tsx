@@ -156,7 +156,7 @@ export function getProjectCount(
 
 const COLLAPSED_PROJECT_COUNT = 3;
 
-/** 设备行在后台连接等用户处理、或后台连接进行中时显示的状态（RDUX-13 进度展示）。 */
+/** Status shown on a device row while the background connection waits for the user or is in progress (RDUX-13 progress display). */
 const BACKGROUND_WAITING_PRESENTATION = resolveRemoteConnectionPresentation({ state: "pending" });
 const BACKGROUND_CONNECTING_PRESENTATION = resolveRemoteConnectionPresentation({
   state: "connecting",
@@ -177,8 +177,8 @@ function toggleSetItem(current: ReadonlySet<string>, item: string): Set<string> 
 }
 
 /**
- * 失败详情要打开的连接：优先 Host failed 终态；其次是保持未连接但留有原因的连接
- * （例如停止远端服务失败，Host 按自己选择的路由写入原因，Renderer 不知道是哪条连接）。
+ * The connection whose failure details to open: the Host failed terminal state first; otherwise a connection kept disconnected but carrying a reason
+ * (for example a failed remote-service stop, where the Host writes the reason on the route it chose and the Renderer does not know which connection that is).
  */
 function findSourceErrorProfile(
   snapshot: SourceServerManagementSnapshot | null | undefined,
@@ -194,8 +194,8 @@ function findSourceErrorProfile(
 }
 
 /**
- * 设备卡「更多」中的远端服务生命周期操作（RDLC-01）。可用状态、危险确认、同设备互斥与提示规则两者共用；
- * 只有停止使用 destructive 菜单项。顺序即菜单顺序：重启在停止之前。
+ * Remote service lifecycle actions in the device card "More" menu (RDLC-01). Availability, the danger confirmation, same-device exclusion and hint rules are shared;
+ * only stop uses the destructive menu item. The order is the menu order: restart comes before stop.
  */
 const REMOTE_SERVICE_LIFECYCLE_ACTIONS = {
   restart: {
@@ -291,14 +291,14 @@ export function SourceServerManagementPanel({
     new Set(),
   );
   const [expandedProjectSources, setExpandedProjectSources] = useState<Set<string>>(new Set());
-  // 设备列表的展示状态（RDUX-13）：只在面板内存中，面板重挂即重置，不写回 Host。
+  // Display state of the device list (RDUX-13): kept only in panel memory, reset when the panel remounts, never written back to the Host.
   const [expandedDevices, setExpandedDevices] = useState<ReadonlySet<string>>(new Set());
   const [highlightedSourceServerId, setHighlightedSourceServerId] = useState<string | null>(null);
   const [deviceSearch, setDeviceSearch] = useState("");
   const [deviceOrder, setDeviceOrder] = useState<readonly string[] | null>(null);
   const [pendingFocusSourceServerId, setPendingFocusSourceServerId] = useState<string | null>(null);
   const deviceTogglesRef = useRef(new Map<string, HTMLButtonElement>());
-  // 用户操作任一行（展开或收起）都结束定位高亮；不使用定时器清除。
+  // Any user action on a row (expand or collapse) ends the locate highlight; no timer clears it.
   const toggleDevice = useCallback((sourceServerId: string) => {
     setExpandedDevices((current) => toggleSetItem(current, sourceServerId));
     setHighlightedSourceServerId(null);
@@ -346,8 +346,8 @@ export function SourceServerManagementPanel({
     onError: (cause) => setError(getSourceServerManagementErrorMessage(cause, intl.formatMessage)),
   });
   const focusedTargetRef = useRef<string | undefined>(undefined);
-  // 定位意图（RDUX-13）：快照就绪且目标设备存在时，清空搜索、只展开目标行并持续高亮；
-  // 聚焦与滚动等目标行渲染后再执行。
+  // Locate intent (RDUX-13): once the snapshot is ready and the target device exists, clear the search, expand only the target row and keep it highlighted;
+  // focus and scrolling run only after the target row has rendered.
   useEffect(() => {
     if (!targetSourceServerId) {
       focusedTargetRef.current = undefined;
@@ -393,7 +393,7 @@ export function SourceServerManagementPanel({
     () => new Map(snapshot?.states.map((state) => [state.profileId, state]) ?? []),
     [snapshot?.states],
   );
-  // 失败提示的“查看详情”在操作结束后才点击，需要读取届时最新的 Host 快照。
+  // "View details" in a failure toast is clicked after the operation ends, so it must read the latest Host snapshot at that time.
   const snapshotRef = useRef(snapshot);
   useEffect(() => {
     snapshotRef.current = snapshot;
@@ -424,7 +424,7 @@ export function SourceServerManagementPanel({
     [applySnapshot, refreshSnapshot, intl, hasBusyScope],
   );
 
-  /** 设备操作失败提示；凭据不可静默取得时与内联错误共用补充凭据文案，不提供无内容的详情。 */
+  /** Device operation failure toast; when credentials cannot be obtained silently, it shares the supplemental-credentials copy with the inline error and offers no details entry without content. */
   const showOperationFailureToast = useCallback(
     (
       cause: unknown,
@@ -443,7 +443,7 @@ export function SourceServerManagementPanel({
         variant: "warning",
         actionLabel: intl.formatMessage({ id: "remote.action.details" }),
         onAction: () => {
-          // 操作可跨面板生命周期完成，不能让全局 toast 捕获已卸载组件的 setter。
+          // The operation can complete across panel lifecycles; the global toast must not capture the setter of an unmounted component.
           if (mountedRef.current) openDetails();
           else if (sourceServerId) onShowUpdateDetails?.(sourceServerId);
         },
@@ -563,7 +563,7 @@ export function SourceServerManagementPanel({
     async (
       profile: ConnectionProfile,
       allowDowngrade = false,
-      // RDRI-01：重新安装复用同一更新链，只替换提示文案与设备名称。
+      // RDRI-01: reinstall reuses the same update chain and only swaps the feedback copy and device name.
       feedback: { source?: string; completedToast?: string; failedToast?: string } = {},
     ) => {
       const source = feedback.source ?? profile.displayName ?? profile.transport;
@@ -619,8 +619,8 @@ export function SourceServerManagementPanel({
   );
 
   /**
-   * 重新安装远端服务（RDRI-01）：普通确认后复用更新链，把本机版本 archive 重新装到远端；损坏的同版本
-   * release 由远端安装器整体替换。运行中任务守卫与强制确认沿用更新，不另起 Host 操作。
+   * Reinstall remote service (RDRI-01): a plain confirmation, then the update chain reinstalls the local-version archive on the remote; a damaged same-version
+   * release is replaced wholesale by the remote installer. The running-task guard and force confirmation follow the update chain; no separate Host operation is added.
    */
   const reinstallRemoteService = useCallback(
     async (server: SourceServerRecord, profile: ConnectionProfile) => {
@@ -642,10 +642,10 @@ export function SourceServerManagementPanel({
   );
 
   /**
-   * 重启 / 停止远端服务（RDLC-01）：先按设备读取运行中任务，再弹危险确认，确认后交给 Host。重启期间
-   * 设备显示连接中，完成后自动连接；停止由 Host 先断开、再停远端服务，设备保持未连接。
-   * 读取、确认与执行处于同一个 `source:<id>` 互斥内：读取期间菜单项禁用，不能重复触发，
-   * 读取结束到确认之间也不会插入同设备的其他操作。
+   * Restart / stop remote service (RDLC-01): read the running tasks for the device first, then show the danger confirmation, and hand off to the Host after confirmation. During a restart
+   * the device shows connecting and connects automatically when done; for a stop the Host disconnects first and then stops the remote service, and the device stays disconnected.
+   * Reading, confirming and executing sit inside the same `source:<id>` exclusion: the menu item is disabled during the read so it cannot be triggered twice,
+   * and no other operation on the same device can be inserted between the end of the read and the confirmation.
    */
   const runRemoteServiceLifecycle = useCallback(
     async (server: SourceServerRecord, action: RemoteServiceLifecycleAction) => {
@@ -654,7 +654,7 @@ export function SourceServerManagementPanel({
         `${action}:${server.sourceServerId}`,
         async () => {
           try {
-            // 读取只在凭据不可静默取得时抛出：此时不打开确认，由下方 catch 给出与更新相同的补充凭据提示。
+            // The read throws only when credentials cannot be obtained silently: the confirmation is not opened, and the catch below shows the same supplemental-credentials prompt as the update.
             const runningTasks = await readSourceServerRunningTasksForConfirmation(
               management,
               server.sourceServerId,
@@ -709,7 +709,7 @@ export function SourceServerManagementPanel({
   const retiredProfiles = profiles.filter((profile) => profile.lifecycleState === "retired");
   const unboundProfiles = activeProfiles.filter((profile) => !profile.sourceServerId);
 
-  // 最近使用排序只在快照首次就绪时计算一次；之后只插入新设备、删除已移除设备（RDUX-13）。
+  // Recently-used ordering is computed once when the snapshot first becomes ready; afterwards only new devices are inserted and removed devices deleted (RDUX-13).
   const deviceRecency = servers.map((server) => ({
     sourceServerId: server.sourceServerId,
     online:
@@ -726,7 +726,7 @@ export function SourceServerManagementPanel({
   const nextDeviceOrder = ready
     ? reconcileSourceServerDeviceOrder(deviceOrder, deviceRecency)
     : deviceOrder;
-  // 渲染期派生：顺序变化时立即更新；没有变化时 reconcile 返回原引用，不会循环渲染。
+  // Derived during render: updates immediately when the order changes; when nothing changed, reconcile returns the same reference, so there is no render loop.
   if (nextDeviceOrder !== deviceOrder) setDeviceOrder(nextDeviceOrder);
   const serverById = new Map(servers.map((server) => [server.sourceServerId, server]));
   const visibleServers = (nextDeviceOrder ?? [])
@@ -1195,7 +1195,7 @@ export function SourceServerManagementPanel({
                 showRecentLog &&
                 (logExpansionBySource.get(server.sourceServerId) ??
                   presentation.status === "failed");
-              // 进度展示（RDUX-13）：折叠时顶边进度线 + 短状态；展开后进度线隐藏，展开区显示完整进度。
+              // Progress display (RDUX-13): when collapsed, a top-edge progress line plus a short status; when expanded the line hides and the expanded area shows full progress.
               const deviceBackground =
                 background?.sourceServerId === server.sourceServerId ? background : null;
               const backgroundSummary = deviceBackground
@@ -1208,9 +1208,9 @@ export function SourceServerManagementPanel({
                 !backgroundSummary.waiting &&
                 !deviceBackground?.error;
               if (deviceBackground && !backgroundInFlight) {
-                // Bug 原因：后台连接期间设备操作互斥禁用，而进度块只在展开区。等待输入、已完成、
-                // 失败或已取消时若沿用 Host 状态，折叠行会显示“已连接”或禁用的“重试”，看不出
-                // 还要继续或处理；这些状态统一提示需要处理，由用户展开后处理。
+                // Bug cause: device operations are disabled during a background connection, while the progress block exists only in the expanded area. When waiting for input, completed,
+                // failed or cancelled, reusing the Host state would show "Connected" or a disabled "Retry" on the collapsed row, hiding that
+                // it still needs continuing or handling; these states uniformly prompt for attention and the user handles them after expanding.
                 rowPresentation = BACKGROUND_WAITING_PRESENTATION;
               } else if (backgroundInFlight) {
                 rowPresentation = BACKGROUND_CONNECTING_PRESENTATION;
@@ -1220,7 +1220,7 @@ export function SourceServerManagementPanel({
               } else if (presentation.status === "connecting") {
                 rowProgress = {};
               }
-              // 与展开区可选更新横幅同一条件：稍后隐藏，更新中不显示。
+              // Same condition as the optional update banner in the expanded area: hidden when deferred, not shown while updating.
               const optionalUpdateVersion =
                 showUpdate &&
                 serverState &&
@@ -1370,7 +1370,7 @@ export function SourceServerManagementPanel({
                           align="end"
                           className="w-max min-w-64 [&_[data-slot=dropdown-menu-item]]:whitespace-nowrap"
                         >
-                          {/* RDUX-13：编辑与已连接设备的断开从行上移入菜单，断开仍不弹确认。 */}
+                          {/* RDUX-13: edit and disconnect of a connected device moved from the row into the menu; disconnect still does not ask for confirmation. */}
                           {displayedProfile ? (
                             <DropdownMenuItem
                               disabled={deviceBusy}
@@ -1459,7 +1459,7 @@ export function SourceServerManagementPanel({
                                 const Icon = copy.icon;
                                 return (
                                   <Fragment key={action}>
-                                    {/* RDRI-01：重新安装位于重启与停止之间；可用规则独立，不受远端控制命令版本门禁约束。 */}
+                                    {/* RDRI-01: reinstall sits between restart and stop; its availability rules are independent and not gated by the remote control-command version. */}
                                     {action === "stop" &&
                                     reinstallAvailability.visible &&
                                     actionProfile ? (
@@ -1494,7 +1494,7 @@ export function SourceServerManagementPanel({
                                       <Icon className="size-3.5" />
                                       <span className="flex min-w-0 flex-col">
                                         {intl.formatMessage({ id: copy.label })}
-                                        {/* 禁用菜单项不响应指针，版本提示必须常驻在项内而不是悬停提示。 */}
+                                        {/* Disabled menu items ignore the pointer; the version hint must stay inside the item rather than as a hover tooltip. */}
                                         {lifecycleAvailability.requiresRemoteUpdate ? (
                                           <span className="text-ui-sm text-remote-foreground-muted">
                                             {intl.formatMessage({
@@ -1618,7 +1618,7 @@ export function SourceServerManagementPanel({
                   {preferredConnectionErrorText && !updateExplainsConnectionError ? (
                     <div className="flex flex-wrap items-center gap-2 rounded-lg bg-destructive-surface px-3 py-2 text-ui-base text-destructive-surface-foreground">
                       <span className="min-w-0 flex-1">{preferredConnectionErrorText}</span>
-                      {/* RDRI-01：连接失败时就地提供重新安装；与「更多」菜单共用同一可用规则与确认。 */}
+                      {/* RDRI-01: offer reinstall inline when the connection failed; it shares the availability rules and confirmation with the "More" menu. */}
                       {presentation.status === "failed" &&
                       reinstallAvailability.visible &&
                       actionProfile ? (

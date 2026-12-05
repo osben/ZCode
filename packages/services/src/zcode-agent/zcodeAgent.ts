@@ -22,11 +22,18 @@ import type {
   SessionDebugSnapshot,
   ZCodeSessionContentProfile,
 } from "@zcode/shared";
-/* eslint-disable max-lines -- ZCode agent service 接口集中声明 protocol/session/workspace 方法，拆分会增加 service descriptor 迁移成本。 */
+/* eslint-disable max-lines -- The ZCode Agent service interface declares protocol/session/workspace methods together; splitting it would increase service descriptor migration costs. */
 import type { RemoteConversationTelemetryEvent } from "@zcode/shared/conversation-telemetry";
 import type { Event, IDisposable } from "@zcode/rpc";
 import { ServiceChannels } from "@zcode/shared";
-import type { AppUsageRange, AppUsageSnapshot, ZCodeTaskTokenUsageResult } from "@zcode/shared";
+import type {
+  AppUsageFilters,
+  AppUsageInclude,
+  AppUsageRange,
+  AppUsageSnapshot,
+  AppUsageWindow,
+  ZCodeTaskTokenUsageResult,
+} from "@zcode/shared";
 import type { DynamicWorkflowMode } from "@zcode/shared";
 import type { ZCodeAutomation, ZCodeAutomationRun } from "@zcode/shared";
 import type {
@@ -80,6 +87,8 @@ import type {
   ZCodePluginsDescribeResult,
   ZCodePluginsValidateResult,
   ZCodePluginsSetEnabledResult,
+  ZCodeLspPreferences,
+  ZCodeLspStatusResult,
   ZCodePluginsWorkspaceTrustResult,
   ZCodePluginsCancelOperationResult,
   ZCodePluginOperationProgressNotification,
@@ -99,6 +108,8 @@ import type {
   ZCodeSessionRuntimePreferencesResult,
   ZCodeSessionStateSnapshot,
   ZCodeSessionSubagentsResult,
+  ZCodeSessionTreeCountsResult,
+  ZCodeSessionEraseTreeResult,
   ZCodeStateUpdatedNotification,
   ZCodeTaskClientMode,
   ZCodeBrowserAmbientContext,
@@ -189,6 +200,7 @@ import type {
   ZCodeAgentRemovePluginMarketplaceParams,
   ZCodeAgentRestoreBuiltinPluginParams,
   ZCodeAgentSetPluginEnabledParams,
+  ZCodeAgentSetLspPreferencesParams,
   ZCodeAgentSetWorkspacePluginTrustParams,
   ZCodeAgentSetAutomationEnabledParams,
   ZCodeAgentUninstallPluginParams,
@@ -213,13 +225,20 @@ export interface ZCodeAgentSessionTarget extends ZCodeAgentWorkspaceTarget {
   sessionId: string;
 }
 
+/** Session ids are global in the CLI store; the workspace only selects which agent process answers. */
+export interface ZCodeAgentSessionTreeParams extends ZCodeAgentWorkspaceTarget {
+  sessionIds: string[];
+  /** existing-only never starts an agent; it fails when the workspace has no runtime yet. */
+  runtimePolicy?: ZCodeAgentRuntimePolicy;
+}
+
 export interface ZCodeAgentResumeSessionParams extends ZCodeAgentSessionTarget {
   additionalDirectories?: string[];
   model?: ModelSelection;
   thoughtLevel?: string;
   mcpServers?: ZCodeAgentMcpServer[];
-  // 冷恢复会重建 runtime，工具面隔离必须和 create 保持同一安全边界（CUA 只放行 zcode-cua 工具、
-  // 禁 Bash 等）。否则 resume 后模型可见工具面/执行权限会比创建时更宽。
+  // Cold recovery recreates the runtime, so tool-surface isolation must use the same security boundary as creation (for example, CUA allows only zcode-cua tools
+  // and blocks Bash). Otherwise, after resume, the model may see more tools or permissions than it had at creation.
   toolAllowlist?: string[];
   toolDenylist?: string[];
 }
@@ -282,7 +301,7 @@ export interface ZCodeAgentCreateSessionParams extends ZCodeAgentWorkspaceTarget
   model?: ModelSelection;
   persistence?: ZCodeSessionPersistence;
   thoughtLevel?: string;
-  /** automation 执行会话关闭模型二次命名，保持首条用户 query 作为稳定标题。 */
+  /** Disable model-generated renaming for automation sessions and keep the first user query as the stable title. */
   titleGenerationEnabled?: boolean;
   mcpServers?: ZCodeAgentMcpServer[];
   toolAllowlist?: string[];
@@ -299,13 +318,17 @@ export interface ZCodeAgentListSessionsParams extends ZCodeAgentWorkspaceTarget 
 export interface ZCodeAgentListSessionSubagentsParams extends ZCodeAgentSessionTarget {
   endedCursor?: string;
   endedLimit?: number;
-  /** 远程 workspace 的宿主连接身份；只用于选择现有 Host，不进入 CLI wire query。 */
+  /** Host connection identity for a remote workspace; used only to select an existing Host and not included in the CLI wire query. */
   remoteSessionId?: string;
 }
 
 export interface ZCodeAgentAppUsageParams {
   range: AppUsageRange;
   timeZone?: string;
+  window?: AppUsageWindow;
+  compare?: boolean;
+  filters?: AppUsageFilters;
+  include?: AppUsageInclude[];
 }
 
 export interface ZCodeAgentTaskTokenUsageParams extends ZCodeAgentSessionTarget {}
@@ -314,9 +337,9 @@ export interface ZCodeAgentReadSessionParams extends ZCodeAgentSessionTarget {
   deliveryKind?: ZCodeDeliveryKind;
   messageLimit?: number;
   afterSeq?: number;
-  /** 被动索引/观察者只能读取现有 runtime，禁止为了读快照拉起 session。 */
+  /** Passive indexers/observers may read only an existing runtime and must not start a session just to read a snapshot. */
   runtimePolicy?: ZCodeAgentRuntimePolicy;
-  /** "index" 仅供 task index：返回剥离大载荷的同结构 snapshot，禁止回写 UI 状态。 */
+  /** “index” is only for the task index: return a snapshot with the same structure but large payloads stripped; do not write back UI state. */
   contentProfile?: ZCodeSessionContentProfile;
 }
 
@@ -350,14 +373,14 @@ export interface ZCodeAgentSendPromptParamsBase extends ZCodeAgentSessionTarget 
   sessionTraceId?: TraceId;
   content: string;
   attachments?: Record<string, unknown>[];
-  /** provider-only 的当前 IAB 状态；UI/session persistence 仍使用 content 原文。 */
+  /** Current provider-only IAB state; UI/session persistence continues to use the original content. */
   browserAmbientContext?: ZCodeBrowserAmbientContext;
   clientMode?: ZCodeTaskClientMode;
   expectedRevision?: number;
   expectedProviderRevision?: string;
   runtimeProviderHeaders?: Record<string, string>;
   toolDenylist?: string[];
-  /** Bot 来源 turn 的稳定回推地址；只在当前 turn 内供 CronCreate 读取。 */
+  /** Stable callback address for a Bot-originated turn; read by CronCreate only during the current turn. */
   botDeliveryTarget?: ZCodeAutomationBotDeliveryTarget;
 }
 
@@ -403,9 +426,9 @@ export interface ZCodeAgentGenerateWorkspaceTextParams extends ZCodeAgentWorkspa
   maxOutputTokens?: number;
   signal?: AbortSignal;
   /**
-   * 协议层 RPC 超时。thinking 模型的长请求会超过协议 client 默认的
-   * 3 分钟；调用方必须把自身 deadline 透传到这里，否则默认超时先触发、
-   * 还会被 onRequestTimeout 误判 stale 杀进程。
+   * Protocol-layer RPC timeout. Long requests from thinking models may exceed the protocol client's default
+   * three minutes. Callers must pass their own deadline through here; otherwise the default timeout fires first
+   * and onRequestTimeout may mistake the request for stale and kill the process.
    */
   requestTimeoutMs?: number;
 }
@@ -415,7 +438,7 @@ export interface ZCodeAgentTestModelConnectivityParams extends ZCodeAgentWorkspa
   signal?: AbortSignal;
 }
 
-// 合并时曾混用 Agent 完整鉴权响应；UI 只能回传请求校验，账号鉴权必须由 Host 合成。
+// The merge previously mixed in the Agent’s full authentication response; the UI can only return request validation, while account authentication must be composed by the Host.
 export type ProviderRuntimeHeadersUiResponse =
   | { headersApplied: true; runtimeProviderHeaders: Record<string, string>; errorMessage?: string }
   | { headersApplied: false; errorMessage?: string };
@@ -446,13 +469,13 @@ export interface ZCodeAgentSessionSubscribeParams extends ZCodeAgentSessionTarge
   };
 }
 
-// ── v4 conversation 通道（竖切）──
-// host 只做转发：subscribe/unsubscribe/command 透传给 CLI v4 gateway，
-// v4/conversation/frame 通知按 workspace fan-out 给 renderer。
+// ── V4 conversation channel (vertical slice) ──
+// The host only forwards: pass subscribe/unsubscribe/command through to the CLI V4 gateway,
+// and fan out v4/conversation/frame notifications by workspace to the renderer.
 
 export interface ZCodeAgentConversationSubscribeParams extends ZCodeAgentSessionTarget {
   retryInitialization?: string;
-  /** 水位不变量：仅当客户端真持有该时刻一致状态才允许带。 */
+  /** Watermark invariant: include it only when the client actually holds a consistent state at that point in time. */
   base?: { logEpoch: string; seq: number };
   visibility?: "foreground" | "background";
 }
@@ -469,54 +492,54 @@ export interface ZCodeAgentConversationResyncParams extends ZCodeAgentWorkspaceT
   runtimePolicy?: ZCodeAgentRuntimePolicy;
 }
 
-/** 行分页 query（rows/range）：按游标向上取一窗历史行。 */
+/** Row pagination query (rows/range): fetch a window of historical rows backward from the cursor. */
 export interface ZCodeAgentConversationRowsRangeParams extends ZCodeAgentSessionTarget {
-  /** 取 rowId < beforeRowId 的行；缺省 = 从当前尾部向前。 */
+  /** Fetch rows with rowId < beforeRowId; by default, start at the current end and move backward. */
   beforeRowId?: number;
   /** 1..rowsRangeMaxLimit（200）。 */
   limit: number;
   /**
-   * 手机预加载：只读热会话。工作区 CLI 未运行、执行端不支持、会话不在内存都报
-   * proto.sessionNotResident，不拉起进程、不冷恢复。
+   * Mobile preloading: read hot sessions only. Workspace CLI not running, endpoint unsupported, or session
+   * not in memory all report proto.sessionNotResident — no process spawn, no cold recovery.
    */
   residency?: "resident-only";
 }
 
-/** 当前有效分支里的终态 ExitPlanMode 目录。 */
+/** Terminal ExitPlanMode catalog for the currently active branch. */
 export type ZCodeAgentConversationPlansParams = ZCodeAgentSessionTarget;
 
-/** 手机远控输入预测（ghost hint）；线格式见 docs/web-remote-control/mobile-input-prediction.md。 */
+/** Mobile remote-control input prediction (ghost hint); wire format in docs/web-remote-control/mobile-input-prediction.md. */
 export interface ZCodeAgentConversationInputPredictionParams extends ZCodeAgentSessionTarget {
-  /** 手机当前看到的会话 revision；参与 CLI 侧缓存键，回包据此丢弃过期结果。 */
+  /** Session revision the phone currently sees; part of the CLI-side cache key, used to drop stale replies. */
   revision: number;
-  /** 当前草稿；缺省/空 = 预测下一条输入，非空 = 续写草稿。 */
+  /** Current draft; missing/empty = predict the next input, non-empty = continue the draft. */
   draft?: string;
-  /** 手机侧请求 id，原样回声，用于丢弃过期回包。 */
+  /** Phone-side request id, echoed verbatim, used to drop stale replies. */
   requestId?: string;
 }
 
-/** workflow run 的事件日志分页（详情页审计面）；cursor = journal sequence。 */
+/** Paginated workflow run event log for the detail-page audit surface; cursor = journal sequence. */
 export interface ZCodeAgentConversationWorkflowRunEventsParams extends ZCodeAgentSessionTarget {
   runId: string;
   afterSequence?: number;
   limit?: number;
 }
 
-/** dwf run 的枚举（重启后的发现查询）。 */
+/** Enumerate dwf runs (discovery query after restart). */
 export interface ZCodeAgentConversationWorkflowRunsParams extends ZCodeAgentSessionTarget {
   limit?: number;
 }
 
-// ── dwf 用户面产物──
-// ⚠ 术语：artifact = 脚本经 `artifact.*` 发布给**用户**看的产出（文件 / markdown / 预置看板），
-// 不是 run 的顶层返回值（引擎内部对后者的同名叫法）。
+// ── DWF user-facing artifacts ──
+// ⚠ Terminology: artifact means output published by a script through `artifact.*` for **users** (files/Markdown/prebuilt dashboards),
+// not the run's top-level return value (the engine uses the same word internally for that).
 
-/** 产物清单；UI 冷恢复与中枢详情的 durable 读法。 */
+/** Artifact catalog; durable read path for UI cold recovery and central details. */
 export interface ZCodeAgentConversationWorkflowRunArtifactsParams extends ZCodeAgentSessionTarget {
   runId: string;
 }
 
-/** 预置看板的取数面；cursor = journal sequence（严格大于）。 */
+/** Data-read surface for prebuilt dashboards; cursor = journal sequence (strictly greater than). */
 export interface ZCodeAgentConversationWorkflowRunArtifactDataParams extends ZCodeAgentSessionTarget {
   runId: string;
   artifactId: string;
@@ -524,7 +547,7 @@ export interface ZCodeAgentConversationWorkflowRunArtifactDataParams extends ZCo
   limit?: number;
 }
 
-/** 内容产物的字节，一次一块（≤ 512 KiB，形状逐字照 attachmentRead）。 */
+/** Bytes for a content artifact, one chunk at a time (≤ 512 KiB, with the same shape as attachmentRead). */
 export interface ZCodeAgentConversationWorkflowRunArtifactReadParams extends ZCodeAgentSessionTarget {
   runId: string;
   artifactId: string;
@@ -533,13 +556,13 @@ export interface ZCodeAgentConversationWorkflowRunArtifactReadParams extends ZCo
   limit: number;
 }
 
-// ── dwf 工作区 transcript──
-/** 轻行清单：一个 run 的 files.* / git.* / world.run 行，不带正文。 */
+// ── DWF workspace transcript ──
+/** Lightweight row catalog for one run's files.* / git.* / world.run entries, without body content. */
 export interface ZCodeAgentConversationWorkflowRunWorkspaceParams extends ZCodeAgentSessionTarget {
   runId: string;
 }
 
-/** 一个工作区节点的正文，按 maxBytes 保形有界化（缺省与上限在 CLI 网关侧）。 */
+/** Body for one workspace node, bounded by maxBytes without changing its shape (default and limit are set by the CLI gateway). */
 export interface ZCodeAgentConversationWorkflowRunNodeResultParams extends ZCodeAgentSessionTarget {
   runId: string;
   siteId: string;
@@ -570,12 +593,12 @@ export interface ZCodeAgentConversationFileRewindPreviewParams extends ZCodeAgen
 export const HOST_WORKTREE_COMMAND: unique symbol = Symbol("zcode.hostWorktreeCommand");
 
 export interface ZCodeAgentConversationCommandParams extends ZCodeAgentWorkspaceTarget {
-  /** 仅 Host 消费；显式 NULL 表示全局任务，不向 CLI 发送项目概念。 */
+  /** Consumed by the Host only; explicit NULL means a global task — no project notion is sent to the CLI. */
   projectId?: string | null;
   envelope: CommandEnvelope;
-  /** 只有 Host 进程内的受管 worktree 服务设置（见 HOST_WORKTREE_COMMAND）。 */
+  /** Only the managed worktree service inside the Host process sets this (see HOST_WORKTREE_COMMAND). */
   [HOST_WORKTREE_COMMAND]?: true;
-  /** 仅 host 内部用于 Browser Use runtime 边界，不进入 v4 wire envelope。 */
+  /** Host-internal only, for the Browser Use runtime boundary; not included in the V4 wire envelope. */
   clientMode?: ZCodeTaskClientMode;
 }
 
@@ -584,7 +607,7 @@ export interface ZCodeAgentCommandsQueryParams extends ZCodeAgentWorkspaceTarget
   commands: CommandKey[];
 }
 
-/** UI 不携带 connectionId；connection scope 以 trusted carrier 注入 wire identity。 */
+/** UI does not carry connectionId; connection scope injects wire identity through a trusted carrier. */
 export interface ZCodeAgentAttachmentBeginParams extends ZCodeAgentSessionTarget {
   uploadId: string;
   fileName: string;
@@ -632,29 +655,31 @@ export interface ZCodeAgentAttachmentPreviewSourceParams extends ZCodeAgentSessi
   attachmentIndex?: number;
 }
 
-/** host scope 内部 transport 控制面；connectionId 只能经 trusted carrier 注入。 */
+/** Host-scoped internal transport control surface; connectionId can be injected only through a trusted carrier. */
 export interface ZCodeAgentConnectionFlowParams extends ZCodeAgentWorkspaceTarget {
   state: V4ConnectionFlowState;
 }
 
-/** sessions-index：workspace 级列表订阅（无 sessionId 维度）。 */
+/** sessions-index: workspace-level list subscription (not scoped by sessionId). */
 export interface ZCodeAgentSessionsIndexSubscribeParams extends ZCodeAgentWorkspaceTarget {
   base?: { logEpoch: string; seq: number };
   visibility?: "foreground" | "background";
   /**
-   * 订阅者作用域后缀：CLI 侧重订阅替换按 (connectionId, topic) 判定，
-   * host 进程内多个独立消费者（renderer 侧栏 / task-index syncer）订阅同一 topic 时
-   * 必须用不同 connectionId，否则互相替换对方的订阅代际。缺省共享 host 连接 id。
+   * Subscriber scope suffix: the CLI replaces subscriptions by (connectionId, topic).
+   * When independent consumers in the host process (renderer sidebar / task-index syncer)
+   * subscribe to the same topic, they must use different connectionIds to avoid replacing
+   * each other's subscription generations. Defaults to the shared host connection ID.
    */
   subscriberScope?: string;
   /**
-   * task-list 等被动观察者必须使用 existing-only；runtime 不存在时返回稳定 unavailable，
-   * 禁止为了建立列表订阅而启动 Agent。缺省保持显式会话入口的旧行为。
+   * Passive observers such as task-list must use existing-only. If no runtime exists,
+   * return a stable unavailable result; do not start an Agent just to establish a list
+   * subscription. By default, retain the previous behavior for explicit session entry points.
    */
   runtimePolicy?: ZCodeAgentRuntimePolicy;
 }
 
-/** workspace-config：workspace 级配置目录订阅（config options + slash 目录）。 */
+/** workspace-config: workspace-level subscriptions for config options and slash directories. */
 export interface ZCodeAgentWorkspaceConfigSubscribeParams extends ZCodeAgentWorkspaceTarget {
   base?: { logEpoch: string; seq: number };
   visibility?: "foreground" | "background";
@@ -662,7 +687,7 @@ export interface ZCodeAgentWorkspaceConfigSubscribeParams extends ZCodeAgentWork
   runtimePolicy?: ZCodeAgentRuntimePolicy;
 }
 
-/** Host 为 App 应答方绑定的本次配置；不扩展 Agent wire 协议。 */
+/** Per-request config bound by the Host for the App responder; does not extend the Agent wire protocol. */
 export type ZCodeAgentProviderRuntimeHeadersRequest = ZCodeProviderRuntimeHeadersRequestParams & {
   requestVerificationConfig?: RequestVerificationConfig;
 };
@@ -700,7 +725,7 @@ export interface ZCodeAgentStorageStartupSnapshot {
 }
 
 export interface IZCodeAgentService {
-  /** 控制面不需要账号或模型，且不发送普通协议请求。 */
+  /** The control plane needs no account or model and sends no regular protocol requests. */
   prepareStorage(params: ZCodeAgentWorkspaceTarget): Promise<void>;
   getStorageStartupState(
     params: ZCodeAgentWorkspaceTarget,
@@ -710,14 +735,15 @@ export interface IZCodeAgentService {
   ): Event<ZCodeAgentStorageStartupSnapshot>;
   initialize(params: ZCodeAgentWorkspaceTarget): Promise<ZCodeAgentInitializeResult>;
   /**
-   * 同步 App 全局运行时偏好到所有已活动 workspace；不得为此启动空闲 Agent。
+   * Sync App-wide runtime preferences to every active workspace; do not start idle Agents
+   * for this purpose.
    */
   syncAppRuntimePreferences(preferences: ZCodeAgentAppRuntimePreferences): Promise<void>;
   /**
-   * 动态工作流用户选择变化的信号（docs/dynamic-workflow/launch.md「The user's choice」）：Host 重新计算
-   * 生效模式并串行重发 workspace/updateDynamicWorkflowPolicy。有本机设置权威的 Host 以设置文件为准；
-   * desktop-attached remote Host 以传入值为准（缺席 = 跟随服务端）。不得为此启动空闲 Agent。
-   * Host 记下选择即返回，不等 CLI 应答；返回后重读的可用性快照已是新模式。
+   * Signal that the user’s dynamic-workflow choice changed (docs/dynamic-workflow/launch.md “The user’s choice”): the Host recomputes the
+   * effective mode and serially resends workspace/updateDynamicWorkflowPolicy. A Host with local settings authority uses its settings file;
+   * a desktop-attached remote Host uses the incoming value (omitted = follow the server). Do not start an idle Agent for this.
+   * The Host records the choice and returns without waiting for the CLI reply; the availability snapshot re-read after returning already reflects the new mode.
    */
   syncDynamicWorkflowUserMode(params: { mode?: DynamicWorkflowMode }): Promise<void>;
   getWorkspaceRuntimeIdentity(
@@ -736,11 +762,12 @@ export interface IZCodeAgentService {
     params: V4SessionDeletionPreviewBatchParams,
   ): Promise<V4SessionDeletionPreviewBatchResult>;
   executeSessionDeletion?(params: V4SessionDeletionExecuteParams): Promise<V4SessionDeletionResult>;
-  /** 项目数据删除前的测量：只读，用本机已有 runtime 或管理面进程，不为某个项目拉起 Agent。 */
+  /** Measurement before project data deletion: read-only, uses an existing local runtime or the management process; never spawns an Agent for a project. */
   measureSessionData?(params: V4SessionDataParams): Promise<V4SessionDataMeasureResult>;
   /**
-   * 彻底删除会话与目录记忆。workspace 已有 Agent 进程时交给它（它持有会话运行态，能判断运行中
-   * 并释放已加载会话）；否则交给管理面进程。只用于本机。
+   * Permanently delete sessions and directory memory. When the workspace already has an Agent process, hand
+   * it over (it holds session runtime state, can detect running sessions, and release loaded ones);
+   * otherwise hand it to the management process. Local machine only.
    */
   purgeSessionData?(
     params: V4SessionDataParams & { workspace: ZCodeAgentWorkspaceTarget },
@@ -768,7 +795,7 @@ export interface IZCodeAgentService {
   readWorkspacePresentation(
     params: ZCodeAgentReadWorkspacePresentationParams,
   ): Promise<ZCodeWorkspacePresentation>;
-  /** 无 task/session 的 Settings 预信任；Agent 会重新发现并校验 canonical snapshot。 */
+  /** Pre-trust from Settings without a task/session; the Agent rediscovers and validates the canonical snapshot. */
   grantWorkspaceHookTrust(
     params: ZCodeAgentGrantWorkspaceHookTrustParams,
   ): Promise<ZCodeWorkspaceHookTrustGrantResult>;
@@ -776,17 +803,18 @@ export interface IZCodeAgentService {
   listMcpServerStatuses(params: ZCodeAgentListMcpServerStatusesParams): Promise<ZCodeMcpListResult>;
   listPlugins(params: ZCodeAgentPluginViewParams): Promise<ZCodePluginsListResult>;
   /**
-   * Plugin 对话引用 catalog：session-scoped 只读投影。
-   * 走 workspace 级 agent client（session 记录只存在于该进程），不走独立插件管理进程。
+   * Plugin conversation-reference catalog: a session-scoped, read-only projection.
+   * Use the workspace-level agent client (session records exist only in that process),
+   * not the standalone plugin management process.
    */
   getPluginReferenceCatalog(
     params: ZCodeAgentPluginReferenceCatalogParams,
   ): Promise<ZCodePluginsReferenceCatalogResult>;
-  /** Composer Skill 引用 catalog；带 sessionId 时读取该 runtime 的冻结快照。 */
+  /** Composer Skill reference catalog; when sessionId is provided, read that runtime's frozen snapshot. */
   getSkillReferenceCatalog(
     params: ZCodeAgentSkillReferenceCatalogParams,
   ): Promise<ZCodeSkillsReferenceCatalogResult>;
-  /** 插件 UI：读取插件 MCP 的 `ui://` 资源；走 session 所在 workspace agent 进程。 */
+  /** Plugin UI: read plugin MCP `ui://` resources through the workspace agent process for the session. */
   openMcpUiInstance(
     params: import("../plugin-ui-bridge/contract.js").PluginUiPrepareSandboxParams & {
       accountContext?: string;
@@ -802,7 +830,7 @@ export interface IZCodeAgentService {
     params: import("../plugin-ui-bridge/contract.js").PluginUiPluginScope,
   ): Promise<void>;
   readMcpResource(params: ZCodeAgentReadMcpResourceParams): Promise<ZCodeMcpReadResourceResult>;
-  /** 插件 UI：UI 发起的工具调用；复用既有权限审批，不产生 transcript row。 */
+  /** Plugin UI: tool calls initiated by the UI; reuse existing permission approval and do not create a transcript row. */
   sampleMcpApp(
     params: import("../plugin-ui-bridge/samplingContract.js").PluginUiSamplingParams,
   ): Promise<import("@zcode/shared/mcp-apps").McpAppsSamplingResult>;
@@ -810,15 +838,15 @@ export interface IZCodeAgentService {
     params: import("../plugin-ui-bridge/samplingContract.js").PluginUiCancelSamplingParams,
   ): Promise<{ cancelled: boolean }>;
   callMcpToolForUi(params: ZCodeAgentCallMcpToolForUiParams): Promise<ZCodeMcpUiCallToolResult>;
-  /** 插件 UI 取消带 callId 的进行中 UI 工具调用；agent 侧 abort 到 MCP client。 */
+  /** Plugin UI cancels an in-progress UI tool call by callId; abort it on the agent side through the MCP client. */
   cancelMcpToolCallForUi(
     params: ZCodeAgentCancelMcpToolCallForUiParams,
   ): Promise<ZCodeMcpUiCancelCallResult>;
-  /** 插件 UI 页面发起的 `resources/read`，agent 侧限同插件服务器、8 MiB、mimeType 白名单。 */
+  /** `resources/read` initiated by a plugin UI page; the agent restricts it to the same plugin server, 8 MiB, and the mimeType allowlist. */
   readMcpResourceForUi(
     params: ZCodeAgentReadMcpResourceForUiParams,
   ): Promise<ZCodeMcpUiReadResourceResult>;
-  /** 插件 UI 页面发起的 resources/list、resources/templates/list、subscribe、unsubscribe 代理。 */
+  /** Proxy resources/list, resources/templates/list, subscribe, and unsubscribe requests initiated by a plugin UI page. */
   listMcpResourcesForUi(
     params: ZCodeAgentListMcpResourcesForUiParams,
   ): Promise<ZCodeMcpUiListResourcesResult>;
@@ -827,7 +855,7 @@ export interface IZCodeAgentService {
   ): Promise<ZCodeMcpUiListResourceTemplatesResult>;
   subscribeMcpResourceForUi(params: ZCodeAgentMcpResourceSubscriptionForUiParams): Promise<void>;
   unsubscribeMcpResourceForUi(params: ZCodeAgentMcpResourceSubscriptionForUiParams): Promise<void>;
-  /** App-Provided Tools：页面工具登记 / 注销与模型调用的认领 / 回传（信箱投递走 v4 live 增量）。 */
+  /** App-Provided Tools: register/unregister page tools and claim/return model calls (mailbox delivery uses V4 live deltas). */
   registerAppToolsForUi(
     params: ZCodeAgentRegisterAppToolsForUiParams,
   ): Promise<ZCodeMcpUiRegisterAppToolsResult>;
@@ -840,12 +868,14 @@ export interface IZCodeAgentService {
   resolveAppToolCallForUi(
     params: ZCodeAgentResolveAppToolCallForUiParams,
   ): Promise<ZCodeMcpUiAppToolAcceptedResult>;
-  /** 插件 UI 工作区级面板入口（已启用插件清单 `ui.surfaces[]`）。 */
+  /** Plugin UI workspace-level panel entry point (the enabled plugin list `ui.surfaces[]`). */
   listPluginUiSurfaces(
     params: ZCodeAgentWorkspaceTarget,
   ): Promise<ZCodePluginsListUiSurfacesResult>;
-  // 已保存工作流的 GUI 中枢：workspace 级、无会话，每次调用现扫 `<cwd>/.zcode/workflows/`。
-  // 全局档传 `scope: "global"`：带 workspace 就用它当载体，不带则由 services 层自选本机载体运行时。
+  // GUI entry point for saved workflows: workspace-level, sessionless, and rescans
+  // `<cwd>/.zcode/workflows/` on every call.
+  // For global scope, pass `scope: "global"`; use the supplied workspace as the carrier,
+  // or let the services layer choose a local carrier runtime when none is supplied.
   listSavedWorkflows(params: ZCodeAgentListSavedWorkflowsParams): Promise<ZCodeWorkflowsListResult>;
   getSavedWorkflow(params: ZCodeAgentGetSavedWorkflowParams): Promise<ZCodeWorkflowsGetResult>;
   updateSavedWorkflowMeta(
@@ -857,29 +887,31 @@ export interface IZCodeAgentService {
   listSavedWorkflowRuns(
     params: ZCodeAgentListSavedWorkflowRunsParams,
   ): Promise<ZCodeWorkflowsRunsResult>;
-  // 在项目档 / 全局档之间移动同名文件：
-  // `workspace` 是载体（移到项目传目标项目、移到全局传源项目），`to` 是落点档；不覆盖已存在的目标。
+  // Move a same-named file between project and global scopes:
+  // `workspace` is the carrier (target project when moving to project scope, source project
+  // when moving to global scope); `to` is the destination scope. Existing targets are not overwritten.
   moveSavedWorkflow(params: ZCodeAgentMoveSavedWorkflowParams): Promise<ZCodeWorkflowsMoveResult>;
-  // 完成卡的「直接保存」（docs/dynamic-workflow/transcript-and-notifications.md）：按 runId 从
-  // journal 取这次 run 实际跑过的脚本落盘，不经模型回合。两者都必带 workspace（journal 在那里）。
+  // “Save directly” on the completion card (docs/dynamic-workflow/transcript-and-notifications.md): use runId to read
+  // the scripts actually run in this run from the journal and save them without a model turn. Both require a workspace (where the journal is stored).
   saveSavedWorkflowFromRun(
     params: ZCodeAgentSaveSavedWorkflowFromRunParams,
   ): Promise<ZCodeWorkflowsSaveResult>;
-  /** 这次 run 对应哪个已保存工作流（推导，不记忆）；顺带回 run 的实参供「再次运行」预填。 */
+  /** Which saved workflow corresponds to this run (derived, not remembered); also return the run arguments to prefill “Run again.” */
   findSavedWorkflowForRun(
     params: ZCodeAgentFindSavedWorkflowForRunParams,
   ): Promise<ZCodeWorkflowsForRunResult>;
   resolveSuggestedPluginReference(
     params: ZCodeAgentResolveSuggestedPluginReferenceParams,
   ): Promise<import("@zcode/shared").ZCodePluginsResolveSuggestedReferenceResult>;
-  /** 推荐项 Plugin 首次本地检查缺失后的 operation-scoped 刷新进度。 */
+  /** Operation-scoped refresh progress after the first local check finds a recommended Plugin missing. */
   onDynamicPluginOperationProgress(
     operationId: string,
   ): Event<ZCodePluginOperationProgressNotification>;
   getPluginsOverview(params: ZCodeAgentPluginViewParams): Promise<ZCodePluginsOverviewResult>;
   /**
-   * 资源管理器：枚举本 Host 内全部本地 Agent 进程（含 plugin / mcp-status 泳道），
-   * 并向每个存活 runtime 请求 `process/childProcesses`；单个 runtime 失败只让它的 children 为空。
+   * Resource manager: enumerate all local Agent processes on this Host (including plugin
+   * and mcp-status lanes), then request `process/childProcesses` from each live runtime.
+   * A failure in one runtime leaves only that runtime's children empty.
    */
   collectLocalRuntimeChildProcesses(
     signal?: AbortSignal,
@@ -909,10 +941,14 @@ export interface IZCodeAgentService {
   validatePlugin(params: ZCodeAgentValidatePluginParams): Promise<ZCodePluginsValidateResult>;
   describePlugin(params: ZCodeAgentDescribePluginParams): Promise<ZCodePluginsDescribeResult>;
   setPluginEnabled(params: ZCodeAgentSetPluginEnabledParams): Promise<ZCodePluginsSetEnabledResult>;
+  /** LSP preferences live in the CLI sidecar; the workspace target only selects the process that owns them. */
+  getLspPreferences(params: ZCodeAgentPluginViewParams): Promise<ZCodeLspPreferences>;
+  setLspPreferences(params: ZCodeAgentSetLspPreferencesParams): Promise<ZCodeLspPreferences>;
+  getLspStatus(params: ZCodeAgentPluginViewParams): Promise<ZCodeLspStatusResult>;
   setWorkspacePluginTrust(
     params: ZCodeAgentSetWorkspacePluginTrustParams,
   ): Promise<ZCodePluginsWorkspaceTrustResult>;
-  // ---- 定时任务(automation)管理 ----
+  // ---- Scheduled task (automation) management ----
   listAutomations(params: ZCodeAgentWorkspaceTarget): Promise<ZCodeAutomation[]>;
   listAllAutomations(): Promise<ZCodeAutomation[]>;
   createAutomation(params: ZCodeAgentCreateAutomationParams): Promise<ZCodeAutomation>;
@@ -930,9 +966,9 @@ export interface IZCodeAgentService {
     params: ZCodeAgentTestModelConnectivityParams,
   ): Promise<ZCodeProviderTestModelConnectivityResult>;
   /**
-   * @deprecated：send 主路径已收敛 v4 sendText 命令。仅剩两个消费点——
-   * adapter 带附件输入回退（待附件命令面落地后移除）与 zcodeSessionService
-   * pass-through；新代码禁止回用。
+   * @deprecated The main send path now uses the v4 sendText command. Only two consumers
+   * remain: the adapter's attachment-input fallback (remove after attachment commands land)
+   * and the zcodeSessionService pass-through. Do not use this in new code.
    */
   sendPrompt(params: ZCodeAgentSendPromptParams): Promise<ZCodeSessionSendResult>;
   compactSession(params: ZCodeAgentCompactParams): Promise<ZCodeSessionCompactResult>;
@@ -941,19 +977,27 @@ export interface IZCodeAgentService {
     params: ZCodeAgentSessionTarget & { expectedPersistence?: "deferred" | "immediate" },
   ): Promise<boolean>;
   /**
-   * 卸载 cwd 位于 directory 内的全部驻留会话（session/releaseUnderDirectory，docs/git/worktree.md §8.3）。
-   * 会话选择与忙闲由 CLI 判断，任一会话忙时全部不卸载。只使用已存在的进程；没有进程时没有驻留会话。
+   * Unloads every resident session whose cwd is inside directory (session/releaseUnderDirectory, docs/git/worktree.md §8.3).
+   * The CLI decides session selection and busy/idle state; if any session is busy, none are unloaded. Only existing processes are used; with no process there are no resident sessions.
    */
   releaseSessionsUnderDirectory?(
     params: ZCodeAgentWorkspaceTarget & { directory: string },
   ): Promise<{ released: string[]; busy: string[] }>;
   /**
-   * 按 commandId 查询 CLI 对一条命令的裁决（commands/query）；Host 内部用于确认失败的会话命令
-   * 是否实际执行（docs/git/worktree.md §3.5）。CLI 没有记录时返回 "unknown"。
+   * Queries the CLI's verdict for one command by commandId (commands/query); the Host uses it internally to confirm whether a failed session command actually ran
+   * (docs/git/worktree.md §3.5). Returns "unknown" when the CLI has no record.
    */
   queryCommandResult?(
     params: ZCodeAgentWorkspaceTarget & { key: CommandKey },
   ): Promise<CommandAck | "unknown">;
+  /** Read-only totals for a permanent erase; resolves null when the connected CLI predates the method. */
+  countSessionTrees?(
+    params: ZCodeAgentSessionTreeParams,
+  ): Promise<ZCodeSessionTreeCountsResult | null>;
+  /** Permanently erase session trees; resolves null when the connected CLI predates the method. */
+  eraseSessionTrees?(
+    params: ZCodeAgentSessionTreeParams,
+  ): Promise<ZCodeSessionEraseTreeResult | null>;
   setModel(params: ZCodeAgentSetModelParams): Promise<ZCodeSessionStateSnapshot>;
   setThoughtLevel(params: ZCodeAgentSetThoughtLevelParams): Promise<ZCodeSessionStateSnapshot>;
   setMode(params: ZCodeAgentSetModeParams): Promise<ZCodeSessionStateSnapshot>;
@@ -964,58 +1008,59 @@ export interface IZCodeAgentService {
     params: ZCodeAgentRespondSessionRuntimePreferencesParams,
   ): Promise<void>;
   /**
-   * v4 UI 的 Start Plan runtime-auth bridge 只需要本地 pending request 事件，
-   * 不能为此额外打开旧 `session/subscribe`，否则会把旧 replay/continuous 读路径
-   * 重新带回 v4 pane。
+   * The V4 UI Start Plan runtime-auth bridge needs only local pending-request events,
+   * and must not open the legacy `session/subscribe` for this, or it will reintroduce the old replay/continuous read path
+   * into the V4 pane.
    */
   onDynamicProviderRuntimeHeadersRequest(
     params: ZCodeAgentSessionTarget,
   ): Event<ZCodeAgentProviderRuntimeHeadersRequest>;
   /**
-   * Start Plan runtime headers 的 workspace 级订阅入口（生产应答方使用）。
-   * Bug 原因（2026-08-16 web 远控卡死）：session 级入口只随桌面 pane 挂载订阅，
-   * web 远控新建会话在桌面没有 pane、web 端无应答方，请求校验请求滞留 pending，
-   * 任务永久「工作中」。桌面窗口用本入口为每个打开的 workspace tab 维持常驻应答方；
-   * 订阅时先注册 live listener 再按 workspaceKey 前缀补投 pending，与 session 级同语义。
+   * Workspace-level subscription entry point for Start Plan runtime headers (used by the production responder).
+   * Bug cause (2026-08-16 Web remote-control hang): the session-level entry point subscribes only when a Desktop pane mounts,
+   * but sessions created by Web remote control have no Desktop pane and no Web responder, leaving request validation pending,
+   * and the task stuck “working” forever. The Desktop window uses this entry point to keep a persistent responder for each open workspace tab;
+   * register a live listener first, then deliver pending requests by workspaceKey prefix, matching session-level semantics.
    */
   onDynamicWorkspaceProviderRuntimeHeadersRequest(
     params: ZCodeAgentWorkspaceTarget,
   ): Event<ZCodeAgentProviderRuntimeHeadersRequest>;
-  /** 只投递本 workspace 的校验取消，不属于 conversation stream。 */
+  /** Deliver validation cancellations for this workspace only; these are not part of the conversation stream. */
   onDynamicWorkspaceProviderRuntimeHeadersCancelled(
     params: ZCodeAgentWorkspaceTarget,
   ): Event<ZCodeProviderRuntimeHeadersCancelled>;
   onDynamicSessionRuntimePreferencesRequest(): Event<ZCodeAgentSessionRuntimePreferencesRequest>;
   /**
-   * CLI 进程级资源样本，带 services 打的 lane 标签（CLI 自己不知道 lane）。
-   * 使用 dynamic event 避免 RPC 服务在无人订阅时缓冲周期事件；
-   * 该事件不属于 session/conversation continuous 或 replayable 状态。
+   * CLI process-level resource samples, tagged with the lane by services (the CLI does not
+   * know the lane). Use a dynamic event to prevent the RPC service from buffering periodic
+   * events when nobody is subscribed. This event is not session/conversation continuous or
+   * replayable state.
    */
   onDynamicProcessResourceSample(): Event<AgentLaneResourceSample>;
-  /** 插件启动超时的工作区提示；订阅时补投当前进程的降级事实。 */
+  /** Plugin startup timeout workspace hint; on subscribe, the current process's degraded fact is replayed. */
   onDynamicPluginStartupDegraded(params: ZCodeAgentWorkspaceTarget): Event<void>;
-  /** MCP 进程生命周期与低频内存事件，仅供可信 Host relay 上报 ARMS。 */
-  /** 仅 trusted Host relay 订阅；手机统计不依赖 renderer 生命周期。 */
+  /** MCP process lifecycle and low-frequency memory events, for reporting to ARMS by a trusted Host relay only. */
+  /** Subscribed to by the trusted Host relay only; phone statistics do not depend on the renderer lifecycle. */
   onDynamicRemoteConversationTelemetry(): Event<RemoteConversationTelemetryEvent>;
 
   onDynamicMcpTelemetry(): Event<ZCodeMcpTelemetryEvent>;
-  /** MCP 进程树资源事实，只供可信 Host 汇总上报。 */
+  /** MCP process-tree resource facts, for aggregation and reporting by a trusted Host only. */
   onDynamicMcpResourceSamples(): Event<ZCodeMcpResourceSample[]>;
-  /** Bash 完成事实，仅可信 Host 资源旁路订阅。 */
+  /** Bash completion facts, for resource side-channel subscriptions by a trusted Host only. */
   onDynamicToolExecResource(): Event<ZCodeToolExecResource>;
   /**
-   * @deprecated 旧协议订阅面（session/subscribe + session/event + state.updated）。
-   * task-index syncer 已迁 v4 sessions-index/workspace-config 帧；
-   * 仅剩 zcodeTaskServiceAdapter.onDynamicTaskEvent（replayable 读路径）消费。
-   * 写路径已收敛 v4 命令面；本订阅是读路径投影源。
+   * @deprecated Legacy protocol subscription surface (session/subscribe + session/event + state.updated).
+   * The task-index syncer has moved to v4 sessions-index/workspace-config frames.
+   * Only zcodeTaskServiceAdapter.onDynamicTaskEvent (the replayable read path) still consumes this.
+   * Writes now use v4 commands; this subscription is the projection source for reads.
    */
   onDynamicSessionEvent(params: ZCodeAgentSessionSubscribeParams): Event<ZCodeAgentServiceEvent>;
-  // ── v4 conversation 通道（竖切）──
-  /** RPC attachment 建立后先读取 host 可信 hello。 */
+  // ── v4 conversation channel (vertical slice) ──
+  /** Read the trusted host hello after establishing the RPC attachment. */
   helloConversationV4(): Promise<HelloMessage>;
-  /** hello 校验后回送 clientHello；metadata 不能覆盖 connection mode/profile。 */
+  /** Send clientHello after validating hello; metadata cannot override the connection mode/profile. */
   initializeConversationV4(clientHello: ClientHello): Promise<void>;
-  /** 仅供 trusted host relay/facade；terminal RPC caller 必须被 connection scope 拒绝。 */
+  /** For trusted host relays/facades only; the connection scope must reject terminal RPC callers. */
   setConnectionFlowStateV4(params: ZCodeAgentConnectionFlowParams): Promise<void>;
   subscribeConversationV4(
     params: ZCodeAgentConversationSubscribeParams,
@@ -1024,42 +1069,42 @@ export interface IZCodeAgentService {
     params: ZCodeAgentConversationResyncParams,
   ): Promise<V4ConversationResyncResult>;
   unsubscribeConversationV4(params: ZCodeAgentConversationUnsubscribeParams): Promise<void>;
-  /** rows/range 行分页 query（loadOlder 游标向上补历史）。 */
+  /** Paginated rows/range query (the loadOlder cursor fetches earlier history). */
   conversationRowsRangeV4(
     params: ZCodeAgentConversationRowsRangeParams,
   ): Promise<V4ConversationRowsRangeResult>;
   conversationPlansV4(
     params: ZCodeAgentConversationPlansParams,
   ): Promise<V4ConversationPlansResult>;
-  /** 输入预测：只读、无状态；Host 开关关闭 / 无运行时 / 失败一律回空结果，不抛错。 */
+  /** Input prediction: read-only, stateless; Host switch off / no runtime / failure all return an empty result, never throws. */
   conversationInputPredictionV4(
     params: ZCodeAgentConversationInputPredictionParams,
   ): Promise<V4ConversationInputPredictionResult>;
-  /** workflow run 事件日志分页；与 plans 同族（只读、无状态、超时重发安全）。 */
+  /** Paginated workflow-run event log; like plans, it is read-only, stateless, and safe to retry after a timeout. */
   conversationWorkflowRunEventsV4(
     params: ZCodeAgentConversationWorkflowRunEventsParams,
   ): Promise<V4ConversationWorkflowRunEventsResult>;
-  /** workflow run 枚举；journal-backed 的重启后发现面。 */
+  /** Enumerate workflow runs; the journal-backed discovery surface after a restart. */
   conversationWorkflowRunsV4(
     params: ZCodeAgentConversationWorkflowRunsParams,
   ): Promise<V4ConversationWorkflowRunsResult>;
-  /** workflow run 的用户面产物清单；与 plans 同族（只读、无状态、超时重发安全）。 */
+  /** List user-facing workflow-run artifacts; like plans, this is read-only, stateless, and safe to retry after a timeout. */
   conversationWorkflowRunArtifactsV4(
     params: ZCodeAgentConversationWorkflowRunArtifactsParams,
   ): Promise<V4ConversationWorkflowRunArtifactsResult>;
-  /** 预置看板的条目分页；hook 以 itemCount 变化为信号增量拉取。 */
+  /** Paginated entries for the preset board; the hook incrementally fetches when itemCount changes. */
   conversationWorkflowRunArtifactDataV4(
     params: ZCodeAgentConversationWorkflowRunArtifactDataParams,
   ): Promise<V4ConversationWorkflowRunArtifactDataResult>;
-  /** 内容产物的字节，一次一块；授权在 CLI 侧（journal 行才是取字节的依据）。 */
+  /** Read content-artifact bytes one chunk at a time; authorization is enforced by the CLI, using the journal row as evidence. */
   conversationWorkflowRunArtifactReadV4(
     params: ZCodeAgentConversationWorkflowRunArtifactReadParams,
   ): Promise<V4ConversationWorkflowRunArtifactReadResult>;
-  /** dwf 工作区 transcript 的清单。 */
+  /** List the transcript for a DWF workspace. */
   conversationWorkflowRunWorkspaceV4(
     params: ZCodeAgentConversationWorkflowRunWorkspaceParams,
   ): Promise<V4ConversationWorkflowRunWorkspaceResult>;
-  /** 一个工作区节点的有界正文。 */
+  /** Bounded content for one workspace node. */
   conversationWorkflowRunNodeResultV4(
     params: ZCodeAgentConversationWorkflowRunNodeResultParams,
   ): Promise<V4ConversationWorkflowRunNodeResultResult>;
@@ -1078,17 +1123,17 @@ export interface IZCodeAgentService {
   attachmentChunkV4(params: ZCodeAgentAttachmentChunkParams): Promise<V4AttachmentChunkResult>;
   attachmentCommitV4(params: ZCodeAgentAttachmentTerminalParams): Promise<V4AttachmentCommitResult>;
   attachmentAbortV4(params: ZCodeAgentAttachmentTerminalParams): Promise<void>;
-  /** Desktop local 已发送视频 source query；远端与 Web 返回 chunked。 */
+  /** Source query for sent videos on local Desktop; remote and Web return chunked data. */
   attachmentPreviewSourceV4(
     params: ZCodeAgentAttachmentPreviewSourceParams,
   ): Promise<V4AttachmentPreviewSourceResult>;
-  /** 已发送 image/video 只读分块查询；connection scope 注入可信 workspace 连接。 */
+  /** Read-only chunk query for sent images/videos; the connection scope injects a trusted workspace connection. */
   attachmentReadV4(params: ZCodeAgentAttachmentReadParams): Promise<V4AttachmentReadResult>;
-  /** Share 读取 userInput 附件，允许 text/plain 等非媒体类型。 */
+  /** Read userInput attachments for Share, including non-media types such as text/plain. */
   conversationAttachmentReadV4(
     params: ZCodeAgentConversationAttachmentReadParams,
   ): Promise<V4ConversationAttachmentReadResult>;
-  /** Share 选择阶段只读 userInput 附件元数据，不读取完整内容。 */
+  /** Read only userInput attachment metadata during Share selection; do not read full contents. */
   conversationAttachmentStatV4(
     params: ZCodeAgentConversationAttachmentStatParams,
   ): Promise<V4ConversationAttachmentStatResult>;
@@ -1098,67 +1143,69 @@ export interface IZCodeAgentService {
   ensureSessionReady(params: ZCodeAgentSessionTarget): Promise<void>;
   stopSessionRuntime(params: ZCodeAgentSessionTarget): Promise<void>;
   restartSessionRuntime(params: ZCodeAgentSessionTarget): Promise<void>;
-  /** 独立于可被释放的 conversation publisher 的生命周期事实。 */
+  /** Lifecycle facts independent of the disposable conversation publisher. */
   onDynamicSessionLifecycle(
     params: ZCodeAgentWorkspaceTarget,
   ): Event<import("@zcode/shared").SessionLifecycleSnapshot>;
-  /** workspace 级下行帧流（v4/conversation/frame），renderer 侧按 topic 自行路由。 */
+  /** Workspace-level downlink frame stream (v4/conversation/frame); the renderer routes by topic. */
   onDynamicConversationFrame(
     params: ZCodeAgentWorkspaceTarget,
   ): Event<ConversationTopicWireCandidate>;
-  /** workspace 级 live telemetry 事实；connection facade 仅向可信 desktop-continuous 下游暴露。 */
+  /** Workspace-level live telemetry facts; the connection facade exposes them only to trusted desktop-continuous consumers. */
   onDynamicLocalTtftFacts(
     params: ZCodeAgentWorkspaceTarget,
   ): Event<import("@zcode/shared").LocalTtftFacts>;
   onDynamicConversationTelemetryFact(
     params: ZCodeAgentWorkspaceTarget,
   ): Event<ConversationTelemetryInput>;
+  /** CUA permission observations for all local live tasks in the current window; history, remote tasks, and replayable events are excluded. */
+  onDynamicCuaPermissionObservation(): Event<ZCodeAgentCuaPermissionObservation>;
   /**
-   * context 组成（apps/zcode-cli/docs/design/v2/model/context-composition.md §3.6）。
-   * existing-only：工作区没有运行中的 CLI、会话不在内存、旧 CLI（method-not-found）都返回 null，不启动 CLI。
+   * Context composition (apps/zcode-cli/docs/design/v2/model/context-composition.md §3.6).
+   * Existing-only: returns null when the workspace has no running CLI, the session is not in memory, or the CLI is old (method-not-found); never starts a CLI.
    */
   getContextComposition?(
     params: ZCodeAgentContextCompositionParams,
   ): Promise<ContextComposition | null>;
-  // 注意：读本插件 user 层设置（含敏感值）的 readPluginUserOptions 故意不在本接口上。本服务整个
-  // ZCodeAgent 频道经 RPC 暴露（桌面 Renderer；手机远控 allowlist 也含它），挂在这里就会被任意客户端调到。
-  // Window Host 经 node.ts 的 getPluginUserOptionsReader(services) 在进程内取得（见 pluginHostQueriesClient.ts）。
+  // Note: readPluginUserOptions, which reads this plugin's user-layer settings (including sensitive values), is intentionally not on this interface.
+  // The whole ZCodeAgent channel is exposed over RPC (desktop Renderer; the mobile remote-control allowlist also includes it), so placing it here would let any client call it.
+  // The Window Host obtains it in-process via getPluginUserOptionsReader(services) in node.ts (see pluginHostQueriesClient.ts).
   /**
-   * 输入框 `@` 面板 `tool` target 的候选项（docs/plugins/extension-host.md §16.6）。existing-only：
-   * 没有运行中的 CLI 抛 runtime-unavailable；会话不在 CLI 内存抛 -32004；其他失败的 `data.code` 是
-   * `plugin_mention_*`。工具调用走会话的 MCP App 授权链，首次可能在会话里等待用户审批。
-   * 旧 CLI（method-not-found）→ `{ supported: false }`。不设计取消，调用方只采用最新一次结果。
+   * Candidate items for the `tool` target of the input `@` panel (docs/plugins/extension-host.md §16.6). Existing-only:
+   * with no running CLI it throws runtime-unavailable; if the session is not in CLI memory it throws -32004; other failures carry `data.code` = `plugin_mention_*`.
+   * Tool calls go through the session's MCP App authorization chain and may wait for user approval in the session on first use.
+   * Old CLI (method-not-found) → `{ supported: false }`. No cancellation is designed; callers adopt only the latest result.
    */
   getPluginMentionItems?(
     params: ZCodeAgentPluginMentionItemsParams,
   ): Promise<ZCodeAgentPluginMentionItemsResult>;
-  /** context 组成变更：只带修订号，live-only；收到后按需调 getContextComposition。 */
+  /** Context composition changed: carries only a revision number, live-only; on receipt, call getContextComposition as needed. */
   onDynamicContextCompositionChanged?(
     target: ZCodeAgentWorkspaceTarget,
   ): Event<ContextCompositionChangedEvent>;
   /**
-   * 模型请求指标（docs/monitoring/conversation-telemetry-v4.md「模型请求指标」）：每个完成的请求一条，
-   * 带 usage 与首内容时间；按 querySource 区分主轮与旁路。旧 CLI 不发。
+   * Model request metrics (docs/monitoring/conversation-telemetry-v4.md "Model request metrics"): one per completed request,
+   * with usage and time to first content; main turns and side paths are distinguished by querySource. Old CLIs do not send it.
    */
   onDynamicModelRequestMetrics?(target: ZCodeAgentWorkspaceTarget): Event<ModelRequestMetricsFact>;
-  /** Host 消费驻留 CLI 的闲时生命周期；不参与聊天快照恢复。 */
-  onDynamicOffPeakLifecycle(
+  // Optional until the desktop consumer is synced (upstream marks these required).
+  /** Host consumes the resident CLI's off-peak lifecycle; not part of chat snapshot recovery. */
+  onDynamicOffPeakLifecycle?(
     params: ZCodeAgentWorkspaceTarget,
   ): Event<import("@zcode/shared").OffPeakLifecycleNotification>;
-  controlOffPeakExecutionV4(
+  controlOffPeakExecutionV4?(
     params: ZCodeAgentWorkspaceTarget & { control: import("@zcode/shared").OffPeakControlParams },
   ): Promise<import("@zcode/shared").OffPeakControlResult>;
-  /** 当前窗口全部本地 live task 的 CUA 权限观察；历史、远程与 replayable 不在此事件面。 */
-  onDynamicCuaPermissionObservation(): Event<ZCodeAgentCuaPermissionObservation>;
-  /** 本地桌面窗口创建插件页面，不依赖 conversation 订阅。 */
-  onDynamicPluginUiToolResult(): Event<
+  onDynamicPluginUiToolResult?(): Event<
     PluginUiToolResultNotification & { workspacePath: string; workspaceIdentity?: string }
   >;
-  /** 只读 CLI 持久事实；不恢复会话运行实例。旧远端可以不提供此能力。 */
+  /** Read-only CLI persisted facts; does not restore session runtime instances. Older remotes may not provide this capability. */
   reconcileSessionsIndexV4?(
     params: ZCodeAgentWorkspaceTarget & { sessionIds: string[] },
   ): Promise<SessionsIndexReconcileResult>;
-  // ── M5 sessions-index 通道（列表活性）──
+  // ── sessions-index channel (list activity) ──
+  // Deferred to the zcodeAgentService unit: onDynamicOffPeakLifecycle, controlOffPeakExecutionV4,
+  // onDynamicPluginUiToolResult (required members; implementers must provide them first).
   subscribeSessionsIndexV4(
     params: ZCodeAgentSessionsIndexSubscribeParams,
   ): Promise<V4SessionsIndexSubscribeResult>;
@@ -1166,11 +1213,11 @@ export interface IZCodeAgentService {
     params: ZCodeAgentConversationResyncParams,
   ): Promise<V4ConversationResyncResult>;
   unsubscribeSessionsIndexV4(params: ZCodeAgentConversationUnsubscribeParams): Promise<void>;
-  /** workspace 级 sessions-index 下行帧流（与 conversation 同一通知，按 topic 前缀分流）。 */
+  /** Workspace-level sessions-index downlink frame stream (shares the conversation notification and routes by topic prefix). */
   onDynamicSessionsIndexFrame(
     params: ZCodeAgentWorkspaceTarget,
   ): Event<SessionsIndexTopicWireCandidate>;
-  // ── workspace-config 通道（配置目录活性；task-index syncer 消费）──
+  // ── workspace-config channel (config-directory activity; consumed by task-index syncer) ──
   subscribeWorkspaceConfigV4(
     params: ZCodeAgentWorkspaceConfigSubscribeParams,
   ): Promise<V4WorkspaceConfigSubscribeResult>;
@@ -1178,26 +1225,28 @@ export interface IZCodeAgentService {
     params: ZCodeAgentConversationResyncParams,
   ): Promise<V4ConversationResyncResult>;
   unsubscribeWorkspaceConfigV4(params: ZCodeAgentConversationUnsubscribeParams): Promise<void>;
-  /** workspace 级 workspace-config 下行帧流（与 conversation 同一通知，按 topic 前缀分流）。 */
+  /** Workspace-level workspace-config downlink frame stream (shares the conversation notification and routes by topic prefix). */
   onDynamicWorkspaceConfigFrame(
     params: ZCodeAgentWorkspaceTarget,
   ): Event<WorkspaceConfigTopicWireCandidate>;
   /**
-   * （CLI 重连重订）：agent 进程换代通知（超时回收/崩溃后重新拉起）。
-   * v4 订阅活在 CLI 进程内存，进程换代即失效；订阅方（task-index syncer 等）
-   * 收到后必须对该 workspaceKey 重发 subscribe，否则帧流静默中断。
+   * (CLI reconnect/resubscribe): notification that the Agent process has been replaced
+   * (after timeout cleanup or a crash and restart). v4 subscriptions live in CLI process
+   * memory and expire when the process is replaced. Subscribers such as the task-index
+   * syncer must subscribe again for that workspaceKey or the frame stream will stop silently.
    */
   onAgentRuntimeRestarted(listener: (event: { workspaceKey: string }) => void): IDisposable;
   /**
-   * Agent client 在 service 内完成登记后发布 available，当前 client 关闭后发布 unavailable。
-   * 这是被动 observer attach/detach 的唯一生命周期信号，不表达用户使用租约。
+   * Publish available after the Agent client is registered in the service, and unavailable
+   * when the current client closes. This is the only lifecycle signal for passive observer
+   * attach/detach; it does not represent a user usage lease.
    */
   onAgentRuntimeLifecycle?: (
     listener: (event: ZCodeAgentRuntimeLifecycleEvent) => void,
   ) => IDisposable;
-  /** 当前 runtime 进程意外退出；界面据此提示原因并提供重新连接。 */
+  /** The current runtime process exited unexpectedly; the UI uses this to show the reason and offer reconnect. */
   onAgentRuntimeExited?: (listener: (event: ZCodeAgentRuntimeExitedEvent) => void) => IDisposable;
-  /** 当前 desktop-local CUA turn 是否仍在执行，用于 Helper recovery 避免中途回收 Agent。 */
+  /** Whether a desktop-local CUA turn is still running, so Helper recovery does not reclaim the Agent mid-turn. */
   hasActiveCuaOperationTurn(): boolean;
   disposeWorkspace(
     params: ZCodeAgentWorkspaceTarget & { releasePreparation?: boolean },

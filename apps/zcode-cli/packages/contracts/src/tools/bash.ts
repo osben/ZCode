@@ -180,7 +180,7 @@ export interface BashOutput {
    */
   assistantAutoBackgrounded?: boolean;
   /**
-   * 前台命令超过超时时间后被转到后台时，记录当时的超时毫秒数
+   * When a foreground command is backgrounded after exceeding the timeout, records the timeout in milliseconds at that moment.
    */
   timedOutAfterMs?: number;
   /**
@@ -237,7 +237,7 @@ export interface BashOutput {
    */
   staleReadFileStateHint?: string;
   /**
-   * gh 命令触发 GitHub API rate limit 时，追加给模型的 system-reminder。
+   * System reminder appended to the model when a gh command hits the GitHub API rate limit.
    */
   ghRateLimitHint?: string;
 }
@@ -263,7 +263,7 @@ export const BashOutputSchema = z
     backgroundTaskId: z.string().optional(),
     backgroundedByUser: z.boolean().optional(),
     assistantAutoBackgrounded: z.boolean().optional(),
-    // 输入 timeout 允许小数，这里原样记录；修复原因：带 .int() 时小数 timeout 超时转后台会被判为工具失败。
+    // Input timeout allows decimals and is recorded as-is; root cause: with .int(), a decimal timeout backgrounded on expiry was judged a tool failure.
     timedOutAfterMs: z.number().positive().optional(),
     backgroundSessionCwd: z.string().optional(),
     backgroundInSyncSubagent: z.boolean().optional(),

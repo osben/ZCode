@@ -67,8 +67,10 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
   }
 
   private onRawMessage(message: VSBuffer): void {
-    // 修复原因：同一 protocol 上还有反向 ChannelClient，对方发来的响应也会到这里；原来先解码消息体
-    // 再判断类型，每条响应都被完整解码两次。修法：先读消息头，只解码属于本端的请求体。
+    // Fix reason: a reverse ChannelClient sits on the same protocol, so the peer's incoming responses
+    // also arrive here. The old code decoded the message body before checking the type, fully decoding
+    // every response twice. Fix: read the message header first and decode only request bodies addressed
+    // to this end.
     const reader = new BufferReader(message);
     const header = deserialize(reader);
     const type = header[0] as RequestType;
@@ -94,6 +96,9 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
         return;
       case RequestType.PromiseCancel:
       case RequestType.EventDispose:
+        // A request still waiting for its channel is not in activeRequests; drop it so a late
+        // registration does not execute a cancelled call or subscribe a disposed listener.
+        this.removePendingRequest(header[1]);
         this.disposeActiveRequest(header[1]);
         return;
     }
@@ -167,8 +172,10 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
               "taskId",
               "traceId",
               "retryable",
-              // Bug 原因：Host 的远程等待点（需要安装/升级、补凭据）用 profileId 指明实际操作线路；
-              // 旧白名单丢掉它，侧栏项目只能把不含凭据的目标交给向导，确认安装后报“SSH 认证失败”。
+              // Bug cause: the Host's remote wait points (needing install/upgrade or credentials) use
+              // profileId to identify the actual operation route; the old allowlist dropped it, so the
+              // sidebar could only hand a credential-less target to the wizard, which then reported
+              // "SSH authentication failed" after confirming the install.
               "profileId",
             ] as const;
             for (const key of passthroughKeys) {
@@ -225,8 +232,9 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
       });
       this.activeRequests.set(request.id, disposable);
     } catch (error) {
-      // 已结束的终端等资源会拒绝迟到订阅；该拒绝属于本次请求，不能逃逸并退出整个 Host。
-      // 独立失败帧不会被旧客户端当作业务事件，也不会建立无法释放的活动订阅。
+      // Already-finished resources like terminals reject late subscriptions; that rejection belongs to
+      // this request and must not escape and take down the whole Host. A standalone failure frame is
+      // not treated as a business event by old clients and establishes no unreleasable subscription.
       this.sendResponse({
         id: request.id,
         type: ResponseType.EventError,
@@ -256,10 +264,17 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
 
     const timer = setTimeout(() => {
       console.error(`Unknown channel: ${request.channelName}`);
+      // A pending listen gets no error; the client keeps its emitter, so keep the record until
+      // a late registration subscribes it, the client sends EventDispose, or this server is
+      // disposed. ChannelClient.dispose() sends no EventDispose, so transport owners must
+      // dispose the server on close (as they already must for active subscriptions).
       if (request.type !== RequestType.Promise) {
         return;
       }
 
+      // The client rejects and forgets the call on this error. Executing it on a late
+      // registration would run an unobservable side effect, and keeping it leaks its arguments.
+      this.removePendingRequest(request.id);
       this.sendResponse({
         id: request.id,
         data: {
@@ -272,6 +287,21 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
     }, this.timeoutDelay);
 
     pendingRequests.push({ request, timer });
+  }
+
+  private removePendingRequest(id: number): void {
+    for (const [channelName, requests] of this.pendingRequests) {
+      const index = requests.findIndex((pending) => pending.request.id === id);
+      if (index === -1) {
+        continue;
+      }
+      clearTimeout(requests[index].timer);
+      requests.splice(index, 1);
+      if (requests.length === 0) {
+        this.pendingRequests.delete(channelName);
+      }
+      return;
+    }
   }
 
   private flushPendingRequests(channelName: string): void {
@@ -301,5 +331,11 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
       disposable.dispose();
     }
     this.activeRequests.clear();
+    for (const requests of this.pendingRequests.values()) {
+      for (const { timer } of requests) {
+        clearTimeout(timer);
+      }
+    }
+    this.pendingRequests.clear();
   }
 }

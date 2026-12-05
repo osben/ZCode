@@ -1,0 +1,246 @@
+{
+  "cases": [
+    {
+      "name": "a stray parent file above the git root is ignored",
+      "files": {
+        "AGENTS.md": "stray",
+        "proj/AGENTS.md": "project"
+      },
+      "git": [
+        "proj"
+      ],
+      "cwd": "proj",
+      "home": "home",
+      "sources": [
+        {
+          "scope": "workspace",
+          "path": "proj/AGENTS.md"
+        }
+      ]
+    },
+    {
+      "name": "a stray parent file above the git root is ignored when the project has no file",
+      "files": {
+        "AGENTS.md": "stray"
+      },
+      "git": [
+        "proj"
+      ],
+      "cwd": "proj/src",
+      "home": "home",
+      "sources": []
+    },
+    {
+      "name": "the git root file beats the one above it",
+      "files": {
+        "a/AGENTS.md": "above",
+        "a/repo/AGENTS.md": "root"
+      },
+      "git": [
+        "a/repo"
+      ],
+      "cwd": "a/repo/src/deep",
+      "home": "home",
+      "sources": [
+        {
+          "scope": "workspace",
+          "path": "a/repo/AGENTS.md"
+        }
+      ]
+    },
+    {
+      "name": "a nearer file beats the git root file",
+      "files": {
+        "repo/AGENTS.md": "root",
+        "repo/src/AGENTS.md": "near"
+      },
+      "git": [
+        "repo"
+      ],
+      "cwd": "repo/src/deep",
+      "home": "home",
+      "sources": [
+        {
+          "scope": "workspace",
+          "path": "repo/src/AGENTS.md"
+        }
+      ]
+    },
+    {
+      "name": "a nearer file beats the git root file and the stray one",
+      "files": {
+        "AGENTS.md": "stray",
+        "repo/AGENTS.md": "root",
+        "repo/src/AGENTS.md": "near"
+      },
+      "git": [
+        "repo"
+      ],
+      "cwd": "repo/src",
+      "home": "home",
+      "sources": [
+        {
+          "scope": "workspace",
+          "path": "repo/src/AGENTS.md"
+        }
+      ]
+    },
+    {
+      "name": "a .zcode/AGENTS.md beside AGENTS.md is not read",
+      "files": {
+        "p/AGENTS.md": "first",
+        "p/.zcode/AGENTS.md": "second"
+      },
+      "git": [
+        "p"
+      ],
+      "cwd": "p",
+      "home": "home",
+      "sources": [
+        {
+          "scope": "workspace",
+          "path": "p/AGENTS.md"
+        }
+      ]
+    },
+    {
+      "name": "a .zcode/AGENTS.md alone is not a candidate",
+      "files": {
+        "p/.zcode/AGENTS.md": "second",
+        "AGENTS.md": "stray"
+      },
+      "git": [
+        "p"
+      ],
+      "cwd": "p/src",
+      "home": "home",
+      "sources": []
+    },
+    {
+      "name": "a nearer .zcode/AGENTS.md does not beat a farther AGENTS.md",
+      "files": {
+        "repo/AGENTS.md": "root",
+        "repo/src/.zcode/AGENTS.md": "near"
+      },
+      "git": [
+        "repo"
+      ],
+      "cwd": "repo/src",
+      "home": "home",
+      "sources": [
+        {
+          "scope": "workspace",
+          "path": "repo/AGENTS.md"
+        }
+      ]
+    },
+    {
+      "name": "no git root takes the nearest file",
+      "files": {
+        "AGENTS.md": "top",
+        "a/AGENTS.md": "mid",
+        "a/b/c/x": ""
+      },
+      "git": [],
+      "cwd": "a/b/c",
+      "home": "home",
+      "sources": [
+        {
+          "scope": "workspace",
+          "path": "a/AGENTS.md"
+        }
+      ]
+    },
+    {
+      "name": "no git root walks to the filesystem root",
+      "files": {
+        "AGENTS.md": "top",
+        "a/b/c/x": ""
+      },
+      "git": [],
+      "cwd": "a/b/c",
+      "home": "home",
+      "sources": [
+        {
+          "scope": "workspace",
+          "path": "AGENTS.md"
+        }
+      ]
+    },
+    {
+      "name": "the user file comes first and the project file second",
+      "files": {
+        "home/.zcode/AGENTS.md": "user",
+        "proj/AGENTS.md": "project"
+      },
+      "git": [
+        "proj"
+      ],
+      "cwd": "proj",
+      "home": "home",
+      "sources": [
+        {
+          "scope": "user",
+          "path": "home/.zcode/AGENTS.md"
+        },
+        {
+          "scope": "workspace",
+          "path": "proj/AGENTS.md"
+        }
+      ]
+    },
+    {
+      "name": "the user file alone",
+      "files": {
+        "home/.zcode/AGENTS.md": "user",
+        "proj/x": ""
+      },
+      "git": [
+        "proj"
+      ],
+      "cwd": "proj",
+      "home": "home",
+      "sources": [
+        {
+          "scope": "user",
+          "path": "home/.zcode/AGENTS.md"
+        }
+      ]
+    },
+    {
+      "name": "a project file that is the user file loads once and ends the search",
+      "files": {
+        "home/.zcode/AGENTS.md": "user",
+        "home/AGENTS.md": "above"
+      },
+      "git": [],
+      "cwd": "home/.zcode",
+      "home": "home",
+      "sources": [
+        {
+          "scope": "user",
+          "path": "home/.zcode/AGENTS.md"
+        }
+      ]
+    },
+    {
+      "name": "an empty first match still ends the search",
+      "files": {
+        "AGENTS.md": "stray",
+        "repo/src/AGENTS.md": "",
+        "repo/AGENTS.md": "root"
+      },
+      "git": [
+        "repo"
+      ],
+      "cwd": "repo/src",
+      "home": "home",
+      "sources": [
+        {
+          "scope": "workspace",
+          "path": "repo/src/AGENTS.md"
+        }
+      ]
+    }
+  ]
+}

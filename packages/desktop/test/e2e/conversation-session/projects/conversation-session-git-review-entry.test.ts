@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { waitForControlledReplay, releaseControlledReplay } from "#e2e/helpers/controlled-replay";
 import { openStatusCapsule } from "#e2e/helpers/status-capsule";
 import { open, rm, utimes, writeFile } from "node:fs/promises";
@@ -18,6 +20,7 @@ import {
   selectV4TaskById,
 } from "#e2e/helpers/v4-conversation";
 
+const execGit = promisify(execFile);
 const CASE_TIMEOUT_MS = 120_000;
 const FILE_NAME = "status-panel-review.txt";
 const UNSTAGED_LABELS = ["Unstaged", "未暂存"];
@@ -161,7 +164,7 @@ describe("SP13：status panel Git Changes 打开变更审阅", () => {
     await selectV4TaskById(PROVIDER_READINESS_HISTORY_SESSION_ID);
     expect(await $("[data-v4-timeline-scroll]").getAttribute("data-git-task-retained")).toBe("yes");
     await waitForExpandedStatusPanel();
-    // 通过真实文件 watcher 刷新；无需打开 Git pane，也不创建会话或调用模型。
+    // Refresh through the real file watcher; no need to open the Git pane, create a session or call a model.
     const caseRoot = join(DEFAULT_WORKSPACE, ".zcode-e2e/conversation-session-git-review-entry");
     const largeText = "large-untracked.txt";
     await browser.electron.execute((electron) => {
@@ -195,7 +198,7 @@ describe("SP13：status panel Git Changes 打开变更审阅", () => {
         }
       }
       await writeFile(join(caseRoot, FILE_NAME), "one\ntwo\nthree\nfour\n");
-      // Linux 只监听 Git 元数据；触发同一自动刷新入口，避免依赖递归文件监听。
+      // Linux watches Git metadata only; trigger the same auto-refresh entry to avoid depending on recursive file watching.
       const changedAt = new Date();
       await utimes(join(DEFAULT_WORKSPACE, ".git", "HEAD"), changedAt, changedAt);
       await browser.waitUntil(
@@ -203,7 +206,7 @@ describe("SP13：status panel Git Changes 打开变更审阅", () => {
           const text = await $('[data-status-capsule="git"]').getText();
           return /\+4\s+[−-]0/u.test(text);
         },
-        // 产品的 watcher 防抖为 60 秒；等到新快照后才判断内存。
+        // The product's watcher debounce is 60 seconds; judge memory only after the new snapshot arrives.
         {
           timeout: 90_000,
           interval: 500,
@@ -230,8 +233,82 @@ describe("SP13：status panel Git Changes 打开变更审阅", () => {
         };
       });
       console.log("[git-untracked-memory]", JSON.stringify(memory));
-      // 256 MiB 文件应在读取前跳过；为真实 Electron 噪声留出 96 MiB 余量。
+      // The 256 MiB file must be skipped before reading; leave 96 MiB headroom for real Electron noise.
       expect(memory.deltaKb).toBeLessThan(96 * 1024);
+    }
+  });
+
+  it("GIT-REFRESH-01: retains Git rows after a missing tracking ref and recovers on Refresh", async function () {
+    this.timeout(CASE_TIMEOUT_MS);
+    await waitForWorkspaceApp(DEFAULT_WORKSPACE, 45_000);
+    // This repository belongs to the isolated E2E HOME, never the developer checkout.
+    const git = (args: string[]) =>
+      execGit(process.env.ZCODE_GIT_BINARY?.trim() || "git", args, {
+        cwd: DEFAULT_WORKSPACE,
+        windowsHide: true,
+      });
+    await git([
+      "-c",
+      "user.name=E2E Tester",
+      "-c",
+      "user.email=e2e@example.com",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "E2E Git refresh baseline",
+    ]);
+    await git(["remote", "add", "e2e-refresh", "."]);
+    await git(["config", "branch.main.remote", "e2e-refresh"]);
+    await git(["config", "branch.main.merge", "refs/heads/missing"]);
+    try {
+      await selectV4TaskById(PROVIDER_READINESS_HISTORY_SESSION_ID);
+      await waitForExpandedStatusPanel();
+      if (!(await isGitPaneMounted())) await clickStatusPanelChanges();
+      await waitForTestIdByDom(TID_GIT_PANE, {
+        timeout: 30_000,
+        timeoutMsg: "GIT-REFRESH-01: Git Review must open before testing comparison failures",
+      });
+      const pane = $(`[data-testid="${TID_GIT_PANE}"]`);
+      const refresh = await findButtonByLabels(pane, ["Refresh", "刷新"]);
+      if (!refresh) throw new Error("Git Review Refresh button is missing");
+      await refresh.waitForEnabled();
+      await refresh.click();
+      await browser.waitUntil(
+        async () => {
+          const review = await readGitReviewSnapshot();
+          const alert = await pane.$('[role="alert"]');
+          return (
+            review.rowCount > 0 &&
+            review.text.includes(FILE_NAME) &&
+            (await alert.isExisting()) &&
+            (await alert.getText()).includes("bad revision")
+          );
+        },
+        {
+          timeout: 30_000,
+          timeoutMsg: "Missing tracking ref must preserve rows and disclose comparison failure",
+        },
+      );
+
+      await git(["update-ref", "refs/remotes/e2e-refresh/missing", "HEAD"]);
+      await refresh.waitForEnabled();
+      await refresh.click();
+      await browser.waitUntil(
+        async () => {
+          const review = await readGitReviewSnapshot();
+          return (
+            review.rowCount > 0 &&
+            review.text.includes(FILE_NAME) &&
+            !(await pane.$('[role="alert"]').isExisting())
+          );
+        },
+        {
+          timeout: 30_000,
+          timeoutMsg: "Restored tracking ref must clear the error and preserve rows",
+        },
+      );
+    } finally {
+      await git(["remote", "remove", "e2e-refresh"]);
     }
   });
 });
@@ -271,7 +348,7 @@ async function clickStatusPanelChanges() {
   expect(actionLayout.rightDifference).toBeLessThan(2);
   expect(actionLayout.arrowColor).toBe(actionLayout.countColor);
   expect(await changesButton.isEnabled()).toBe(true);
-  // 失败时保留真实输入和只读导航证据，区分按钮未命中、只读目录及面板状态未提交。
+  // On failure keep the real input and read-only navigation evidence, distinguishing a missed button, a read-only directory and an uncommitted panel state.
   await browser.execute(() => {
     const trace: string[] = [];
     (window as Window & { __gitReviewClickTrace?: string[] }).__gitReviewClickTrace = trace;
@@ -294,6 +371,8 @@ async function findButtonByLabels(root: ChainablePromiseElement, labels: readonl
     const text = (await button.getText()).trim();
     const firstLine = text.split(/\r?\n/u, 1)[0] ?? "";
     const ariaLabel = (await button.getAttribute("aria-label"))?.trim() ?? "";
+    // The status capsule previews Changes but is named Expand status. Its explicit
+    // accessible name must win over preview text, or the click never opens Git Review.
     if (labels.includes(ariaLabel || firstLine)) {
       return button;
     }

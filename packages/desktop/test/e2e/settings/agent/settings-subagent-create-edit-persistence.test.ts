@@ -153,7 +153,7 @@ describe("Settings subagent 创建/编辑文件持久化 E2E", () => {
     await createCustomAgent(USER_DEFAULT_UNTOUCHED, USER_AGENT_ROOT);
   });
 
-  it("SE-04: 插件 subagent 可见并按 agent id 持久化 model/effort 覆盖", async function () {
+  it("SE-04: a plugin subagent is visible and its model/effort override persists by agent id", async function () {
     this.timeout(CASE_TIMEOUT_MS);
     await selectSubagentScope("user");
     const pluginRowTestId = testId(TID_SUBAGENT_ROW, PLUGIN_AGENT_NAME);

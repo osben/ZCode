@@ -22,7 +22,7 @@ export function applyUiFontSizePx(fontSizePx: number): void {
   if (!rootStyle?.setProperty) {
     return;
   }
-  // 只更新 UI 字号 Token 的基准变量，避免根 font-size 连带缩放图标、间距和圆角。
+  // Update only the base variable for UI font-size tokens so the root font-size does not also scale icons, spacing, and corner radii.
   rootStyle.setProperty("--ui-font-size", `${normalizeUiFontSizePx(fontSizePx)}px`);
 }
 
@@ -38,4 +38,15 @@ export function subscribeToUiFontSizeStorageChanges(): () => void {
 
   window.addEventListener("storage", handleStorage);
   return () => window.removeEventListener("storage", handleStorage);
+}
+
+/** macOS font smoothing preference; stored as "true" / "false". Unset means enabled. */
+export const FONT_SMOOTHING_STORAGE_KEY = "zcode-macos-font-smoothing";
+
+/** Only sets the display marker; the CSS rule is bounded to the local macOS desktop, so remote devices and Web are unaffected. */
+export function applyFontSmoothing(enabled: boolean): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  document.documentElement.classList.toggle("font-smoothing-enabled", enabled);
 }

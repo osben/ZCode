@@ -61,15 +61,14 @@ export class InMemoryHookRunner implements HookRunner {
     };
     const hookInvocationId = crypto.randomUUID();
 
-    // skipLifecycle 的 hook 不发事件，不能计入客户端等待完成的 hookCount。
-    // 修复：先解析全部 matchingHooks 的 admission，把 skipLifecycle 的从参与列表
-    // 剔除后再计算 clientVisibleHookCount，保证 hookCount === 实际会发事件的 hook 数。
+    // Hooks with skipLifecycle emit no events and must not count toward the hookCount the client waits to complete.
+    // Resolve admission for all matchingHooks first, remove skipLifecycle hooks from the participant list,
+    // then calculate clientVisibleHookCount so hookCount equals the number of events actually emitted.
     //
-    // 注意：这里的 admission 结果只用于 skipLifecycle 剔除与 hookCount 计算——
-    // 二者取决于「配置是否启用」这一稳定属性。allowed 授权决定绝不能沿用本阶段的
-    // 缓存：一次事件匹配多个顺序执行的 Hook 时，前序 Hook 运行期间发生的
-    // revoke / policy 收紧 / trust store reload 必须对尚未开始的 Hook 立即生效，
-    // 因此循环内在每个 Hook 实际 dispatch 前重新调用 resolveHookRunAdmission。
+    // Use these admission results only to remove skipLifecycle hooks and calculate hookCount;
+    // both depend on the stable property of whether configuration is enabled. Never reuse the cached authorization decision:
+    // when an event matches multiple Hooks that run in sequence, revocation, a stricter policy, or a trust-store reload during an earlier Hook
+    // must immediately affect Hooks that have not started. Therefore, call resolveHookRunAdmission again immediately before dispatching each Hook.
     const participatingHooks: { hook: HookRegistration }[] = [];
     for (const hook of matchingHooks) {
       const admission = resolveHookRunAdmission(hook, input, this.logger);
@@ -87,13 +86,13 @@ export class InMemoryHookRunner implements HookRunner {
       const hookIndex = descriptor.clientVisible ? clientVisibleHookIndex++ : runtimeIndex;
       const hookRunId = crypto.randomUUID();
       const startedAt = Date.now();
-      // dispatch 前重新解析授权决定。预扫描结果可能已过时——前序 Hook
-      // 执行期间用户 revoke、管理员收紧 policy 或 trust store reload 都会改变
-      // 结论。security revision 的价值就在执行边界重验，授权决定不得缓存。
+      // Re-resolve authorization before dispatch. The pre-scan may be stale: a user can revoke, an administrator can tighten policy,
+      // or the trust store can reload while a previous Hook runs. The security revision exists to revalidate at the execution boundary;
+      // authorization decisions must not be cached.
       let admission = resolveHookRunAdmission(hook, input, this.logger);
       let verifyFailed = false;
       if (admission.allowed && hook.verifyBeforeDispatch) {
-        // 项目 Hook 入口脚本复核（D24）：等待期间可能发生 revoke / policy 收紧，复核通过后必须再验一次。
+        // Project Hook entry script re-check (D24): a revoke / policy tightening may happen while waiting, so validate again after the re-check passes.
         admission = await verifyHookBeforeDispatch(
           hook,
           input,
@@ -159,7 +158,7 @@ export class InMemoryHookRunner implements HookRunner {
       );
 
       if (hook.async) {
-        // async command 的生命周期独立于当前 turn；输出不得反向改变已经继续执行的动作。
+        // An async command has a lifecycle independent of the current turn; its output must not change an action that has already continued.
         void this.runBackgroundHook({
           clientVisibleHookCount,
           descriptor,
@@ -205,8 +204,8 @@ export class InMemoryHookRunner implements HookRunner {
           processed.permissionRequestResult?.behavior === "deny" ||
           processed.preventContinuation ||
           processed.blockRequested;
-        // 阻断原因必须随终态事件进入持久化投影；只放在 TurnResult/tooltip 会在
-        // 重放或移动端恢复时丢失，用户无法从 Hooks 明细判断是哪条 Hook 拦截了请求。
+        // Persist the block reason in the terminal-event projection; putting it only in TurnResult/tooltip would lose it during
+        // replay or mobile recovery, leaving users unable to tell from Hook details which Hook blocked the request.
         const blockReason = blocked
           ? sanitizeHookDisplayText(
               processed.stopReason ??
@@ -249,8 +248,9 @@ export class InMemoryHookRunner implements HookRunner {
         const durationMs = Date.now() - startedAt;
         const outcome = resolveHookFailureOutcome(error);
         const errorMessage = sanitizeHookDisplayText(readHookErrorMessage(error));
-        // hook 自身出错，原先一律放行（fail-open）：一条读错字段而崩溃的守卫等于不存在，且没人知道。
-        // `onError: "deny"` 让这次出错与「hook 以退出码 2 拦截」同形，交给下游同一条 deny 路径。
+        // A hook's own error used to always pass through (fail-open): a guard that crashes reading a
+        // wrong field equals no guard at all, and nobody knows. `onError: "deny"` makes this error
+        // take the same shape as "hook blocked with exit code 2", routed down the same deny path.
         const denyReason = resolveDenyOnErrorReason(hook, input, outcome, errorMessage);
         if (denyReason !== undefined) {
           mergeHookRunResult(
@@ -303,9 +303,11 @@ export class InMemoryHookRunner implements HookRunner {
   }
 
   /**
-   * 放行也留痕：用户、项目、插件配置的 PreToolUse hook 放行一次工具调用记一条 info。原先只有
-   * 拦截与失败落盘，一条静默放行一切的守卫在日志里与「没装守卫」无法区分。内置 hook 不记
-   * （它们挂在别的事件上，且与消息流同量级）；只在配置了 PreToolUse hook 的工具调用上产生。
+   * Allowances also leave a trace: a user/project/plugin-configured PreToolUse hook allowing a tool
+   * call logs one info record. Previously only denials and failures were persisted, so a guard that
+   * silently allowed everything was indistinguishable in logs from no guard at all. Built-in hooks
+   * are not logged (they hang on other events and scale with message flow); records are produced
+   * only for tool calls that have PreToolUse hooks configured.
    */
   private logAllowedToolCall(
     input: HookInput,
@@ -544,8 +546,9 @@ export function createInMemoryHookRunner(options?: HookRunnerOptions): InMemoryH
 }
 
 /**
- * `onError: "deny"` 只在 PreToolUse 上、且 hook 真的运行过并出错时生效。用户中断不算出错：
- * 把它变成拦截，会让「取消」看起来像策略拒绝。返回拦截理由；不拦截时返回 undefined。
+ * `onError: "deny"` applies only to PreToolUse, and only when the hook actually ran and errored.
+ * A user interrupt does not count as an error: turning it into a denial would make "cancel" look
+ * like a policy rejection. Returns the denial reason; undefined when not denying.
  */
 function resolveDenyOnErrorReason(
   hook: HookRegistration,
@@ -561,7 +564,7 @@ function resolveDenyOnErrorReason(
   );
 }
 
-/** 与退出码 2 的拦截同形（configured-runner-callback.ts 的 createExitCodeBlockOutput）。 */
+/** Same shape as an exit-code-2 denial (createExitCodeBlockOutput in configured-runner-callback.ts). */
 function preToolUseDenyOutput(reason: string): HookJSONOutput {
   return {
     continue: false,

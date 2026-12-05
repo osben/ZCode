@@ -12,7 +12,7 @@ function toMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** 重新拉取远端 workspace 的命令并写回 commandsStore 与输入框 `/` 面板（插件、命令推送后共用）。 */
+/** Re-fetch commands for the remote workspace and write them back to commandsStore and the input `/` panel (shared after plugin/command pushes). */
 export async function refreshSlashCommandsAfterRemoteSync(params: {
   commandsService: ICommandsService;
   reason: string;
@@ -29,7 +29,7 @@ export async function refreshSlashCommandsAfterRemoteSync(params: {
     });
 
     const commandsStore = useCommandsStore.getState();
-    // 这里刷新的是项目（没有 authority）；store 指向同路径的远端「用户」时属于另一个目标，不写回。
+    // This refreshes the project scope (no authority); if the store points at the remote "user" of the same path, that is a different target — do not write back.
     if (
       commandsStore.workspacePath === workspacePath &&
       commandsStore.workspaceIdentity === workspaceIdentity &&
@@ -53,9 +53,9 @@ export async function refreshSlashCommandsAfterRemoteSync(params: {
       workspacePath,
       workspaceIdentityParam,
     ).slashCommands;
-    // 远程插件同步入口不一定打开过命令设置页，commandsStore 可能尚未初始化。
-    // 输入框 `/` 面板读取的是 zcodeSessionStore.slashCommands，所以同步后必须直接
-    // 向当前远端 workspace 拉取 commands 并写回 slashCommands，不能只刷新设置页 store。
+    // Remote plugin sync may run before the command settings page has opened, so commandsStore may not be initialized.
+    // The input's `/` panel reads zcodeSessionStore.slashCommands, so after syncing, fetch commands from the current remote workspace
+    // and write them to slashCommands directly; refreshing only the settings-page store is insufficient.
     zcodeSessionStore.setSlashCommands(
       workspacePath,
       mergeSlashCommandsAfterCommandRefresh(currentSlashCommands, result.commands),
@@ -83,13 +83,15 @@ export async function refreshSlashCommandsAfterRemoteSync(params: {
 }
 
 /**
- * MCP store 是全局单例，只跟踪一个当前项目：只在它正指向该 workspace 时重新加载。
- * Bug 原因：数据同步推送插件后对该设备每个已打开的项目调用 ensureLoadedForWorkspace，
- * 它会把 store 切到最后一个被刷新的项目，改掉用户当前正在看的项目的 MCP 列表。
- * 修法：不切换当前项目；不是当前项目的 workspace 由切换项目时的正常加载拿到新配置。
+ * The MCP store is a global singleton tracking a single current project: reload it only while it points at this workspace.
+ * Bug cause: after a data-sync plugin push, ensureLoadedForWorkspace was called for every project open on the
+ * device; it switched the store to the last refreshed project, clobbering the MCP list of the project the user
+ * was viewing. Fix: do not switch the current project; workspaces that are not current pick up the new config
+ * through the normal load on project switch.
  *
- * Bug 原因：store 的目录服务与目标一起绑定后，这里传入推送用的 source-settings 服务会把当前
- * 项目换绑到它，之后该项目的读写不再走项目自己的服务。修法：只重读已绑定的目标，不传服务。
+ * Bug cause: once the store's directory service is bound together with its target, passing the push-time
+ * source-settings service here rebinds the current project to it, and subsequent reads/writes for that project
+ * bypass the project's own service. Fix: only re-read the already-bound target, pass no service.
  */
 export async function reloadMcpStoreIfCurrentWorkspace(params: {
   workspacePath: string;
@@ -140,7 +142,7 @@ export async function refreshWorkspacePluginCapabilitiesAfterRemoteSync(params: 
     workspacePath,
     workspaceIdentity,
   });
-  // 同步入口可能没有打开全局设置；按真实目标通知所有已挂载投影。
+  // The sync entry may run with global settings unopened; notify all mounted projections with the real target.
   notifyPluginManagementChange({
     workspacePath,
     workspaceIdentity,

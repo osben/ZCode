@@ -1,4 +1,4 @@
-// 统一 runner 与旧手工入口均使用隔离 HOME；不能因 runId 前缀不同拒绝安全夹具。
+// Both the unified runner and the legacy manual entry use an isolated HOME; do not reject the safe fixture just because the runId prefix differs.
 import { DatabaseSync } from "node:sqlite";
 import { join, basename } from "node:path";
 import { isE2EHomeDirName } from "#e2e/helpers/e2e-runtime-paths";
@@ -67,12 +67,12 @@ describe("虚拟项目旧产品体验", () => {
     const taskRoot = join(root, "task-cwd");
     await mkdir(taskRoot, { recursive: true });
     await writeFile(join(taskRoot, "E2E_PINNED_TASK_FILES.txt"), "task cwd file");
-    // 运行中写库不发布 Host 快照；非法 meta 还会让归档/置顶命令读不到任务。
+    // A mid-run DB write publishes no Host snapshot; invalid meta also makes archive/pin commands unable to read the task.
     await restartIntoWorkspacePreservingProfile(DEFAULT_WORKSPACE, {
       afterElectronProcessExit: async () => {
         const db = new DatabaseSync(join(home, ".zcode/v2/tasks-index.sqlite"));
         try {
-          // 纯列表 fixture：只在隔离库准备已持久化的历史镜像，不声称覆盖模型/CLI 执行。
+          // Pure list fixture: only prepares an already-persisted history mirror in the isolated DB; makes no claim of covering model/CLI execution.
           db.prepare(
             "INSERT INTO projects(project_id,host_id,name,position,created_at,updated_at) VALUES(?,'local',?,0,1,1)",
           ).run(projectId, name);
@@ -153,7 +153,7 @@ describe("虚拟项目旧产品体验", () => {
     });
     const unclassified = await readNavigation();
     await invokeNewTaskMenuShortcut();
-    // 新草稿生命周期在首发接纳前复用未归类目录；重复新建只重新聚焦该草稿。
+    // A new draft's lifecycle reuses the unclassified directory until first admission; repeated new-task calls only refocus that draft.
     await browser.waitUntil(async () => (await readNavigation()).focus > unclassified.focus);
     expect((await readNavigation()).path).toBe(unclassified.path);
     expect((await readNavigation()).project).toBeNull();
@@ -248,6 +248,9 @@ describe("虚拟项目旧产品体验", () => {
         } else {
           await $('[data-testid="virtual-project-delete"]').click();
         }
+        // Both entries confirm before deleting (ISSUE-028).
+        await $('[data-testid="confirm-dialog-confirm"]').waitForDisplayed();
+        await $('[data-testid="confirm-dialog-confirm"]').click();
         await target.waitForExist({ reverse: true });
         const orders = await browser.execute(() => {
           window.__projectDeletionTrace!.stop();
@@ -270,7 +273,7 @@ describe("虚拟项目旧产品体验", () => {
           if (saved) localStorage.setItem("zcode-project-sidebar-preferences", saved);
           else localStorage.removeItem("zcode-project-sidebar-preferences");
         }, preferences);
-        // 运行中的 Host 不发布直写库事件；等旧进程退出后恢复隔离项目，避免后项仍读删除态。
+        // A running Host does not publish direct-DB-write events; wait for the old process to exit before restoring the isolated project, so later cases do not read the deleted state.
         await restartIntoWorkspacePreservingProfile(activeWorkspace, {
           afterElectronProcessExit: () => {
             const db = new DatabaseSync(
@@ -291,7 +294,7 @@ describe("虚拟项目旧产品体验", () => {
 
   it("VP31：任务分区会话与项目内会话左侧留白一致", async () => {
     const setFixtureProject = async (id: string | null) => {
-      // 前面的导航用例已切换到新目录；重启只恢复活动目录，不能等待无关的默认 workspace。
+      // Earlier navigation cases already switched to the new directory; restart restores the active directory only — do not wait for an unrelated default workspace.
       const activeWorkspace = (await readNavigation()).path;
       if (!activeWorkspace) throw new Error("缺少活动 workspace");
       await restartIntoWorkspacePreservingProfile(activeWorkspace, {
@@ -317,7 +320,7 @@ describe("虚拟项目旧产品体验", () => {
       projectTextX: number;
     }[] = [];
     try {
-      // 热写 SQLite 不会发布 Host 快照；离线准备同一条历史后冷恢复，保留其他项目内任务用于比较。
+      // Hot-writing SQLite publishes no Host snapshot; prepare the same history offline then cold-recover, keeping other in-project tasks for comparison.
       await setFixtureProject(null);
       await task.waitForExist({ timeout: 45_000 });
       await browser.electron.execute((electron) => {
@@ -339,7 +342,7 @@ describe("虚拟项目旧产品体验", () => {
               );
             }),
           );
-          // 只滚动到可见位置，避免 WebDriver 的横向居中滚动改变内缩测量。
+          // Scroll into view only; WebDriver's horizontally-centering scroll would alter the inset measurement.
           await browser.execute(async () => {
             await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
             await Promise.all(
@@ -430,7 +433,7 @@ describe("虚拟项目旧产品体验", () => {
     expect(await $('[data-testid="conversation-section"]').getText()).toMatch(
       /暂无任务|No tasks yet/,
     );
-    // 先收起以在同屏采样真实指针拖动，避免展开高度改变命中位置。
+    // Collapse first so the real pointer drag is sampled on one screen; the expanded height would change hit positions.
     for (const node of [$(rowSelector), a, b])
       await node.$('[data-testid="virtual-project-toggle"]').click();
     await a.scrollIntoView({ block: "center" });
@@ -449,7 +452,7 @@ describe("虚拟项目旧产品体验", () => {
     expect(await $(indicatorSelector).isExisting()).toBe(false);
     expect(await order()).toEqual(before);
     await a.$('[data-testid="virtual-project-toggle"]').click();
-    // 折叠动画结束后才量拖拽坐标，不把前一段高度变化算进排序位移。
+    // Measure drag coordinates only after the collapse animation, so the earlier height change is not counted as reorder displacement.
     await browser.execute(async () => {
       await Promise.all(
         [...document.querySelectorAll('[data-testid="virtual-project-tasks"]')]
@@ -523,7 +526,7 @@ describe("虚拟项目旧产品体验", () => {
       async () => (await order()).indexOf("e2e-empty-a") > (await order()).indexOf("e2e-empty-b"),
     );
     const pointerOrder = await order();
-    // 键盘复用同一排序通路，将 A 移回 B 上方，并验证持久化。
+    // The keyboard reuses the same reorder path; move A back above B and verify persistence.
     await browser.execute(() =>
       document
         .querySelector<HTMLElement>(
@@ -553,11 +556,11 @@ describe("虚拟项目旧产品体验", () => {
 
   it("VP31：插入线在明暗主题和窄屏可见，取消后清除", async () => {
     const projectToggle = $(rowSelector).$('[data-testid="virtual-project-toggle"]');
-    // 主题截图只验证落点样式；收起历史项目，让相邻目标不受长列表滚动影响。
+    // The theme screenshot only verifies the landing style; collapse the history project so long-list scrolling does not affect the adjacent target.
     await projectToggle.click();
     try {
       await captureLayouts(async () => {
-        // 指针拖拽已由上一用例覆盖；主题/视口截图用键盘固定目标，避免缩放后的坐标漂移。
+        // Pointer drag is covered by the previous case; theme/viewport screenshots pin the target with the keyboard to avoid coordinate drift after zoom.
         await browser.execute(async () => {
           await Promise.all(
             [...document.querySelectorAll("[data-workspace-sidebar-panel], [data-project-id]")]
@@ -620,7 +623,7 @@ describe("虚拟项目旧产品体验", () => {
     await $('[role="dialog"] [cmdk-input]').waitForDisplayed();
     await browser.keys("Escape");
     const apple = await browser.execute(() => /Mac|iPhone|iPad/.test(navigator.platform));
-    // 搜索入口已改为图标按钮，平台键帽由共享 tooltip 展示。
+    // The search entry is now an icon button; the platform keycap is shown by the shared tooltip.
     await $('[role="dialog"]').waitForExist({ reverse: true });
     await $("main").moveTo();
     await search.moveTo();
@@ -631,7 +634,7 @@ describe("虚拟项目旧产品体验", () => {
     await $('[role="dialog"] [cmdk-input]').waitForDisplayed();
     await browser.keys("Escape");
     await $('[data-testid="sidebar-view-menu"]').click();
-    // 视图单选包含未读，图标和勾选沿用同一菜单。
+    // The view radio includes unread; the icon and checkmark share the same menu.
     expect(
       await $$('[role="menuitemradio"]').map((item) => item.getAttribute("data-testid")),
     ).toEqual([
@@ -689,7 +692,7 @@ describe("虚拟项目旧产品体验", () => {
     try {
       expected = db
         .prepare(
-          // Host 会先留下未物化草稿行；列表只展示有 CLI 历史且未删除的任务。
+          // The Host first leaves un-materialized draft rows; the list shows only tasks with CLI history that are not deleted.
           "SELECT task_id FROM tasks WHERE project_id=? AND archived=0 AND deleted=0 AND coalesce(cli_deleted,0)=0 AND cli_created_at IS NOT NULL ORDER BY cli_updated_at DESC,cli_created_at DESC,task_id DESC",
         )
         .all(projectId)
@@ -700,7 +703,7 @@ describe("虚拟项目旧产品体验", () => {
     const actual = await timeline.$$(taskSelector).map((row) => row.getAttribute("data-testid"));
     expect(actual).toEqual(expected.map((id) => `task-item-${id}`));
     expect(new Set(actual).size).toBe(30);
-    // 最近更新中的置顶只改变组织态；不从时间序列搬走。
+    // Pinning in "recently updated" only changes organization state; it does not move items out of the time series.
     const pinned = $('[data-testid="task-item-e2e-behavior-7"]');
     await pinned.moveTo();
     await pinned.$('button[aria-label="取消置顶任务"], button[aria-label="Unpin task"]').click();
@@ -754,7 +757,7 @@ describe("虚拟项目旧产品体验", () => {
       ]);
     await installHandoffRpcProbe();
     try {
-      // 使用真实 Host 命令产生未读及失效事件，不修改 UI 投影。
+      // Uses real Host commands to produce unread and invalidation events; does not modify UI projections.
       for (let index = 7; index < 30; index++) await setUnread(index, true);
       await $('[data-testid="sidebar-view-menu"]').click();
       const option = $('[data-testid="sidebar-view-unread"]');
@@ -844,7 +847,7 @@ describe("虚拟项目旧产品体验", () => {
     const files = first.$('[data-testid="task-files-e2e-behavior-7"]');
     await files.waitForDisplayed();
     await files.click();
-    // 文件入口已迁至右侧独立标签页；跨目录会导航 workspace，不能再查左栏“返回任务”。
+    // The files entry moved to its own right-side tab; crossing directories navigates the workspace, so the left rail's "back to task" no longer applies.
     const fileTree = $(
       '[role="tabpanel"][data-state="active"] [data-file-manager-pane] [data-testid="workspace-file-tree-panel"]',
     );
@@ -870,7 +873,7 @@ describe("虚拟项目旧产品体验", () => {
     await browser.waitUntil(async () => (await fileTree.getText()).includes("E2E_TASK_FILES.txt"));
     expect((await readNavigation()).task).toBeNull();
     await closeActiveFileTab();
-    // 更新时间倒序下首个置顶任务是 7；取消后仍在所属项目，可能位于第二页。
+    // In updated-time descending order the first pinned task is 7; after unpinning it stays in its project, possibly on the second page.
     expect(await first.getText()).toContain("E2E_BEHAVIOR_07");
     await first.moveTo();
     await first.$('button[aria-label="取消置顶任务"], button[aria-label="Unpin task"]').click();
@@ -1041,7 +1044,7 @@ async function sampleProjectMotion(reverse: boolean) {
         expanded: string | null;
         animation: string;
       }[] = [];
-      // 上一个用例刚展开列表；必须等真实动画结束，不能把上一段淡入当作收起证据。
+      // The previous case just expanded the list; wait for the real animation to end — do not count the previous fade-in as collapse evidence.
       const previousContent = project.querySelector<HTMLElement>(
         '[data-testid="virtual-project-tasks"]',
       )!;
@@ -1238,15 +1241,15 @@ async function captureLayouts(
       await emulate(width);
       await browser.waitUntil(() => browser.execute((value) => innerWidth === value, width));
       if ((beforeCapture || prefix === "sidebar-recent") && width === 390) {
-        // 只有聊天视图会在 resize 后自动收起侧栏；商店/定时任务页没有这条策略。
-        // 聊天先等待真实收起结束，避免迟到的收起打断键盘拖拽。
+        // Only the chat view auto-collapses the sidebar after a resize; the store/scheduled-tasks pages have no such policy.
+        // Chat waits for the real collapse to finish so a late collapse does not interrupt the keyboard drag.
         const isChat = await $('[data-testid="v4-composer-input"]').isDisplayed();
         if (isChat) {
           await browser.waitUntil(
             async () => (await $("aside").getAttribute("aria-hidden")) === "true",
           );
         }
-        // 用真实按钮展开已收起的侧栏，再验证窄屏布局。
+        // Expand the collapsed sidebar with the real button, then verify the narrow-screen layout.
         if ((await $("aside").getAttribute("aria-hidden")) === "true") {
           await $('button[aria-label="Toggle sidebar"], button[aria-label="切换侧边栏"]').click();
         }
@@ -1299,7 +1302,7 @@ async function captureLayouts(
             `${prefix ?? (beforeCapture ? "project-insertion" : "project-behavior")}-${width}-${theme}.png`,
           ),
         );
-        // 留白验证没有拖拽；额外 Escape 会收起侧栏并污染下一组布局。
+        // The blank check verifies no drag happened; an extra Escape would collapse the sidebar and pollute the next layout group.
         if (beforeCapture && clearDrag) {
           await browser.keys("Escape");
           await browser.releaseActions();
@@ -1308,7 +1311,7 @@ async function captureLayouts(
       }
     }
   } finally {
-    // 循环已取消拖拽；多余 Escape 会关闭手机侧栏，导致后续合法元素不可交互。
+    // The loop already cancelled the drag; a stray Escape would close the phone sidebar and make later legitimate elements uninteractable.
     if (beforeCapture && clearDrag && (await $(indicatorSelector).isExisting())) {
       await browser.keys("Escape");
       await browser.releaseActions();
@@ -1336,16 +1339,16 @@ async function invokeNewTaskMenuShortcut() {
       ?.items.flatMap((menu) => menu.submenu?.items ?? [])
       .find((menu) => menu.accelerator === "CmdOrCtrl+N");
     if (!item) throw new Error("missing native new task accelerator");
-    // WebDriver 的 DOM 按键不经过原生菜单；验证真实菜单绑定并执行其现有命令入口。
+    // WebDriver's DOM keypresses bypass the native menu; verify the real menu binding and execute its existing command entry.
     item.click(undefined as never, window, undefined as never);
   }, url);
 }
 
 async function refreshProjectSidebar(expectedSelector = '[data-testid="project-section"]') {
   await browser.refresh();
-  // API key 夹具的 renderer 登录态可能随刷新清空；先恢复登录，再验证原项目与排序。
+  // The API-key fixture's renderer login state may clear on refresh; restore login first, then verify the original project and ordering.
   const login = $('[data-testid="login-use-api-key-button"]');
-  // 时间线视图不渲染项目分区；等待调用方原视图，不能把正确恢复误判成加载失败。
+  // The timeline view renders no project sections; wait for the caller's original view instead of misjudging a correct restore as a load failure.
   const projects = $(expectedSelector);
   await browser.waitUntil(
     async () => (await login.isDisplayed()) || (await projects.isDisplayed()),

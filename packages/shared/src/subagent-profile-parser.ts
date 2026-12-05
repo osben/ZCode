@@ -59,9 +59,11 @@ export function parseAgentProfileFromMarkdown(input: {
   const modelSelection = parseSubagentMarkdownSelection(frontmatter);
   const color = normalizeColor(scalarString(frontmatter.color));
   const parsedPermissionMode = normalizePermissionMode(scalarString(frontmatter.permissionMode));
-  // 修复原因：项目级 subagent markdown 属于仓库输入，不能通过 frontmatter 把
-  // child runtime 提升到 bypass/yolo；项目级声明在此剥离。插件 profile 也以 source: "user" 解析，
-  // 这里不剥离；插件 loader 会标记 permissionModeRestrictOnly，派生子会话时 core 只取比父会话更严格的模式。
+  // Fix rationale: project-level subagent markdown is repository input and must not escalate the
+  // child runtime to bypass/yolo via frontmatter; project-level declarations are stripped here.
+  // Plugin profiles also parse with source: "user" and are not stripped here; the plugin loader
+  // marks them permissionModeRestrictOnly, and when deriving child sessions core takes only a
+  // mode stricter than the parent's.
   const permissionMode = input.source === "project" ? undefined : parsedPermissionMode;
   const maxTurns = normalizePositiveInteger(frontmatter.maxTurns);
   const memory = parseAgentMemoryScope(frontmatter.memory);

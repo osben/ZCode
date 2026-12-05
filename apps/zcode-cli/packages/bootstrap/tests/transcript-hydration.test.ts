@@ -331,6 +331,47 @@ describe("transcript→event 合成", () => {
     ).not.toHaveProperty("feedback");
   });
 
+  it("assistant/user 消息固定从 transcript metadata 恢复为权威 row 字段；旧格式不含 pinnedAt 照常恢复", () => {
+    const user = userMessage("u-pin", "问题", 1000);
+    user.info.metadata = { pinnedAt: 1500 };
+    const assistant = assistantMessage("a-pin", "u-pin", "回复", 1001);
+    assistant.info.metadata = { pinnedAt: 1600 };
+    const legacyUser = userMessage("u-legacy", "旧格式问题", 2000);
+    const legacyAssistant = assistantMessage("a-legacy", "u-legacy", "旧格式回复", 2001);
+
+    const { events, projection } = reduce([user, assistant, legacyUser, legacyAssistant]);
+
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: SessionEventType.RowPinnedUpdated,
+        payload: { entityId: "u-pin", pinnedAt: 1500 },
+      }),
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: SessionEventType.RowPinnedUpdated,
+        payload: { entityId: "a-pin", pinnedAt: 1600 },
+      }),
+    );
+    const window = projection.getSnapshot().rows.window;
+    expect(window.find((row) => row.kind === "userInput" && row.entityId === "u-pin")).toMatchObject(
+      { pinnedAt: 1500 },
+    );
+    expect(
+      window.find((row) => row.kind === "assistantText" && row.entityId === "a-pin"),
+    ).toMatchObject({ pinnedAt: 1600 });
+    // A legacy transcript (no pinnedAt) produces no event; its rows still restore without the field.
+    expect(events.filter((event) => event.type === SessionEventType.RowPinnedUpdated)).toHaveLength(
+      2,
+    );
+    expect(
+      window.find((row) => row.kind === "userInput" && row.entityId === "u-legacy"),
+    ).not.toHaveProperty("pinnedAt");
+    expect(
+      window.find((row) => row.kind === "assistantText" && row.entityId === "a-legacy"),
+    ).not.toHaveProperty("pinnedAt");
+  });
+
   it("多个文字 part 冷恢复成多行，反馈落在最后一个文字行", () => {
     const assistant = assistantMessage("a-blocks", "u-blocks", "第一段", 1001);
     const firstPart = assistant.parts.find((part) => part.type === "text")!;
@@ -685,6 +726,46 @@ describe("transcript→event 合成", () => {
     });
   });
 
+  it("cold provider business failure keeps its business code and drops the synthetic trace id", () => {
+    const failed = assistantMessage("a-concurrency", "u-concurrency", "", 1001);
+    const { projection } = reduce([
+      userMessage("u-concurrency", "hit the model concurrency cap", 1000),
+      {
+        ...failed,
+        info: {
+          ...failed.info,
+          error: {
+            name: "AiSdkModelAdapterError",
+            data: {
+              message: "model concurrency limit exceeded",
+              code: "model_rate_limited",
+              attribution: {
+                source: "provider",
+                reason: "rate_limited",
+                errorPhase: "stream",
+                exceptionKind: "provider_business",
+                providerId: "account:zai-start-plan",
+                modelId: "GLM-5.3",
+                statusCode: 429,
+                providerErrorCode: "3009",
+                retryable: false,
+              },
+            },
+          },
+        },
+      } satisfies MessageWithParts,
+    ]);
+
+    const lastError = projection.getSnapshot().control.lastError;
+    expect(lastError).toMatchObject({
+      message: "model concurrency limit exceeded",
+      source: "provider",
+      attribution: { providerErrorCode: "3009", providerId: "account:zai-start-plan" },
+    });
+    // The hydration trace id is a replay sentinel, not a support-traceable request id.
+    expect(lastError?.traceId).toBeUndefined();
+  });
+
   it("cold empty output-limit exhaustion restores only its error state", () => {
     const failed = assistantMessage("a-output-limit", "u-output-limit", "", 1001);
     const { events, projection } = reduce([
@@ -786,7 +867,8 @@ describe("transcript→event 合成", () => {
   });
 
   it("cold restores a stop after the final text as cancelled when the interrupt marker follows", () => {
-    // 最终文本已完整输出后再停止：assistant 是 finish=stop、没有 error，只有中断标记记录停止事实。
+    // Stopped after the final text was fully emitted: the assistant has finish=stop and no error;
+    // only the interruption marker records that it was stopped.
     const answer = assistantMessage("a-final", "u-final", "complete final answer", 1001);
     const runtimeMessage = { source: "interrupt_marker" };
     const { events, projection } = reduce([
@@ -1720,6 +1802,79 @@ describe("transcript→event 合成", () => {
     });
   });
 
+  it("restores a finished foreground subagent row's real duration and type after cold hydration", () => {
+    const toolCallId = "call-agent-explore";
+    const messages = [
+      userMessage("u1", "study the repo", 1000),
+      assistantMessageWithParts(
+        "a1",
+        "u1",
+        [
+          {
+            id: "a1-tool-agent-explore" as never,
+            sessionID: "s1" as never,
+            messageID: "a1" as never,
+            type: "tool",
+            callID: toolCallId,
+            tool: "Agent",
+            state: {
+              status: "completed",
+              input: { description: "Study CLI runtime", subagent_type: "Explore", prompt: "go" },
+              output: "agentId: agent-explore\nCLI runtime overview",
+              title: "Agent Study CLI runtime",
+              metadata: {},
+              time: { start: 1_100, end: 292_000 },
+            },
+          },
+        ],
+        1001,
+      ),
+    ];
+
+    const { projection } = reduce(messages);
+    const row = projection
+      .getSnapshot()
+      .rows.window.find((item) => item.kind === "subagent" && item.parentToolCallId === toolCallId);
+    expect(row).toMatchObject({ startedAt: 1_100, endedAt: 292_000, subagentType: "Explore" });
+  });
+
+  it("never ends a reloaded running subagent row before it started", () => {
+    const toolCallId = "call-agent-interrupted";
+    const messages = [
+      userMessage("u1", "study the repo", 1000),
+      assistantMessageWithParts(
+        "a1",
+        "u1",
+        [
+          {
+            id: "a1-tool-agent-interrupted" as never,
+            sessionID: "s1" as never,
+            messageID: "a1" as never,
+            type: "tool",
+            callID: toolCallId,
+            tool: "Agent",
+            // The app stopped mid-run: the part was persisted running, with a start but no end.
+            state: {
+              status: "running",
+              input: { description: "Study CLI runtime", subagent_type: "Explore" },
+              title: "Agent Study CLI runtime",
+              metadata: {},
+              time: { start: 50_000 },
+            },
+          },
+        ],
+        1001,
+      ),
+    ];
+
+    const { projection } = reduce(messages);
+    const row = projection
+      .getSnapshot()
+      .rows.window.find((item) => item.kind === "subagent" && item.parentToolCallId === toolCallId);
+    expect(row).toMatchObject({ startedAt: 50_000 });
+    expect((row as { endedAt?: number }).endedAt).toBeGreaterThanOrEqual(50_000);
+  });
+
   it("BG26：cold hydration 从通知消息 metadata 的 originMeta 恢复结构化失败原因", () => {
     const toolCallId = "call-agent-rate-limit";
     const error = "Requests are too frequent. Request id: bg26-cold";
@@ -2040,7 +2195,8 @@ describe("transcript→event 合成", () => {
     });
   });
 
-  // 新版本每条通知存为一个文本 part；旧版本存为一个 "\n\n" 连接的 part。两种冷恢复的轮输入都与 live 相同。
+  // New versions store each notification as its own text part; old versions store one part joined
+  // with "\n\n". Both cold-hydrated turn inputs match the live ones.
   it.each([
     ["one part per notification", true],
     ["one joined part", false],

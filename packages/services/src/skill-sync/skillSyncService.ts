@@ -15,7 +15,7 @@ import { createSkillDataSyncMethods } from "../data-sync/node.js";
 const SKILL_FILE_NAME = "SKILL.md";
 const DEFAULT_MAX_ARCHIVE_BYTES = SKILL_DATA_SYNC_MAX_ITEM_BYTES;
 
-/** 用户级技能候选：path 指向技能目录下的 SKILL.md。 */
+/** User-level skill candidate: path points to the SKILL.md inside the skill directory. */
 export interface UserSkillCandidate {
   name: string;
   directoryName: string;
@@ -25,7 +25,7 @@ export interface UserSkillCandidate {
 
 export function createSkillSyncService(options?: { maxArchiveBytes?: number }): ISkillSyncService {
   const maxArchiveBytes = options?.maxArchiveBytes ?? DEFAULT_MAX_ARCHIVE_BYTES;
-  // 数据同步：单个技能目录的大小上限，默认 20MB。
+  // Data sync: size cap per skill directory, 20MB by default.
   return createSkillDataSyncMethods({ maxItemBytes: maxArchiveBytes });
 }
 
@@ -42,8 +42,8 @@ function getUserAgentsSkillRoot(): string {
 }
 
 /**
- * 用户级技能候选：`~/.zcode/skills` 优先，`~/.agents/skills` 中同目录名或同 name 的项剔除，再按 realpath 去重。
- * 文件数与字节签名由数据同步的 list 自己计算。
+ * User-level skill candidates: `~/.zcode/skills` wins; entries in `~/.agents/skills` with the same directory name or name are dropped, then deduplicated by realpath.
+ * File counts and byte signatures are computed by the data-sync listing itself.
  */
 export async function collectUserSkillCandidates(): Promise<UserSkillCandidate[]> {
   const seenSkillRealpaths = new Set<string>();
@@ -110,8 +110,8 @@ async function collectUserSkillCandidatesInRoot(root: string): Promise<UserSkill
     }
   }
 
-  // 远端同步候选必须复用设置页已有的有界扫描策略；
-  // 自己维护递归会漏掉 MAX_SKILL_SCAN_DEPTH 和软链 realpath 去重，遇到环形目录软链会卡住。
+  // Remote-sync candidates must reuse the bounded scan strategy already used by Settings;
+  // a separate recursive scan could miss MAX_SKILL_SCAN_DEPTH and symlink realpath deduplication, and loop on cyclic symlinks.
   return candidates.sort((left, right) => left.directoryName.localeCompare(right.directoryName));
 }
 

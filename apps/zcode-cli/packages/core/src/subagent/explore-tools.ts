@@ -1,13 +1,16 @@
-// 对齐文件搜索型子 agent 的工具面。direct branch 会暴露 Glob/Grep；
-// embedded search branch 则通过 Bash find/grep 接管搜索。注意：白名单刻意不含任何
-// 文件写工具（Write/Edit/ApplyPatch），因此 Bash 是唯一的副作用入口。Explore 继承父会话的权限模式与
-// Plan 状态，Bash 是否只读由 shell AST 判定（非只读命令按父会话模式询问或拒绝），prompt 也禁止修改。
+// Keep the tool surface aligned with the file-search subagent. The direct branch exposes Glob/Grep;
+// the embedded search branch delegates search to Bash find/grep. The allowlist deliberately excludes
+// file-writing tools (Write/Edit/ApplyPatch), so Bash is the only side-effect entry point.
+// Explore inherits the parent session's permission mode and Plan state; whether a Bash command is
+// read-only is decided by the shell AST (non-read-only commands ask or are denied per the parent
+// mode), and the Explore prompt also forbids modifications.
 export const EXPLORE_AGENT_ALLOWED_TOOLS = [
   "ToolSearch",
   "DeferredToolCall",
   "Bash",
   "Glob",
   "Grep",
+  "LSP",
   "Read",
   "WebFetch",
   "WebSearch",
@@ -20,6 +23,7 @@ export const EXPLORE_AGENT_EMBEDDED_SEARCH_ALLOWED_TOOLS = [
   "ToolSearch",
   "DeferredToolCall",
   "Bash",
+  "LSP",
   "Read",
   "WebFetch",
   "WebSearch",

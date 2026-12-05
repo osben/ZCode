@@ -1,11 +1,11 @@
 # desktop-web-remote-relay
 
-将 Main 的 HTTP、存储和 device WebSocket 与 manager 装配隔离。
+Isolates Main's HTTP, storage, and device WebSocket from manager assembly.
 
-仅 index.ts/contract.ts 供外部消费。manager 仍唯一拥有 window runtime 与 attachment；transport 唯一拥有 socket/generation。storage 只保存非敏感身份，clearLegacy 合并并发且失败可重试。凭据从注入端口读取，HTTP 错误只返回分类。
+Only index.ts and contract.ts are consumed externally. The manager remains the sole owner of window runtimes and attachments; the transport is the sole owner of the socket and generation. Storage persists only non-sensitive identity: clearLegacy coalesces concurrent calls and is retryable on failure. Credentials are read from injected ports, and HTTP errors return only a classification.
 
-完整语义见 [Relay V2 spec](../../../../../docs/web-remote-control/relay-v2-pairing.md)。
+Full semantics: [Relay V2 spec](../../../../../docs/web-remote-control/relay-v2-pairing.md).
 
-## 通知上报 owner
+## Notification reporting owner
 
-MobilePushConnection 按账号和环境管理 HTTP 通知资格、执行归属和单次上报，不为通知建立 WebSocket。远控 transport 由各窗口 runtime 独立持有，与通知无关。通知和远控共用持久设备注册 owner。切号或切环境中止旧请求并清除执行归属，同账号重复登录通知不清除；事件尝试后内存去重，不重试、不补发。GET status 协商 HTTP 能力，POST events 返回处理回执，回执不代表手机送达。
+MobilePushConnection manages HTTP notification eligibility, execution ownership, and single-shot reporting per account and environment; it does not establish a WebSocket for notifications. The remote-control transport is held independently by each window runtime and is unrelated to notifications. Notifications and remote control share the persistent device registration owner. Switching accounts or environments aborts old requests and clears execution ownership; repeated logins to the same account do not clear it. After an event attempt, deduplication is kept in memory with no retry and no backfill. GET status negotiates HTTP capability; POST events returns a processing receipt, and a receipt does not mean the phone received the notification.

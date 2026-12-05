@@ -3,13 +3,13 @@ export function webRemoteControlV2PairState(status: "waiting" | "matched") {
 }
 
 /**
- * 连接建立后第一次重连的打散窗口，电脑与手机共用。
- * 窗口加连接耗时必须小于桌面 3 秒手机断连宽限（MOBILE_DISCONNECT_STATUS_GRACE_MS），
- * 否则短断线会被当成确认断连，关闭手机终端并让 bridge 失效。
+ * Jitter window for the first reconnect after a connection is established; shared by desktop and mobile.
+ * The window plus connection time must stay below the desktop 3-second mobile disconnect grace (MOBILE_DISCONNECT_STATUS_GRACE_MS);
+ * otherwise a brief drop is treated as a confirmed disconnect, closing the mobile terminal and invalidating the bridge.
  */
 export const WEB_REMOTE_CONTROL_V2_RECONNECT_SPREAD_MS = 1_500;
 
-/** 每个 transport 实例独占，auth_ack 只清退避，不清 KICKED 窗口。 */
+/** Each transport instance owns its policy; auth_ack clears only the backoff, not the KICKED window. */
 export class WebRemoteControlV2RetryPolicy {
   private failures = 0;
   private spreadNext = false;

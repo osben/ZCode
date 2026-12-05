@@ -1,0 +1,52 @@
+[package]
+name = "rust-cli-env-local"
+description = "Local execution environment: workspace files, search, processes, Git"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+async-trait.workspace = true
+futures-util.workspace = true
+grep-matcher.workspace = true
+grep-regex.workspace = true
+grep-searcher.workspace = true
+ignore.workspace = true
+# 持久定时任务文件的监听（cron_watch.rs）。
+notify.workspace = true
+rust-cli-base.workspace = true
+# 定时任务文件的原子写、锁文件里 PID 的存活判断（cron_store.rs、cron_lock.rs）。
+rust-cli-fs.workspace = true
+rust-cli-kernel-api.workspace = true
+# http hook 的出口（hook_http.rs）。
+rust-cli-net.workspace = true
+rust-cli-proc.workspace = true
+# 世界读写与产物发布的端口实现（W7-4，world_ports.rs）：端口的 trait 与检查在 workflow。
+rust-cli-workflow.workspace = true
+serde_json.workspace = true
+# 世界读写的 glob 匹配：Node 的 `createGlobMatcher` 转成正则（W7-4，world_ports.rs）。
+regex.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
+tokio-util.workspace = true
+tracing.workspace = true
+# MCP SSE 传输：`endpoint` 事件的相对地址按 SSE URL 解析（mcp/http.rs）。
+url.workspace = true
+
+# O_NOFOLLOW/ELOOP for writes that refuse symlinks (files.rs put_file).
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+# 共用的测试时钟（kernel-api 的 testing，F126）。
+rust-cli-kernel-api = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+# net：测试夹具的本地 HTTP 服务（套接字只在测试里，README §4）。
+tokio = { workspace = true, features = ["macros", "net", "rt"] }

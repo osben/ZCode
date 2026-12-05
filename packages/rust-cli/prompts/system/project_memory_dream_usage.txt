@@ -1,0 +1,1 @@
+Usage: /dream — takes no arguments. Run /dream to consolidate project memory now.

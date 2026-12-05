@@ -1,4 +1,4 @@
-import { IGenUiService } from "@zcode/services";
+import { IDefinitionPreviewService, IGenUiService } from "@zcode/services";
 import { ProxyChannel, type IChannelClient } from "@zcode/rpc";
 import {
   IFileService,
@@ -17,8 +17,11 @@ import {
   IProjectService,
   IManagedWorktreeService,
   ITaskGroupService,
+  IQuickPromptService,
+  IExternalSessionsService,
   IRemoteProjectService,
   ICuaPermissionService,
+  IVoiceDictationService,
   IConversationShareService,
   IBotsService,
   IFileWatcherService,
@@ -56,7 +59,9 @@ import {
   ICommandsService,
   IHooksService,
   IMemoryService,
+  IUserInstructionsService,
   IOutputStyleService,
+  ISystemPromptService,
   ISettingsSyncService,
   IFeedbackService,
   IPromptAttachmentTransferService,
@@ -69,9 +74,9 @@ import {
 } from "@zcode/services";
 
 /**
- * RemoteServiceAccess — 通过 ChannelClient 自动创建类型安全的服务代理
+ * RemoteServiceAccess — automatically create type-safe service proxies through ChannelClient.
  *
- * 新增服务只需在此添加一个 getter。
+ * To add a service, add a getter here.
  */
 export class RemoteServiceAccess implements IServiceAccessor {
   readonly windowProjectDirectory?: WindowProjectDirectoryServices;
@@ -90,24 +95,29 @@ export class RemoteServiceAccess implements IServiceAccessor {
   readonly zcodeAgentService: IZCodeAgentService;
   readonly zcodeSessionService: IZCodeSessionService;
   readonly taskGroupService: ITaskGroupService;
+  /** Fork: composer quick prompts, owned by the controller Host (specs/composer-quick-prompts.md). */
+  readonly quickPromptService: IQuickPromptService;
+  /** Fork: external CLI sessions; the channel exists only on the desktop local Host (specs/external-sessions.md). */
+  readonly externalSessionsService: IExternalSessionsService;
   readonly projectService: IProjectService;
   readonly managedWorktreeService?: IManagedWorktreeService;
   readonly remoteProjectService: IRemoteProjectService;
-  // cuaPermissionService 在 IServiceAccessor 上是可选（远端/bots host 不提供），但桌面 renderer
-  // 经 RPC 一定能拿到（main host 始终注册此 descriptor；非 macOS / 未启用时方法返回 available:false）。
+  // cuaPermissionService is optional on IServiceAccessor (remote/bots hosts do not provide it), but the Desktop renderer
+  // can always access it through RPC (the main host always registers this descriptor; on non-macOS or when disabled, methods return available:false).
   readonly cuaPermissionService: ICuaPermissionService;
+  readonly voiceDictationService: IVoiceDictationService;
   readonly conversationShareService: IConversationShareService;
   readonly botsService: IBotsService;
   readonly fileWatcherService: IFileWatcherService;
   readonly oauthService: IOAuthService;
   readonly providerSettingsService: IProviderSettingsService;
   readonly modelSelectionService: IModelSelectionService;
-  /** Host-only target proxy；不属于 IServiceAccessor，避免向 Renderer 暴露 Secret 写入接口。 */
+  /** Host-only target proxy; it is not part of IServiceAccessor, so the Renderer does not receive the Secret write interface. */
   readonly providerProvisioningTargetService!: IProviderProvisioningTargetService;
   readonly sourceServerWorkspaceService: ISourceServerWorkspaceService;
-  /** 仅 desktop base attachment 注册；其他 scope 必须按可选能力消费。 */
+  /** Registered only on the desktop base attachment; other scopes must consume it as an optional capability. */
   readonly sourceServerManagementService?: ISourceServerManagementService;
-  /** 仅 desktop base attachment 注册：数据同步页的设备同步状态。 */
+  /** Registered only on the desktop base attachment: device sync status for the data-sync page. */
   readonly deviceSyncStateService?: IDeviceSyncStateService;
   readonly providerProvisioningStatusService?: IProviderProvisioningStatusService;
   /** 仅 desktop base attachment 注册：扩展（docs/plugins/extension-host.md）。 */
@@ -127,6 +137,7 @@ export class RemoteServiceAccess implements IServiceAccessor {
   readonly skillSyncService: ISkillSyncService;
   readonly mcpSyncService: IMcpSyncService;
   readonly genUiService: IGenUiService;
+  readonly definitionPreviewService: IDefinitionPreviewService;
   readonly pluginUiBridgeService: IPluginUiBridgeService;
   readonly pluginUiSamplingService: IPluginUiSamplingService;
   readonly pluginUiAppToolsService: IPluginUiAppToolsService;
@@ -138,7 +149,9 @@ export class RemoteServiceAccess implements IServiceAccessor {
   readonly commandsService: ICommandsService;
   readonly hooksService: IHooksService;
   readonly memoryService: IMemoryService;
+  readonly userInstructionsService: IUserInstructionsService;
   readonly outputStyleService: IOutputStyleService;
+  readonly systemPromptService: ISystemPromptService;
   readonly settingsSyncService: ISettingsSyncService;
   readonly feedbackService: IFeedbackService;
   readonly promptAttachmentTransferService: IPromptAttachmentTransferService;
@@ -153,7 +166,7 @@ export class RemoteServiceAccess implements IServiceAccessor {
       windowProjectDirectory?: boolean;
     } = {},
   ) {
-    // 远端工作区的 project 必须保留 Source 语义；只有显式能力才创建完整窗口目录组。
+    // A remote workspace's project must keep Source semantics; only an explicit capability creates the full window directory group.
     if (options.windowProjectDirectory) {
       this.windowProjectDirectory = {
         projectService: ProxyChannel.toService(
@@ -170,8 +183,8 @@ export class RemoteServiceAccess implements IServiceAccessor {
     this.fileService = ProxyChannel.toService<IFileService>(
       channelClient.getChannel(IFileService.channelName),
     );
-    // Host 已注册 media-preview channel，但遗漏 renderer proxy 时，PreviewPane
-    // 会静默回退到 8 MiB 的 file.readMediaPreview，导致大 MP4 无法打开。
+    // If the Host registers the media-preview channel but the renderer proxy is missing, PreviewPane
+    // silently falls back to the 8 MiB file.readMediaPreview limit, preventing large MP4 files from opening.
     this.mediaPreviewService = ProxyChannel.toService<IMediaPreviewService>(
       channelClient.getChannel(IMediaPreviewService.channelName),
     );
@@ -214,6 +227,12 @@ export class RemoteServiceAccess implements IServiceAccessor {
     this.taskGroupService = ProxyChannel.toService<ITaskGroupService>(
       channelClient.getChannel(ITaskGroupService.channelName),
     );
+    this.quickPromptService = ProxyChannel.toService<IQuickPromptService>(
+      channelClient.getChannel(IQuickPromptService.channelName),
+    );
+    this.externalSessionsService = ProxyChannel.toService<IExternalSessionsService>(
+      channelClient.getChannel(IExternalSessionsService.channelName),
+    );
     this.projectService = ProxyChannel.toService<IProjectService>(
       channelClient.getChannel(IProjectService.channelName),
     );
@@ -228,6 +247,9 @@ export class RemoteServiceAccess implements IServiceAccessor {
     );
     this.cuaPermissionService = ProxyChannel.toService<ICuaPermissionService>(
       channelClient.getChannel(ICuaPermissionService.channelName),
+    );
+    this.voiceDictationService = ProxyChannel.toService<IVoiceDictationService>(
+      channelClient.getChannel(IVoiceDictationService.channelName),
     );
     this.conversationShareService = ProxyChannel.toService<IConversationShareService>(
       channelClient.getChannel(IConversationShareService.channelName),
@@ -256,8 +278,9 @@ export class RemoteServiceAccess implements IServiceAccessor {
     this.sourceServerWorkspaceService = ProxyChannel.toService<ISourceServerWorkspaceService>(
       channelClient.getChannel(ISourceServerWorkspaceService.channelName),
     );
-    // Bug 原因：ProxyChannel 是惰性的，无论服务端是否注册 channel 都能构造出“看似存在”
-    // 的对象，optional 合同因此在首次调用时才失败。scope 创建时必须显式声明能力。
+    // Bug cause: ProxyChannel is lazy and can construct a "seemingly existing" object whether or
+    // not the server registered the channel, so the optional contract only fails on first call.
+    // Capabilities must be declared explicitly at scope creation.
     this.sourceServerManagementService = options.sourceServerManagementService
       ? ProxyChannel.toService<ISourceServerManagementService>(
           channelClient.getChannel(ISourceServerManagementService.channelName),
@@ -268,19 +291,19 @@ export class RemoteServiceAccess implements IServiceAccessor {
           channelClient.getChannel(IDeviceSyncStateService.channelName),
         )
       : undefined;
-    // 与设备同步状态同属数据同步页的本机 Host 服务：同一开关（只在桌面 base 连接打开）。
+    // Local Host service on the same data-sync page as device sync status: same switch (enabled only on the desktop base connection).
     this.extensionsService = options.extensionsService
       ? ProxyChannel.toService<IExtensionsService>(
           channelClient.getChannel(IExtensionsService.channelName),
         )
       : undefined;
-    // 扩展视图门面与扩展门面同一开关：同一个 Window Host 服务，只是另一个频道（§8）。
+    // Extension views facade uses the same switch as the extensions facade: same Window Host service, different channel (§8).
     this.extensionViewsService = options.extensionsService
       ? ProxyChannel.toService<IExtensionViewsService>(
           channelClient.getChannel(IExtensionViewsService.channelName),
         )
       : undefined;
-    // 扩展授权门面与扩展门面同一开关（§17.7）：只在桌面 base 连接打开，不进手机白名单。
+    // Extension grants facade uses the same switch as the extensions facade (§17.7): enabled only on the desktop base connection, not in the mobile allowlist.
     this.extensionGrantsService = options.extensionsService
       ? ProxyChannel.toService<IExtensionGrantsService>(
           channelClient.getChannel(IExtensionGrantsService.channelName),
@@ -334,6 +357,9 @@ export class RemoteServiceAccess implements IServiceAccessor {
     this.genUiService = ProxyChannel.toService<IGenUiService>(
       channelClient.getChannel(IGenUiService.channelName),
     );
+    this.definitionPreviewService = ProxyChannel.toService<IDefinitionPreviewService>(
+      channelClient.getChannel(IDefinitionPreviewService.channelName),
+    );
     this.pluginUiBridgeService = ProxyChannel.toService<IPluginUiBridgeService>(
       channelClient.getChannel(IPluginUiBridgeService.channelName),
     );
@@ -367,8 +393,14 @@ export class RemoteServiceAccess implements IServiceAccessor {
     this.memoryService = ProxyChannel.toService<IMemoryService>(
       channelClient.getChannel(IMemoryService.channelName),
     );
+    this.userInstructionsService = ProxyChannel.toService<IUserInstructionsService>(
+      channelClient.getChannel(IUserInstructionsService.channelName),
+    );
     this.outputStyleService = ProxyChannel.toService<IOutputStyleService>(
       channelClient.getChannel(IOutputStyleService.channelName),
+    );
+    this.systemPromptService = ProxyChannel.toService<ISystemPromptService>(
+      channelClient.getChannel(ISystemPromptService.channelName),
     );
     this.settingsSyncService = ProxyChannel.toService<ISettingsSyncService>(
       channelClient.getChannel(ISettingsSyncService.channelName),

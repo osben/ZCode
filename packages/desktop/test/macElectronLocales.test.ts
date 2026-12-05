@@ -25,7 +25,7 @@ function createPackagedApp(lprojNames: string[]) {
 }
 
 it("保留下来的 en/zh_CN lproj 通过校验", () => {
-  const resourcesDir = createPackagedApp(["en", "zh_CN"]);
+  const resourcesDir = createPackagedApp(["en", "zh_CN", "uk"]);
 
   expect(findMissingMacElectronLocales(resourcesDir)).toEqual([]);
 });
@@ -33,7 +33,7 @@ it("保留下来的 en/zh_CN lproj 通过校验", () => {
 it("lproj 被全部删掉时报出缺失的语言包", () => {
   const resourcesDir = createPackagedApp([]);
 
-  expect(findMissingMacElectronLocales(resourcesDir)).toEqual(["en", "zh_CN"]);
+  expect(findMissingMacElectronLocales(resourcesDir)).toEqual(["en", "zh_CN", "uk"]);
 });
 
 it("白名单写成 Windows 的 pak 名时同样报缺失", () => {

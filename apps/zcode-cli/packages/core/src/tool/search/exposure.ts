@@ -166,6 +166,7 @@ export function buildToolExposure(input: ToolExposureInput) {
     })
     .map((tool) => {
       const { deferLoading: _previous, ...contract } = tool;
+      // Local mode only changes the model-facing name; the registry, catalog and control checks still use TOOL_SEARCH_NAME.
       if (mode === "local" && tool.name === TOOL_SEARCH_NAME)
         return {
           ...contract,
@@ -311,7 +312,7 @@ export function buildToolSearchAnnouncement(
   // deferred 转 alwaysLoad 后工具仍然可用，删除必须对照完整的当前作用域目录。
   const available = new Set(input.tools.map((tool) => tool.name));
   const removedNames = [...announced].filter((name) => !available.has(name)).sort();
-  // 只能在生成时判断哪些删除只是本轮隐藏：之后 registry 会变，请求投影按记下的名称渲染。
+  // Hidden-this-turn removals can only be identified at generation time: the registry changes later, so request projection renders from the recorded names.
   const hiddenNames = removedNames.filter((name) => input.registry?.get(name) !== undefined);
   // compact 只重建工具名称上下文：不写 MCP 状态、不计算撤销与恢复。
   // Bug 根因：修复前 compact 写入空的 pending/failed，下一次普通采集把仍在的状态当作新事件重播。

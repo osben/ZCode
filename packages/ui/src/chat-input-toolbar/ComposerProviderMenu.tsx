@@ -36,6 +36,9 @@ export function ComposerProviderMenu({
   isDisabled,
   separatorBeforeKey,
   group,
+  selectedKey,
+  open,
+  onOpenChange: setOpen,
   label,
   providerFooter,
   onSelect,
@@ -47,7 +50,13 @@ export function ComposerProviderMenu({
   loading?: boolean;
   isDisabled?: (group: ModelSelectGroup) => boolean;
   separatorBeforeKey?: string;
+  /** Browsed group shown in the trigger row. */
   group: ModelSelectGroup | undefined;
+  /** Group of the selected model; owns the check mark and the roving entry point. */
+  selectedKey: string | undefined;
+  /** Flyout (or narrow provider page) state; owned by the model menu so a model pick can close it. */
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   label: string;
   providerFooter?: ReactNode;
   onSelect: (group: ModelSelectGroup) => void;
@@ -56,11 +65,10 @@ export function ComposerProviderMenu({
 }) {
   const { intl } = useZCodeIntl();
   const narrow = useSyncExternalStore(subscribe, snapshot, () => false);
-  const [open, setOpen] = useState(false);
   // 切换失败后回到对应操作区域，避免错误藏在已关闭的 Provider 子菜单。
   useEffect(() => {
     if (error) setOpen(true);
-  }, [error]);
+  }, [error, setOpen]);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [offset, setOffset] = useState({ side: 9, align: -5 });
   const contentRef = useRef<HTMLDivElement>(null);
@@ -88,7 +96,7 @@ export function ComposerProviderMenu({
     };
     document.addEventListener("pointermove", onPointerMove);
     return () => document.removeEventListener("pointermove", onPointerMove);
-  }, [open, narrow]);
+  }, [open, narrow, setOpen]);
 
   const handleOpenChange = (next: boolean) => {
     if (next && triggerRef.current) {
@@ -123,19 +131,20 @@ export function ComposerProviderMenu({
               ) : null}
               <RovingFocusGroup.Item
                 asChild
-                active={candidate.key === group?.key}
+                active={candidate.key === selectedKey}
                 focusable={!disabled && !isDisabled?.(candidate)}
               >
                 <button
                   type="button"
                   role="option"
-                  aria-selected={candidate.key === group?.key}
+                  aria-selected={candidate.key === selectedKey}
                   disabled={disabled || isDisabled?.(candidate)}
                   aria-label={[candidate.label, candidate.labelBadge].filter(Boolean).join(" ")}
                   data-testid={testId(TID_CHAT_MODEL_SELECT_GROUP, candidate.key)}
                   data-model-provider-key={candidate.key}
                   className="relative flex w-full min-h-8 items-center gap-2 rounded-md py-1.5 pl-2 pr-8 text-left text-ui-base outline-none hover:bg-menu-hover focus-visible:bg-menu-hover disabled:pointer-events-none disabled:text-foreground-subtlest"
                   onClick={() => {
+                    // Browse only: the click never selects a model, effort or connection.
                     onSelect(candidate);
                     setOpen(false);
                   }}
@@ -144,7 +153,7 @@ export function ComposerProviderMenu({
                   {/* 名称不占满剩余空间，避免把接入标签推到行尾。 */}
                   <span className="min-w-0 whitespace-normal break-words">{candidate.label}</span>
                   <ProviderAccessBadge group={candidate} />
-                  {candidate.key === group?.key ? (
+                  {candidate.key === selectedKey ? (
                     <CheckIcon
                       aria-hidden="true"
                       className="absolute right-2 size-4 text-foreground-subtle"

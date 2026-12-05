@@ -34,12 +34,13 @@ export async function hydrateReadFileStateFromSession(input: {
   branchCutAfterMessageId?: MessageId;
   messages: MessageWithParts[];
   /**
-   * resume 传 true：恢复出的记录带 restoredFromSession，compaction 补回按读取时间排序。
-   * rewind 在同一进程里重建，不传，和 live 记录一样按 mtime 排序。
+   * resume passes true: restored records carry restoredFromSession, and compaction backfill
+   * sorts them by read time. rewind rebuilds in the same process and omits it, sorting by
+   * mtime like live records.
    */
   markRestoredFromSession?: boolean;
   readFileState: ReadFileStateMap;
-  /** rewind 传 true：保留会话开始由 context 写入的记录；resume 由 context 初始化重新写入。 */
+  /** rewind passes true: keep records written by context at session start; resume rewrites them via context initialization. */
   retainContextSeeds?: boolean;
   rewindCreatedMessageId?: MessageId;
   rewindKeptMessageIds?: readonly MessageId[];
@@ -47,8 +48,10 @@ export async function hydrateReadFileStateFromSession(input: {
   workingDirectory: string;
   workspaceRoot: string;
 }): Promise<ReadFileStateHydrationResult> {
-  // 修复原因：rewind 时整表清空会丢掉 MEMORY.md 的 context 记录，而 rewind 不会重新加载
-  // context，之后 Write MEMORY.md 报未读。被回退部分读写过它时，记录已被工具记录覆盖，照常清掉。
+  // Bug cause: clearing the whole table on rewind dropped MEMORY.md's context record, and
+  // rewind does not reload context, so a later Write MEMORY.md reported the file as unread.
+  // When the rewound segment read or wrote it, the record was already overwritten by tool
+  // records and is cleared as usual.
   for (const [key, entry] of input.readFileState) {
     if (!(input.retainContextSeeds && entry.seededFromContext)) input.readFileState.delete(key);
   }
@@ -78,11 +81,14 @@ export async function hydrateReadFileStateFromSession(input: {
   return result;
 }
 
-// range Read 与 same-runtime 一样恢复：按 live 的更新顺序覆盖，每个文件留最近一次视图。
-// 修复原因：只恢复完整 Read 时，"完整 → 范围 → 重启 → 完整"会命中旧的完整视图返回
-// Wasted call，而 live 返回正文；同一段历史在重启前后结果不同。
-// Write / Edit 与内联草稿（模型亲手写的字节）只恢复成功时持久化的完整快照：resume 时不能读取
-// 当前磁盘来"补全"状态，外部手动保存会被误认证为 agent 已读。
+// Range reads restore like same-runtime: overwrite in live's update order, keeping the most
+// recent view per file.
+// Bug cause: restoring only full reads made "full → range → restart → full" hit the stale full
+// view and return Wasted call while live returned the body; the same history gave different
+// results before and after restart.
+// Write / Edit and inline drafts (bytes the model wrote itself) restore only the full snapshot
+// persisted on success: resume must not read the current disk to "complete" the state, or an
+// external manual save would be miscounted as read by the agent.
 function restoreSnapshot(
   readFileState: ReadFileStateMap,
   { requestedPath, snapshot }: RestorableSnapshot,
@@ -160,18 +166,23 @@ function dedupeParts(parts: MessagePart[]): MessagePart[] {
 }
 
 /**
- * 同一 assistant 内的快照按 `snapshotIndex` 排序，即 live 写入读取状态的顺序。
+ * Within one assistant, snapshots are ordered by `snapshotIndex` — the order live wrote the
+ * read state.
  *
- * 修复原因：part 在工具开始前按声明顺序落盘、完成时原地更新；工具结果返回的先后也不等于写入先后。
- * 并行的完整 Read 后写入时，live 最后是完整视图，按 part 顺序重放却留下范围视图，重启后同一次完整
- * Read 返回正文而不是 file_unchanged。有一个快照缺 `snapshotIndex`（旧数据）就保持 part 原顺序。
+ * Bug cause: parts are persisted in declaration order before the tool starts and updated in
+ * place on completion; the order tool results return is not the write order either. With a
+ * parallel full Read followed by a write, live ends with the full view while replaying in part
+ * order leaves the range view, so after restart the same full Read returns the body instead of
+ * file_unchanged. If any snapshot lacks `snapshotIndex` (old data), keep the original part order.
  *
- * 只认 completed tool part 上、由同名工具记录的结构化快照。resume 不从 provider-visible cat-n 文本
- * 恢复；只有带 mtimeMs / revisionId / sizeBytes 的快照才能支撑后续 stale guard。
+ * Only structured snapshots recorded by the same-named tool on a completed tool part count.
+ * Resume does not restore from provider-visible cat-n text; only snapshots carrying
+ * mtimeMs / revisionId / sizeBytes can support the later stale guard.
  *
- * 修复原因：旧数据里返回 file_unchanged 的 Read 也存了快照（当时最新记录的副本）。按它重放会把读取
- * 时间改成这次调用的时间；之前那次真实读取不在 active history 里时，还会恢复出模型看不到原文的视图。
- * 跳过这类结果，由之前那次真实读取恢复。
+ * Bug cause: old data also stored a snapshot for Reads that returned file_unchanged (a copy of
+ * the then-latest record). Replaying it would move the read time to this call's time, and when
+ * the earlier real read is not in the active history it would restore a view whose original
+ * text the model never saw. Skip such results and let the earlier real read restore.
  */
 function inSnapshotOrder(parts: MessagePart[]): RestorableSnapshot[] {
   const snapshots = parts.flatMap((part) => {
@@ -188,12 +199,14 @@ function inSnapshotOrder(parts: MessagePart[]): RestorableSnapshot[] {
 
 interface RestorableSnapshot {
   snapshot: RestorableReadFileStateMetadata;
-  /** 工具输入里 `file_path` 的原始写法；compaction 补回按它再判定一次 deny。 */
+  /** The raw form of `file_path` in the tool input; compaction backfill re-checks deny against it. */
   requestedPath?: string;
 }
 
-// 修复原因：原始写法原来随快照持久化，这个字段出现之前写下的记录没有它，升级后冷恢复，compaction 补回
-// 只按规范化路径判定 deny，相对写法的规则拦不住。tool part 一直存着输入，从这里取，新旧记录相同。
+// Bug cause: the raw form used to be persisted with the snapshot; records written before this
+// field existed lack it, so after an upgrade a cold restore's compaction backfill judged deny by
+// the normalized path only and rules on relative spellings could not block. Tool parts have
+// always stored the input, so take it from here — same for old and new records.
 function inputFilePath(part: CompletedToolPart): string | undefined {
   const filePath = part.state.input.file_path;
   return typeof filePath === "string" ? filePath : undefined;

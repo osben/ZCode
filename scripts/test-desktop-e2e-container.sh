@@ -5,11 +5,11 @@ set -euo pipefail
 IMAGE_NAME="${IMAGE_NAME:-zcode-desktop-e2e-demo}"
 DOCKERFILE="${DOCKERFILE:-Dockerfile.desktop-e2e}"
 DOCKER_PLATFORM="${DOCKER_PLATFORM:-linux/amd64}"
-PNPM_VERSION="${PNPM_VERSION:-10.33.2}"
+PNPM_VERSION="${PNPM_VERSION:-12.14.0}"
 DEFAULT_E2E_SPEC="./test/e2e/infrastructure/smoke/container-boot.test.ts,./test/e2e/infrastructure/smoke/smoke.test.ts,./test/e2e/infrastructure/smoke/e2ecase-regression.test.ts,./test/e2e/infrastructure/smoke/upstream-provider.test.ts,./test/e2e/ui-shell/navigation/task-list-archive-confirmation.test.ts"
-# 修复原因：formal/local replay 通过不等于 Docker admission；只有取得 replay-isolated 绿色证据的 spec 才写入。
+# Fix reason: a passing formal/local replay is not Docker admission; only specs with replay-isolated green evidence are listed.
 CONVERSATION_SESSION_VERIFIED_E2E_SPEC="./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-amend.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-artifacts.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-compile.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-confirm.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-cross-session.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-english-dark.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-lookup.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-notify.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-overflow.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-questions.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-restart.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-resume.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-run-pane-details.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-run-permissions.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-run.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-save-from-chat.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-save-window.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-snippet.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-stop.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-transcript.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on-user-choice.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-always-on.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-disabled.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-gray-on-demand.test.ts,./test/e2e/conversation-session/workflows/conversation-session-dynamic-workflow-holes.test.ts"
-# 只有通过人工 review、formal promotion 和单 spec Docker admission 的插件用例才能写入。
+# Only plugin cases that passed manual review, formal promotion, and single-spec Docker admission may be listed here.
 PLUGIN_MANAGEMENT_VERIFIED_E2E_SPEC="./test/e2e/plugins/runtime/plugin-ui-session-ready.test.ts"
 E2E_SPEC_PRESET="${E2E_SPEC_PRESET:-}"
 if [ "$#" -gt 1 ]; then
@@ -146,7 +146,7 @@ if [ "${SKIP_DRIVER_PREFETCH:-0}" != "1" ]; then
     '
 fi
 
-# 预取选择的补丁可能不同于 Chromium 精确补丁；离线运行必须读取实际路径，不能再次联网猜版本。
+# The prefetched patch may differ from Chromium's exact patch; offline runs must read the actual path instead of going online again to guess the version.
 CHROMEDRIVER_BINARY="$(docker run --rm --platform "$DOCKER_PLATFORM" \
   -v "${DRIVER_CACHE_VOLUME}:${DRIVER_CACHE_DIR}" "${IMAGE_NAME}:latest" \
   node packages/desktop/scripts/chromedriver-preflight.mjs path "$DRIVER_CACHE_DIR")"
@@ -191,7 +191,7 @@ if [ -n "${E2E_PROVIDER_API_KEY:-}" ]; then
   docker_run_args+=(-e "E2E_PROVIDER_API_KEY=${E2E_PROVIDER_API_KEY}")
 fi
 
-# 修复：E2E 上游供应商由环境变量配置后，容器只转发了 API key，抓包模式拿不到上游地址与模型必然失败。
+# Fix: once the E2E upstream provider is configured via env vars, the container only forwarded the API key; capture mode could not reach the upstream address or model and always failed.
 for provider_env_name in E2E_PROVIDER_BASE_URL E2E_PROVIDER_MODEL E2E_PROVIDER_SECONDARY_MODEL \
   E2E_PROVIDER_PRESET E2E_PROVIDER_THOUGHT_LEVEL E2E_PROVIDER_SECONDARY_THOUGHT_LEVEL; do
   if [ -n "${!provider_env_name:-}" ]; then

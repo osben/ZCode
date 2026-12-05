@@ -11,9 +11,14 @@ import { OFFICIAL_CUA_FRAME_MODEL_CONTENT_PROTECTION } from "@zcode/zcode-cua/fr
 import type { ToolEntry, ToolResultSerialization } from "../types.js";
 import { formatGenericPersistedOutputContent } from "../result-persistence-format.js";
 import {
+  appendHookToPersistedArtifactPreview,
+  appendHookToStringContent,
+  appendHookWithoutReorderingStructuredContent,
   fitContentWithSuffix,
   isEmptyModelContent,
+  isPersistedArtifactPreview,
   OfficialCuaFrameContractError,
+  projectHookAugmentedModelContent,
   projectOfficialCuaStructuredContent,
   projectToolReferenceContent,
   stringifyModelContentForSerialization,
@@ -73,8 +78,10 @@ export async function serializeOutput(
   );
   const artifactPath = findArtifactPath(output);
   if (entry.isModelContentBounded?.(output) === true) {
-    // 修复原因：Bash 失败结果已按字符保留采集段的头尾（约 1 万字符），中文等多字节文本仍会超过
-    // 30000 字节预算，被再次落盘成只有 2KB 开头的预览，模型看不到头尾截断后保留的结尾部分。
+    // Fix reason: a failed Bash result already keeps the head and tail of the captured segment by
+    // character count (about 10k characters), but multi-byte text such as Chinese can still exceed the
+    // 30000-byte budget. It was then persisted again as a 2KB head-only preview, so the model never saw
+    // the tail that the head/tail truncation had kept.
     return {
       content,
       modelContent,
@@ -233,6 +240,87 @@ export async function serializeOutput(
     budgetStrategy: effectiveBudget.strategy,
     artifactPath: resolvedArtifactPath,
   };
+}
+
+/** Separator written between the tool output and an appended formatted context block. */
+export const FORMATTED_CONTEXT_SEPARATOR = "\n\n";
+
+/**
+ * Bytes available for one formatted context block appended after `serialization`: the result budget minus what the
+ * result already returns, minus the separator. Tool hook contexts are not part of the result (they travel as
+ * attachments). The caller must keep the block whole when it fits; the appender may cut the block to fit this budget
+ * otherwise.
+ */
+export function resolveFormattedContextBudgetBytes(
+  serialization: ToolResultSerialization,
+  entry: ToolEntry,
+): number {
+  const separatorBytes = Buffer.byteLength(FORMATTED_CONTEXT_SEPARATOR, "utf8");
+  return Math.max(0, resolveMaxModelBytes(entry) - serialization.returnedBytes - separatorBytes);
+}
+
+/**
+ * Appends an already-formatted context block to the model-visible result, keeping the result budget, persisted-artifact
+ * previews and the official CUA structured-content path. Used by nested AGENTS.md reminders.
+ */
+export function appendFormattedContextToSerialization(
+  serialization: ToolResultSerialization,
+  formattedContext: string,
+  entry: ToolEntry,
+): ToolResultSerialization {
+  const suffix = `${FORMATTED_CONTEXT_SEPARATOR}${formattedContext}`;
+  const maxModelBytes = resolveMaxModelBytes(entry);
+  if (
+    entry.modelContentProtection === OFFICIAL_CUA_FRAME_MODEL_CONTENT_PROTECTION &&
+    hasImageBlock(serialization.modelContent ?? serialization.content)
+  ) {
+    return appendHookWithoutReorderingStructuredContent(
+      serialization,
+      formattedContext,
+      suffix,
+      maxModelBytes,
+    );
+  }
+  const previewDirection = entry.resultBudget?.preview?.direction ?? "head";
+  const modelContent = serialization.modelContent ?? serialization.content;
+  const referenceProjection = Array.isArray(modelContent)
+    ? projectToolReferenceContent(
+        [...modelContent, { type: "text", text: formattedContext }],
+        maxModelBytes,
+        previewDirection,
+      )
+    : undefined;
+  if (referenceProjection) {
+    return {
+      ...serialization,
+      ...referenceProjection,
+      truncated: serialization.truncated || referenceProjection.truncated,
+    };
+  }
+  const artifactPreview = isPersistedArtifactPreview(serialization);
+  const contentProjection = artifactPreview
+    ? appendHookToPersistedArtifactPreview(serialization.content, suffix, maxModelBytes)
+    : appendHookToStringContent(serialization.content, suffix, maxModelBytes, previewDirection);
+  return {
+    ...serialization,
+    content: contentProjection.content,
+    modelContent: projectHookAugmentedModelContent({
+      artifactPreview,
+      contentProjection,
+      hookContext: formattedContext,
+      maxModelBytes,
+      modelContent: serialization.modelContent ?? serialization.content,
+      previewDirection,
+      suffix,
+    }),
+    returnedBytes: Buffer.byteLength(contentProjection.content, "utf8"),
+    truncated: serialization.truncated || contentProjection.truncated,
+  };
+}
+
+function resolveMaxModelBytes(entry: ToolEntry): number {
+  const budget = entry.resultBudget ?? DEFAULT_RESULT_BUDGET;
+  return Math.max(0, Math.min(budget.maxModelBytes, budget.maxInlineBytes));
 }
 
 function hasImageBlock(content: ModelMessageContent): content is ModelMessageContentBlock[] {

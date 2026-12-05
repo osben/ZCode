@@ -35,8 +35,8 @@ function DialogOverlay({
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        // Linux 旧标题栏避让让模态遮罩从 48px 以下开始，窗口顶部仍保持高亮且 tooltip 可见。
-        // renderer 自绘窗控位于同一窗口，模态态应与其它平台一致覆盖完整视口。
+        // The legacy Linux title-bar offset started the modal overlay 48px below the top, leaving the window top highlighted and tooltips visible.
+        // Renderer-drawn window controls are in the same window; modal state should cover the full viewport as on other platforms.
         "fixed inset-0 isolate z-50 bg-black/60 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
         className,
       )}
@@ -45,7 +45,7 @@ function DialogOverlay({
   );
 }
 
-// 圆角规范迁移：默认外壳统一 2xl，三个截图/附件预览入口显式保留 xl，内容层级独立计算。
+// Corner-radius migration: standardize the default shell on 2xl; three screenshot/attachment preview entry points explicitly retain xl, with content layers calculated independently.
 function DialogContent({
   className,
   children,
@@ -64,12 +64,13 @@ function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          // Electron 自绘标题栏下，弹窗可能会落进窗口顶部的 drag 区域。
-          // 如果不把弹窗内容整体标成 no-drag，右上角关闭按钮这类交互会被窗口拖拽命中吞掉。
-          // Bugfix: grid 没有声明列轨道时隐式列是 auto，会被子元素的最小内容宽度撑宽到超过弹窗自身的
-          // max-width（日文反馈窗口在 480px 窗口下内容 501px > 弹窗 446px），溢出部分被裁，
-          // 聚焦时还会被浏览器横向滚动导致左侧被截。这里把列轨道固定为 minmax(0,1fr)，
-          // 内容宽度永远不超过弹窗，由内部元素自行换行或截断。见 docs/ui/feedback-dialog-narrow-window-layout.md。
+          // With an Electron-drawn title bar, a dialog may overlap the window's top drag region.
+          // Unless all dialog content is marked no-drag, interactions such as the top-right close button may be intercepted as window drags.
+          // Bugfix: when a grid declares no column track, the implicit column is auto and gets stretched by the children's
+          // min-content width beyond the dialog's own max-width (the Japanese feedback window at 480px: content 501px > dialog 446px),
+          // so the overflow is clipped, and on focus the browser scrolls horizontally and cuts off the left side.
+          // The column track is fixed to minmax(0,1fr) here so content never exceeds the dialog; inner elements wrap or truncate themselves.
+          // See docs/ui/feedback-dialog-narrow-window-layout.md.
           "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] grid-cols-[minmax(0,1fr)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-2xl border border-popover-border bg-popover p-4 text-ui-base/relaxed text-foreground shadow-md duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 [app-region:no-drag]",
           className,
         )}

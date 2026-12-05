@@ -46,8 +46,8 @@ async function enterSearch(text = "/plan") {
   await $(PLAN_OPTION).waitForDisplayed({ timeout: 15000 });
   const optionText = await $(PLAN_OPTION).getText();
   expect(optionText).toMatch(/计划模式|Plan mode/);
-  // 面板选项展示本地化名称与描述；`/plan` 只是搜索词，不作为命令名展示
-  // （见 docs/plan-slash-command.md，8f13cd8415 已恢复本地化 label）。
+  // Panel options show a localized name and description; `/plan` is only a search term and is not shown as the command name
+  // (see docs/plan-slash-command.md, 8f13cd8415 restored the localized label).
   expect(optionText).not.toContain("/plan");
 }
 

@@ -1,12 +1,12 @@
-// 状态 B：插件 MCP skill 已安装并启用。
-// 证明：导入/安装并启用 e2e-plugin-mcp-ping 插件后，agent 会
-// 1) 把 plugin MCP 工具注册到模型请求 tools 数组；
-// 2) 允许模型在真实对话轮次里调它；
-// 3) chat 出现对应 tool-call block。
-// wdio 启动前已在 <E2E_HOME>/.zcode/cli/plugins/installed_plugins.json 写入带 installPath
-// 的记录，并把 config.json#plugins.enabledPlugins[id] 显式置为 true。
-// （安装型 plugin 的 defaultEnabled=false，所以必须显式打开才能让
-// NodePluginAdapter.resolveEnabled 返回 true。）
+// State B: the plugin MCP skill is installed and enabled.
+// Proof: after importing/installing and enabling the e2e-plugin-mcp-ping plugin, the agent will
+// 1) register the plugin MCP tool into the model request's tools array;
+// 2) allow the model to call it in a real conversation turn;
+// 3) show the corresponding tool-call block in chat.
+// Before wdio starts, a record with installPath has been written to
+// <E2E_HOME>/.zcode/cli/plugins/installed_plugins.json, and config.json#plugins.enabledPlugins[id] has been explicitly set to true.
+// (Installed plugins have defaultEnabled=false, so it must be explicitly turned on for
+// NodePluginAdapter.resolveEnabled to return true.)
 import { clearAppData } from "#e2e/helpers/desktop-app";
 import {
   E2E_REPLY_TOKEN,
@@ -40,7 +40,7 @@ describe("会话区 插件 MCP Skill 生命周期 E2E / 已安装并启用", () 
 
     await prepareV4ConversationE2E();
     await startNewV4Draft();
-    // 新草稿有独立权限选择，必须在目标草稿上设置，不能沿用上一草稿。
+    // A new draft has its own permission selection; it must be set on the target draft, not carried over from the previous one.
     await ensureToolCrossProductFullAccessMode();
 
     const runId = Date.now();
@@ -55,12 +55,12 @@ describe("会话区 插件 MCP Skill 生命周期 E2E / 已安装并启用", () 
     const requestRecord = await findUpstreamRequestContaining(marker, 60000);
     expect(requestRecord).not.toBeNull();
     if (!requestRecord) return;
-    // 强证据：模型请求的 tools 数组里必须有 plugin MCP 工具。
+    // Strong evidence: the model request's tools array must contain the plugin MCP tool.
     expect(captureArtifactAdvertisesToolName(requestRecord.requestJson, PLUGIN_MCP_TOOL_NAME)).toBe(
       true,
     );
 
-    // 快速完成后工具卡片会折叠，复用会展开工作记录的等待器。
+    // The tool card collapses after a quick finish, so reuse the waiter that expands the work log.
     const block = await waitForToolCallBlockByToolName(PLUGIN_MCP_TOOL_NAME, 60000);
     expect(block.exists).toBe(true);
     expect(block.toolName).toBe(PLUGIN_MCP_TOOL_NAME);

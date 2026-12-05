@@ -3,8 +3,12 @@ import { findLatestReadFileState, hashReadFileStateContent } from "./read-file-s
 import type { ReadFileStateEntry, ReadFileStateMap } from "./types.js";
 
 export const READ_FILE_STATE_METADATA_SCHEMA_VERSION = 1;
-// `CreateWorkflow` / `AmendWorkflow` / `FillWorkflowHole`：内联草稿（或 fill 文件）的字节就是模型那次
-// 调用的 `script` 入参，与 Write 同理记作完整视图（handlers/workflow-draft-read-state.ts）。
+// Model-visible result of a Read whose cached view is still fresh. It carries no file body, so the nested AGENTS.md
+// history probe must not treat it as the model having seen the file (context/nested-instructions/history.ts).
+export const FILE_UNCHANGED_STUB =
+  "Wasted call — file unchanged since your last Read. Refer to that earlier tool_result instead.";
+// `CreateWorkflow` / `AmendWorkflow` / `FillWorkflowHole`: bytes from an inline draft (or fill file) are the `script` input from the model's call;
+// like Write, record them as a complete view (handlers/workflow-draft-read-state.ts).
 export type PersistedReadFileStateTool =
   | "Read"
   | "Write"
@@ -32,8 +36,9 @@ export interface PersistedReadFileStateMetadata {
   mtimeMs: number;
   sizeBytes: number;
   /**
-   * 执行器在工具记录快照时取的序号（与写 live 状态在同一个同步步骤里），即 live 的写入顺序；
-   * 只在同一 assistant 内比较。旧记录没有这个字段。
+   * Sequence number taken by the executor when snapshotting the tool record (in the same
+   * synchronous step as the live-state write), i.e. the live write order;
+   * compare only within the same assistant. Legacy records lack this field.
    */
   snapshotIndex?: number;
 }
@@ -57,14 +62,14 @@ export function createReadFileStateMetadata(input: {
   const parsedOutput = ReadOutputSchema.safeParse(input.output);
   if (!parsedOutput.success) return undefined;
   const output = parsedOutput.data;
-  // 只有真实读到内容的结果记录快照；file_unchanged 不记录（见 handlers/read.ts）。
+  // Only results that actually read content record a snapshot; file_unchanged records nothing (see handlers/read.ts).
   if (output.type !== "text") return undefined;
 
   const toolInput = asRecord(input.toolInput);
   const offset = toolInput ? numberField(toolInput, "offset") : undefined;
   const limit = toolInput ? numberField(toolInput, "limit") : undefined;
   const latest = findLatestReadFileState(input.readFileState, output.filePath);
-  // 每个文件只有一条；只有它就是这次请求的视图时才记录，避免把别的视图写进这次的 metadata。
+  // One entry per file; record it only when it is exactly this request's view, to avoid writing a different view into this metadata.
   const entry =
     latest && (latest.offset ?? 1) === (offset ?? 1) && latest.limit === limit ? latest : undefined;
   return createReadFileStateMetadataFromEntry({
@@ -82,8 +87,8 @@ export function createReadFileStateMetadataFromEntry(input: {
   const entry = input.entry;
   if (!entry) return undefined;
   if (entry.mtimeMs === undefined || entry.sizeBytes === undefined || !entry.revisionId) {
-    // resume stale guard 必须恢复文件时间戳和 adapter revision；
-    // 缺 freshness metadata 的历史文件状态不能冒充已读，否则会放过 stale 写入。
+    // The resume stale guard must restore the file timestamp and adapter revision;
+    // historical file state without freshness metadata must not be treated as read, or it could allow a stale write.
     return undefined;
   }
   // 快照只来自刚写入、带正文的 live 记录；冷恢复或 rewind 重建出的只有哈希的记录不会再生成快照。

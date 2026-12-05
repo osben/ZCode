@@ -1,4 +1,4 @@
-/* eslint-disable max-lines -- OAuth 凭据仓储集中维护 ZAI/BigModel 登录镜像 key 边界，拆分会让鉴权事实源更难追踪。 */
+/* eslint-disable max-lines -- Keep OAuth credential storage and the ZAI/BigModel login-mirror key boundary together; splitting it would make the authentication source of truth harder to trace. */
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import type {
@@ -152,8 +152,8 @@ function toOAuthUserProfileFromRawZaiUser(raw: Record<string, unknown>): OAuthUs
   };
 }
 
-/** Host 私有的请求期套餐材料，不作为 App 登录或 Renderer 返回值。 */
-/** Host 内部身份快照，不含套餐选择；仅主业务 JWT 可用于 ZCode 请求。 */
+/** Host-private request-time subscription material; not returned to App login or the Renderer. */
+/** Host internal identity snapshot without subscription selection; only the primary business JWT may be used for ZCode requests. */
 export interface OAuthIdentityMaterial {
   loginProvider: OAuthProviderId;
   zcodeUserId: string;
@@ -181,7 +181,7 @@ export function isSameOAuthAccountMaterial(
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
-/** OAuth 凭据仓储：统一 provider 命名空间 */
+/** OAuth credential repository: unified provider namespace. */
 export class OAuthCredentialRepo {
   private readonly knownProviderIds: OAuthProviderId[];
 
@@ -491,6 +491,7 @@ export class OAuthCredentialRepo {
         throw new Error("OAuth session changed before clearing provider");
       return;
     }
+    // App login restoration uses oauth:* mirrors; active provider is the sole source of truth for mutually exclusive provider domains.
     if (
       !(await this.localStore.updateMany(
         {
@@ -563,7 +564,7 @@ export class OAuthCredentialRepo {
 
     try {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
-      // 兼容本分支早期保存过的 { params, expiresAt } 结构；取消 TTL 后只读取 params。
+      // Support the { params, expiresAt } structure saved earlier on this branch; after removing TTL, read only params.
       const storedParams =
         parsed.params && typeof parsed.params === "object"
           ? (parsed.params as Record<string, unknown>)
@@ -613,6 +614,8 @@ export class OAuthCredentialRepo {
     tokenSet: OAuthTokenSet,
     expected?: Readonly<Record<string, string | null>>,
   ): Promise<boolean> {
+    // Persist the zcode JWT with the token set during the OAuth callback; later balance/runtime code reads it only,
+    // and must not run an ad hoc /oauth/token exchange from the BigModel access token.
     return this.localStore.updateMany(
       {
         [accessTokenKey(provider)]: tokenSet.accessToken,
@@ -658,8 +661,8 @@ export class OAuthCredentialRepo {
       }
 
       if (isZaiOAuthProvider(provider) && typeof parsed === "object" && parsed !== null) {
-        // ZAI user_info 现在按后端 data.user 原样持久化，
-        // 启动恢复时需要从 user_id/name/avatar 重新映射展示字段。
+        // ZAI user_info is now persisted as the backend data.user value as-is,
+        // so startup restoration must map display fields from user_id/name/avatar again.
         const zaiProfile = toOAuthUserProfileFromRawZaiUser(parsed as Record<string, unknown>);
         if (zaiProfile) {
           return zaiProfile;
@@ -677,8 +680,8 @@ export class OAuthCredentialRepo {
     profile: OAuthUserProfile,
     expected?: Readonly<Record<string, string | null>>,
   ): Promise<boolean> {
-    // ZAI 后端返回的 data.user 是后续账号态排查与恢复的源数据，
-    // 之前只保存归一化展示字段会丢失 email/name/avatar 原始结构。
+    // The ZAI backend's data.user is the source data for later account-state troubleshooting and restoration;
+    // storing only normalized display fields previously lost the original email/name/avatar structure.
     const persistProfile =
       isZaiOAuthProvider(provider) && profile.rawProfile ? profile.rawProfile : profile;
 
@@ -737,12 +740,19 @@ export class OAuthCredentialRepo {
       replacements: { [SESSION_REVISION_KEY]: randomUUID() },
     });
     if (!deleted) return;
-    try {
-      await this.onCorruptOAuthSessionCleared?.(this.knownProviderIds);
-    } catch (error) {
-      // 派生模型 provider 清理失败不能阻断 OAuth 损坏态恢复。
-      // 主 OAuth 凭据已经删除，用户必须能回到可重新登录的未登录态。
-      log.warn(undefined, "clear derived provider keys after corrupt OAuth session failed", error);
+    // Derived cleanup (account refresh, network probes) can hang or reject. It must not sit on the
+    // startup restore path, so it runs detached: the caller resolves as signed-out without waiting.
+    // The callback is invoked synchronously inside the executor, so a synchronous throw is also caught.
+    const onCleared = this.onCorruptOAuthSessionCleared;
+    if (!onCleared) {
+      return;
     }
+    void new Promise<void>((resolve) => {
+      resolve(onCleared(this.knownProviderIds));
+    }).catch((error: unknown) => {
+      // Failure to clear a derived model provider must not block recovery from a corrupted OAuth state.
+      // The main OAuth credentials are already deleted, and the user must be able to return to a signed-out state and log in again.
+      log.warn(undefined, "clear derived provider keys after corrupt OAuth session failed", error);
+    });
   }
 }

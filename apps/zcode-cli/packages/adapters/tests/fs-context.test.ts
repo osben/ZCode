@@ -30,7 +30,7 @@ import {
 } from "../src/fs/index.js";
 
 const execFile = promisify(execFileCallback);
-// Bugfix: 这些测试可能从仓库根或 apps/zcode-cli 子工程启动；fixture 路径必须绑定到当前测试文件位置。
+// Bugfix: these tests may run from the repo root or the apps/zcode-cli sub-workspace; fixture paths must be anchored to this test file's location.
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 const GB2312_FIXTURE_PATH = join(TEST_DIR, "..", "..", "..", "tests", "gb2312.js");
 const GB2312_THIS_IS_BYTES = Buffer.from([0xd5, 0xe2, 0xca, 0xc7]);
@@ -873,7 +873,7 @@ describe("Node file and context adapters", () => {
 
       expect(snapshot.envInfo.cwd).toBe(dir);
       expect(snapshot.envInfo.shell).toBe("zsh");
-      // 有 .git 就是仓库，与项目根同一个事实；原来按 git 进程判定，空 .git 被当成"不是仓库"。
+      // A .git directory means repository, the same fact as the project root; the old git-process-based check treated an empty .git as "not a repository".
       expect(snapshot.envInfo.isGitRepository).toBe(true);
       expect(snapshot.userInstructions?.content).toBe("project instructions");
       expect(snapshot.projectContext).toMatchObject({
@@ -1230,9 +1230,10 @@ describe("Node file and context adapters", () => {
       ]);
       const worktree = join(dir, "linked");
       await runGit(dir, ["worktree", "add", "-b", "topic/worktree", worktree]);
-      // 链接工作树切到还没有提交的分支：rev-parse --abbrev-ref HEAD 在这里以 128 退出、
-      // 回退成 HEAD；只有读本工作树符号引用的 symbolic-ref 能得到分支名。
-      // 父仓库仍在有提交的 main 上，结果不能是父仓库的 HEAD。
+      // The linked worktree is on a branch with no commits yet: rev-parse --abbrev-ref HEAD
+      // exits 128 there and falls back to HEAD; only symbolic-ref, which reads this worktree's
+      // symbolic ref, yields the branch name.
+      // The parent repository is still on main with commits; the result must not be the parent's HEAD.
       await runGit(worktree, ["checkout", "--orphan", "topic/unborn-worktree"]);
       const snapshot = await adapter.resolveContextSources({ workingDirectory: worktree });
       expect(snapshot.envInfo.gitBranch).toBe("topic/unborn-worktree");
@@ -1310,6 +1311,88 @@ async function hasGitCli(): Promise<boolean> {
     return false;
   }
 }
+
+describe("byte-limited UTF-8 reads", () => {
+  // Regression: a byte cut inside a multibyte character made UTF-8 validation fail, and detection then decoded the whole
+  // file as GBK. The cut must land on a character boundary and keep the UTF-8 decoding.
+  it("cuts a multibyte file at a character boundary and keeps UTF-8 decoding", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "utf8-cut-"));
+    try {
+      const path = join(dir, "AGENTS.md");
+      // Each character is 3 bytes, so a 16384-byte limit splits one after 5461 whole characters.
+      await writeFile(path, "中".repeat(10_000), "utf8");
+
+      const read = await createNodeFileSystemAdapter().readTextFile({ path, maxBytes: 16_384 });
+
+      expect(read.encoding).toBe("utf8");
+      expect(read.content).toBe("中".repeat(5_461));
+      expect(read.content).not.toContain("\uFFFD");
+      expect(read.bytesRead).toBe(16_383);
+      expect(read.truncated).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  // Regression: the UTF-8 tail trim ran for every byte-limited read. A GBK lead byte at the cut looks like an incomplete
+  // UTF-8 sequence, so the trim dropped a byte the caller explicitly asked to decode as GBK.
+  it("keeps every requested byte when the caller names a legacy encoding", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "utf8-cut-"));
+    try {
+      const path = join(dir, "AGENTS.md");
+      // 16383 ASCII bytes, then the GBK lead byte of 中 (0xD6 0xD0) at the cut position.
+      await writeFile(path, Buffer.concat([Buffer.from("a".repeat(16_383)), Buffer.from([0xd6, 0xd0])]));
+
+      const read = await createNodeFileSystemAdapter().readTextFile({
+        path,
+        maxBytes: 16_384,
+        encoding: "gbk",
+      });
+
+      expect(read.encoding).toBe("gbk");
+      expect(read.bytesRead).toBe(16_384);
+      expect(read.truncated).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("still trims a split UTF-8 tail when the caller names UTF-8", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "utf8-cut-"));
+    try {
+      const path = join(dir, "AGENTS.md");
+      await writeFile(path, "中".repeat(10_000), "utf8");
+
+      const read = await createNodeFileSystemAdapter().readTextFile({
+        path,
+        maxBytes: 16_384,
+        encoding: "utf8",
+      });
+
+      expect(read.encoding).toBe("utf8");
+      expect(read.bytesRead).toBe(16_383);
+      expect(read.content).not.toContain("�");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a byte-aligned ASCII cut at the full limit", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "utf8-cut-"));
+    try {
+      const path = join(dir, "AGENTS.md");
+      await writeFile(path, "a".repeat(20_000), "utf8");
+
+      const read = await createNodeFileSystemAdapter().readTextFile({ path, maxBytes: 16_384 });
+
+      expect(read.content).toHaveLength(16_384);
+      expect(read.bytesRead).toBe(16_384);
+      expect(read.truncated).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 async function runGit(cwd: string, args: string[]): Promise<void> {
   await execFile("git", args, {

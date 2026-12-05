@@ -1,10 +1,11 @@
 /**
- * Trust store 文件 schema 已下沉到 `@zcode/shared/workspace-hook-trust-store-file`
- * 作为单一权威实现（services 层无法依赖 apps 下的 contracts，
- * 只好手写局部校验，导致 UI 与 runtime 对同一损坏文件结论分裂）。
+ * The trust store file schema has moved to `@zcode/shared/workspace-hook-trust-store-file`
+ * as the single authoritative implementation. The services layer cannot depend on contracts
+ * under apps, so it previously had to implement partial validation, causing the UI and runtime
+ * to disagree about the same corrupted file.
  *
- * 此处 re-export 保持 contracts 既有 import 路径（adapters/bootstrap/core 等）
- * 不变。contracts 与 shared 使用同一个 zod 4，contracts 内部的 schema 可以直接组合这些 schema。
+ * Re-export here to preserve existing contracts import paths (adapters/bootstrap/core, etc.).
+ * Contracts and shared use the same zod 4, so schemas inside contracts can compose these schemas directly.
  */
 export {
   WORKSPACE_HOOK_TRUST_STORE_SCHEMA_VERSION,

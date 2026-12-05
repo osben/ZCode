@@ -11,6 +11,7 @@ import {
 } from "@/remote-connection/RemoteConnectionTags.js";
 import {
   DesktopCommandIds,
+  type SourceServerHostKeyPreview,
   type SourceServerInstallPreview,
   type SourceServerOperationLog,
   type SourceServerRunningTask,
@@ -47,8 +48,8 @@ const REMOTE_CONNECTION_PHASES = [
   ["identify", "remote.phase.identify"],
   ["deploy", "remote.phase.deploy"],
   ["handshake", "remote.phase.handshake"],
-  // 修复原因（R8）：带项目目录的连接在握手后还要让远端读取并登记该目录。这一步过去被算进
-  // “启动并检查兼容性”，远端读目录卡住时用户看到的是兼容性检查一直转圈。设备级连接没有这一步。
+  // Bug cause (R8): a connection with a project folder still has the remote read and register that folder after the handshake. This step used to be counted in
+  // "Start and check compatibility", so when the remote folder read hung the user saw the compatibility check spin forever. Device-level connections have no such step.
   ["workspace", "remote.phase.workspace"],
 ] as const;
 
@@ -93,7 +94,7 @@ export function resolveRemoteConnectionPhases(
     const match = /^\[source-server:([^\]]+)\]/u.exec(log.message);
     if (!match) continue;
     const normalized = normalizeRemoteConnectionPhase(match[1]!);
-    // 设备级连接（目录为 /）也会读取目录，但不显示“打开项目目录”；它的结果归到最后一步。
+    // A device-level connection (folder /) also reads a folder, but does not show "Open project folder"; its result is attributed to the last step.
     const phaseIndex = phaseList.findIndex(
       ([key]) =>
         key === (normalized === "workspace" && !includeWorkspace ? "handshake" : normalized),
@@ -105,7 +106,7 @@ export function resolveRemoteConnectionPhases(
   // 修复原因：成功连接后 publish-online 不是 Renderer 日志流的可靠终结事件，
   // 仅按日志推断会出现顶部已连接但阶段轨永久停在握手中的状态。连接 session ready
   // 是同一条连接流程的权威终态；没有错误阶段时用它完成最终阶段，不改变连接中的日志进度。
-  // 带项目目录时，Source 上线（publish-online）之后还有“打开项目目录”，只有窗口连接 ready 才算完成。
+  // With a project folder, "Open project folder" still follows the Source going online (publish-online); only the window connection being ready counts as complete.
   const connectionReady =
     (options.connectionReady === true ||
       (!includeWorkspace &&
@@ -147,7 +148,7 @@ export function resolveRemoteOperationProgress(
   // 说明该操作已结束，按尚无日志展示，等下一次尝试由 Host 替换日志。
   const tail = allLogs.at(-1);
   const logs = tail && (tail.phase === "ready" || tail.level === "error") ? [] : allLogs;
-  // Source 的操作日志在上线（ready）时结束，不含“打开项目目录”；设备进度固定为四步。
+  // The Source operation logs end when it goes online (ready) and do not include "Open project folder"; the device progress is fixed at four steps.
   const phaseList = remoteConnectionPhases(false);
   let index = 0;
   for (const log of logs) {
@@ -250,6 +251,7 @@ export function RemoteConnectionConnectingStep({
   upgradeTarget,
   loading,
   installConfirmation,
+  hostKeyTrust,
   target,
   recognizedDeviceName,
   profileName,
@@ -275,7 +277,7 @@ export function RemoteConnectionConnectingStep({
   backToDevicesLabel,
   workspacePath,
 }: {
-  /** 本次连接要打开的远端项目目录；有值时显示“打开项目目录”这一步。 */
+  /** The remote project folder this connection opens; when set, the "Open project folder" step is shown. */
   workspacePath?: string;
   forceUpdate?: { tasks?: SourceServerRunningTask[]; onConfirm: () => void; onCancel: () => void };
   credentials?: {
@@ -301,6 +303,13 @@ export function RemoteConnectionConnectingStep({
     onConfirm: () => void;
     onCancel: () => void;
   };
+  /** Unknown SSH host key waiting for the user's decision (specs/ssh-host-key-verification.md). */
+  hostKeyTrust?: {
+    preview: SourceServerHostKeyPreview;
+    busy?: boolean;
+    onConfirm: () => void;
+    onCancel: () => void;
+  };
   target?: RemoteTarget | null;
   recognizedDeviceName?: string;
   profileName?: string;
@@ -314,12 +323,12 @@ export function RemoteConnectionConnectingStep({
   /** 向导持有的更新处于本机阶段，「取消连接」可用（R3 §6.3）；只在 upgradeLoading 时生效。 */
   updateCancelable?: boolean;
   onUpgrade?: () => void;
-  /** 远端被旧版 Desktop 显式切回时被替换的版本；向导据此等待用户确认更新。 */
+  /** The version the remote was explicitly switched back from by an older Desktop; the wizard waits for the user to confirm the update. */
   downgradedFrom?: string;
-  /** Desktop 较旧时可把远端切换到的本机版本。 */
+  /** The local version an older Desktop can switch the remote to. */
   downgradeVersion?: string;
   onDowngrade?: () => void;
-  /** 「重新安装远端服务」（RDRI-01）；只在连接失败时显示，可用规则由向导按同一 helper 决定。 */
+  /** "Reinstall remote service" (RDRI-01); shown only on connection failure; the wizard decides availability with the same helper. */
   onReinstall?: () => void;
   connectionReady?: boolean;
   cancelled?: boolean;
@@ -341,11 +350,12 @@ export function RemoteConnectionConnectingStep({
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [loading]);
-  const waitingPhase = credentials
-    ? "channel"
-    : installConfirmation || forceUpdate
-      ? "deploy"
-      : undefined;
+  const waitingPhase =
+    credentials || hostKeyTrust
+      ? "channel"
+      : installConfirmation || forceUpdate
+        ? "deploy"
+        : undefined;
   const phases = resolveRemoteConnectionPhases(logs, {
     connectionReady,
     includeWorkspace: Boolean(workspacePath),
@@ -391,17 +401,19 @@ export function RemoteConnectionConnectingStep({
       ? "needs-upgrade"
       : upgradeLoading
         ? "updating"
-        : installConfirmation
-          ? "needs-install"
-          : loading
-            ? "bootstrapping"
-            : upgradeRequired
-              ? "needs-upgrade"
-              : errorMessage
-                ? "failed"
-                : connectionReady
-                  ? "online"
-                  : "absent",
+        : hostKeyTrust
+          ? "pending"
+          : installConfirmation
+            ? "needs-install"
+            : loading
+              ? "bootstrapping"
+              : upgradeRequired
+                ? "needs-upgrade"
+                : errorMessage
+                  ? "failed"
+                  : connectionReady
+                    ? "online"
+                    : "absent",
     errorCode: credentials && !errorCode ? "credentials-required" : errorCode,
     error: rawError ?? errorMessage,
     upgradeTarget,
@@ -431,8 +443,8 @@ export function RemoteConnectionConnectingStep({
       return;
     }
 
-    // 日志持续追加会推高 scrollHeight，无条件写 scrollTop 会把向上查看历史日志的用户拉回底部。
-    // 这里只在用户原本贴底时继续跟随最新日志。
+    // Log appends keep raising scrollHeight; writing scrollTop unconditionally would pull a user reading older logs back to the bottom.
+    // Only keep following the newest logs when the user was already pinned to the bottom.
     if (
       scrollRemoteConnectionLogsToLatestIfFollowing(container, shouldFollowLatestLogRef.current)
     ) {
@@ -441,8 +453,8 @@ export function RemoteConnectionConnectingStep({
   }, [logs.length, latestLogId, latestLogTimestamp]);
 
   const handleOpenFeedback = async () => {
-    // 入口草稿曾显式关闭日志，覆盖表单默认值，导致连接反馈只有正文而没有诊断附件。
-    // 新反馈统一默认开启，用户仍可在表单中取消勾选；正文保留脱敏连接日志。
+    // The entry draft once explicitly turned logs off, overriding the form default, so connection feedback had the body but no diagnostic attachment.
+    // New feedback now defaults to on; users can still uncheck it in the form. The body keeps the redacted connection log.
     openFeedbackSubmit({
       title:
         errorMessage.slice(0, 80) ||
@@ -457,6 +469,57 @@ export function RemoteConnectionConnectingStep({
       screenshots: [],
     });
   };
+
+  const hostKeyTrustPanel = hostKeyTrust ? (
+    // Same neutral in-stage panel as the install confirmation; the decision belongs to the SSH channel stage.
+    <div
+      data-testid="remote-host-key-trust"
+      className="mt-2 flex items-start gap-3 rounded-sm border border-border bg-background px-3.5 py-3 text-ui-sm text-foreground"
+    >
+      <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" />
+      <div className="min-w-0 flex-1 space-y-2">
+        <p className="font-medium">{intl.formatMessage({ id: "remote.hostKeyTrustTitle" })}</p>
+        <p className="text-ui-xs text-remote-foreground-muted">
+          {intl.formatMessage({ id: "remote.hostKeyTrustDescription" })}
+        </p>
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-ui-xs">
+          <dt className="text-remote-foreground-muted">
+            {intl.formatMessage({ id: "remote.hostKeyType" })}
+          </dt>
+          <dd className="font-mono" data-testid="remote-host-key-type">
+            {hostKeyTrust.preview.keyType}
+          </dd>
+          <dt className="text-remote-foreground-muted">
+            {intl.formatMessage({ id: "remote.hostKeyFingerprint" })}
+          </dt>
+          <dd className="break-all font-mono" data-testid="remote-host-key-fingerprint">
+            {hostKeyTrust.preview.fingerprint}
+          </dd>
+        </dl>
+        <div className="flex flex-wrap gap-2 pt-1">
+          <Button
+            type="button"
+            size="sm"
+            data-testid="remote-host-key-trust-confirm"
+            disabled={hostKeyTrust.busy}
+            onClick={hostKeyTrust.onConfirm}
+          >
+            {intl.formatMessage({ id: "remote.hostKeyTrustConfirm" })}
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-testid="remote-host-key-trust-cancel"
+            disabled={hostKeyTrust.busy}
+            onClick={hostKeyTrust.onCancel}
+          >
+            {intl.formatMessage({ id: "common.cancel" })}
+          </Button>
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   const installPanel = installConfirmation ? (
     // 安装确认是阶段内的中性信息面板，圆角比所属阶段行低一级。
@@ -609,8 +672,8 @@ export function RemoteConnectionConnectingStep({
                 else if (presentation.primaryAction === "update-desktop")
                   void platform.executeDesktopCommand(DesktopCommandIds.CheckForUpdates);
                 else if (presentation.primaryAction === "update-server" && onUpgrade) onUpgrade();
-                // Bug 原因：等待安装确认时，这个按钮显示“安装并连接”，旧逻辑却落到不带确认的
-                // onRetry，再次得到“需要确认安装”。有安装确认时执行与安装面板相同的确认动作。
+                // Bug cause: while waiting for install confirmation this button shows "Install and connect", but the old logic fell through to an onRetry without confirmation,
+                // which again produced "install confirmation needed". With an install confirmation pending it runs the same confirm action as the install panel.
                 else if (presentation.primaryAction === "install" && installConfirmation)
                   installConfirmation.onConfirm();
                 else if (
@@ -868,6 +931,7 @@ export function RemoteConnectionConnectingStep({
                       })}
                     </p>
                   ) : null}
+                  {phase.key === "channel" ? hostKeyTrustPanel : null}
                   {phase.key === "deploy" ? installPanel : null}
                   {phase.key === "deploy" && forceUpdate ? (
                     <div className="mt-2 space-y-2 rounded-sm bg-warning-surface p-3 text-warning-surface-foreground">

@@ -116,7 +116,7 @@ export async function writeTextFileAtomicallyWithRetry(
     try {
       await rm(temporaryPath, { force: true });
     } catch {
-      // 清理临时文件失败不能覆盖真正的写入错误；下次启动会使用新的唯一临时文件。
+      // Failure to remove the temporary file must not override the actual write error; the next start uses a new unique temporary file.
     }
     throw error;
   }
@@ -131,7 +131,7 @@ function setRetryAttempts(error: unknown, attempts: number): void {
       writable: true,
     });
   } catch {
-    // 某些第三方错误对象可能被冻结；此时日志退回 attempts=1，不改变原始异常。
+    // Some third-party error objects may be frozen; in that case, log attempts=1 without changing the original exception.
   }
 }
 

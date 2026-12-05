@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- One switcher surface: trigger, list with occupancy hints, and the create dialog wiring share one component; split by view when it grows further. */
 import {
   createContext,
   useContext,
@@ -26,6 +27,7 @@ import {
   GitBranchSwitchAssistDialog,
 } from "@/git-branch-switcher/GitBranchDialogs.js";
 import { GitGraphDialog } from "@/git-graph/GitGraphDialog.js";
+import { runAfterBranchSwitchGuard } from "@/gitBranchSwitchGuard.js";
 import { useGitBranchSwitcher } from "@/hooks/useGitBranchSwitcher.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import {
@@ -54,6 +56,24 @@ interface GitBranchSwitcherProps {
   popoverSide?: "top" | "bottom" | "left" | "right";
   avoidPopoverCollisions?: boolean;
   showFooterActions?: boolean;
+  /**
+   * Draft intent mode (specs/composer-branch-switcher-semantics.md §1): selecting a branch issues
+   * no git call — it records the caller's intent (applied at send). The trigger reflects the
+   * chosen branch and the menu footer notes it applies on send.
+   */
+  selectionIntent?: {
+    branchName: string | null;
+    onSelect: (branchName: string) => void;
+  };
+  /**
+   * Switch guard (spec §2): awaited before a real switch; resolving false cancels it. Used by the
+   * status-panel switcher to confirm with the affected active tasks.
+   */
+  beforeSwitch?: (targetBranchName: string) => Promise<boolean>;
+  /** Disables the trigger (e.g. the worktree setup intent owns the branch while active). */
+  disabled?: boolean;
+  /** Native tooltip for the disabled trigger explaining why. */
+  triggerTitle?: string;
 }
 
 type GitBranchActionsHostProps = Pick<
@@ -150,6 +170,10 @@ function GitBranchSwitcherView({
   popoverSide = "top",
   avoidPopoverCollisions = true,
   showFooterActions = true,
+  selectionIntent,
+  beforeSwitch,
+  disabled,
+  triggerTitle,
 }: GitBranchSwitcherProps & { controller: BranchController; mode: "all" | "trigger" | "dialogs" }) {
   const { intl, locale } = useZCodeIntl();
   const numberFormatter = useMemo(() => new Intl.NumberFormat(locale), [locale]);
@@ -171,6 +195,7 @@ function GitBranchSwitcherView({
     branchesResult,
     loadingBranches,
     mutationPending,
+    worktreeOccupancy,
     switchBranch,
     createBranchAndSwitch,
     openSwitchCommitDialog,
@@ -180,7 +205,7 @@ function GitBranchSwitcherView({
 
   const isVisible = gitSummary.isGitAvailable && gitSummary.isRepository;
   const displayedCurrentBranchName = branchesResult?.currentBranchName ?? gitSummary.branchName;
-  const triggerLabel = useMemo(
+  const checkoutTriggerLabel = useMemo(
     () =>
       resolveGitBranchTriggerLabel({
         headRefType: gitSummary.headRefType,
@@ -190,13 +215,15 @@ function GitBranchSwitcherView({
       }),
     [displayedCurrentBranchName, gitSummary.headRefType, intl],
   );
+  // Draft intent mode: the trigger shows the chosen branch (the future chat's branch), not the
+  // checkout state.
+  const triggerLabel = selectionIntent?.branchName ?? checkoutTriggerLabel;
   const currentBranchDirtyLabel = useMemo(
     () =>
       dirtyFileCount > 0
-        ? intl.formatMessage(
-            { id: "git.branchSwitcher.currentDirty" },
-            { count: numberFormatter.format(dirtyFileCount) },
-          )
+        ? intl.formatPlural({ id: "git.branchSwitcher.currentDirty" }, dirtyFileCount, {
+            count: numberFormatter.format(dirtyFileCount),
+          })
         : null,
     [dirtyFileCount, intl, numberFormatter],
   );
@@ -271,14 +298,14 @@ function GitBranchSwitcherView({
                 type="button"
                 variant="ghost"
                 size={"default"}
-                disabled={mutationPending}
-                title={renderTriggerLabel ? triggerLabel : undefined}
+                disabled={disabled || mutationPending}
+                title={disabled ? triggerTitle : renderTriggerLabel ? triggerLabel : undefined}
                 aria-label={intl.formatMessage({
                   id: "git.branchSwitcher.trigger.ariaLabel",
                 })}
                 className={cn(
                   "min-w-0 rounded-full text-ui-base/relaxed",
-                  // Bugfix: 手机远控聊天页底部空间很窄，分支名会挤压输入工具栏；远控模式只保留图标入口。
+                  // Bugfix: The bottom area of the mobile remote-control chat page is narrow, and branch names crowd the input toolbar. Keep only the icon entry in remote-control mode.
                   compactForRemoteControl ? "size-8 px-0" : "max-w-full pl-3 pr-2",
                   triggerClassName,
                 )}
@@ -317,8 +344,8 @@ function GitBranchSwitcherView({
               onOpenAutoFocus={(event) => {
                 event.preventDefault();
                 if (isCoarseTouchDevice()) {
-                  // 手机触控设备打开分支列表时，自动聚焦搜索框会拉起系统键盘遮挡列表。
-                  // 移动端保留触发器焦点，用户需要搜索时再手动点输入框；桌面端继续自动进入搜索。
+                  // On mobile touch devices, automatically focusing the search box when opening the branch list brings up the system keyboard and obscures the list.
+                  // Keep focus on the trigger on mobile until users tap the input to search; continue focusing search automatically on desktop.
                   return;
                 }
 
@@ -371,16 +398,33 @@ function GitBranchSwitcherView({
                   >
                     {(branchesResult?.branches ?? []).map((branch) => {
                       const isCurrent = branch.name === displayedCurrentBranchName;
+                      // Git refuses to check out a branch checked out in another worktree; the hint names it.
+                      const occupiedDirectory = worktreeOccupancy.get(branch.name);
+                      const branchHint =
+                        (isCurrent && currentBranchDirtyLabel) ||
+                        (occupiedDirectory !== undefined &&
+                          intl.formatMessage(
+                            { id: "git.branchSwitcher.checkedOutIn" },
+                            { directory: occupiedDirectory },
+                          )) ||
+                        null;
                       return (
                         <CommandItem
                           key={branch.name}
                           value={branch.name}
                           data-checked={isCurrent ? "true" : undefined}
                           data-branch-current={isCurrent ? "true" : undefined}
-                          disabled={mutationPending}
+                          disabled={mutationPending || occupiedDirectory !== undefined}
                           className={cn("items-start gap-3 rounded-lg px-3 py-2 text-ui-base")}
                           onSelect={() => {
-                            void switchBranch(branch.name);
+                            if (selectionIntent) {
+                              setOpen(false);
+                              selectionIntent.onSelect(branch.name);
+                              return;
+                            }
+                            void runAfterBranchSwitchGuard(beforeSwitch, branch.name, () =>
+                              switchBranch(branch.name),
+                            );
                           }}
                         >
                           <GitBranchIcon className="mt-0.5 size-4 text-foreground-subtle" />
@@ -388,9 +432,9 @@ function GitBranchSwitcherView({
                             <div className="truncate text-ui-base font-medium text-foreground">
                               {branch.name}
                             </div>
-                            {isCurrent && currentBranchDirtyLabel ? (
+                            {branchHint ? (
                               <p className="pt-0.5 text-ui-base text-foreground-subtle">
-                                {currentBranchDirtyLabel}
+                                {branchHint}
                               </p>
                             ) : null}
                           </div>
@@ -402,6 +446,11 @@ function GitBranchSwitcherView({
               </Command>
               {showFooterActions ? (
                 <div className="border-t border-border p-1">
+                  {selectionIntent ? (
+                    <p className="px-3 py-1.5 text-ui-xs text-foreground-subtle">
+                      {intl.formatMessage({ id: "git.branchSwitcher.appliesOnSend" })}
+                    </p>
+                  ) : null}
                   <Button
                     type="button"
                     variant="ghost"
@@ -456,7 +505,7 @@ function GitBranchSwitcherView({
               setCreateBranchName("");
             }}
             onSubmit={() => {
-              void createBranchAndSwitch();
+              void runAfterBranchSwitchGuard(beforeSwitch, createBranchName, createBranchAndSwitch);
             }}
           />
 

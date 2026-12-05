@@ -116,7 +116,7 @@ export function appendPluginSourceCleanupError(
   if (cleanupError === undefined || !(primaryError instanceof Error)) return primaryError;
   const cleanupMessage =
     cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
-  // 临时目录删除失败只能作为附加诊断，不能覆盖下载、校验或解压的原始错误。
+  // Failure to remove the temporary directory is only an additional diagnostic; it must not replace the original download, verification, or extraction error.
   primaryError.message = `${primaryError.message}; plugin source cleanup also failed: ${cleanupMessage}`;
   return primaryError;
 }

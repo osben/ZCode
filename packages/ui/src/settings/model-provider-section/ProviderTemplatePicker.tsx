@@ -112,7 +112,7 @@ export function ProviderTemplatePicker({
                 const label = resolveProviderTemplateName(
                   template.templateId,
                   template,
-                  // Provider 模板名只有中英两套。
+                  // Provider template names only exist in Chinese and English.
                   toZhOrEnLocale(locale),
                 );
                 return (

@@ -146,7 +146,7 @@ export function WorkspaceHeader({
   allowOpenWorkspace?: boolean;
 }) {
   const [selectedEditor, setSelectedEditor] = useState<EditorInfo | null>(null);
-  // Linux 与 Windows 共用内联窗控，不再预留旧悬浮窗控的标题栏区域。
+  // Linux and Windows share inline window controls, so do not reserve title-bar space for the old floating controls.
   const usesInlineWindowControls = Boolean(isWindowsDesktop || (isDesktop && !isMacDesktop));
   const headerWindowControlsPaddingClass = resolveTopOverlayLeadingPaddingClass({
     isSidebarVisible,
@@ -229,6 +229,7 @@ export function WorkspaceHeader({
           user={user}
           readOnlyReason={readOnlyReason}
           workspaceAbsPath={workspaceAbsPath}
+          executionWorktreePath={resolvedActiveTaskMeta?.executionWorktree?.path}
           workspaceIdentity={workspaceIdentity}
           remoteSessionId={remoteSessionId}
           remoteTarget={remoteTarget}
@@ -242,7 +243,7 @@ export function WorkspaceHeader({
           simplifyForNarrowRemote={simplifyForNarrowRemote}
           hideHelpMenu={false}
           showWindowControls={usesInlineWindowControls}
-          // 面板操作按钮沿用 macOS 紧凑样式，Windows/Linux 窗控跟随最右侧 Header。
+          // Keep the compact macOS style for panel actions; on Windows/Linux, window controls follow the rightmost part of the Header.
           onSelectedEditorChange={setSelectedEditor}
         />
       </div>

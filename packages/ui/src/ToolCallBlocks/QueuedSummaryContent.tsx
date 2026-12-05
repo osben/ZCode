@@ -144,8 +144,8 @@ function AnimatedSummaryContent({ content }: { content: SummaryContentSnapshot }
       const queue = queuedContentRef.current;
       const existingIndex = queue.findIndex((item) => item.key === snapshot.key);
       if (existingIndex >= 0) {
-        // 文件摘要正在等待播放时，持续到达的 diff 只更新同一快照，不能因为 key 去重
-        // 留下最早的 +N/-N，也不能为每次数值变化新增整条滚动项。
+        // While a file summary is queued for display, incoming diffs update the same snapshot; key deduplication must not
+        // preserve the earliest +N/-N, nor should each value change add a full scrolling item.
         const nextQueue = [...queue];
         nextQueue[existingIndex] = snapshot;
         queuedContentRef.current = nextQueue;
@@ -157,8 +157,8 @@ function AnimatedSummaryContent({ content }: { content: SummaryContentSnapshot }
         return;
       }
 
-      // 摘要滚动总共只能有三格：当前显示、下一条、可插队条。
-      // queuedContentRef 只保存后两格；第二条不能被覆盖，新摘要只能替换第三格。
+      // The summary scroller can have only three slots total: currently displayed, next, and an interruptible item.
+      // queuedContentRef stores only the latter two; never overwrite the second slot, and let new summaries replace only the third.
       queuedContentRef.current = [queue[0]!, snapshot].slice(0, SUMMARY_ROLL_MAX_PENDING);
     };
     const promote = (snapshot: SummaryContentSnapshot) => {
@@ -172,8 +172,8 @@ function AnimatedSummaryContent({ content }: { content: SummaryContentSnapshot }
         animationTimerRef.current = null;
         const queuedContent = queuedContentRef.current;
         const timerDrift = getCurrentTimestamp() - expectedTimerAt;
-        // 主线程繁忙时 timeout 会晚到；如果继续逐条补播旧摘要，
-        // 用户会在卡顿恢复后看到过期状态排队播放，体感上会更卡。
+        // A timeout may arrive late when the main thread is busy; if old summaries continue playing one by one,
+        // users see stale states queued up after the stall clears, making the UI feel even more sluggish.
         const nextQueue = resolveQueuedSummaryPlaybackQueue(queuedContent, timerDrift);
         const [nextQueued, ...restQueued] = nextQueue;
         if (!nextQueued) {
@@ -186,8 +186,9 @@ function AnimatedSummaryContent({ content }: { content: SummaryContentSnapshot }
     };
     const nextContent = content;
     if (displayedContentRef.current.key === nextContent.key) {
-      // 同一摘要的正文与计数直接由输入派生，不能再 setState；外层组头也会逐 token 更新。
-      // 仅在提交后保存最后显示的快照，下一项排队时仍能冻结当前项的最新内容。
+      // Body text and counts of the same summary derive straight from the input, so no setState here; the outer group
+      // header also updates per token. Only keep the last displayed snapshot after commit, so the current item's latest
+      // content still freezes when the next item queues.
       displayedContentRef.current = nextContent;
       return;
     }
@@ -232,8 +233,8 @@ function AnimatedSummaryContent({ content }: { content: SummaryContentSnapshot }
           {renderedContent.secondaryText}
         </motion.span>
       </AnimatePresence>
-      {/* 修复原因：Changes 的 diff count 必须与文件摘要属于同一排队快照，
-          但数字自身继续用 FlipMetricValue 独立翻动，不能跟整条摘要一起纵向滚走。 */}
+      {/* Reason for the fix: The Changes diff count must come from the same queued snapshot as the file summary,
+          but the number should keep animating independently with FlipMetricValue rather than scrolling vertically with the whole summary. */}
       {renderedContent.trailingText}
     </span>
   );

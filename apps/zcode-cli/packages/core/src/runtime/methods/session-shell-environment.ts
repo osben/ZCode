@@ -108,9 +108,8 @@ function refreshPreConversationShellContext(
     return;
   }
 
-  // deferred draft 是隐藏预热态，首发前刷新 shell 时还没有真实
-  // conversation message。此时应把 session-start # Environment 一并刷新，
-  // 避免模型看到的 Shell 和 Bash 实际执行 shell 不一致。
+  // A deferred draft is a hidden prewarm state with no real conversation message before the first send.
+  // When refreshing the shell then, also refresh session-start # Environment so the Shell shown to the model matches the shell Bash actually executes.
   runtime.config.envInfo = applySessionShellToEnvInfo(runtime.config.envInfo, selection);
   runtime.contextSourceSnapshot = {
     ...runtime.contextSourceSnapshot,

@@ -192,11 +192,12 @@ function candidateFromToolPart(
   const input = asRecord(part.state.input);
   const stateMetadata = "metadata" in part.state ? asRecord(part.state.metadata) : {};
   const metadata = { ...asRecord(part.metadata), ...stateMetadata };
-  // 修复原因（2026-11-10）：原来按启动回执前缀判断后台启动、用正则从回执文本里取 agentId 与 output_file；
-  // 文本格式会变、超长会被截断，父代理没有 Read / Bash 时回执不带 output_file 行。现在结算把身份与后台
-  // 启动事实写进 part.metadata（agentId / childSessionId / outputFile 一起写，后台再加 background），先读它们。
-  // 修复原因（2026-11-11，!3624 评审 CR-01）：升级前写下的旧 part 没有这些字段，只读结构化字段时旧 Agent
-  // 在子会话目录里不再列出；没有这些字段时按原来的逻辑读回执文本，与之前一模一样。
+  // Fix reason (2026-11-10): the code used to detect a background launch by the launch-acknowledgement prefix and used a regex to pull agentId and
+  // output_file out of the acknowledgement text. The text format changes, long text is truncated, and when the parent agent has no Read / Bash
+  // the acknowledgement carries no output_file line. Settlement now writes the identity and the background launch fact into part.metadata
+  // (agentId / childSessionId / outputFile together, plus background for background runs), and those are read first.
+  // Fix reason (2026-11-11, !3624 review CR-01): older parts written before the upgrade lack these fields, and reading only structured fields
+  // would stop listing old Agents in the child-session directory; without these fields, read the acknowledgement text with the original logic, exactly as before.
   const legacyReceipt = !hasStructuredSubagentFacts(part.metadata);
   const agentId = legacyReceipt
     ? (stringField(output ?? {}, "agentId") ??
@@ -312,8 +313,9 @@ function lastChildOutcome(messages: readonly MessageWithParts[] | undefined): {
   const assistantMessages = messages.filter((message) => message.info.role === "assistant");
   const last = assistantMessages.at(-1);
   if (!last || last.info.role !== "assistant") return {};
-  // stream recovery 作废的半截 assistant 带 error 落盘，但子会话紧接着会从锚点
-  // 重发；它是最后一条只说明恢复仍在进行或进程已退出，都不是「子会话失败」的终态。
+  // Stream recovery may persist a partial assistant message with an error, but the child session
+  // immediately resends from the anchor. If it is the last message, that only means recovery is
+  // still in progress or the process exited; neither is a terminal "child session failed" state.
   if (last.info.error && last.info.error.name === STREAM_RECOVERY_DISCARDED_ERROR_NAME) {
     return {};
   }
@@ -331,9 +333,10 @@ function lastChildOutcome(messages: readonly MessageWithParts[] | undefined): {
     ...(text || errorSummary ? { summary: text || errorSummary } : {}),
     ...(errorName
       ? { status: CANCELLATION_PATTERN.test(errorName) ? "cancelled" : "failed" }
-      : // Bug 根因：assistant 发出 tool call 后，该 model step 也会写 completed/finish；
-        // 但 child session 仍在执行 Bash 等工具，不能把“本轮结束”当成“子会话终态”。
-        // 只有不含 tool part 的最终 assistant message 才能提供成功 outcome。
+      : // Bug root cause: after the assistant emits a tool call, the model step also writes
+        // completed/finish, but the child session is still executing tools such as Bash. Do not
+        // treat "this turn ended" as "the child session is terminal." Only a final assistant
+        // message without a tool part can provide a successful outcome.
         !hasToolRound && (last.info.time.completed || last.info.finish)
         ? { status: "success" }
         : {}),
@@ -394,15 +397,16 @@ function runningStatus(input: {
   }
   if (input.childProjection?.status === "waiting") return "waiting";
   if (input.childProjection?.status === "running") return "running";
-  // async Agent 的父 tool part 在 launch ACK 后立即标成 completed，
-  // partial parent projection 又可能暂时不带仍运行的 background task。此时仅按
-  // tool part 会把 child 误判为 ended，并在 cold seed 时清空 V4 running 行。
-  // child 还没有终态输出、spawn relation 也没有 stop 时，后台启动事实本身
-  // 是可恢复的 running 事实；真实终态仍由 background/child projection/outcome 优先。
-  // 修复原因：这里原来读原始输入的 run_in_background === true。Agent 总在后台运行后输入里没有
-  // 这个字段，冷启动 seed 时运行中的后台子代理被判为已结束；现在读结构化的后台启动事实。
-  // 已知且接受的边界：启动回执返回前的毫秒级窗口里 launchAcknowledged 仍为 false，此时交给下面的
-  // 父 projection 判断；旧逻辑在这个窗口会把启动失败也判成 running。
+  // The parent tool part for an async Agent is marked completed immediately after the launch ACK,
+  // and a partial parent projection may temporarily omit the still-running background task. Looking
+  // only at the tool part would then misclassify the child as ended and clear its V4 running row
+  // during cold seeding. If the child has no terminal output and the spawn relation has not stopped,
+  // the background launch fact itself is a recoverable running fact. Actual terminal state from the
+  // background/child projection/outcome takes precedence.
+  // Fix reason: this used to read run_in_background === true from the raw input. Once Agents always run in the background that field is
+  // absent from the input, so a running background subagent was judged ended when cold start seeded; the structured background launch fact is read now.
+  // Known and accepted boundary: in the millisecond window before the launch acknowledgement returns, launchAcknowledged is still false and the decision
+  // is left to the parent projection below; the old logic judged a failed launch as running in that window.
   if (
     input.candidate.launchAcknowledged &&
     input.background === undefined &&

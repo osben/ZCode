@@ -10,12 +10,12 @@ export const providerProvisioningTriggerSchema = z.enum([
   "configured-default",
   "account-settings",
   "credential",
-  // 数据同步页「模型提供商」分类在最近一次失败后由用户触发的重试；只有 Main 协调器发出。
+  // User-triggered retry after the latest failure of the "Model providers" category on the data-sync page; emitted only by the Main coordinator.
   "user-retry",
 ]);
 export type ProviderProvisioningTrigger = z.infer<typeof providerProvisioningTriggerSchema>;
 
-/** Provisioning 中允许跨 Environment 传输的凭据类别。 */
+/** Credential categories allowed to move across Environments during Provisioning. */
 export const providerProvisioningCredentialScopeSchema = z.enum([
   "oauth-session",
   "account-provider",
@@ -25,13 +25,13 @@ export type ProviderProvisioningCredentialScope = z.infer<
   typeof providerProvisioningCredentialScopeSchema
 >;
 
-/** 仅供校验 schema v1 旧信封；新 Source 不导出、新 Target 不应用这些历史 Key。 */
+/** Only for validating legacy schema v1 envelopes; new Sources do not export and new Targets do not apply these historical Keys. */
 export function isProviderProvisioningAccountCredentialKey(key: string): boolean {
   const normalized = key.trim();
   return normalized === key && /^account-provider:.+:api-key$/.test(normalized);
 }
 
-/** Personal Config 的 Envelope；具体字段由 @zcode/provider 在目标 Environment 再校验。 */
+/** Envelope for Personal Config; @zcode/provider validates the specific fields again in the target Environment. */
 export const providerProvisioningPersonalConfigSchema = z
   .object({
     providerConfigRules: z.object({ providerRules: z.array(z.unknown()) }).strict(),
@@ -75,7 +75,8 @@ export type ProviderProvisioningCredentialEntry = z.infer<
 
 export const providerProvisioningEnvelopeSchema = z
   .object({
-    // v3 整组携带国内/关联会话；旧 Target 必须在任何写入前拒绝未知版本。
+    // In v2, a missing account Key no longer means deletion; old Targets must reject the envelope before any write.
+    // v3 carries the domestic/related sessions as one group; old Targets must reject unknown versions before any write.
     schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3)]),
     syncId: nonEmptyString,
     personalConfig: providerProvisioningPersonalConfigSchema,
@@ -92,7 +93,7 @@ export const providerProvisioningEnvelopeSchema = z
 
 export type ProviderProvisioningEnvelope = z.infer<typeof providerProvisioningEnvelopeSchema>;
 
-/** 跨进程只透传固定阶段码，不能把远端自由文本作为可公开诊断信息。 */
+/** Only fixed phase codes cross processes; remote free text must not become publicly visible diagnostic information. */
 export const providerProvisioningErrorCodeSchema = z.enum([
   "source-read-failed",
   "target-call-failed",
@@ -106,17 +107,17 @@ export const providerProvisioningErrorCodeSchema = z.enum([
 ]);
 export type ProviderProvisioningErrorCode = z.infer<typeof providerProvisioningErrorCodeSchema>;
 
-/** Host 保存本地 Source 后通知 Main 的触发源；首次上线与用户重试只由 Main 协调器自己产生。 */
+/** Trigger sources by which the Host notifies Main after saving a local Source; first online and user retry are produced only by the Main coordinator itself. */
 export type ProviderProvisioningSourceTrigger = Exclude<
   ProviderProvisioningTrigger,
   "environment-online" | "user-retry"
 >;
 
 /**
- * Main 协调器按 lane（Environment key）在内存中保留的最近一次执行结果，按 sourceServerId 查询。
- * 只在本机 Main → Host → Renderer 之间流转，不持久化，不进入远程 workspace RPC 合同与手机白名单。
- * - `none`：该设备没有已注册的 lane（本机没有打开该设备上的项目），不下发也不能重试。
- * - `present`：有 lane；`running` 为当前是否有 drain 在执行；`lastResult` 只含时间、结果与固定阶段码，不含 Secret。
+ * The Main coordinator's in-memory record of the latest execution result per lane (Environment key), queried by sourceServerId.
+ * It flows only between local Main → Host → Renderer; it is not persisted and does not enter remote workspace RPC contracts or the mobile whitelist.
+ * - `none`: no registered lane on that device (no project from that device open locally); nothing to push and nothing to retry.
+ * - `present`: a lane exists; `running` tells whether a drain is executing; `lastResult` contains only time, outcome, and a fixed stage code — never a Secret.
  */
 export const providerProvisioningLaneStatusSchema = z.discriminatedUnion("lane", [
   z.object({ lane: z.literal("none") }).strict(),

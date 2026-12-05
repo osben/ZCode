@@ -152,6 +152,14 @@ interface MergeInput {
   target?: SessionGoal | null;
 }
 
+function isExternalAgentContextResetPayload(payload: unknown): boolean {
+  return (
+    typeof payload === "object" &&
+    payload !== null &&
+    (payload as { type?: unknown }).type === "external_agent_context_reset"
+  );
+}
+
 function hookInvocationTurnIds(events: readonly SessionEvent[]): Map<string, string> {
   const resolved = new Map<string, string>();
   const pending = new Set<string>();
@@ -838,6 +846,22 @@ export function mergeColdConversationEvents(input: MergeInput): ColdEventMergeRe
     if (TRANSCRIPT_DERIVED_EVENT_TYPES.has(event.type)) {
       recordDiagnostic(diagnostics, "cold_merge.durable_event_suppressed", event);
       return;
+    }
+    // An external agent's context reset (S5) is a notice of the turn it starts: it replays before
+    // that turn's first durable event, the same place a live reset sits relative to the turn header.
+    if (event.type === SessionEventType.SystemMessage && isExternalAgentContextResetPayload(event.payload)) {
+      const runtimeTurnId = event.turnId ? String(event.turnId) : undefined;
+      const durableNoticeTurn = runtimeTurnId
+        ? durableTurnIds.has(runtimeTurnId)
+          ? runtimeTurnId
+          : turnByRuntimeAnchor.get(runtimeTurnId)
+        : undefined;
+      if (durableNoticeTurn) {
+        const events = prefixEventsByTurnId.get(durableNoticeTurn) ?? [];
+        events.push({ ...event, turnId: durableNoticeTurn as TurnId });
+        prefixEventsByTurnId.set(durableNoticeTurn, events);
+        return;
+      }
     }
     // ProductProjection 当前可能忽略这类事件，但读取层不能把未知老事实静默删掉；
     // 保留原事件并聚合诊断，后续 normalizer 扩词表时仍有输入可追溯。

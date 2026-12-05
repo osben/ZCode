@@ -42,7 +42,7 @@ describe("PLM-LC-020 插件 Subagent 覆盖冷启动请求", () => {
     await clearAppData();
   });
 
-  it("完整重启后插件 subagent 使用已保存模型/high，父 continuation 保持原模型/max", async () => {
+  it("after a full restart the plugin subagent uses the saved model/high, the parent continuation keeps the original model/max", async () => {
     requirePluginManualReview();
     await prepareV4ConversationE2E({ skipProvider: true });
     const selection = {

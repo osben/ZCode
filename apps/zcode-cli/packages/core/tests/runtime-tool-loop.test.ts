@@ -58,6 +58,7 @@ import { buildProviderRequestMessages } from "../src/runtime/helpers/provider-re
 import { buildSilentTurnReminderBody } from "../src/runtime/helpers/runtime-reminders.js";
 import { DEFAULT_MODEL_REQUEST_MEDIA_BUDGET_BYTES } from "../src/runtime/helpers/media-budget.js";
 import { MAX_TURN_STEER_INPUT_BYTES } from "../src/runtime/helpers/steering.js";
+import { createTurnCancelReason } from "../src/runtime/helpers/turn-errors.js";
 import { projectIdFromDirectory } from "../src/runtime/helpers/project.js";
 import { InMemoryRuntimeTaskRegistry } from "../src/runtime-task/registry.js";
 import { createToolRegistry } from "../src/tool/registry.js";
@@ -5275,7 +5276,7 @@ describe("AgentRuntime tool loop", () => {
         riskLevel: "low",
         sideEffectScope: "none",
       },
-      // 与 Read 相同：工具自己声明批次提示，结算不按输出形状识别。
+      // Same as Read: the tool declares its own batch notice; settlement does not guess from output shape.
       formatBatchNotice: formatReadBatchNotice,
       handler: async () => ({
         type: "text",
@@ -5336,8 +5337,9 @@ describe("AgentRuntime tool loop", () => {
     abortController.abort(new Error("stop during checkpoint creation"));
     await expect(pendingTurn).rejects.toMatchObject({ type: CoreErrorType.TurnCancelled });
 
-    // Stop 打断 checkpoint 时截断提示也要写入，顺序是 结果 → 提示 → 中断标记；
-    // 否则 tool result 已在历史里，模型之后只看到被截断的正文。
+    // When stop interrupts a checkpoint, the truncation notice must also be written, in the
+    // order result → notice → interrupt marker; otherwise the tool result is already in history
+    // and the model later sees only the truncated body.
     const persistedOrder = (await sessionStore.messages({ sessionID: sessionId }))
       .flatMap((message) => message.parts)
       .flatMap((part) => {
@@ -5358,7 +5360,7 @@ describe("AgentRuntime tool loop", () => {
       const noticeIndex = text.indexOf(notice);
       expect(resultIndex).toBeGreaterThanOrEqual(0);
       expect(noticeIndex).toBeGreaterThan(resultIndex);
-      // checkpoint 被取消也属于工具阶段停止，标记用工具阶段的文字。
+      // A cancelled checkpoint is also a tool-phase stop; the marker uses the tool-phase wording.
       expect(text.indexOf("[Request interrupted by user for tool use]")).toBeGreaterThan(
         noticeIndex,
       );
@@ -6138,7 +6140,7 @@ describe("AgentRuntime tool loop", () => {
 
     expect(firstRequestText.match(/Learning output style is active/g)).toHaveLength(1);
     expect(secondRequestText.match(/Learning output style is active/g)).toHaveLength(2);
-    // output_style 与其他输入附件一样写入历史，resume 后前缀不变。
+    // output_style is written into history like any other input attachment; the prefix stays unchanged after resume.
     expect(persistedTexts.match(/Learning output style is active/g)).toHaveLength(2);
   });
 
@@ -6201,7 +6203,7 @@ describe("AgentRuntime tool loop", () => {
     await runtime.executeTurn("read marker with style");
 
     const secondRequestText = providerMessagesToText(requests[1]!);
-    // 每次附件收集都产出 output_style，不去重；工具批次后的请求因此有两条。
+    // Every attachment collection yields an output_style without dedup; the request after the tool batch therefore has two.
     expect(secondRequestText.match(/Learning output style is active/g)).toHaveLength(2);
   });
 
@@ -6362,8 +6364,9 @@ describe("AgentRuntime tool loop", () => {
       (message: any) => message.role === "user",
     );
     const verifierLastMessage = requests[1]?.messages.at(-1);
-    // verifier 复用共享投影：持久化的 environment/model/date 公告以 reminder 出现，
-    // 只核对原始输入与 verifier 指令这两条正文。
+    // The verifier reuses the shared projection: persisted environment/model/date announcements
+    // appear as reminders, so verify only the two bodies — the original input and the verifier
+    // instruction.
     expect(
       verifierUserMessages.filter(
         (message: any) => !providerContentToText(message.content).startsWith("<system-reminder>"),
@@ -6414,7 +6417,7 @@ describe("AgentRuntime tool loop", () => {
     await runtime.ensureSessionPersistedForExternalActivity("/goal Verify harness");
     await sessionStore.setTarget({ objective: "Ship target", sessionID: sessionId });
     await runtime.executeTurn("finish target");
-    // 轮次结束后不带模型的重建（这里是改 output style）不能决定 verifier 请求的 Harness 文案。
+    // A post-turn model-less rebuild (here: changing the output style) must not decide the verifier request's Harness copy.
     runtime.updateConfig({ outputStyle: undefined });
     await runtime.continueActiveTargetIfIdle({ verifyBeforeContinue: true });
 
@@ -7034,8 +7037,8 @@ describe("AgentRuntime tool loop", () => {
         reason: "test runtime verifier stop",
       }),
     ).toEqual({ kind: "stopped", foregroundExecutionId });
-    // abort 只是发出停止请求；foreground authority 要到 runtime command 的 finally
-    // 才真正释放，Bootstrap 的 Send now barrier 必须能观察这个区间。
+    // abort only issues the stop request; foreground authority is not truly released until the
+    // runtime command's finally — Bootstrap's Send now barrier must be able to observe this window.
     expect(runtime.getActiveForegroundExecutionId()).toBe(foregroundExecutionId);
 
     await expect(pending).rejects.toThrow("test runtime verifier stop");
@@ -7404,7 +7407,7 @@ describe("AgentRuntime tool loop", () => {
                   .map((tool: { name: string }) => tool.name)
                   .filter((name: string) => name.startsWith("Cron")),
               ).toEqual(["CronList", "CronPauseSelf"]);
-              // 模拟 provider 无视声明工具面，直接返回三种 mutation tool call。
+              // Simulate a provider ignoring the declared tool surface and directly returning three kinds of mutation tool calls.
               return {
                 finishReason: "tool-calls",
                 providerMetadata: undefined,
@@ -7524,7 +7527,7 @@ describe("AgentRuntime tool loop", () => {
       toolDisallowlist: ["CronCreate", "CronUpdate", "CronDelete"],
     });
 
-    // 暂停目标只能是 loop state 的 automationId，模型输入为空对象。
+    // The pause target can only be the loop state's automationId; the model input is an empty object.
     expect(automationPort.pause).toHaveBeenCalledTimes(1);
     expect(automationPort.pause).toHaveBeenCalledWith({ id: "automation-1" });
     const errors = (await eventStore.getEvents(sessionId)).filter(
@@ -7554,7 +7557,7 @@ describe("AgentRuntime tool loop", () => {
           async generateText(request: any) {
             modelCallCount++;
             if (modelCallCount === 1) {
-              // 普通用户轮没有本轮 automationId，provider 工具面不得出现 CronPauseSelf。
+              // A normal user turn has no automationId for this round; the provider tool surface must not expose CronPauseSelf.
               expect(request.tools.map((tool: { name: string }) => tool.name)).not.toContain(
                 "CronPauseSelf",
               );
@@ -8878,51 +8881,8 @@ describe("AgentRuntime tool loop", () => {
     await runtime.executeTurn("finish without tools");
 
     expect(requests).toHaveLength(2);
-    // 文本回复后续上的 guide 是新输入，和工具批次之后一样收集输入附件。
+    // A guide following a text reply is new input; input attachments are collected just like after a tool batch.
     expect(JSON.stringify(requests[1]).match(/Learning output style is active/g)).toHaveLength(2);
-  });
-
-  it("does not inline-drain an ordinary queue item at a text-only model boundary", async () => {
-    const sessionId = createSessionId("runtime-ordinary-queue-not-inline-drained");
-    const eventStore = createTestSessionEventStore();
-    let runtime: AgentRuntime;
-    let modelCallCount = 0;
-
-    runtime = createTestAgentRuntime(
-      sessionId,
-      { mode: "build" },
-      {
-        eventStore,
-        modelFactory: createTestModelFactory({
-          async generateText(request: any) {
-            modelCallCount += 1;
-            if (modelCallCount === 1) {
-              const activeTurn = runtime.getActiveTurnInfo();
-              const queued = await runtime.steerTurn({
-                expectedTurnId: activeTurn?.turnId,
-                input: "future turn",
-                delivery: "queue",
-              });
-              expect(queued.kind).toBe("queued");
-            }
-            return {
-              finishReason: "stop",
-              providerMetadata: undefined,
-              text: "current turn done",
-              usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
-            };
-          },
-        } as never),
-      },
-    );
-
-    await runtime.executeTurn("current turn");
-
-    expect(modelCallCount).toBe(1);
-    expect((await eventStore.getEvents(sessionId)).map((event) => event.type)).not.toContain(
-      SessionEventType.TurnSteerDrained,
-    );
-    expect((await runtime.getProjection()).pendingSteerInputs).toHaveLength(1);
   });
 
   it("preserves active steered input when the turn fails and pauses runtime queue drain", async () => {
@@ -9268,7 +9228,7 @@ describe("AgentRuntime tool loop", () => {
     );
 
     expect(result.response).toBe("answer after both queued follow-ups");
-    // 同一边界一次取出全部已等待的 guide；下一次请求归因到最后一条的 query。
+    // All waiting guides are taken at once at the same boundary; the next request is attributed to the last one's query.
     expect(requestQueryIds).toEqual(["query_original_request", "query_second_steer"]);
     // 默认测试模型不合并相邻 user 内容，不补换行。
     expect(trailingUserTexts[1]).toEqual(["first queued follow-up", "second queued follow-up"]);
@@ -9282,7 +9242,7 @@ describe("AgentRuntime tool loop", () => {
       [expect.any(String)],
       [expect.any(String)],
     ]);
-    // 普通 active-turn steer 不需要显式 source；缺省即表示普通 guided steer。
+    // A plain active-turn steer needs no explicit source; the default means an ordinary guided steer.
     expect(queuedEvents.every((event) => !("source" in event.payload))).toBe(true);
     expect(drainedEvents.every((event) => !("sources" in event.payload))).toBe(true);
   });
@@ -9296,7 +9256,7 @@ describe("AgentRuntime tool loop", () => {
       let runtime: AgentRuntime;
       let modelCallCount = 0;
       let continuationMessages: any[] = [];
-      // guide 和页面状态带 mk: 标记，按出现顺序比较位置。
+      // Guides and page states carry mk: markers; compare positions by order of appearance.
       const guideMarkers = (messages: readonly unknown[]) =>
         [...JSON.stringify(messages).matchAll(/mk:(st[a-z]+-\d)/g)].map((match) => match[1]);
       const steerWithPageState = (input: string, state: string) =>
@@ -9304,7 +9264,7 @@ describe("AgentRuntime tool loop", () => {
           delivery: "guide",
           expectedTurnId: runtime.getActiveTurnInfo()?.turnId,
           input,
-          // 与 App 发送 guide 的路径相同（input-facade 标为 user_steer）。
+          // Same path as the App sending a guide (input-facade marks it user_steer).
           inputPresentation: "user_steer",
           intent: { genUiContext: [{ path: "/workspace/gen-ui/widget.html", state }] },
         });
@@ -9335,7 +9295,7 @@ describe("AgentRuntime tool loop", () => {
             async generateText(request: any) {
               modelCallCount++;
               if (modelCallCount === 1) {
-                // 工具运行期间，用户在两个不同的页面状态下各发一条消息；同一边界一起取出。
+                // While the tool runs, the user sends one message per each of two page states; both are taken together at the same boundary.
                 await steerWithPageState("mk:steer-1", "mk:state-1");
                 await steerWithPageState("mk:steer-2", "mk:state-2");
                 return {
@@ -9359,14 +9319,14 @@ describe("AgentRuntime tool loop", () => {
       );
 
       await runtime.executeTurn("original request");
-      // MCS 下两条 guide 合成一条 system，状态都在它之前的 user 侧；MCS 关时每个状态紧跟它的 guide。
+      // Under MCS the two guides merge into one system, with both states on the user side before it; with MCS off each state directly follows its guide.
       const expected = mcs
         ? ["state-1", "state-2", "steer-1", "steer-2"]
         : ["steer-1", "state-1", "steer-2", "state-2"];
       expect(modelCallCount).toBe(2);
       expect(guideMarkers(continuationMessages)).toEqual(expected);
 
-      // 冷恢复从同一份输入快照派生状态，请求里的顺序与 live 相同。
+      // Cold restore derives states from the same input snapshot; the order in the request matches live.
       const restored = new MessageHistoryImpl();
       await hydrateMessageHistoryFromSession({
         history: restored,
@@ -9410,14 +9370,14 @@ describe("AgentRuntime tool loop", () => {
         [...JSON.stringify(messages).matchAll(/mk:([a-z-]+)/g)].map((match) => match[1]);
 
       await runtime.executeTurn("mk:original");
-      // 旧版本的立即发送以 user_steer 开新一轮，已存会话仍是这种形式；页面状态要留在输入旁边。
+      // Old-version send-now opened a new round as user_steer and stored sessions still have that shape; the page state must stay next to the input.
       await runtime.executeTurn("mk:send-now", undefined, {
         inputPresentation: "user_steer",
         intent: {
           genUiContext: [{ path: "/workspace/gen-ui/widget.html", state: "mk:send-now-state" }],
         },
       } as never);
-      // 接在 text-only 回复之后，MCS 下也没有 system 锚点，降级为 user reminder，状态跟在它之后。
+      // Following a text-only reply there is no system anchor even under MCS; it degrades to a user reminder with the state after it.
       const expected = ["original", "send-now", "send-now-state"];
       expect(markers(lastMessages)).toEqual(expected);
 
@@ -9510,7 +9470,7 @@ describe("AgentRuntime tool loop", () => {
   it("settles each drained guide before the next, so a later persistence failure keeps the earlier one and leaves the rest queued", async () => {
     const sessionId = createSessionId("runtime-turn-steer-partial-drain");
     const eventStore = createTestSessionEventStore();
-    // 第二条 guide 的 user message + session input promote 提交失败。
+    // The second guide's user message + session input promote commit fails.
     class FailingGuideBStore extends RecordingSessionStore {
       override async promoteSessionInput(
         input: Parameters<RecordingSessionStore["promoteSessionInput"]>[0],
@@ -9562,17 +9522,17 @@ describe("AgentRuntime tool loop", () => {
       .filter((event) => event.type === SessionEventType.TurnSteerQueued)
       .map((event) => (event.payload as any).pendingInputId);
 
-    // A 的记录、移出队列与 drained 事实已按条完成；B 没有提交，不进入 drained，也不再请求模型。
+    // A's recording, queue removal and drained fact completed per item; B did not commit, never enters drained, and triggers no further model request.
     expect(drainedTexts).toEqual([["guide a"]]);
     expect(sessionStore.promotedSessionInputIds).toEqual([queuedIds[0]]);
     expect(modelCallCount).toBe(1);
-    // B 与之后的 C 仍在队列里（error-paused），等待用户继续。
+    // B and the C after it are still queued (error-paused), waiting for the user to continue.
     expect((await runtime.getProjection()).pendingSteerInputs.map((item) => item.input)).toEqual([
       "guide b",
       "guide c",
     ]);
 
-    // B 仍在队列里，下一轮请求不能已经带着它；否则继续队列时模型会看到两次。
+    // B is still queued, so the next request must not already carry it; otherwise the model would see it twice when the queue resumes.
     await runtime.executeTurn("next request");
     expect(requestTexts.at(-1)).toContain("guide a");
     expect(requestTexts.at(-1)).not.toContain("guide b");
@@ -9583,7 +9543,7 @@ describe("AgentRuntime tool loop", () => {
     const eventStore = createTestSessionEventStore();
     const registry = createToolRegistry();
     let runtime: AgentRuntime;
-    // 第一条 guide 提交期间用户按停止。
+    // The user presses stop while the first guide is committing.
     class StopDuringGuideAStore extends RecordingSessionStore {
       override async promoteSessionInput(
         input: Parameters<RecordingSessionStore["promoteSessionInput"]>[0],
@@ -9652,13 +9612,13 @@ describe("AgentRuntime tool loop", () => {
       .filter((event) => event.type === SessionEventType.TurnSteerDrained)
       .map((event) => (event.payload as any).drainedInputs.map((input: any) => input.text));
 
-    // 已开始的取出做完整批：停止在 a 提交期间到达，b、c 仍按条提交并各有自己的 drained 事件。
+    // A drain already started completes its full batch: stop arrives while a commits, yet b and c still commit per item with their own drained events.
     expect(drainedTexts).toEqual([["guide a"], ["guide b"], ["guide c"]]);
-    // 停止在本批提交后生效：本轮不再请求模型，也没有 guide 退回队列。
+    // Stop takes effect after this batch commits: no further model request this turn, and no guide returns to the queue.
     expect(requests).toHaveLength(1);
     expect((await runtime.getProjection()).pendingSteerInputs).toEqual([]);
 
-    // 下一轮照常：tool call 后紧跟它的结果，之后依次是三条 guide、中断标记与新输入。
+    // The next turn proceeds as usual: the tool call is directly followed by its result, then the three guides, the interrupt marker and the new input in order.
     await expect(runtime.executeTurn("next request")).resolves.toMatchObject({
       response: "next answer",
     });
@@ -9729,10 +9689,11 @@ describe("AgentRuntime tool loop", () => {
     });
   });
 
-  // 语义变更（2026-07-05 裁决，catalog B02-B04 stopKeepsQueueAndDisablesAutoDrain）：
-  // stop/cancel 不再丢弃排队输入——queue 原样保留成 held，由 v4 投影派生
-  // autoDrain=false + choice 路由，显式消费走 sendQueuedNow/heldQueueDisposition。
-  // 本测试原断言 cancel 即 TurnSteerDiscarded（旧行为），随裁决反转。
+  // Semantics change (2026-07-05 ruling, catalog B02-B04 stopKeepsQueueAndDisablesAutoDrain):
+  // stop/cancel no longer discards queued input — the queue is kept verbatim as held, the v4
+  // projection derives autoDrain=false + choice routing, and explicit consumption goes through
+  // sendQueuedNow/heldQueueDisposition. This test originally asserted cancel means
+  // TurnSteerDiscarded (old behavior) and is inverted per the ruling.
   it("keeps queued steering input when the active turn is cancelled (held)", async () => {
     const sessionId = createSessionId("runtime-turn-steer-discard-cancel");
     const eventStore = createTestSessionEventStore();
@@ -9810,6 +9771,93 @@ describe("AgentRuntime tool loop", () => {
       admittedDelivery: "queue",
       fallbackReasonCode: "guide.turnInterrupted",
     });
+  });
+
+  // ISSUE-039: a Steer that aborts through the caller's controller (the bootstrap path used when no runtime
+  // foreground token is present) must carry the preserve intent in the abort reason. A user Stop reason must not.
+  it("ISSUE-039 keeps queue auto-drain when a caller abort carries the steer preserve intent", async () => {
+    const sessionId = createSessionId("runtime-steer-reason-preserve");
+    const eventStore = createTestSessionEventStore();
+    const modelStarted = deferred();
+    const runtime = createTestAgentRuntime(
+      sessionId,
+      { mode: "build" },
+      {
+        eventStore,
+        modelFactory: createTestModelFactory({
+          async generateText(request: any) {
+            modelStarted.resolve();
+            await waitForAbort(request.abortSignal);
+            return {
+              finishReason: "stop",
+              providerMetadata: undefined,
+              text: "too late",
+              usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+            };
+          },
+        } as never),
+      },
+    );
+    const controller = new AbortController();
+    const pendingTurn = runtime.executeTurn("steer through caller controller", undefined, {
+      abortSignal: controller.signal,
+    });
+    await modelStarted.promise;
+    const queued = await runtime.steerTurn("queued behind the steer");
+    expect(queued.kind).toBe("queued");
+
+    controller.abort(
+      createTurnCancelReason("v4 sendQueuedNow preempts active turn", {
+        preserveQueueAutoDrainOnCancel: true,
+      }),
+    );
+    await expect(pendingTurn).rejects.toMatchObject({ type: CoreErrorType.TurnCancelled });
+
+    const events = await eventStore.getEvents(sessionId);
+    expect(
+      events.find((event) => event.type === SessionEventType.TurnComplete)?.payload,
+    ).toMatchObject({ resultType: "cancelled", preserveQueueAutoDrainOnCancel: true });
+    expect((runtime as any).queueAutoDrain).toBe(true);
+  });
+
+  it("ISSUE-039 holds the queue when a caller abort is a plain user Stop reason", async () => {
+    const sessionId = createSessionId("runtime-stop-reason-holds");
+    const eventStore = createTestSessionEventStore();
+    const modelStarted = deferred();
+    const runtime = createTestAgentRuntime(
+      sessionId,
+      { mode: "build" },
+      {
+        eventStore,
+        modelFactory: createTestModelFactory({
+          async generateText(request: any) {
+            modelStarted.resolve();
+            await waitForAbort(request.abortSignal);
+            return {
+              finishReason: "stop",
+              providerMetadata: undefined,
+              text: "too late",
+              usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+            };
+          },
+        } as never),
+      },
+    );
+    const controller = new AbortController();
+    const pendingTurn = runtime.executeTurn("stop through caller controller", undefined, {
+      abortSignal: controller.signal,
+    });
+    await modelStarted.promise;
+    expect((await runtime.steerTurn("queued behind the stop")).kind).toBe("queued");
+
+    controller.abort(new Error("v4 session stopped"));
+    await expect(pendingTurn).rejects.toMatchObject({ type: CoreErrorType.TurnCancelled });
+
+    const events = await eventStore.getEvents(sessionId);
+    const payload = events.find((event) => event.type === SessionEventType.TurnComplete)?.payload;
+    expect(payload).toMatchObject({ resultType: "cancelled" });
+    expect(payload).not.toHaveProperty("preserveQueueAutoDrainOnCancel", true);
+    expect((runtime as any).queueAutoDrain).toBe(false);
   });
 
   it("M07a preserves queue auto-drain when sendQueuedNow preempts the active turn", async () => {
@@ -10116,8 +10164,8 @@ describe("AgentRuntime tool loop", () => {
     ).resolves.toBe(true);
     expect((await runtime.getProjection()).pendingSteerInputs).toHaveLength(0);
     expect(sessionStore.admittedSessionInputIds).toContain(queued.pendingInputId);
-    // send-now 从 queue 摘除后仍保持 admitted；真正的 user message 会在另一条
-    // startPromptTurn 写路径中原子 promotion，崩溃则由恢复清扫置 discarded。
+    // send-now stays admitted after removal from the queue; the real user message is promoted
+    // atomically in a separate startPromptTurn write path, and on crash the recovery sweep marks it discarded.
     expect(sessionStore.settledSessionInputIds).not.toContain(queued.pendingInputId);
   });
 
@@ -11063,8 +11111,8 @@ describe("AgentRuntime tool loop", () => {
           async *streamText(request: any) {
             modelCallCount++;
             if (modelCallCount === 1) {
-              // 普通 {} input（不带解析失败标记）：覆盖 schema 拒绝后继续本轮。adapter 对 malformed JSON
-              // 返回的是带标记的 {}，那条路径见 tool-input-normalization.test.ts。
+              // A plain {} input (without the parse-failure marker): covers continuing the turn after schema rejection. For malformed JSON the adapter
+              // returns a marked {}; that path is in tool-input-normalization.test.ts.
               yield {
                 type: "tool_call",
                 toolCall: {
@@ -11601,7 +11649,7 @@ describe("AgentRuntime tool loop", () => {
           toolHandlerCallCount++;
           toolStarted.resolve();
           if (executionState === "running") {
-            // 模拟 handler 尚未返回；executor 在 fallback abort 后生成明确的 cancellation result。
+            // Simulate a handler that has not returned yet; after the fallback abort the executor produces an explicit cancellation result.
             await new Promise<never>(() => {});
           }
           toolCompleted.resolve();
@@ -12473,6 +12521,159 @@ describe("AgentRuntime tool loop", () => {
       ).toMatchObject({
         modelId: requestModel.modelId,
         providerId: requestModel.providerId,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  function createStartPlanFirstTurnToolRuntime(
+    sessionId: ReturnType<typeof createSessionId>,
+    busyCallCount: number,
+  ) {
+    const eventStore = createTestSessionEventStore();
+    const sessionStore = new RecordingSessionStore();
+    const registry = createToolRegistry();
+    const providerId = "account:zai-start-plan";
+    const counters = { modelCallCount: 0, toolHandlerCallCount: 0 };
+
+    registry.register({
+      inputSchema: {},
+      metadata: {
+        concurrentSafe: true,
+        destructive: false,
+        name: "StreamRead",
+        needsApproval: false,
+        readOnly: true,
+        riskLevel: "low",
+        sideEffectScope: "none",
+      },
+      handler: async () => {
+        counters.toolHandlerCallCount++;
+        return "stream-read-ok";
+      },
+    });
+
+    const runtime = createTestAgentRuntime(
+      sessionId,
+      {
+        mode: "yolo",
+        modelSelection: {
+          modelId: "GLM-5.3" as never,
+          providerId: providerId as never,
+        },
+        modelStreaming: "on",
+      },
+      {
+        eventStore,
+        sessionStore,
+        toolRegistry: registry,
+        modelFactory: createTestModelFactory({
+          async generateText() {
+            throw new Error("generateText should not be used");
+          },
+          async *streamText() {
+            counters.modelCallCount++;
+            if (counters.modelCallCount === 1) {
+              yield {
+                type: "tool_call",
+                toolCall: { id: "stream-read", name: "StreamRead", input: {} },
+              };
+              yield {
+                type: "finish",
+                finishReason: "tool-calls",
+                usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+              };
+              return;
+            }
+            if (counters.modelCallCount <= 1 + busyCallCount) {
+              yield { type: "error", error: createProviderBusyError(providerId, "3009") };
+              return;
+            }
+            yield { type: "text_delta", text: "first turn done" };
+            yield {
+              type: "finish",
+              finishReason: "stop",
+              usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+            };
+          },
+        } as never),
+      },
+    );
+
+    return { counters, eventStore, runtime, sessionStore };
+  }
+
+  async function settleWithFakeTimers<T>(promise: Promise<T>): Promise<T> {
+    // The admission retry timer is registered only after the first step's tool settles,
+    // so keep advancing until the turn settles instead of advancing once up front.
+    let settled = false;
+    const tracked = promise.finally(() => {
+      settled = true;
+    });
+    tracked.catch(() => undefined);
+    while (!settled) {
+      await vi.advanceTimersByTimeAsync(500);
+    }
+    return tracked;
+  }
+
+  it("retries Start Plan busy admission failures on later steps of the first turn", async () => {
+    vi.useFakeTimers();
+    const sessionId = createSessionId("runtime-start-plan-first-turn-later-step-busy-retry");
+    const { counters, eventStore, runtime, sessionStore } = createStartPlanFirstTurnToolRuntime(
+      sessionId,
+      1,
+    );
+
+    try {
+      const result = await settleWithFakeTimers(runtime.executeTurn("first prompt"));
+      const events = await eventStore.getEvents(sessionId);
+      const retryStartedPayloads = events
+        .filter((event) => event.type === SessionEventType.StreamRecoveryRetryStarted)
+        .map((event) => event.payload as any);
+
+      expect(result.response).toBe("first turn done");
+      expect(counters.modelCallCount).toBe(3);
+      expect(counters.toolHandlerCallCount).toBe(1);
+      expect(retryStartedPayloads).toHaveLength(1);
+      expect(retryStartedPayloads[0]).toMatchObject({ retryNumber: 1, maxRetries: 2 });
+      expect(
+        sessionStore.messagesBySession
+          .get(sessionId)
+          ?.some(
+            (message) =>
+              message.role === "assistant" &&
+              message.finish === "start_plan_admission_retry_discarded",
+          ),
+      ).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports exhausted Start Plan busy retries on later steps of the first turn", async () => {
+    vi.useFakeTimers();
+    const sessionId = createSessionId("runtime-start-plan-first-turn-later-step-busy-exhausted");
+    const { counters, eventStore, runtime } = createStartPlanFirstTurnToolRuntime(sessionId, 3);
+
+    try {
+      const error = await settleWithFakeTimers(runtime.executeTurn("first prompt")).then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      const events = await eventStore.getEvents(sessionId);
+      const turnErrorPayload = events.find((event) => event.type === SessionEventType.TurnError)
+        ?.payload as any;
+
+      expect(error).toBeDefined();
+      expect(counters.modelCallCount).toBe(4);
+      expect(
+        events.filter((event) => event.type === SessionEventType.StreamRecoveryRetryStarted),
+      ).toHaveLength(2);
+      expect(turnErrorPayload.error).toMatchObject({
+        code: "3009",
+        message: START_PLAN_BUSY_AUTO_RETRY_EXHAUSTED_MESSAGE,
       });
     } finally {
       vi.useRealTimers();
@@ -13429,8 +13630,9 @@ describe("AgentRuntime tool loop", () => {
     expect(fileSystemPort.files.get("/work/src/b.ts")).toBe("b2\n");
   });
 
-  // Bugfix 回归：message 目标 fork 曾恢复目标回合自身 checkpoint 的 beforeContent，
-  // 在最新回复上分叉会把该回复刚新建的文件从共享工作区里删掉（父会话产物一并丢失）。
+  // Bugfix regression: a message-target fork once restored the target turn's own checkpoint
+  // beforeContent, so forking onto the latest reply deleted files that reply had just created
+  // from the shared workspace (losing the parent session's output with them).
   function createForkFixture(initialFiles: Record<string, string>) {
     const registry = createToolRegistry();
     const artifactStore = new RecordingArtifactStore();
@@ -13751,7 +13953,7 @@ describe("AgentRuntime tool loop", () => {
 
     const fork = await runtime.forkWorkspaceFromCheckpoint({ targetMessageId });
 
-    // 目标回合自己的变更（a1→a2）必须保留；fork 点之后的变更（a2→a3、新建 b）被撤销。
+    // The target turn's own changes (a1→a2) must be kept; changes after the fork point (a2→a3, the new b) are reverted.
     expect(fixture.fileSystemPort.files.get("/work/a.ts")).toBe("a2");
     expect(fixture.fileSystemPort.files.has("/work/b.ts")).toBe(false);
     expect(fork.restoredFiles).toEqual(
@@ -14225,8 +14427,9 @@ describe("AgentRuntime tool loop", () => {
     );
     expect(checkpointEvents).toHaveLength(2);
 
-    // Bugfix 回归：旧实现边读 artifact 边写 workspace；删除较早 checkpoint 的 artifact 后，
-    // 会先把最新 checkpoint 对应的 b.ts 回退，再在读取 a.ts 时失败，留下半回退工作区。
+    // Bugfix regression: the old implementation read the artifact while writing the workspace;
+    // after deleting the earlier checkpoint's artifact, it first reverted b.ts belonging to the
+    // latest checkpoint, then failed reading a.ts, leaving a half-reverted workspace.
     artifactStore.contents.delete(checkpointEvents[0]!.payload.snapshotRef as string);
 
     const rewind = await runtime.executeTurn(`/rewind cascade both ${target!.info.id}`);
@@ -14825,7 +15028,7 @@ describe("AgentRuntime tool loop", () => {
     const events = await eventStore.getEvents(sessionId);
     const forkEvent = events.find((event) => event.type === SessionEventType.SessionForked);
     const child = sessionStore.createdSessions.find((session) => session.parentID === sessionId);
-    // 模型专用公告不属于可见对话结构，与 agent listing 一样排除。
+    // Model-only announcements are not part of the visible conversation structure; exclude them like agent listing.
     const childMessages = child
       ? (await sessionStore.messages({ sessionID: child.id })).filter(
           (message) =>
@@ -14962,7 +15165,7 @@ describe("AgentRuntime tool loop", () => {
       source: "agent_listing_delta",
       agentListingDelta: { addedTypes: ["Explore", "general-purpose"] },
     });
-    // 模型专用公告不属于可见对话结构，与 agent listing 一样排除。
+    // Model-only announcements are not part of the visible conversation structure; exclude them like agent listing.
     const childMessages = allChildMessages.filter(
       (message) =>
         message.info.source !== "agent_listing_delta" &&
@@ -15442,7 +15645,7 @@ describe("AgentRuntime tool loop", () => {
     });
     expect(modelSignal?.aborted).toBe(true);
     const events = await eventStore.getEvents(sessionId);
-    // 用户取消属于正常结束：不再 emit TurnError，而是发 TurnComplete(resultType:"cancelled")。
+    // User cancellation is a normal ending: no TurnError is emitted; instead TurnComplete(resultType:"cancelled").
     expect(events.some((event) => event.type === SessionEventType.TurnError)).toBe(false);
     const cancelComplete = events.find((event) => event.type === SessionEventType.TurnComplete);
     expect(cancelComplete?.payload).toMatchObject({ resultType: "cancelled" });

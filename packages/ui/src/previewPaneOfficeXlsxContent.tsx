@@ -117,7 +117,7 @@ function XlsxPreviewError({
   }, [error, sourcePath]);
 
   return (
-    <div className="p-3 text-sm text-destructive" role="alert">
+    <div className="p-3 text-ui-base text-destructive" role="alert">
       {message}
     </div>
   );
@@ -150,8 +150,8 @@ export function PreviewPaneOfficeXlsxContent({
     },
     [onOpenBrowserUrl, sourcePath],
   );
-  // react-xlsx 的默认工具栏同时承载编辑动作和 sheet tabs。
-  // 预览关闭默认工具栏后会丢失多表导航，因此只通过 toolbar render prop 补回只读 sheet tabs。
+  // react-xlsx’s default toolbar contains both editing actions and sheet tabs.
+  // Closing the default toolbar in preview removes multi-sheet navigation, so restore only read-only sheet tabs through the toolbar render prop.
   const renderSheetTabs = useCallback(
     (controller: XlsxViewerController) => (
       <XlsxSheetTabs controller={controller} label={sheetTabsLabel} />
@@ -172,7 +172,7 @@ export function PreviewPaneOfficeXlsxContent({
       <XlsxViewer
         file={buffer}
         fileName={sourcePath}
-        // Canvas 单元格及形状/图片曾直接 window.open，绕过 <a> 检查；共同出口交由宿主校验。
+        // Canvas cells and shapes/images once went straight to window.open, bypassing the <a> checks; the shared exit is validated by the host.
         onOpenLink={handleOpenLink}
         height="100%"
         isDark={isDark}
@@ -191,7 +191,7 @@ export function PreviewPaneOfficeXlsxContent({
           <XlsxPreviewError error={error} message={errorMessage} sourcePath={sourcePath} />
         )}
         fileTooLargeState={() => (
-          <div className="p-3 text-sm text-destructive" role="alert">
+          <div className="p-3 text-ui-base text-destructive" role="alert">
             {errorMessage}
           </div>
         )}

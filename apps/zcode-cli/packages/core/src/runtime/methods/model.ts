@@ -1,3 +1,4 @@
+import { assertNotExternalAgentModel } from "@zcode/contracts";
 import { beginLocalTurnPreparation } from "@zcode/contracts";
 import { runWithModelInvocationContext, traceContextToLogContext } from "../deps.js";
 import type {
@@ -66,9 +67,9 @@ export async function runModelTextRequest(
     providerId: model.providerId,
     modelId: model.modelId,
   };
-  // 闲时 turn 只覆盖了父 runtime 的默认模型，foreground child 重新建
-  // request 时仍读取 session 配置，导致 provider options/capability 与本轮模型分叉。
-  // turn 快照存在时必须整体采用快照，不能用 `??` 回退到用户模型的字段。
+  // An off-peak turn overrides only the parent runtime's default model; a foreground child creating a new
+  // request still reads session configuration, splitting provider options/capability from the model used for this turn.
+  // When a turn snapshot exists, use it as a whole rather than falling back to user-model fields with `??`.
   const mediaPathMessages = await projectMessagesWithMediaAttachmentPaths(
     options.messages,
     this.artifactStore,
@@ -114,12 +115,12 @@ export async function runModelTextRequest(
   );
   const modelInvocationContext = {
     metadata: traceContextToLogContext(projectedOptions.traceContext),
-    // 会话类型、重试预算与准入端口由 createRuntimeModel 绑在句柄上
-    // turn step 与工具内部的模型调用同一来源。
+    // Session type, retry budget, and admission port are bound to the handle by createRuntimeModel;
+    // turn steps and model calls inside tools use the same source.
     modelCall: {
-      // 普通 Agent Step 以前只靠 metadata.querySource 在 Adapter 中反推
-      // operation/actor；元数据一旦改名或缺失，就会误记为 tool_internal_model_call。
-      // Runtime 已经拥有原始执行语义，应在请求边界直接声明，旧映射只作兼容兜底。
+      // Ordinary Agent Steps previously relied on Adapter inferring operation/actor from metadata.querySource.
+      // If the metadata was renamed or missing, they were incorrectly recorded as tool_internal_model_call.
+      // Runtime already has the original execution semantics, so declare them at the request boundary; keep the old mapping only as a compatibility fallback.
       actorKind: this.agentTelemetry.actorKind,
       operation: "agent_step" as const,
       operationId: projectedOptions.traceContext.spanId,
@@ -139,8 +140,8 @@ export async function runModelTextRequest(
       model,
       traceContext: projectedOptions.traceContext,
     }),
-    // SSE 已经输出后由 core recovery 重发新请求；这些请求在 adapter 看起来都是 attempt=1，
-    // 必须把 recovery 次数带过去，才能把 idle timeout 从首请求窗口逐次递增。
+    // Core recovery resends a new request after SSE output has begun; to the adapter, each looks like attempt=1.
+    // Pass through the recovery count so the idle timeout increases from the initial request window each time.
     streamIdleTimeoutRetryNumber: projectedOptions.streamRecovery?.retryNumber,
     streamRecovery: projectedOptions.streamRecovery,
   };
@@ -174,7 +175,7 @@ export async function runModelTextRequest(
 
   if (!this.shouldStreamModelText()) {
     const result = await runWithModelInvocationContext(modelInvocationContext, () =>
-      model.generateText(modelRequest),
+      assertNotExternalAgentModel(model, "model text request").generateText(modelRequest),
     );
     const normalizedToolCalls = normalizeModelToolCallsForRuntime(result.toolCalls, {
       logger: this.logger,
@@ -279,15 +280,15 @@ export async function runModelTextRequest(
       hasToolInputLineBreak(next) ||
       next.length >= TOOL_INPUT_STREAM_DELTA_FALLBACK_FLUSH_CHARS
     ) {
-      // 实验原因：Write/Edit 的行数体验依赖 content 换行尽快到 UI。
-      // 这里遇到真实/JSON 转义换行就 flush，同时保留超长单行兜底，
-      // 避免没有换行的参数一直缓冲到 tool_input_end。
+      // Write/Edit line-count UX depends on content newlines reaching the UI quickly.
+      // Flush on literal or JSON-escaped newlines while retaining a long-single-line fallback,
+      // so arguments without newlines are not buffered until tool_input_end.
       await flushToolInputDelta(toolCallId);
     }
   };
 
   const modelStream = runWithModelInvocationContext(modelInvocationContext, () =>
-    model.streamText(modelRequest),
+    assertNotExternalAgentModel(model, "model text request").streamText(modelRequest),
   );
   finishAssembly();
   try {
@@ -413,8 +414,10 @@ export async function runModelTextRequest(
           break;
         }
 
-        // 原始参数流保留包装结构；目标身份由公共准入产生，再通过工具事件交给展示投影。
-        // 不从参数 delta 推测执行目标，也不为展示身份调整模型流或工具调度时序。
+        // The raw argument stream keeps its wrapper structure; the target identity comes from
+        // the common admission and reaches the display projection via tool events. Do not infer
+        // the execution target from argument deltas, nor adjust model-stream or tool scheduling
+        // timing for display identity.
         case "tool_input_start": {
           const toolCallId = event.id as ToolCallId;
           toolInputDeltaBuffers.delete(toolCallId);
@@ -477,8 +480,8 @@ export async function runModelTextRequest(
           }
           await flushToolInputDelta(toolCall.id as ToolCallId);
           if (toolCallIds.has(toolCall.id)) {
-            // 防御原因：协议兼容或自定义 adapter 路径可能重复投递同 id 的 final tool_call；
-            // runtime 按 id 去重，避免同一次响应内重复执行。
+              // Defensive handling: protocol compatibility or custom adapter paths may deliver the final tool_call with the same id more than once;
+              // runtime deduplicates by id to avoid executing it twice in one response.
             break;
           }
           toolCallIds.add(toolCall.id);
@@ -510,8 +513,10 @@ export async function runModelTextRequest(
           });
           options.onStreamToolCall?.(toolCall);
           if (toolCall.providerExecuted) {
-            // 服务端已执行：收起当前轮并按流顺序落盘，卡片先显示为运行中，等结果事件补齐。
-            // messageId 是这一轮 part 落盘的消息，也是 compact 分组键（与冷恢复的 message.info.id 相同）。
+            // Server already executed: close the current round, persist in stream order; the card
+            // first shows as running and the result event completes it. messageId is the message
+            // this round's parts persist into, and the compact grouping key (same as the cold
+            // restore's message.info.id).
             const round: ProviderToolRound = {
               messageId: options.assistantMessageId,
               reasoning,
@@ -580,15 +585,15 @@ export async function runModelTextRequest(
             done: true,
             kind: "error",
           });
-          // AI SDK 的 error chunk 常是 ProviderBusinessError 的 plain object（如 3007），
-          // 若只做 JSON.stringify 会丢失 providerCode，UI 只能看到泛化的 stream 失败文案。
+          // The AI SDK's error chunk is often a plain ProviderBusinessError object (such as 3007).
+          // JSON.stringify alone would lose providerCode, leaving the UI with only a generic stream-failure message.
           throw normalizeStreamError(event.error);
         }
       }
     }
   } catch (error) {
     await streamingEventQueue.drain();
-    // 失败或取消发生在服务端调用与结果之间时，卡片也要有终态；收口失败不能盖住原始错误。
+    // When failure or cancellation lands between the server-side call and its result, the card still needs a terminal state; a settle failure must not mask the original error.
     await settleUnfinishedProviderToolCards(
       this,
       providerToolCardContext,
@@ -620,7 +625,7 @@ export async function runModelTextRequest(
 
   const rawFinishReason = readRawFinishReason(providerMetadata);
   const outputTokenLimit = isOutputTokenLimitFinishReason(finishReason, rawFinishReason);
-  // 与 turn 层同一口径：已切成前序轮次的服务端内置工具不算本 step 的调用，超窗仍要交给 Reactive Compact。
+  // Same accounting as the turn layer: server-side built-in tools already split into earlier rounds do not count as this step's calls; over-window still goes to Reactive Compact.
   const contextExceeded =
     toolCalls.every((toolCall) =>
       providerToolRounds.some((round) => round.toolCall.id === toolCall.id),
@@ -628,8 +633,8 @@ export async function runModelTextRequest(
     !outputTokenLimit &&
     isContextExceededFinishReason(finishReason, rawFinishReason);
   if (contextExceeded) {
-    // 这里若把 HTTP 200 + finish metadata 提前抛成流异常，会先被通用断流恢复接管，
-    // 从而绕过 turn 层的 Reactive Compact。保留原始结果，由 turn 层统一处理超窗语义。
+    // If HTTP 200 + finish metadata is thrown here as a stream error, generic stream recovery will handle it first,
+    // bypassing Reactive Compact in the turn layer. Preserve the raw result so the turn layer handles overflow consistently.
     this.logger?.warn("Model stream ended with provider context overflow", {
       ...traceContextToLogContext(options.traceContext),
       event: "model.runtime.stream.context_exceeded",
@@ -662,14 +667,14 @@ export async function runModelTextRequest(
     });
   }
 
-  // 流在只发出 start/prelude 后以 finishReason=unknown 结束时，会被记到 turn-model-step
-  // 的 suspicious empty。这里在返回 result 前再扫一遍 providerMetadata/空 completion。
+  // If a stream ends with finishReason=unknown after emitting only start/prelude, turn-model-step records it as suspicious empty.
+  // Scan providerMetadata/empty completion once more here before returning the result.
   if (
     !contextExceeded &&
     !outputTokenLimit &&
     isSuspiciousEmptyModelResult(finishReason, text.length, toolCalls.length, usage)
   ) {
-    // zcode-plan 常返回 HTTP 200 空 SSE，需在抛错前打出 finish/providerMetadata 摘要，避免只能看到 UI 泛化文案。
+    // zcode-plan often returns an empty HTTP 200 SSE; log a finish/providerMetadata summary before throwing so diagnostics are not limited to a generic UI message.
     this.logger?.warn("Model stream ended with suspicious empty completion", {
       ...traceContextToLogContext(options.traceContext),
       event: "model.runtime.stream.suspicious_empty",

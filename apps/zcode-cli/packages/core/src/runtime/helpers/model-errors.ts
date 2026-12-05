@@ -24,14 +24,14 @@ export function isContextExceededFinishReason(
   );
 }
 
-// GLM（MaaS）输出侧安全审核用非标准的 sensitive 终止流；AI SDK 只认 content-filter。
+// GLM (MaaS) output-side safety review ends the stream with a non-standard `sensitive` reason; the AI SDK only recognizes content-filter.
 const CONTENT_FILTER_FINISH_REASONS = new Set(["content-filter", "content_filter", "sensitive"]);
 
 function isContentFilterFinishReason(reason: string | undefined): boolean {
   return reason !== undefined && CONTENT_FILTER_FINISH_REASONS.has(reason.trim().toLowerCase());
 }
 
-/** 无正文、无工具调用且 provider 以内容过滤终止；思考内容和 usage 不影响判定。 */
+/** No body, no tool call, and the provider ended with a content filter; reasoning content and usage do not affect the verdict. */
 export function isContentFilteredEmptyModelResult(
   finishReason: string | undefined,
   rawFinishReason: string | undefined,
@@ -50,7 +50,7 @@ export function createContentFilteredModelResultError(input: {
   model?: { modelId: string; providerId: string };
   rawFinishReason: string | undefined;
 }) {
-  // 同一上下文重发会被同样拦截；不能落到 suspicious empty（retryable），否则会白跑恢复重试。
+  // Resending the same context gets blocked the same way; it must not fall into suspicious empty (retryable), or recovery retries run for nothing.
   return createCoreError(
     CoreErrorType.ModelError,
     "Model output was blocked by the provider's content safety filter.",
@@ -138,8 +138,8 @@ export function createSuspiciousEmptyModelResultError(
       finishReason,
       ...(model ? { modelId: model.modelId, providerId: model.providerId } : {}),
       rawFinishReason,
-      // UI/turn-errors 需识别空 completion，才能展示中文文案与 Coding Plan 恢复动作。
-      // 空响应不能只有展示标记，否则监控无法与 provider/SSE 类故障做结构化聚合。
+      // UI/turn-errors must recognize empty completion to show the appropriate localized message and Coding Plan recovery action.
+      // An empty response needs more than a display marker; otherwise monitoring cannot aggregate it structurally with provider/SSE failures.
       reason: "empty_model_response",
       source: "provider",
       suspiciousEmpty: true,
@@ -149,7 +149,7 @@ export function createSuspiciousEmptyModelResultError(
   });
 }
 
-/** 空流终态诊断：供 core/adapters 日志与 UI 错误归因对照。 */
+/** Terminal diagnosis for an empty stream, for comparing core/adapters logs with UI error attribution. */
 export function buildSuspiciousEmptyDiagnostics(
   input: {
     finishReason: string | undefined;
@@ -203,8 +203,8 @@ export function tryCreateProviderBusinessModelErrorFromMetadata(
     return undefined;
   }
 
-  // adapter 偶发把 zcode-plan 业务错误落成空 finish + 零 usage，core 会先抛 suspicious empty。
-  // 在 anomaly guard 前先从 providerMetadata 恢复 providerCode（如 3007），让 UI 能命中业务错误文案。
+  // The adapter occasionally records a zcode-plan business error as empty finish + zero usage, which core initially reports as suspicious empty.
+  // Before the anomaly guard, recover providerCode (such as 3007) from providerMetadata so the UI can select the business-error message.
   return createCoreError(CoreErrorType.ModelError, failure.message, {
     context: {
       ...(model ? { modelId: model.modelId, providerId: model.providerId } : {}),

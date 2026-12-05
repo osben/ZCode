@@ -1,4 +1,8 @@
 import { useBotTopicPreparations } from "@/v4/BotTopicPreparation.js";
+import {
+  withAfterFirstUserInputSlot,
+  withOptimisticFirstInputRow,
+} from "@/v4/conversationTurnUnitSlots.js";
 /* oxlint-disable eslint(max-lines) -- ConversationTimeline 集中承载虚拟滚动、滚动锚定、loadOlder 与 find 高亮协调；拆散会让同一滚动状态跨文件传递。 */
 import {
   Component,
@@ -23,9 +27,11 @@ import { TID_V4_TIMELINE, TID_V4_TIMELINE_BOTTOM } from "@zcode/shared/test-ids"
 import type {
   ApiRetryState,
   ConversationRow,
+  ExternalAgentStallState,
   ConversationRowTarget,
   QueueItem,
   SessionPhase,
+  UserInputRow,
 } from "@zcode/shared/zcode-protocol-v4";
 import { cn } from "@/components/lib/utils.js";
 import { runUserAction } from "@/lib/userActionTelemetry.js";
@@ -112,11 +118,18 @@ import type {
 // 让未传该属性的渲染绕过稳定引用边界；共享只读空数组可保持默认值恒定。
 const EMPTY_PENDING_GUIDES: readonly QueueItem[] = [];
 
-// Bug 根因：虚拟单元是一整轮长正文，前后各 8 轮会在搜索跳转时同步挂载大量屏外 Markdown。
-// 保留两轮滚动缓冲，避免把小行列表的 overscan 放大为数十屏布局工作。
+// Root cause of the bug: a virtual unit is a whole long turn body, so 8 turns on each side would mount a lot of off-screen Markdown synchronously during search jumps.
+// Keep a two-turn scroll buffer so the overscan of a small row list does not grow into dozens of screens of layout work.
 const ROW_OVERSCAN = 2;
 const RUNNING_WORK_DURATION_TICK_MS = 1000;
 const USER_SCROLL_INTENT_TTL_MS = 1200;
+
+/**
+ * Keeps each unit's object identity while its content is unchanged. The slot and topic-preparation wrappers
+ * spread units on every rebuild, and ConversationTurnGroup is memoized by unit identity, so without this a
+ * clock tick or unrelated row change would re-render historic turns (docs/ui/v4-chat-turn-render-units.md).
+ */
+
 const LAYOUT_SCROLL_GUARD_MS = 250;
 const CONTENT_WIDTH_RESIZE_SETTLE_MS = 120;
 const SCROLL_MEMORY_RESTORE_TOLERANCE_PX = 1;
@@ -275,6 +288,8 @@ export interface ConversationTimelineProps {
   pendingGuides?: readonly QueueItem[];
   /** runtime memory 状态，只交给当前 live turn，不进入历史虚拟列表。 */
   apiRetry?: ApiRetryState | null;
+  /** S6: the external agent is silent during the running turn; only the live turn receives it. */
+  externalAgentStall?: ExternalAgentStallState | null;
   /** 投影全序行数（rows.totalCount；窗口截断后大于 rows.length，仅用于滚动条估计/诊断）。 */
   totalCount: number;
   /**
@@ -289,6 +304,7 @@ export interface ConversationTimelineProps {
   onFork?: (target: ConversationRowTarget) => void;
   onRetry?: (target: ConversationRowTarget) => void;
   onFeedbackChange?: AssistantFeedbackHandler;
+  onPinChange?: import("@/v4/ConversationRowView.js").RowPinChangeHandler;
   onEdit?: UserInputEditHandler;
   /** 还有更早历史可拉（窗口首行 > 全序首行）。 */
   canLoadOlder?: boolean;
@@ -324,6 +340,17 @@ export interface ConversationTimelineProps {
    * 所以它落在 emptyState 分支之外。
    */
   headerSlot?: ReactNode;
+  /**
+   * 会话级上下文行（worktree 准备/已创建）：挂在首个渲染单元的用户输入之后——时间线第二项，
+   * 位于第一条用户消息下方；rows 为空时自成 timeline-only 单元，保持在冻结预览之下。
+   */
+  afterFirstUserInputSlot?: ReactNode;
+  /**
+   * 乐观首发用户行（specs/first-submission-instant-ux.md P1）：Send 点击的同一提交里作为
+   * 独立 timeline-only 单元渲染在时间线首位；真实 realUser 行进入窗口后由宿主撤下
+   * （reconcile，而非 gate）。为 null 时行为不变。
+   */
+  optimisticFirstInputRow?: UserInputRow | null;
   /** 草稿态让 emptyState 与同一个 bottomDock 作为整体居中，不重挂 composer。 */
   centerEmptyStateWithDock?: boolean;
   /** 窄屏/粗指针视口保留紧凑居中布局，不复用桌面草稿安全间距。 */
@@ -353,6 +380,8 @@ export interface ConversationTimelineProps {
   scrollToQueryActionRef?: {
     current: ((target: { unitIndex: number; rowId: number }) => void) | null;
   };
+  /** 宿主可调用的一次性按 rowId 定位动作（例如置顶消息栏跳转）。 */
+  scrollToRowActionRef?: { current: ((rowId: number) => void) | null };
   selectionActions?: {
     enabled: boolean;
     sideActionDisabled?: boolean;
@@ -383,6 +412,7 @@ function ConversationTimelineImpl({
   compactForRemoteControl = false,
   pendingGuides = EMPTY_PENDING_GUIDES,
   apiRetry = null,
+  externalAgentStall = null,
   totalCount,
   sessionKey,
   scrollMemoryKey = null,
@@ -390,6 +420,7 @@ function ConversationTimelineImpl({
   onFork,
   onRetry,
   onFeedbackChange,
+  onPinChange,
   onEdit,
   canLoadOlder = false,
   loadingOlder = false,
@@ -401,6 +432,8 @@ function ConversationTimelineImpl({
   backgroundScrollLocked = false,
   emptyState,
   headerSlot,
+  afterFirstUserInputSlot,
+  optimisticFirstInputRow = null,
   centerEmptyStateWithDock = false,
   compactEmptyStateWithDock = false,
   floatingComposerDock = false,
@@ -415,6 +448,7 @@ function ConversationTimelineImpl({
   sessionPhase,
   scrollToBottomActionRef,
   scrollToQueryActionRef,
+  scrollToRowActionRef,
   selectionActions,
   hideTurnNavigator = false,
 }: ConversationTimelineProps) {
@@ -445,8 +479,8 @@ function ConversationTimelineImpl({
     return () => observer.disconnect();
   }, [hasHeaderSlot]);
   const [liveNowMs, setLiveNowMs] = useState(() => Date.now());
-  // 「冻结历史 + 尾轮」分区（spec：docs/ui/chat-virtual-scroll.md「每帧派生成本」）：
-  // 下面的派生都按 history 引用缓存历史段，流式帧只计算尾轮。
+  // Partition of "frozen history + tail turn" (spec: docs/ui/chat-virtual-scroll.md, "per-frame derivation cost"):
+  // the derivations below cache the history segment by its history array reference, so stream frames compute only the tail turn.
   const rowsPartition = getConversationRowsPartition(rows);
   // 插件卡片展示模型——同资源替代 + 最近三回合自动展开 + 手动固定；推导结果发布给卡片自己读。
   const selectPluginUiDerivation = useMemo(() => createLogicalUiInstancesSelector(), []);
@@ -471,27 +505,40 @@ function ConversationTimelineImpl({
   );
   const selectRenderUnits = useMemo(() => createConversationTurnRenderUnitsSelector(), []);
   const topicPreparations = useBotTopicPreparations();
-  const renderUnits = useMemo(
-    () =>
-      withTopicPreparationUnits(
-        selectRenderUnits(rowsPartition, {
-          nowMs: liveNowMs,
-          sessionPhase,
-          pluginUiPinResolver,
-        }),
-        rows,
-        topicPreparations,
-      ),
-    [
-      liveNowMs,
-      pluginUiPinResolver,
+  const renderUnits = useMemo(() => {
+    const topicPrepared = withTopicPreparationUnits(
+      selectRenderUnits(rowsPartition, {
+        nowMs: liveNowMs,
+        sessionPhase,
+        pluginUiPinResolver,
+      }),
       rows,
-      rowsPartition,
-      sessionPhase,
       topicPreparations,
-      selectRenderUnits,
-    ],
-  );
+    );
+    if (!afterFirstUserInputSlot && !optimisticFirstInputRow) return topicPrepared;
+    // The first-submission slots attach to the first unit or prepend a unit, so they are applied to the flattened
+    // units. Their result is kept as one history segment with an empty tail.
+    return {
+      history: withAfterFirstUserInputSlot(
+        withOptimisticFirstInputRow(
+          [...topicPrepared.history, ...topicPrepared.tail],
+          optimisticFirstInputRow,
+        ),
+        afterFirstUserInputSlot,
+      ),
+      tail: [],
+    };
+  }, [
+    afterFirstUserInputSlot,
+    liveNowMs,
+    optimisticFirstInputRow,
+    pluginUiPinResolver,
+    rows,
+    rowsPartition,
+    sessionPhase,
+    topicPreparations,
+    selectRenderUnits,
+  ]);
   const renderUnitCount = renderUnits.history.length + renderUnits.tail.length;
   const { virtualizedUnits, liveUnit, liveUnitIndex } = useMemo(
     () => splitConversationTimelineLiveTail(renderUnits),
@@ -509,7 +556,7 @@ function ConversationTimelineImpl({
       ),
     [renderUnits],
   );
-  // 回调随会话 owner 变化；换了回调必须重新上报，不能因值相同而跳过。
+  // The callback changes with the session owner; a new callback must be reported again even when the value is unchanged.
   const reportedLatestTurnSummaryRef = useRef<{
     callback: (summary: ConversationLatestTurnSummary) => void;
     summary: ConversationLatestTurnSummary;
@@ -540,7 +587,7 @@ function ConversationTimelineImpl({
     () => createConversationTurnNavigatorQueryRowIdsSelector(),
     [],
   );
-  // 按分区收集目录成员：流式帧只看尾轮，成员不变时保持同一个 Set（锚点登记按它的身份失效）。
+  // Collect directory members by partition: stream frames only look at the tail, and the same Set is kept while members are unchanged (anchor registration is invalidated by its identity).
   const turnNavigatorQueryRowIds = useMemo(
     () => selectTurnNavigatorQueryRowIds(renderUnits),
     [renderUnits, selectTurnNavigatorQueryRowIds],
@@ -728,7 +775,7 @@ function ConversationTimelineImpl({
     // 资格边界，手机远控与窄分屏也会请求全部 rows。这里仅同步只读分页资格；
     // rail 的显隐、占位与过渡仍完全由 CSS 裁决，不恢复 composer 几何测量。
     const commitWidth = (width: number) => {
-      // 这里只裁决资格，不把窗口拖动的每个像素传播给目录。
+      // Only the eligibility is decided here; every pixel of window dragging is not propagated to the directory.
       setTurnNavigatorContainerWide(width >= CONVERSATION_TURN_NAVIGATOR_MIN_WIDTH_PX);
     };
     const readWidth = () => commitWidth(element.clientWidth);
@@ -840,8 +887,8 @@ function ConversationTimelineImpl({
     (index: number) =>
       heightCacheRef.current?.estimate(
         getUnitHeightCacheKey(virtualizedUnitsRef.current[index]),
-        // 一个虚拟单元是一整轮；未知长轮按小行的 72px 会首屏挂载十几轮正文。
-        // 以一屏作保守预算，实际尺寸仍由缓存与 ResizeObserver 决定。
+        // A virtual unit is a whole turn; estimating an unknown long turn at the 72px of a small row would mount a dozen turn bodies on the first screen.
+        // Use one screen as a conservative budget; the actual size is still decided by the cache and ResizeObserver.
         scrollRef.current?.clientHeight || DEFAULT_ROW_HEIGHT_ESTIMATE_PX,
       ) ?? DEFAULT_ROW_HEIGHT_ESTIMATE_PX,
     [],
@@ -874,7 +921,7 @@ function ConversationTimelineImpl({
   });
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item) => {
     return shouldAdjustVirtualizerForItemSizeChange({
-      // 前插批次由下方 prepend 锚点统一补偿；逐行测高再补一次会把阅读位置推到底部。
+      // The prepended batch is compensated uniformly by the prepend anchor below; measuring row by row and compensating again would push the reading position to the bottom.
       suppressAdjustment:
         suppressVirtualizerAdjustmentDuringRestoreRef.current ||
         (contentMeasurementPendingRef.current &&
@@ -883,8 +930,8 @@ function ConversationTimelineImpl({
       following: followingRef.current,
       contentWidthChanging: isContentWidthChanging(),
       itemEnd: item.end,
-      // 同批 RO 的 item 坐标尚未重算，原生 scrollTop 已含前一行补偿；混用会把目标之后
-      // 的行也判为视口上方。比较 virtualizer 同一测量批次的偏移，再由原生 scroll 入账。
+      // Item coordinates of the same RO batch are not recomputed yet while the native scrollTop already includes the previous row's compensation; mixing them would classify rows after the target
+      // as above the viewport. Compare offsets from the same virtualizer measurement batch, then record them through the native scroll.
       scrollTop: virtualizer.scrollOffset ?? scrollRef.current?.scrollTop ?? 0,
     });
   };
@@ -1281,8 +1328,8 @@ function ConversationTimelineImpl({
         stableContentWidthRef.current = contentColumn.clientWidth;
         contentWidthResizeActiveRef.current = false;
         contentWidthResizeSettleTimerRef.current = null;
-        // 宽度校正期间禁用测高补偿；发布既有生命周期的结束，使待定位搜索此时接管。
-        // 否则过早居中后，新挂载的上方缓冲行会把命中推离视口。
+        // Disable height-measurement compensation during width correction; publish the end of the existing lifecycle so that the pending locate search takes over now.
+        // Otherwise, centering too early would push the match out of the viewport when newly mounted buffer rows above it are measured.
         commitMeasuredLayout((revision) => revision + 1);
         if (followingRef.current) {
           scrollToBottom();
@@ -1585,6 +1632,31 @@ function ConversationTimelineImpl({
     };
   }, [scrollToQuery, scrollToQueryActionRef]);
 
+  const scrollToRow = useCallback(
+    (rowId: number) => {
+      const units = [...renderUnits.history, ...renderUnits.tail];
+      const unitIndex = units.findIndex((unit) =>
+        unit.renderRows.some((row) => row.rowId === rowId),
+      );
+      if (unitIndex === -1) {
+        logger.warn("[v4-pinned-bar] 目标消息不在当前渲染单元中", { rowId });
+        return;
+      }
+      scrollToQuery({ unitIndex, rowId }, "smooth");
+    },
+    [renderUnits, scrollToQuery],
+  );
+
+  useLayoutEffect(() => {
+    if (!scrollToRowActionRef) return;
+    scrollToRowActionRef.current = scrollToRow;
+    return () => {
+      if (scrollToRowActionRef.current === scrollToRow) {
+        scrollToRowActionRef.current = null;
+      }
+    };
+  }, [scrollToRow, scrollToRowActionRef]);
+
   useEffect(
     () => () => {
       if (turnNavigatorJumpFrameRef.current !== null) {
@@ -1616,9 +1688,9 @@ function ConversationTimelineImpl({
         syncTurnNavigatorViewport(element);
         return;
       }
-      // Bug 根因：scrollToIndex 会持续校正 turn 起点，与随后命中 Range 的居中争夺滚动权；
-      // 它还会在 scroll 的同步提交中逐行测高，造成错误窗口反复挂载。这里只写入粗定位，
-      // 后续校正由 find 请求跟随已提交测量驱动，命中到位后结束。
+      // Root cause of the bug: scrollToIndex keeps correcting the turn start and competes with the centering of the matched Range for scroll ownership;
+      // it also measures row by row during the synchronous commit of scroll, which repeatedly mounts the wrong window. Here only the coarse position is written,
+      // and later corrections are driven by the find request following committed measurements, ending once the match is in place.
       const offset = virtualizer.getOffsetForIndex(unitIndex, "start")?.[0];
       if (offset !== undefined) scrollRef.current?.scrollTo({ top: offset, behavior });
     },
@@ -1735,9 +1807,9 @@ function ConversationTimelineImpl({
     virtualizer,
   ]);
 
-  // 冷恢复先展示末尾窗口，再补齐同一 turnId 的正文；稳定 ref 不会重新测高，
-  // 只等 ResizeObserver 会先画出新正文和旧坐标，造成一帧重叠。提交后批量读取
-  // 已挂载轮次，在 layout 阶段更新既有 virtualizer；下一次同步提交后再对账锚点。
+  // Cold recovery shows the tail window first and then fills in the body of the same turnId; the stable ref does not re-measure,
+  // so waiting only for ResizeObserver would paint the new body with old coordinates and overlap for one frame. After the commit, read the mounted turns in a batch
+  // and update the existing virtualizer in the layout phase; reconcile the anchor after the next synchronous commit.
   useLayoutEffect(() => {
     const renderedSizes = new Map(virtualRows.map((row) => [row.index, row.size]));
     const measurements = Array.from(
@@ -1750,7 +1822,7 @@ function ConversationTimelineImpl({
     contentMeasurementPendingRef.current = measurements.length > 0;
     if (measurements.length === 0) return;
     for (const item of measurements) virtualizer.resizeItem(item.index, item.height);
-    // RO 可能已写入缓存但尚未提交 DOM；此时 resizeItem 无差量，也要提交坐标。
+    // RO may have written the cache without committing the DOM yet; then resizeItem has no delta, but the coordinates must still be committed.
     commitMeasuredLayout((revision) => revision + 1);
   }, [measureElement, rowWindowKey, virtualRows, virtualizer]);
 
@@ -2117,12 +2189,14 @@ function ConversationTimelineImpl({
                     >
                       <ConversationTurnGroup
                         unit={unit}
+                        // Only a running turn reads the clock; historic turns get no tick-varying prop so the memo holds.
                         nowMs={unit.isRunning ? liveNowMs : undefined}
                         apiRetry={null}
                         context={rowContext}
                         onFork={onFork}
                         onRetry={onRetry}
                         onFeedbackChange={onFeedbackChange}
+                        onPinChange={onPinChange}
                         onEdit={onEdit}
                       />
                     </div>
@@ -2145,10 +2219,12 @@ function ConversationTimelineImpl({
                     unit={liveUnit}
                     nowMs={liveUnit.isRunning ? liveNowMs : undefined}
                     apiRetry={apiRetry}
+                    externalAgentStall={externalAgentStall}
                     context={rowContext}
                     onFork={onFork}
                     onRetry={onRetry}
                     onFeedbackChange={onFeedbackChange}
+                    onPinChange={onPinChange}
                     onEdit={onEdit}
                   />
                 </div>

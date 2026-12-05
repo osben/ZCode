@@ -13,9 +13,9 @@ export interface ResourceUsageGroupView {
   processCount: number;
   cpuPercent: number;
   memoryBytes: number;
-  /** 组内是否有指标尚未采到的进程 */
+  /** Whether the group contains a process whose metrics have not been sampled yet */
   hasUnsampled: boolean;
-  /** 按 CPU 降序、内存降序、pid 升序 */
+  /** Sort by CPU descending, memory descending, then pid ascending */
   processes: ResourceUsageProcess[];
 }
 

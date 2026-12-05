@@ -57,7 +57,7 @@ export function createBorrowedSubagentMcpAccess(
     return identity === undefined || current === null || current.identity === identity;
   };
   const rejectLifecycleMutation = (): never => {
-    // child 借用 parent adapter，不拥有 MCP 连接生命周期。
+    // The child borrows the parent's adapter and does not own the MCP connection lifecycle.
     throw new Error("Subagent MCP port cannot mutate parent connection lifecycle");
   };
 
@@ -104,12 +104,12 @@ export function createBorrowedSubagentMcpAccess(
       if (!connectedServerNames.has(request.serverName)) {
         throw new Error(`Subagent MCP server is outside visible scope: ${request.serverName}`);
       }
-      // 换源后旧范围不再可用；同配置重连由父连接晚绑定，执行准入已复查目标。
+      // After the source changes the old scope is no longer usable; a same-config reconnect is late-bound by the parent connection, and execution admission already rechecked the target.
       if (!sourceIsCurrent(request.serverName)) throw new Error("Subagent MCP connection changed");
       return parentPort.callTool(request, options);
     },
     async close() {
-      // child 结束时不向 parent adapter 传播 close。
+      // Do not propagate close to the parent adapter when the child ends.
     },
     async connectConfiguredServers() {
       return rejectLifecycleMutation();

@@ -41,9 +41,10 @@ function probeHttpUrl(url) {
 
 // Wait for both Vite dev server and main bundle to be ready
 async function waitForReady() {
-  // desktop 的 tsup 实际是 main/host/preload 三个独立 watch 构建。
-  // 之前任意一个构建成功就可能放行，Electron 会在其余产物还未稳定时启动，读到半完成的 ESM/CJS 文件。
-  // 现在必须等待三个构建各自写入 ready 标记，再额外确认 main bundle 已产出。
+  // Desktop tsup runs three independent watch builds: main, host, and preload.
+  // Previously, any one successful build could release Electron while the other outputs were unstable,
+  // causing it to load partially written ESM/CJS files. Wait for each build's ready marker and confirm
+  // that the main bundle exists before starting Electron.
   let lastBuildWaitLogAt = 0;
   while (true) {
     const missingMarkers = buildReadyMarkers
@@ -55,8 +56,9 @@ async function waitForReady() {
     }
     const now = Date.now();
     if (now - lastBuildWaitLogAt >= waitLogIntervalMs) {
-      // dev 启动卡在等待阶段时，终端最后一行常停在 tsup watch 日志，开发者无法判断缺哪个条件。
-      // 这里定期打印等待状态，让 marker 或 main bundle 缺失能直接从日志定位。
+      // When dev startup stalls while waiting, the terminal often ends on a tsup watch log, leaving it
+      // unclear which condition is missing. Periodically print the wait status so missing markers or the
+      // main bundle can be identified from the logs.
       console.log(
         `[dev] Waiting for build artifacts... missingMarkers=${
           missingMarkers.join(",") || "none"
@@ -68,8 +70,9 @@ async function waitForReady() {
   }
 
   // Wait for Vite dev server
-  // Vite 在不同本机 DNS/IPv6 配置下可能只监听 localhost/::1 或 127.0.0.1 其中之一。
-  // 这里轮询多个 loopback 地址，避免 dev 脚本和 Vite 实际监听地址不一致导致 Electron 永远不启动。
+  // Depending on local DNS/IPv6 configuration, Vite may listen only on localhost/::1 or 127.0.0.1.
+  // Poll multiple loopback addresses so Electron does not wait forever when the dev script and Vite use
+  // different listen addresses.
   const viteUrls = ["http://localhost:5174", "http://127.0.0.1:5174", "http://[::1]:5174"];
   let lastViteWaitLogAt = 0;
   while (true) {
@@ -97,9 +100,10 @@ const electronBinary = await ensureElectronRuntime();
 let electronCommand = electronBinary;
 
 if (process.platform === "darwin" && existsSync(electronBinary)) {
-  // macOS 命令行启动的 raw Electron 没有 CFBundleURLTypes，LaunchServices 会把
-  // zcode:// 交给一个没有项目入口的 Electron 默认壳。给本地启动副本补齐产品
-  // Info.plist 后，线上 Share 页面无需感知 Dev，仍可把链接投递给已运行的 Dev 实例。
+  // Raw Electron launched from the command line on macOS has no CFBundleURLTypes, so LaunchServices
+  // routes zcode:// links to the default Electron shell, which has no project entry point. Add the
+  // product Info.plist to the local launch copy so the production Share page can route links to a
+  // running Dev instance without knowing about Dev.
   const electronPackageJsonPath = require.resolve("electron/package.json");
   const electronPackage = JSON.parse(await readFile(electronPackageJsonPath, "utf8"));
   const electronAppPath = resolve(electronBinary, "../../..");
@@ -167,9 +171,10 @@ function shutdownFromSignal(signal) {
 
   shuttingDown = true;
   console.log(`[dev] Received ${signal}, stopping Electron...`);
-  // concurrently 收到 Ctrl+C 后只会结束 node scripts/dev.mjs 这层包装进程，
-  // Electron 在 macOS 上不会可靠响应 SIGINT/SIGTERM，之前会被 orphan 到 ppid=1 继续占用端口和日志。
-  // 这里把 Electron 放进独立进程组并由 dev 脚本统一回收，超时后强制清掉整棵开发进程树。
+  // After concurrently receives Ctrl+C, it only terminates the node scripts/dev.mjs wrapper process.
+  // Electron on macOS does not reliably respond to SIGINT/SIGTERM and was previously orphaned under
+  // ppid=1, continuing to hold ports and logs. Put Electron in its own process group so the dev script
+  // can clean it up, force-killing the full development process tree after a timeout.
   signalElectronTree("SIGTERM");
   forceKillTimer = setTimeout(forceKillElectronTree, 1_500);
   hardExitTimer = setTimeout(() => process.exit(0), 5_000);

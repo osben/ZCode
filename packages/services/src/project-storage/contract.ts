@@ -8,7 +8,7 @@ import type { AppSettings } from "@zcode/shared";
 import type { MigrationResult } from "@zcode/shared/sqlite-migrations";
 
 export interface ProjectMigrationContext {
-  /** 可信持库 Server 身份；不受客户端请求或旧 canonical route 影响。 */
+  /** Trusted Server identity of the owning Host; not affected by client requests or legacy canonical routes. */
   hostId?: string;
   backupDirectories: readonly string[];
   settings?: Pick<
@@ -19,9 +19,9 @@ export interface ProjectMigrationContext {
   warn?: (message: string, details?: Record<string, unknown>) => void;
 }
 
-/** Host 数据库的版本化迁移端口；不读取或修改 CLI db.sqlite。 */
+/** Versioned migration port for the Host database; never reads or modifies the CLI db.sqlite. */
 export interface ProjectStorageContract {
-  /** 加法升级后同事务交接旧版本新增行/删除/标题意图；每次启动调用，不重算已处理的 NULL。 */
+  /** After the additive upgrade, hands off rows added, deleted, and title intents from the old version in the same transaction; called on every startup, and already-processed NULLs are not recomputed. */
   migrate(db: DatabaseSync, context: ProjectMigrationContext): Promise<MigrationResult>;
   repository(db: DatabaseSync, hostId?: string): ProjectRepositoryContract;
   admitTaskIdentity(

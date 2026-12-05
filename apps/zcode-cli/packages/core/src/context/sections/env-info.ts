@@ -16,6 +16,7 @@ const ENVIRONMENT_UPDATE_HEADING = "# Environment update";
 const CMD_SHELL_RULE =
   "Bash tool commands are parsed by cmd.exe. Do not use Unix commands such as ls, cat, head, tail, grep, or wc; prefer the dedicated file tools for listing directories and reading files, and use dir, type, or findstr when you need a shell command.";
 const WORKING_DIRECTORY_LABEL = "Primary working directory";
+const EXECUTION_WORKTREE_LABEL = "Execution worktree";
 const ADDITIONAL_DIRECTORIES_LABEL = "Additional working directories";
 const ADDITIONAL_DIRECTORIES_ADDED_LABEL = "Additional working directories added";
 const ADDITIONAL_DIRECTORIES_REMOVED_LABEL = "Additional working directories removed";
@@ -41,9 +42,34 @@ const CLEAN_GIT_STATUS = "(clean)";
 const DIRTY_GIT_STATUS = "(dirty)";
 const UNKNOWN_GIT_STATUS = "(unknown)";
 
+/**
+ * Runtime-config execution-worktree fact projected into its own context section at render time
+ * (spec: execution-worktree-model-context.md). Never persisted into EnvInfo snapshots and never
+ * sent on the wire; `missing` and `workspacePath` are runtime-only extensions.
+ */
+export interface ExecutionWorktreeEnvFact {
+  path: string;
+  branchName?: string;
+  /** The worktree directory vanished; workspace and terminal actions are blocked until restoration. */
+  missing?: boolean;
+  /** Parent workspace reference (the session's listing identity). */
+  workspacePath?: string;
+}
+
+/** One-line worktree isolation notice shared by the main and subagent sections (no list prefix). */
+export function formatExecutionWorktreeSentence(worktree: ExecutionWorktreeEnvFact): string | null {
+  // The parent reference identifies the workspace without implying it is an execution fallback.
+  if (!worktree.workspacePath) return null;
+  if (worktree.missing) {
+    return `${EXECUTION_WORKTREE_LABEL}: the requested worktree ${worktree.path} is missing; filesystem and terminal actions are blocked until it is restored. The parent workspace is ${worktree.workspacePath}.`;
+  }
+  const branchClause = worktree.branchName ? ` (branch ${worktree.branchName})` : "";
+  return `${EXECUTION_WORKTREE_LABEL}: this session runs in a linked git worktree of ${worktree.workspacePath}${branchClause}; file changes stay in the worktree until they are merged.`;
+}
+
 export type EnvironmentSnapshot = Pick<EnvInfo, "cwd" | "platform" | "shell" | "osVersion"> & {
   isGitRepository: boolean;
-  /** 本次运行的附加目录（运行配置，不来自 Context Source）。 */
+  /** Additional directories for this run (run configuration, not from the Context Source). */
   additionalWorkingDirectories: readonly string[];
   /** 会话的 Gen UI 输出目录；只在 Desktop 段声明支持 Gen UI 时有。旧元数据没有这个字段。 */
   visualizationDirectory?: string;
@@ -56,7 +82,8 @@ export interface EnvironmentAnnouncement {
   full: boolean;
 }
 
-// 专用 agent 正文与环境上下文分开组装，避免走 custom system 分支时漏掉环境或复制另一套文案。
+// Assemble the dedicated agent body and the environment context separately, so the custom system
+// branch neither drops the environment nor duplicates a second copy of the text.
 export function buildEnvironmentSections(
   envInfo: EnvInfo,
   model?: Model,
@@ -201,11 +228,34 @@ export function buildEnvInfoSection(
   additionalDirectories: readonly string[] = [],
 ): ContextSection {
   const content = buildEnvInfoContent(environmentSnapshot(envInfo, additionalDirectories));
-
   return {
     name: "Environment Info",
     source: "env_info",
     injectionTarget: "meta_user",
+    cacheHint: "dynamic",
+    chars: content.length,
+    tokens: estimateTokens(content),
+    content,
+    preview: content.slice(0, 100),
+  };
+}
+
+/**
+ * Execution-worktree isolation notice. Environment and model facts are runtime announcements now
+ * (`env_info` sections never reach the model as text), so the worktree line is its own dynamic
+ * system section. It is not gated by the incognito `environment` toggle: it is isolation context,
+ * not environment text (specs/incognito-session.md). Null when no worktree applies.
+ */
+export function buildExecutionWorktreeSection(
+  executionWorktree?: ExecutionWorktreeEnvFact,
+): ContextSection | null {
+  const line = executionWorktree ? formatExecutionWorktreeSentence(executionWorktree) : null;
+  if (!line) return null;
+  const content = [ENVIRONMENT_HEADING, `- ${line}`].join("\n");
+  return {
+    name: "Execution Worktree",
+    source: "execution_worktree",
+    injectionTarget: "system",
     cacheHint: "dynamic",
     chars: content.length,
     tokens: estimateTokens(content),
@@ -245,7 +295,7 @@ function buildEnvInfoContent(info: EnvironmentSnapshot, previousShell?: string):
     "You have been invoked in the following environment: ",
     ` - ${WORKING_DIRECTORY_LABEL}: ${info.cwd}`,
     ` - ${IS_GIT_REPOSITORY_LABEL}: ${info.isGitRepository}`,
-    // 附加目录此前只进入能力发现，模型看不到目录范围；这里只投影本次运行已解析的路径。
+    // Additional directories used to reach only capability discovery, so the model could not see the directory scope; project only the paths resolved for this run.
     ...(directories.length > 0
       ? [` - ${ADDITIONAL_DIRECTORIES_LABEL}:`, ...pathLines(directories)]
       : []),
@@ -324,7 +374,7 @@ function formatRecentCommits(info: EnvInfo): string {
 
 export function buildModelSection(model: Model | undefined): ContextSection | null {
   if (!model) return null;
-  // 模型身份只来自当前执行句柄，不从会话选择或环境快照推断。
+  // Model identity comes only from the current execution handle, never inferred from the session selection or environment snapshot.
   const content = `You are powered by the model named ${model.providerId}/${model.modelId}.`;
   return {
     name: "Model Identity",

@@ -35,11 +35,11 @@ function shouldDeferUnclassifiedShellToolCall(row: AssistantWorkRow): boolean {
 }
 
 /**
- * Agent 工具行 ↔ subagent 行必须按 parentToolCallId 精确配对。
+ * Agent tool rows and subagent rows must be paired by parentToolCallId exactly.
  *
- * 同一轮并发 Agent 工具的 tool call 行按模型输出顺序出现，但 SubagentSpawned
- * 事件按异步调度顺序到达；旧 FIFO 会把一个 Agent 的标题与另一个 childSessionId 拼在一起。
- * 仅对缺少新字段的历史数据保留“同 turn 唯一剩余一对”的无歧义兼容。
+ * Concurrent Agent tool-call rows in one turn appear in model-output order, while SubagentSpawned
+ * events arrive in async scheduling order. The old FIFO paired one Agent's title with another's childSessionId.
+ * Keep the unambiguous compatibility rule "the only remaining pair in the same turn" only for historical data missing the new field.
  */
 function pairSubagentRows(rows: readonly AssistantWorkRow[]): {
   subagentByAgentToolRowId: Map<number, SubagentRow>;

@@ -44,7 +44,7 @@ export interface ProjectAccessTokenScope {
   readonly projectId: string;
   readonly apiKeyId: string;
   readonly usageScene: ApiKeyCreationUsageScene;
-  /** 登录生命周期标识，不能使用 Token 原文或短期 Token 的哈希。 */
+  /** Login lifecycle identifier; must not be the raw token or a hash of a short-lived token. */
   readonly loginGeneration: string;
 }
 
@@ -58,15 +58,17 @@ export type ProjectAccessTokenResult =
 
 export class ProjectAccessTokenError extends Error {
   constructor(readonly code: "project_token_invalid_response" | "project_token_scope_invalidated") {
-    // 响应包含凭据；不把 zod issues、原始响应或 Token 放进异常/日志。
+    // The response contains credentials; never put zod issues, the raw response, or the token into the exception/logs.
     super(code);
     this.name = "ProjectAccessTokenError";
   }
 }
 
 /**
- * I/O adapter 确认的请求失败类别；只保留类别与 HTTP 状态码，不携带原始响应、URL、Token 或 cause。
- * 失败码映射见 docs/model-provider-project-access-token.md「换证失败错误码」。
+ * Request failure category confirmed by the I/O adapter; keeps only the category and HTTP
+ * status code, never carrying the raw response, URL, token, or cause.
+ * Failure-code mapping lives in docs/model-provider-project-access-token.md, "token refresh
+ * failure error codes".
  */
 export type ProjectAccessTokenRequestFailure =
   | { readonly kind: "network" }
@@ -88,7 +90,7 @@ export function projectAccessTokenRetryAfterMs(
   return Number.isFinite(timestamp) ? Math.max(0, timestamp - now) : undefined;
 }
 
-/** I/O adapter 确认的临时故障；不携带原始响应、URL、Token 或 cause。 */
+/** Transient failure confirmed by the I/O adapter; carries no raw response, URL, token, or cause. */
 export class ProjectAccessTokenTransientError extends Error {
   constructor(readonly failure?: ProjectAccessTokenRequestFailure) {
     super("project_token_transient_failure");
@@ -96,7 +98,8 @@ export class ProjectAccessTokenTransientError extends Error {
   }
 }
 
-/** I/O adapter 确认的非临时 HTTP 状态（如 401/403）；只保留状态码，不触发旧 PAT 降级。 */
+/** Non-transient HTTP status (e.g. 401/403) confirmed by the I/O adapter; keeps only the
+ *  status code and does not trigger the legacy PAT fallback. */
 export class ProjectAccessTokenHttpStatusError extends Error {
   readonly failure: ProjectAccessTokenRequestFailure;
 
@@ -119,9 +122,11 @@ export function isProjectTokenTransportFailureCode(code: string): boolean {
 }
 
 /**
- * Bug 原因：换证 catch 曾把网络、超时、401/403/5xx 全部压成 project_token_request_failed，
- * 远端反馈（ZCT-2111046389485834240）只能看到同一个码，无法区分代理/断网与鉴权拒绝。
- * 这里只把结构化类别投影成固定码；状态码不是凭据，越界值仍回到未分类码。
+ * Bug cause: the token-refresh catch used to collapse network, timeout, and 401/403/5xx all
+ * into project_token_request_failed, so remote feedback (ZCT-2111046389485834240) saw a single
+ * code and could not distinguish proxy/offline from an auth rejection. Here only the
+ * structured category projects onto fixed codes; a status code is not a credential, and
+ * out-of-range values still fall back to the unclassified code.
  */
 export function projectAccessTokenRequestFailureCode(
   failure: ProjectAccessTokenRequestFailure | undefined,
@@ -146,8 +151,9 @@ interface CacheEntry {
 }
 
 /**
- * 账号鉴权 owner 的纯内存状态，不含网络、存储、定时器或全局单例。
- * Host 和 Standalone 分别持有实例；签发由其已有 I/O adapter 注入。
+ * Pure in-memory state of the account auth owner: no network, storage, timers, or global singleton.
+ * Host and Standalone each hold their own instance; issuance is injected via their existing I/O
+ * adapter.
  */
 export class ProjectAccessTokenCache {
   readonly #entries = new Map<string, CacheEntry>();
@@ -170,7 +176,8 @@ export class ProjectAccessTokenCache {
   ): Promise<ProjectAccessTokenResult> {
     const key = scopeKey(scope);
     let entry = this.#entries.get(key);
-    // 仅清理被拒绝的那一代 PAT；迟到的 401 不得废弃新凭据或打断正在进行的换证。
+    // Clear only the rejected generation's PAT; a late 401 must not discard new credentials or
+    // interrupt an in-flight renewal.
     if (rejectedFingerprint && entry?.fingerprint === rejectedFingerprint) {
       entry.value = undefined;
       entry.refreshAt = undefined;
@@ -185,10 +192,12 @@ export class ProjectAccessTokenCache {
     }
     const current = entry;
     const startedAt = this.#now();
-    // 延迟到微任务执行签发，先登记 pending，确保同步重入也只生成一个请求。
+    // Defer issuance to a microtask and register pending first, so even synchronous re-entry
+    // produces only one request.
     const pending = Promise.resolve()
       .then(() => {
-        // 退出可能先于签发微任务发生；此时连旧登录态的网络请求也不得发出。
+        // Logout may happen before the issuance microtask runs; in that case not even the old
+        // login state's network request may go out.
         if (this.#entries.get(key) !== current) {
           throw new ProjectAccessTokenError("project_token_scope_invalidated");
         }
@@ -211,7 +220,8 @@ export class ProjectAccessTokenCache {
           this.#entries.delete(key);
           return Object.freeze({ enabled: false } as const);
         }
-        // expiresIn 从发出签发请求时保守起算，不能把网络耗时变成额外有效期。
+        // expiresIn is counted conservatively from when the issuance request was sent; network
+        // latency must not become extra validity.
         const expiresAt = Math.min(
           data.expiresAt * SECOND_MS,
           startedAt + data.expiresIn * SECOND_MS,
@@ -235,8 +245,10 @@ export class ProjectAccessTokenCache {
       .catch((error: unknown) => {
         if (this.#entries.get(key) !== current)
           throw new ProjectAccessTokenError("project_token_scope_invalidated");
-        // 只保留仍有效且未被 401 指纹清除的 PAT；认证拒绝和格式错误必须失败。
-        // 降级属于同一个 pending，使所有并发调用获得一致结果，不延长原有效期。
+        // Keep only a PAT that is still valid and was not cleared by the 401 fingerprint; auth
+        // rejection and malformed responses must fail.
+        // Degradation belongs to the same pending, so all concurrent callers get a consistent
+        // result and the original validity is not extended.
         if (
           error instanceof ProjectAccessTokenTransientError &&
           current.value &&
@@ -268,7 +280,7 @@ export class ProjectAccessTokenCache {
   }
 }
 
-/** 仅用于拒绝某一代 PAT 的比较，不作为账号身份，也不传给模型上游。 */
+/** Only for comparing against a rejected PAT generation; not an account identity and never sent to the model upstream. */
 export async function projectAccessTokenFingerprint(token: string): Promise<string> {
   const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");

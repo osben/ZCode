@@ -35,6 +35,7 @@ export const SYSTEM_REMINDER_PERSISTED_SOURCES = [
   "hook_context",
   "task_status",
   "tool_result_warning",
+  "nested_agents_md",
   "resume_referenced_session_context",
   "compact_file_reference",
   "plan_file_reference",
@@ -82,16 +83,18 @@ type DescriptorShape = Omit<SystemReminderSourceDescriptor, "source">;
 const SYSTEM_REMINDER_TAG_PATTERN = /<\/?system-reminder\b/i;
 const SYSTEM_REMINDER_NESTED_TAG_PATTERN = /<\/?system-reminder\b/gi;
 const NON_MID_CONVERSATION_SYSTEM_SOURCES = new Set<SystemReminderSource>([
-  // 页面状态是不可信数据，必须留在 user 侧 untrusted 包装里，不能升为 system。
-  // 它在投影排序结束后才派生，到不了 MCS 合并；这里是防御性登记，顺序由派生步骤保证。
+  // Page state is untrusted data and must stay in the user-side untrusted wrapper; it cannot be
+  // promoted to system. It is derived only after projection ordering and never reaches MCS
+  // merging; this registration is defensive — ordering is guaranteed by the derivation step.
   "gen_ui_state",
   "session_context",
   "context_prefix",
-  // Fork 和辅助对话边界必须位于新问题之前；走 MCS 会被移到问题之后，改变上下文顺序。
+  // Fork and auxiliary-conversation boundaries must appear before the new question; using MCS would move them after the question and change context order.
   "conversation_fork",
   "selection_side_chat",
   "target_continuation",
   "tool_result_warning",
+  "nested_agents_md",
   "goal_completion_verification",
   // compaction 补回的文件正文（调用说明与结果）在 MCS 开关下都留在 user 侧；过大文件的引用提示用
   // compact_file_reference，仍和其余 compaction 附件一起走 MCS。
@@ -110,7 +113,8 @@ const SYSTEM_REMINDER_DESCRIPTORS: Record<SystemReminderSource, DescriptorShape>
   session_context: descriptor("current_turn", "resume_history", true, "sr.session_context"),
   environment: descriptor("current_turn", "resume_history", true, "sr.environment"),
   model: descriptor("current_turn", "resume_history", true, "sr.model"),
-  // output style 指令：内容变化时宣告一次，清除时宣告重置；compaction 后按最近一次重述。
+  // Output style instructions: announced once when content changes, reset announced when
+  // cleared; after compaction, restate the most recent version.
   output_style_instructions: descriptor(
     "current_turn",
     "resume_history",
@@ -144,8 +148,8 @@ const SYSTEM_REMINDER_DESCRIPTORS: Record<SystemReminderSource, DescriptorShape>
     true,
     "sr.referenced_session_context",
   ),
-  // Plugin 对话引用：当轮生成后按
-  // model-only synthetic notice 固化，后续只追加、不改写；冷恢复按原文重建以保持缓存前缀。
+  // Plugin conversation references: after generation for this turn, persist them as a
+  // model-only synthetic notice; append to it later without rewriting. Cold recovery rebuilds the original text to preserve the cache prefix.
   plugin_reference: descriptor("current_turn", "per_current_turn", true, "sr.plugin_reference"),
   todo_reminder: descriptor("current_turn", "per_current_turn", true, "sr.todo_reminder"),
   silent_turn_reminder: descriptor(
@@ -168,15 +172,14 @@ const SYSTEM_REMINDER_DESCRIPTORS: Record<SystemReminderSource, DescriptorShape>
     true,
     "sr.read_truncation_notice",
   ),
-  // 工具 Hook 的附加上下文：与 Read 部分视图提示同一批次通道，排在这批 tool result 之后、提示之前。
+  // Tool hook attachment context: same batch channel as the Read partial-view notice, ordered
+  // after this batch of tool results and before the notice.
   tool_hook_context: descriptor("current_turn", "resume_history", true, "sr.tool_hook_context"),
   task_status: descriptor("mid_turn_event", "mid_turn_event", true, "sr.task_status"),
-  // 只用于 Read 等 tool result 内容内联 warning，不作为 synthetic user notice 持久化。
+  // Used only for warnings embedded in Read and other tool-result content; do not persist it as a synthetic user notice.
   tool_result_warning: descriptor("tool_result", "tool_result", true, "sr.tool_result_warning"),
-  // compaction 附件（文件恢复、过大文件的引用提示、plan 文件）与 runtime_mode/environment/model 一样参与冒泡，
-  // 附件之间保持生成顺序；MCS 下除文件恢复的正文外合成同一条 system（正文见 NON_MID_CONVERSATION_SYSTEM_SOURCES）。
-  // 修复原因：两者是 history_continuity 时不冒泡，文件恢复留在 user 侧；
-  // 冒泡的 runtime_mode/environment/model 会越过它们，compaction 附件顺序与生成顺序不同。
+  // Nested AGENTS.md rides inside the tool result that triggered it (tool/executor/call-runner.ts), so it is never a standalone message.
+  nested_agents_md: descriptor("tool_result", "tool_result", true, "sr.nested_agents_md"),
   resume_referenced_session_context: descriptor(
     "current_turn",
     "resume_history",
@@ -226,7 +229,7 @@ const SYSTEM_REMINDER_DESCRIPTORS: Record<SystemReminderSource, DescriptorShape>
     "sr.queued_system_notification",
   ),
   diagnostics: descriptor("mid_turn_event", "mid_turn_event", true, "sr.diagnostics"),
-  // 第四批 4a-0（2026-09-12）：原 plugin_ui_state 源已删除，插件给模型的信息改走 ui/update-model-context。
+  // Batch 4a-0 (2026-09-12): the former plugin_ui_state source was removed; plugin context for the model now goes through ui/update-model-context.
 };
 
 export const SYSTEM_REMINDER_SOURCES = Object.freeze([
@@ -299,6 +302,6 @@ function descriptor(
 
 function escapeNestedSystemReminderTags(body: string | readonly string[]): string {
   const content = typeof body === "string" ? body : body.join("\n");
-  // 与 wrapper 的拒绝规则一致，含空格/大小写变体的关闭标签也只中和起始 <。
+  // Match the wrapper's rejection rule: for closing tags with whitespace or case variants, neutralize only the opening <.
   return content.replace(SYSTEM_REMINDER_NESTED_TAG_PATTERN, (tag) => `&lt;${tag.slice(1)}`);
 }

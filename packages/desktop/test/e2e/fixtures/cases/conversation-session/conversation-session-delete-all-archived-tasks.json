@@ -6,7 +6,8 @@
     "./test/e2e/fixtures/upstream/common.json",
     "./test/e2e/fixtures/upstream/conversation-session/conversation-session-delete-all-archived-tasks.json"
   ],
-  "providerRequestPolicy": "none",
   "fileFixtures": [],
+  "providerRequestPolicy": "none",
+  "noProviderRequests": true,
   "requests": []
 }

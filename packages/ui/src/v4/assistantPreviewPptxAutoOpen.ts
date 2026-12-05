@@ -26,7 +26,7 @@ interface AssistantPreviewPptxAutoOpenGateInput {
 
 export interface AssistantPreviewPptxAutoOpenGateResult {
   state: AssistantPreviewPptxAutoOpenGateState;
-  /** undefined=保持当前 target；null=清空；object=发布新的完成态 target。 */
+  /** undefined keeps the current target; null clears it; an object publishes a new completed-state target. */
   target?: AssistantPreviewPptxAutoOpenTarget | null;
 }
 
@@ -37,8 +37,8 @@ export function createAssistantPreviewPptxAutoOpenGateState(): AssistantPreviewP
 export function resolveLatestCompletedAssistantPreviewTurn(
   rows: readonly ConversationRow[],
 ): AssistantPreviewPptxCompletedTurn | null {
-  // Bug 根因：原先用 [...rows].reverse().find 复制并反转整窗，随每个流式帧执行，成本随历史线性增长。
-  // findLast 结果相同，且最新 header 与正文都在尾部，查找几乎只扫尾轮。
+  // Bug root cause: the old [...rows].reverse().find copied and reversed the whole window on every streamed frame, with cost growing linearly with history.
+  // findLast yields the same result, and since the latest header and body are at the tail, the scan almost always touches only the last turn.
   const latestHeader = rows.findLast(
     (row): row is Extract<ConversationRow, { kind: "turnHeader" }> => row.kind === "turnHeader",
   );
@@ -87,8 +87,8 @@ export function advanceAssistantPreviewPptxAutoOpenGate(
     };
   }
 
-  // 冷恢复会直接落在 completedSuccess，但没有观察到本 renderer 的 running 边沿。
-  // 只保留已武装但终态 assistant row 尚未到齐的状态，避免依赖 phase/row 到达顺序。
+  // Cold recovery may start directly at completedSuccess without this renderer observing the running edge.
+  // Keep only the armed state while the terminal assistant row is still missing, avoiding dependence on phase/row arrival order.
   if (!current.armed || !input.completedTurn) {
     return { state: current };
   }

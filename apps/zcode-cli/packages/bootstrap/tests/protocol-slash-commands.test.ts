@@ -57,6 +57,7 @@ describe("protocol slash command surface", () => {
         { name: "workflow", source: "builtin" },
         { name: "compact", source: "builtin" },
         { name: "init", source: "builtin" },
+        { name: "dream", source: "builtin" },
         { name: "review", source: "custom" },
         { name: "ship", source: "custom" },
       ]);
@@ -226,8 +227,8 @@ describe("protocol slash command surface", () => {
         }),
       );
 
-      // 项目配置会剥离 plugins.dirs（工作区不能引入插件根目录），测试插件只能经用户配置加载；
-      // homeDirectory 指向临时目录，不读本机用户命令。
+      // Project config strips plugins.dirs (a workspace cannot introduce plugin roots), so the test plugin
+      // loads only through user config; homeDirectory points at the temp dir and does not read local user commands.
       const prompt = await resolveZCodeCustomCommandPrompt("/ralph-loop build demo", {
         env: { ZCODE_ENV: "test", ZCODE_STORAGE_DIR: join(tempRoot, "storage") },
         homeDirectory: join(tempRoot, "home"),
@@ -237,8 +238,8 @@ describe("protocol slash command surface", () => {
 
       expect(prompt).not.toContain("```!");
       expect(prompt).toContain(`the /ralph-loop command file (user/plugin), not from ZCode.`);
-      // 命令文本自带 "/scripts/..."，期望值不能用 join() 拼平台分隔符；工作区变量由 Bash 环境提供，保持原文。
-      // Windows 上插件路径改写成正斜杠，期望值按同一规则换算；POSIX 路径不受影响。
+      // The command text already contains "/scripts/...", so the expected value must not use join() to add a platform separator; workspace variables come from the Bash environment and stay as written.
+      // On Windows the plugin path is rewritten with forward slashes, and the expected value follows the same rule; POSIX paths are unaffected.
       expect(prompt).toContain(
         `\`\`\`bash\necho "${pluginRoot.replaceAll("\\", "/")}/scripts/setup-ralph-loop.sh" "build demo" "$CLAUDE_PROJECT_DIR"\n\`\`\`\n`,
       );

@@ -1,0 +1,7 @@
+
+
+## Existing memory files
+
+{{manifest}}
+
+Check this list before writing — update an existing file rather than creating a duplicate.

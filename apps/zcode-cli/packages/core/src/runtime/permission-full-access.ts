@@ -52,11 +52,11 @@ export async function grantPermissionMode(
       }
       event = data.event as SessionEvent;
     } else if (appliedEvent) {
-      // 草稿没有 receipt；发布失败后必须复用原事件，不能重复提权或覆盖后续用户选择。
+      // A draft has no receipt; after a publish failure the original event must be reused so the grant is not repeated or later user choices are not overwritten.
       event = appliedEvent;
     } else {
       const projection = await this.rebuildProjection();
-      // sampling 可并发创建父记录；最后一次异步准备后等待它，避免写子行或被旧权限覆盖。
+      // Sampling may create the parent record concurrently; wait for it after the last async preparation so child rows are not written or overwritten by stale permissions.
       const pendingPersistence = getPendingSessionPersistence(this);
       if (pendingPersistence) await pendingPersistence;
       signal?.throwIfAborted();
@@ -75,7 +75,7 @@ export async function grantPermissionMode(
         this.rootTraceContext,
       );
       signal?.throwIfAborted();
-      // 草稿尚无 session 父行；首发会按当前内存配置统一保存，不能为授权提前登记任务。
+      // A draft has no session parent row yet; the first send saves it from the current in-memory config, so the grant must not register the task early.
       if (this.sessionPersisted)
         await this.sessionStore.commitPermissionFullAccess({
           sessionID: this.sessionId,
@@ -106,7 +106,7 @@ export async function grantPermissionMode(
       recover: () => grantPermissionMode.call(this, interactionId, mode),
     });
     const ids = new Set(payload.permissionGrant!.queueItemIds);
-    // 授权从这里同步应用；之后即使传输取消也必须完成投影发布，不能制造半个授权。
+    // The grant is applied synchronously from here; even if transport is cancelled afterward, the projection publish must still complete so a half-applied grant is not produced.
     const applied = appliedGrants.get(this) ?? new Map<string, SessionEvent>();
     if (!applied.has(interactionId)) {
       this.lastPermissionGrantId = interactionId;

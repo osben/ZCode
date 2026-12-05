@@ -14,12 +14,13 @@ export class RuntimeHeadersRefreshError extends Error {
   constructor(cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause), { cause });
     this.name = "RuntimeHeadersRefreshError";
-    // 只信任 Host 的结构化分类；旧文案也可能来自无效配置，不能按文本扩大重试。
+    // Trust the Host's structured classification only; legacy text may also come from an invalid config, so do not widen retries by matching text.
     const code =
       typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
     this.configNetwork = code === ZCODE_PROVIDER_CONFIG_NETWORK_ERROR;
-    // Bug 原因（ZCT-2122890271808978944 等）：项目 Token 断网/超时原先没有结构化码，
-    // 冷缓存换证失败直接结束整轮。Host 现以 -32033 标出这两类传输故障，并入同一 network_error 预算。
+    // Bug cause (ZCT-2122890271808978944 etc.): project token network drops/timeouts had no structured code,
+    // so a failed token exchange on a cold cache ended the whole turn. The Host now flags these two transport
+    // failures with -32033, and they join the same network_error budget.
     this.retryable = this.configNetwork || code === ZCODE_PROVIDER_PROJECT_TOKEN_NETWORK_ERROR;
   }
 }
@@ -51,11 +52,13 @@ export async function resolveModelForAttempt(input: {
     if (!refreshResult.headersApplied || !refreshResult.requestAuth) {
       throw new Error("Provider request auth was not returned before model request attempt.");
     }
-    // 当前绑定负责将完整鉴权材料投影到私有请求，不写共享 Registry，也不重新选择模型。
+    // The current binding projects the complete authentication material onto the private request;
+    // it does not write to the shared Registry or select a model again.
     return input.resolveModel(refreshResult.requestAuth);
   } catch (error) {
     if (signal?.aborted) throw error;
-    // 执行作用域凭据缺失已有稳定错误码；不能被 headers 等待的通用包装吞掉。
+    // Missing credentials for the execution scope already have a stable error code; do not swallow
+    // it in the generic wrapper for waiting on headers.
     if (
       error instanceof ModelProtocolError &&
       error.code === ModelErrorCode.ModelRequestAuthMissing

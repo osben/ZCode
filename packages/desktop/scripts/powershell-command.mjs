@@ -6,7 +6,7 @@ import { join } from "node:path";
 const POWERSHELL_COMMON_ARGS = ["-NoLogo", "-NoProfile", "-NonInteractive"];
 
 const WINDOWS_POWERSHELL_SECURITY_BOOTSTRAP = [
-  // 首次模块导入会向 stderr 写进度 CLIXML；只静默进度，实际错误仍须拒绝更新。
+  // The first module import writes progress CLIXML to stderr; silence progress only — real errors must still reject the update.
   "$ProgressPreference='SilentlyContinue';",
   "$ErrorActionPreference='Stop';",
   "try{",
@@ -23,9 +23,10 @@ function encodeUtf8Value(value) {
 }
 
 export function createEncodedPowerShellArgs(script, values = []) {
-  // Windows PowerShell 5.1 会把普通 `-Command` 后续 argv 拼回命令文本，
-  // 不会把它们注入 `$args`。动态值先单独编码，再放进 `-EncodedCommand`，同时避免
-  // Program Files 空格、引号或分号被 PowerShell 二次解析成脚本内容。
+  // Windows PowerShell 5.1 joins arguments after a regular `-Command` back into command text instead
+  // of passing them through `$args`. Encode dynamic values separately and pass them through
+  // `-EncodedCommand`, which also prevents spaces in Program Files, quotes, or semicolons from being
+  // reparsed as script content.
   const valueBindings = values
     .map(
       (value, index) =>
@@ -36,30 +37,34 @@ export function createEncodedPowerShellArgs(script, values = []) {
   return [...POWERSHELL_COMMON_ARGS, "-EncodedCommand", encodedCommand];
 }
 
+/** Single-quoted PowerShell literal: doubles straight and smart single quotes, which PowerShell treats alike. */
 export function escapePowerShellLiteral(value) {
-  // PowerShell 将排版单引号也视为定界符，必须与 ASCII 单引号一样双写，防止路径变成代码。
-  if (/[\0\r\n]/u.test(value)) {
+  if (["\0", "\r", "\n"].some((character) => value.includes(character))) {
     throw new Error("PowerShell path literal cannot contain NUL or newline characters");
   }
   return `'${value.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&")}'`;
 }
 
 export function createWindowsPowerShellSecurityArgs(script, values = []) {
-  // 由 pwsh 启动的 Node 会继承 PowerShell 7 的 PSModulePath，随后再启动
-  // Windows PowerShell 5.1 时可能错误发现不兼容的 Security 模块。直接从当前
-  // powershell.exe 的 PSHOME 显式加载系统模块，避免把外部环境变量当作模块信任根。
+  // Node launched by pwsh inherits PowerShell 7's PSModulePath. When it later starts Windows
+  // PowerShell 5.1, it may discover an incompatible Security module. Load system modules directly from
+  // the current powershell.exe PSHOME instead of treating an external environment variable as a
+  // trusted module root.
   return createEncodedPowerShellArgs(`${WINDOWS_POWERSHELL_SECURITY_BOOTSTRAP}${script}`, values);
 }
 
 export async function readWindowsAuthenticodeSignature(filePath) {
-  const pathLiteral = escapePowerShellLiteral(filePath);
+  const filePathLiteral = escapePowerShellLiteral(filePath);
+  // The JSON goes through a private file, not stdout: console encoding and stray host output no longer
+  // decide whether the signature result parses.
   const outputDir = await mkdtemp(join(tmpdir(), "zcode-signature-"));
   try {
     const outputPath = join(outputDir, "signature.json");
-    // 受限语言模式会禁止路径解码和 Console 编码的 .NET 调用；专用查询只用 cmdlet，
-    // 结果写入独立 UTF-8 文件，既保留中文签名者，也不改变其他 PowerShell 消费者。
+    // Deliberately not built from the shared security bootstrap: the Authenticode query must keep running in
+    // Constrained Language mode, so the script avoids .NET type literals ([Text.Encoding]/[Convert]/[IO.Path])
+    // and base64 value bindings; powershell-command.test.ts pins this constraint.
     const script = [
-      `$zcodeArg0=${pathLiteral};`,
+      `$zcodeArg0=${filePathLiteral};`,
       `$zcodeSignatureOutput=${escapePowerShellLiteral(outputPath)};`,
       "$ProgressPreference='SilentlyContinue';",
       "$ErrorActionPreference='Stop';",
@@ -70,21 +75,20 @@ export async function readWindowsAuthenticodeSignature(filePath) {
       "@{status=[int]$signature.Status;subject=$signature.SignerCertificate.Subject}|ConvertTo-Json -Compress|Out-File -LiteralPath $zcodeSignatureOutput -Encoding utf8 -NoNewline;",
       "}catch{Write-Error ('Windows Authenticode query failed: ' + $_.Exception.Message) -ErrorAction Continue;exit 27};",
     ].join("");
-
     await new Promise((resolve, reject) => {
       childProcess.execFile(
         "powershell.exe",
         createEncodedPowerShellArgs(script),
         { encoding: "utf8", timeout: 30_000, windowsHide: true },
-        (error, _stdout, stderr) => {
+        (error, _output, stderr) => {
           if (error) reject(error);
           else if (stderr) reject(new Error(stderr));
           else resolve();
         },
       );
     });
-    const output = await readFile(outputPath, "utf8");
-    return JSON.parse(output.replace(/^\uFEFF/u, "").trim());
+    const text = await readFile(outputPath, "utf8");
+    return JSON.parse(text.replace(/^\uFEFF/u, "").trim());
   } finally {
     await rm(outputDir, { recursive: true, force: true });
   }
@@ -92,8 +96,8 @@ export async function readWindowsAuthenticodeSignature(filePath) {
 
 export async function verifyWindowsAuthenticodeSignature(filePath) {
   const signature = await readWindowsAuthenticodeSignature(filePath);
-  // 官方 HTTPS 清单与文件哈希决定发布授权；这里只检查 Windows 签名有效性。
-  // 不固定证书 DN，避免换证后长期未升级的客户端只能依赖过渡版本。
+  // Release authorization is decided by the official HTTPS manifest and file hashes; this only checks Windows signature validity.
+  // The certificate DN is not pinned, so clients long-unupgraded after a cert rotation are not left dependent on a transitional build.
   if (
     signature.status !== 0 ||
     typeof signature.subject !== "string" ||

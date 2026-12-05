@@ -1,6 +1,6 @@
 import type { Terminal } from "@xterm/xterm";
 
-/** 手机 229 输入由原生 input 事件提交，避免与 xterm 的定时 textarea 读取竞争。 */
+/** Mobile 229 input is committed via native input events, avoiding the race with xterm's periodic textarea reads. */
 export function attachTerminalMobileInput(term: Terminal, isWindowsDesktop: boolean) {
   const root = term.element;
   const textarea = term.textarea;
@@ -16,7 +16,7 @@ export function attachTerminalMobileInput(term: Terminal, isWindowsDesktop: bool
     ownsInput = false;
   };
   const handleKeyEvent = (event: KeyboardEvent) => {
-    // 有字符的 keypress 会由 xterm 发送；交还事务，避免随后换行 input 再发一次回车。
+    // Character-bearing keypresses are sent by xterm; hand ownership back so the following line-break input does not send Enter twice.
     if (event.type === "keypress" && (event.charCode || event.which)) reset();
     if (event.type !== "keydown") return true;
     ownsInput =
@@ -26,16 +26,17 @@ export function attachTerminalMobileInput(term: Terminal, isWindowsDesktop: bool
       !event.ctrlKey &&
       !event.metaKey &&
       !event.altKey;
-    // 保留 xterm 的 keyDownSeen，供 compositionend 后的原 input 去重使用；
-    // 仅阻止 229 启动定时读取。对应普通 input 在下方 capture 中独占提交。
-    // 不 preventDefault，保留浏览器更新 textarea 的原生行为。
+    // Keep xterm's keyDownSeen so the native input after compositionend can deduplicate;
+    // only block 229 from starting the timed read. The matching plain input is submitted
+    // exclusively in the capture handlers below. Do not preventDefault, preserving the
+    // browser's native textarea update.
     return !ownsInput;
   };
   const submit = (event: Event, text: string) => {
     ownsInput = false;
     event.stopPropagation();
     textarea.value = "";
-    // 复用 onData 的唯一写入链路，保活重挂后仍使用当前 PTY 连接。
+    // Reuse onData's single write path so keep-alive remounts still use the current PTY connection.
     term.input(text, true);
   };
   const onInput = (event: Event) => {
@@ -43,7 +44,7 @@ export function attachTerminalMobileInput(term: Terminal, isWindowsDesktop: bool
     if (event.target !== textarea || !ownsInput || composition !== "idle" || input.isComposing)
       return;
     if (input.inputType === "insertText" && input.data) submit(event, input.data);
-    // 手机回车可能只有 229 + insertLineBreak；接管 229 后必须在这里补全回车语义。
+    // Mobile Enter may arrive as only 229 + insertLineBreak; once we take over 229, Enter semantics must be completed here.
     else if (input.inputType === "insertLineBreak") submit(event, "\r");
     else if (input.inputType === "deleteContentBackward") submit(event, "\x7f");
     else if (input.inputType === "deleteContentForward") submit(event, "\x1b[3~");
@@ -53,8 +54,8 @@ export function attachTerminalMobileInput(term: Terminal, isWindowsDesktop: bool
     const input = event as InputEvent;
     if (event.target !== textarea || !ownsInput || composition !== "idle" || input.isComposing)
       return;
-    // 已提交文字不留在隐藏 textarea；空 textarea 的原生删除可能没有 input，
-    // 因此在 beforeinput 消费删除，避免吞掉终端退格。
+    // Submitted text never stays in the hidden textarea; a native delete on an empty textarea may
+    // produce no input event, so consume deletes in beforeinput to avoid swallowing terminal backspace.
     if (input.inputType === "deleteContentBackward" || input.inputType === "deleteContentForward") {
       event.preventDefault();
       submit(event, input.inputType === "deleteContentBackward" ? "\x7f" : "\x1b[3~");
@@ -65,12 +66,13 @@ export function attachTerminalMobileInput(term: Terminal, isWindowsDesktop: bool
     reset();
   };
   const onCompositionEnd = (event: CompositionEvent) => {
-    // xterm 在 compositionend 的下一轮读取 textarea。它发出 onData 前仍由
-    // 原组合链路持有输入，避免紧接着的 229 字符清空尚未提交的中文。
+    // xterm reads the textarea on the tick after compositionend. Until it emits onData, the original
+    // composition path still owns the input, preventing an immediately following 229 character from
+    // clearing not-yet-committed CJK text.
     composition = event.data ? "committing" : "idle";
   };
   const compositionCommit = term.onData((data) => {
-    // PTY 的状态查询也会经 onData 回答，不能把 ESC 控制响应当作中文提交。
+    // PTY status queries are also answered via onData; an ESC control reply must not be treated as committed CJK text.
     if (composition === "committing" && getPlainTerminalInputText(data)) composition = "idle";
   });
   root.addEventListener("beforeinput", onBeforeInput, true);
@@ -121,8 +123,8 @@ export function createPendingTerminalInputFallback(text: string): PendingTermina
 }
 
 function isPlainTerminalInputData(data: string): boolean {
-  // 方向键等控制输入会产生 ESC 序列，例如 "\x1b[D"。
-  // 这些序列里的普通字符不能参与 composed input 兜底匹配，否则可能把真实待补文本误判为已处理。
+  // Control input such as arrow keys produces ESC sequences, e.g. "\x1b[D".
+  // Printable characters inside these sequences must not participate in composed-input fallback matching, or real pending text may be mistaken for already handled.
   return Array.from(data).every((char) => {
     const code = char.codePointAt(0);
     return code !== undefined && code >= 0x20 && code !== 0x7f;
@@ -150,9 +152,9 @@ function getHandledFallbackData(params: {
   data: string;
 }): string | null {
   if (params.candidate.kind === "imeCommit") {
-    // 搜狗等三方输入法用 Enter 提交候选词时，xterm 的 onData 可能把中文和
-    // Enter 控制符合并在同一个 chunk（例如 "中文\r"）。把整个 chunk 判为非 plain 会让
-    // 后续 textarea input 兜底又写一次中文；这里只在 IME 提交键路径提取可打印文本。
+    // When third-party IMEs such as Sogou submit a candidate with Enter, xterm's onData may combine Chinese text and
+    // the Enter control character in the same chunk (for example, "中文\r"). Treating the whole chunk as non-plain would make
+    // the later textarea-input fallback write the Chinese text again; extract printable text only on the IME commit-key path.
     return getPlainTerminalInputText(params.data);
   }
 
@@ -169,9 +171,9 @@ export function createTerminalInputFallbackKeydownCandidate(params: {
   now: number;
 }): TerminalInputFallbackKeydownCandidate | null {
   if (params.key === "Enter" || params.key === "Process") {
-    // 搜狗等三方中文输入法在 Windows 上常用 Enter/Process 提交候选词。
-    // 此时 xterm 可能已经通过 onData 发出中文，随后 textarea input 又残留同一段组合文本；
-    // 这里保留提交键时间戳，让后续 plain onData 能和同一拍 input 去重，避免再次兜底写入。
+    // Third-party Chinese IMEs such as Sogou commonly use Enter/Process to commit candidates on Windows.
+    // xterm may already have sent the Chinese text through onData, while textarea input then retains the same composed text;
+    // keep the commit-key timestamp here so later plain onData can deduplicate with the same-frame input and avoid another fallback write.
     return {
       eventTimeStamp: params.eventTimeStamp,
       kind: "imeCommit",
@@ -265,8 +267,8 @@ export function recordTerminalInputFallbackRecentData(params: {
   maxAgeMs: number;
   now: number;
 }): TerminalInputFallbackHandledData[] {
-  // 搜狗输入法提交候选词时，xterm 可能先通过 onData 写入中文，随后才派发
-  // textarea composed input；这条路径没有稳定 keydown candidate，只能用极短窗口的 recentData 去重。
+  // When Sogou commits a candidate, xterm may first write the Chinese text through onData and then dispatch
+  // textarea composed input; this path has no stable keydown candidate, so deduplicate using a very short recentData window.
   const retainedHistory = params.history.filter(
     (item) => params.now - item.recordedAt <= params.maxAgeMs,
   );

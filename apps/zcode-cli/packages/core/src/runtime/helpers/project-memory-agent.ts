@@ -10,12 +10,14 @@ import type {
 import type { AgentTelemetryCausation, ModelApiOperation } from "@zcode/contracts";
 import {
   PermissionService,
+  createChildTraceContext,
   createDenyPermissionBroker,
   createToolExecutor,
   defaultPermissionConfig,
   traceContextToLogContext,
 } from "../deps.js";
 import type { RuntimeMessageEntry } from "../../agent/message-history.js";
+import type { MemoryAgentLoopRequestUsage } from "../../memory/memory-agent-loop.js";
 import type { ReadFileStateMap } from "../../tool/types.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import { getSessionShellSelectionFromConfig } from "../methods/session-shell-environment.js";
@@ -23,6 +25,7 @@ import { scheduleTools } from "../methods/tools.js";
 import { prepareRuntimeProviderRequest } from "./runtime-provider-request-messages.js";
 import { createRefreshRuntimeHeadersBeforeModelAttempt } from "../methods/model-runtime-headers.js";
 import { createRuntimeModel, withModelInvocationContext } from "../methods/runtime-model.js";
+import { recordModelUsageFact } from "../methods/usage-observability.js";
 
 export interface ProjectMemoryAgentContext {
   /** Memory executor 执行 Bash 的 shell；工具策略按同一份判定，两边不能各读一次。 */
@@ -44,7 +47,7 @@ export function captureProjectMemoryAgentContext(
   runtime: AgentRuntimeInternal,
   input: {
     memoryRoot: string;
-    /** Extraction 继承产生该工作的 Turn Model。 */
+    /** Turn Model inherited by the Extraction that produced this work. */
     model?: Model;
     operation: ModelApiOperation;
     traceContext: TraceContext;
@@ -56,12 +59,14 @@ export function captureProjectMemoryAgentContext(
       selection: runtime.getSessionModelSelection(),
     });
   const model = withModelInvocationContext(baseModel, (request) => ({
-    // Extraction 是 transcript 的消费者；不把它自己的请求写回同一 model-io 目录，
-    // 避免后台链路占用 rollout 槽位并在后续 Extraction 中自反馈。
     metadata: {
       ...traceContextToLogContext(input.traceContext),
       querySource: input.operation,
-      skipTranscript: true,
+      // Extraction consumes the transcript; writing its own requests back to the same model-io
+      // directory would occupy rollout slots in the background path and feed back into later
+      // Extractions. Manual Dream is the exception: its model-io records are the data source for
+      // the Model Trajectory pane, so Dream requests must be recorded.
+      skipTranscript: input.operation !== "project_memory_dream",
     },
     modelCall: { operation: input.operation },
     refreshRuntimeHeadersBeforeAttempt: createRefreshRuntimeHeadersBeforeModelAttempt(runtime, {
@@ -75,15 +80,15 @@ export function captureProjectMemoryAgentContext(
     bashShellSelection: getSessionShellSelectionFromConfig(runtime.config),
     causation: runtime.agentTelemetry.captureCausation(),
     memoryRoot: input.memoryRoot,
-    // Extraction 会跨异步边界消费这份成员浅快照；它依赖 RuntimeMessageEntry
-    // 进入 MessageHistory 后保持不可变。后续只能 append、整体 replace 或 copy-on-write，
-    // 禁止原地修改共享的 entry/message/content，否则会污染已调度的 Memory 上下文。
+    // Extraction consumes this shallow member snapshot across async boundaries and relies on RuntimeMessageEntry
+    // remaining immutable after entering MessageHistory. Later changes must append, replace the whole collection, or use copy-on-write;
+    // do not mutate shared entry/message/content objects in place, or scheduled Memory context will be corrupted.
     providerEntries: [...runtime.messageHistory.borrowReadOnlyRuntimeEntries()],
     midConversationSystem: runtime.config.midConversationSystem,
     model,
     operation: input.operation,
     readFileState: new Map(runtime.readFileState),
-    // Memory 的既有执行策略不允许 ToolSearch；历史引用只在此请求投影中降级。
+    // Memory's existing execution policy does not allow ToolSearch; historical references are downgraded in this request projection only.
     tools: runtime
       .getTools(model)
       .filter((tool) => tool.name !== "ToolSearch")
@@ -94,16 +99,16 @@ export function captureProjectMemoryAgentContext(
   };
 }
 
-/** Memory Agent 的初始 entries：Main 的 provider entries 加 prompt。 */
+/** The Memory Agent's initial entries: Main's provider entries plus the prompt. */
 export function projectMemoryAgentEntries(
   context: ProjectMemoryAgentContext,
   prompt: string,
 ): RuntimeMessageEntry[] {
-  // 与 prepareRuntimeProviderRequest 追加 prompt 的形态相同，第一轮请求逐字节不变。
+  // Same shape as prepareRuntimeProviderRequest appending the prompt, so the first-round request stays byte-identical.
   return [...context.providerEntries, { message: { role: "user", content: prompt } }];
 }
 
-/** 用 Main 的渲染器从 entries 生成 Memory 请求（MCS、并入 tool_result、ToolSearch 暴露、cache control）。 */
+/** Build the Memory request from entries with Main's renderer (MCS, merged tool_result, ToolSearch exposure, cache control). */
 export function renderProjectMemoryAgentRequest(
   context: ProjectMemoryAgentContext,
   entries: readonly RuntimeMessageEntry[],
@@ -121,7 +126,7 @@ export function renderProjectMemoryAgentRequest(
   ).request;
 }
 
-/** Memory Agent 的工具按 Main 的调度执行：concurrentSafe 的并行，其余按顺序。 */
+/** The Memory Agent's tools run under Main's scheduling: concurrentSafe in parallel, the rest sequentially. */
 export function createProjectMemoryAgentToolRunner(
   runtime: AgentRuntimeInternal,
   context: ProjectMemoryAgentContext,
@@ -163,8 +168,8 @@ function createProjectMemoryAgentToolExecutor(
     model: context.model,
     permissionBroker: createDenyPermissionBroker(),
     permissionService: new PermissionService(defaultPermissionConfig),
-    // Memory agent 必须继承 Main 已完成的 Read；否则 provider context 说文件已读，
-    // Edit 执行边界却会拒绝同一文件，和基线的 cloned tool context 不一致。
+    // The Memory agent must inherit Reads completed by Main; otherwise provider context says the file was read,
+    // but the Edit execution boundary rejects that same file, diverging from the baseline cloned tool context.
     readFileState: new Map(context.readFileState),
     registry: runtime.registry,
     runtimeScope: "main",
@@ -172,5 +177,28 @@ function createProjectMemoryAgentToolExecutor(
     sessionStore: runtime.sessionStore,
     skillPort: runtime.skillPort,
     traceContext: context.traceContext,
+  });
+}
+
+/** One `model_usage` row per memory-agent request, attributed to the scheduling session. */
+export async function recordProjectMemoryAgentModelUsageFact(
+  runtime: AgentRuntimeInternal,
+  context: ProjectMemoryAgentContext,
+  request: MemoryAgentLoopRequestUsage,
+  querySource: "dream" | "project_memory_extract",
+): Promise<void> {
+  await recordModelUsageFact(runtime, {
+    attemptIndex: request.index,
+    completedAt: request.completedAt,
+    error: request.error,
+    events: [],
+    model: context.model,
+    networkEventStartIndex: 0,
+    querySource,
+    result: request.result,
+    startedAt: request.startedAt,
+    status: request.status,
+    toolCallCount: request.result?.toolCalls?.length,
+    traceContext: createChildTraceContext(context.traceContext, {}),
   });
 }

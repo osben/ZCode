@@ -1,0 +1,24 @@
+{
+  "name": "LocalToolSearch",
+  "description": "Fetches full schema definitions for deferred tools so they can be called using DeferredToolCall.\n\nDeferred tools appear by name in <system-reminder> messages. Until fetched, only the name is known — there is no parameter schema, so the tool cannot be invoked. This tool takes a query, matches it against the deferred tool list, and returns the matched tools' complete JSONSchema definitions inside a <functions> block. Call deferred tools through DeferredToolCall with {name, input}. Call resident tools directly using their normal tool calls, even if their definitions were returned by direct selection.\n\nResult format: each matched tool appears as one <function>{\"description\": \"...\", \"name\": \"...\", \"parameters\": {...}}</function> line inside the <functions> block. For deferred tools, parameters describes the input object passed to DeferredToolCall.\n\nQuery forms:\nRegular expressions are not supported. Use space-separated keywords for broad searches, or \"select:<name>[,<name>...]\" for exact tool names. Characters such as \"|\" and \".*\" are treated literally. For example, use \"shell terminal execute command\".\n\n- \"select:TaskStop,mcp__byob__browser_navigate\" — fetch these exact deferred tools by name\n- \"notebook jupyter\" — keyword search, up to max_results best matches\n- \"+slack send\" — require \"slack\" in the name, rank by remaining terms\n\nExample (TaskStop is deferred and already loaded):\n<example>\nDeferredToolCall({\"name\":\"TaskStop\",\"input\":{\"task_id\":\"<task_id returned when the task started>\"}})\n</example>",
+  "input_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "query": {
+        "description": "Query to find deferred tools. Use \"select:<tool_name>\" for direct selection, or keywords to search. Regular expressions are not supported.",
+        "type": "string"
+      },
+      "max_results": {
+        "description": "Maximum number of results to return (default: 5)",
+        "default": 5,
+        "type": "number"
+      }
+    },
+    "required": [
+      "query",
+      "max_results"
+    ],
+    "additionalProperties": false
+  }
+}

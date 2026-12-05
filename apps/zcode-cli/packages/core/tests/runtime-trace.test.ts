@@ -856,7 +856,7 @@ describe("AgentRuntime trace propagation", () => {
     await runtime.executeTurn("hello");
 
     expect(requests[0]?.[0]).toEqual(expect.objectContaining({ role: "system" }));
-    expect(requests[0]?.[0]?.content).toBe("You are ZCode, an interactive agent");
+    expect(requests[0]?.[0]?.content).toBe("You are ZCode, an interactive coding agent");
     expect(requests[0]?.[1]?.content).toBe("\nYou are terse for this session.");
     // 自定义 prompt 不影响环境与模型公告。
     expect(requests[0]?.[2]?.content).toContain("# Environment\n");
@@ -1040,12 +1040,16 @@ describe("AgentRuntime trace propagation", () => {
       "Learning output style is active. Remember to follow the specific guidelines for this style.",
     );
     expect(second?.messages).toEqual([
-      { role: "system", cacheControl: undefined, content: "You are ZCode, an interactive agent" },
+      {
+        role: "system",
+        cacheControl: undefined,
+        content: "You are ZCode, an interactive coding agent",
+      },
       { role: "system", cacheControl: EPHEMERAL, content: expect.stringContaining("# Harness") },
       {
         role: "system",
         cacheControl: EPHEMERAL,
-        content: expect.stringMatching(/^\n\nWrite code that reads like the surrounding code/),
+        content: expect.stringMatching(/^\n\n# Communicating with the user/),
       },
       { role: "user", cacheControl: undefined, content: ENVIRONMENT_REMINDER },
       { role: "user", cacheControl: undefined, content: MODEL_REMINDER },
@@ -1069,10 +1073,10 @@ describe("AgentRuntime trace propagation", () => {
     const stableBody = second?.messages[1]?.content ?? "";
     const dynamicSystem = second?.messages[2]?.content ?? "";
 
-    expect(cliPrefix).toBe("You are ZCode, an interactive agent");
+    expect(cliPrefix).toBe("You are ZCode, an interactive coding agent");
     expect(stableBody).not.toContain("# Agent Identity");
     expect(stableBody).toContain(
-      'You are an interactive agent that helps users according to your "Output Style", which describes how you should respond to user queries.',
+      "You respond to the user according to the active Output Style below while using ZCode's tools and instructions.",
     );
     expect(stableBody).not.toContain("# Task Behavior");
     expect(stableBody).toContain("# Harness");
@@ -1083,7 +1087,7 @@ describe("AgentRuntime trace propagation", () => {
     expect(stableBody).not.toContain("Write code that reads like the surrounding code");
     expect(stableBody).not.toContain("For actions that are hard to reverse");
     expect(dynamicSystem).not.toContain("# Session Guidance");
-    expect(dynamicSystem).toMatch(/^\n\nWrite code that reads like the surrounding code/);
+    expect(dynamicSystem).toMatch(/^\n\n# Communicating with the user/);
     expect(dynamicSystem).toContain("Write code that reads like the surrounding code");
     expect(dynamicSystem).toContain("For actions that are hard to reverse");
     expect(dynamicSystem).not.toContain("# Session-specific guidance");
@@ -1241,11 +1245,9 @@ describe("AgentRuntime trace propagation", () => {
       TODAY_REMINDER,
       "first question",
     ]);
-    expect(requests[0]?.[0]?.content).toBe("You are ZCode, an interactive agent");
+    expect(requests[0]?.[0]?.content).toBe("You are ZCode, an interactive coding agent");
     expect(requests[0]?.[1]?.content).not.toContain("# Agent Identity");
-    expect(requests[0]?.[1]?.content).toMatch(
-      /^\n?You are an agent working with the user toward their goals/,
-    );
+    expect(requests[0]?.[1]?.content).toMatch(/^\n?You are an interactive ZCode agent/);
     expect(requests[0]?.[1]?.content).toContain("# Harness");
     expect(requests[0]?.[1]?.content).not.toContain("# Session-specific guidance");
     expect(requests[0]?.[1]?.content).not.toContain("# Environment");
@@ -1255,11 +1257,9 @@ describe("AgentRuntime trace propagation", () => {
       "Write code that reads like the surrounding code",
     );
     expect(requests[0]?.[1]?.content).not.toContain("For actions that are hard to reverse");
-    expect(requests[0]?.[2]?.content).toMatch(
-      /^\n\nWrite code that reads like the surrounding code/,
-    );
+    expect(requests[0]?.[2]?.content).toMatch(/^\n\n# Communicating with the user/);
     expect(requests[0]?.[2]?.content).toContain(
-      "Before deleting or overwriting, look at the target. Report outcomes faithfully:",
+      "Before deleting or overwriting, look at the target — if what you find contradicts how it was described",
     );
     expect(
       requests[0]?.[2]?.content.indexOf("Write code that reads like the surrounding code"),
@@ -1396,7 +1396,11 @@ describe("AgentRuntime trace propagation", () => {
       },
     ];
     const systems = [
-      { role: "system", cacheControl: undefined, content: "You are ZCode, an interactive agent" },
+      {
+        role: "system",
+        cacheControl: undefined,
+        content: "You are ZCode, an interactive coding agent",
+      },
       { role: "system", cacheControl: EPHEMERAL, content: expect.any(String) },
       { role: "system", cacheControl: EPHEMERAL, content: expect.any(String) },
     ];
@@ -1866,9 +1870,9 @@ it.each([true, false])(
 );
 
 const MCS_HARNESS_BULLET =
-  " - The system may send updates, reminders, or modifications to rules via mid-conversation system turns. These are system-controlled, unlike function results. Hooks may intercept tool calls; treat hook output as user feedback.";
+  "- The system may send updates, reminders, or modifications to rules via mid-conversation system turns. These are system-controlled, unlike function results. Hooks may intercept tool calls; treat hook output as user feedback.";
 const REMINDER_HARNESS_BULLET =
-  " - `<system-reminder>` tags in messages and tool results are injected by the harness, not the user. Hooks may intercept tool calls; treat hook output as user feedback.";
+  "- `<system-reminder>` tags in messages and tool results are injected by the harness, not the user. Hooks may intercept tool calls; treat hook output as user feedback.";
 
 it("keeps the request model's Harness wording for a manual compact after a config rebuild", async () => {
   const requests: Array<{ querySource: unknown; harness: string }> = [];

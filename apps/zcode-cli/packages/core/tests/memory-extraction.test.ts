@@ -27,6 +27,48 @@ const WORKSPACE_ROOT = "/workspace";
 const MEMORY_ROOT = "/storage/memories/project/memory";
 
 describe("memory extraction prompt", () => {
+  it("renders a memory-extraction override with its placeholders substituted", () => {
+    const timestamp = "2026-07-16T01:02:03.000Z";
+    const override = "Review the last {{messageCount}} messages.{{existingMemories}}\nSave only durable facts.";
+
+    expect(
+      buildMemoryExtractionPrompt({
+        manifest: [
+          {
+            description: "Database tests must use the real database rather than mocks.",
+            filePath: `${MEMORY_ROOT}/database-test-policy.md`,
+            filename: "database-test-policy.md",
+            mtimeMs: Date.parse(timestamp),
+            type: "feedback",
+          },
+        ],
+        messageCount: 3,
+        override,
+      }),
+    ).toBe(
+      [
+        "Review the last 3 messages.",
+        "",
+        "## Existing memory files",
+        "",
+        `- [feedback] database-test-policy.md (${timestamp}): Database tests must use the real database rather than mocks.`,
+        "",
+        "Check this list before writing — update an existing file rather than creating a duplicate.",
+        "Save only durable facts.",
+      ].join("\n"),
+    );
+    expect(buildMemoryExtractionPrompt({ manifest: [], messageCount: 1, override })).toBe(
+      "Review the last 1 messages.\nSave only durable facts.",
+    );
+  });
+
+  it("keeps the default text when the override is blank", () => {
+    const withoutOverride = buildMemoryExtractionPrompt({ manifest: [], messageCount: 2 });
+    expect(buildMemoryExtractionPrompt({ manifest: [], messageCount: 2, override: "  \n" })).toBe(
+      withoutOverride,
+    );
+  });
+
   it("matches the frozen provider-visible fixture", () => {
     const timestamp = "2026-07-16T01:02:03.000Z";
     const fixture = readFileSync(
@@ -136,7 +178,7 @@ describe("memory extraction gate", () => {
     const announcement = hiddenReminder("env-announcement", "environment");
     const prose = userMessage("prose-hidden", ["remember the durable preference"]);
     const marker = hiddenReminder("interrupt", "interrupt_marker");
-    // 隐藏公告不是对话消息，不计入 "~N messages"；中断标记是普通 user 文本，计入。
+    // Hidden announcements are not conversation messages and are not counted in "~N messages"; the interrupt marker is plain user text and is counted.
     expect(
       evaluateMemoryExtraction(snapshot([cursor, announcement, prose, marker]), cursor.info.id),
     ).toEqual({ decision: "run", messageCount: 2 });
@@ -388,7 +430,7 @@ function hiddenReminder(id: string, source: string): MessageWithParts {
     providerVisibility: "visible",
     transcriptVisibility: "hidden",
   };
-  // 与 buildRuntimeReminderMessage 写入的形状一致：类型记在 metadata.runtimeMessage，没有顶层 source。
+  // Same shape as written by buildRuntimeReminderMessage: the type lives in metadata.runtimeMessage, with no top-level source.
   message.info.metadata = { runtimeMessage: { source }, source, visibility: "model-only" };
   return message;
 }

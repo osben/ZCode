@@ -81,9 +81,9 @@ export interface RegisterMcpToolsOptions {
   allowedTools?: readonly string[];
   disallowedTools?: readonly string[];
   /**
-   * 由 runtime 使用不可伪造的 product authority 凭据验明的官方 CUA server。
-   * 名称本身不构成信任；省略时 fail-closed，所有 MCP 都按普通工具处理，
-   * 不投影官方 CUA 规范名，也不挂载 provider 拼写别名。
+   * Official CUA server validated by the runtime using unforgeable product-authority credentials.
+   * The name alone does not establish trust; if omitted, fail closed and treat every MCP as an ordinary tool,
+   * without projecting official CUA canonical names or attaching provider spelling aliases.
    */
   officialCuaServerNames?: ReadonlySet<string>;
   /** advertisement cache 命中时，执行前解析当前 session 的 live descriptor。 */
@@ -92,8 +92,8 @@ export interface RegisterMcpToolsOptions {
     signal?: AbortSignal,
   ) => Promise<McpToolResolution | undefined>;
   /**
-   * namespaced server 名 → 插件稳定 id，来自 session 冻结的 PluginReferenceCatalog。
-   * 只用于 display.ui 的归属投影；缺失时该 server 的工具不投影 UI。
+   * Namespaced server name → stable plugin ID, from the PluginReferenceCatalog frozen for this session.
+   * Used only to project ownership into display.ui; if absent, this server's tools do not project UI.
    */
   pluginIdByServerName?: ReadonlyMap<string, string>;
 }
@@ -136,7 +136,7 @@ export function* selectMcpTools(
       options.officialCuaServerNames?.has(descriptor.serverName) === true;
     const descriptorName = toMcpToolName(descriptor);
     const name = toRegisteredMcpToolName(descriptor, officialCuaAuthorityVerified);
-    // 新旧名称任一命中 deny 即拒绝，任一命中 allow 即接受，不能在搜索时放宽。
+    // Deny if either the old or new name matches deny, accept if either matches allow; search must not loosen this.
     if (allowed && !allowed.has(name) && !allowed.has(descriptorName)) continue;
     if (disallowed?.has(name) || disallowed?.has(descriptorName)) continue;
     yield {
@@ -156,9 +156,9 @@ function toRegisteredMcpToolName(
     officialCuaAuthorityVerified &&
     descriptor.serverName === ZCODE_CUA_OFFICIAL_MCP_SERVER_NAME
   ) {
-    // adapter 会把官方插件 serverName 命名空间化，descriptor.name 因而是
-    // mcp__plugin_zcode-cua_computer-use__*；直接沿用它会让 provider 约定的 computer-use
-    // 工具永远不存在。可信门成立后仅投影模型可见名称，handler 仍用 descriptor 的原路由。
+    // The adapter namespaces the official plugin serverName, so descriptor.name is
+    // mcp__plugin_zcode-cua_computer-use__*; using it directly would mean the provider's expected computer-use
+    // tools never exist. Once the trust gate passes, project only the model-visible name; the handler keeps the descriptor's original route.
     return `${ZCODE_CUA_CANONICAL_MODEL_PREFIX}${toModelVisibleMcpNamePart(descriptor.toolName)}`;
   }
   return toMcpToolName(descriptor);
@@ -174,18 +174,18 @@ export function createMcpToolEntry(
   target?: ResolvedMcpTool,
 ): ToolEntry {
   const readOnly = descriptor.annotations?.readOnlyHint === true;
-  // 缓存未携带执行注解，必须按可能破坏性调度，不能把未知当成 false。
+  // The cache carries no execution annotations, so schedule as possibly destructive; unknown must not be treated as false.
   const destructive =
     descriptor.catalogOnly === true || descriptor.annotations?.destructiveHint === true;
-  // 插件 UI：visibility 不含 "model" 的工具只供 UI 回调（mcp/uiCallTool），
-  // 仍进 registry 以复用元数据，但不进 provider contracts（registry.toContracts 已过滤 providerVisible=false）。
-  // 修复：之前只看 ui.visibility，没有 resourceUri 的 app-only 数据工具会被当成模型可见。
+  // Plugin UI: tools whose visibility excludes "model" are available only through UI callbacks (mcp/uiCallTool).
+  // Keep them in the registry to reuse metadata, but omit them from provider contracts (registry.toContracts filters providerVisible=false).
+  // Fix: previously only ui.visibility was checked, so app-only data tools without a resourceUri were incorrectly exposed to the model.
   const providerVisible = resolveMcpToolVisibility(descriptor).includes("model");
   const isHostNodeReplExecution =
     descriptor.serverName === "node_repl" && descriptor.toolName === "js";
   const isCuaAppObservation = isZCodeCuaGetAppState(descriptor);
-  // 宿主 node_repl 的 js 能执行本机 Node 代码，不能沿用普通未知 MCP 的 medium/network
-  // 默认值；否则权限 UI 会把文件/进程级能力错误描述成普通网络调用。
+  // The host node_repl js can execute local Node code, so it must not inherit the medium/network default for ordinary unknown MCPs;
+  // otherwise the permission UI would misdescribe filesystem/process capabilities as ordinary network calls.
   const sideEffectScope: ModelToolSideEffectScope = isHostNodeReplExecution ? "system" : "network";
   const riskLevel: RiskLevel = isHostNodeReplExecution
     ? "high"
@@ -198,9 +198,9 @@ export function createMcpToolEntry(
   const timeoutMs = descriptor.timeoutMs ?? MCP_TOOL_TIMEOUT_MS;
   const resultBudget = officialCuaAuthorityVerified
     ? {
-        // 图片 block 的 base64 不计入模型文本预算，但树文本仍可能超过普通 MCP 的
-        // 50 KiB。这里给官方 CUA 足够的有界文本空间，避免通用截断把结构化
-        // image/image_ref 退化成纯字符串或改变相邻顺序。
+        // Base64 in image blocks does not count toward the model text budget, but tree text may still exceed the ordinary MCP
+        // 50 KiB limit. Give official CUA enough bounded text space so generic truncation does not degrade structured
+        // image/image_ref blocks into plain strings or change their adjacency.
         maxInlineBytes: 256 * 1024,
         maxModelBytes: 256 * 1024,
         strategy: "truncate" as const,
@@ -222,18 +222,18 @@ export function createMcpToolEntry(
         };
 
   const entry: ToolEntry = {
-    // 因精确查找直接返回 Tool not found。只在不可伪造的官方 authority 门成立且内部
-    // serverName 仍是官方 namespaced 名时挂单向别名；provider 继续只看规范名称。
+    // Exact lookup returned Tool not found. Add a one-way alias only when the unforgeable official-authority gate passes and the internal
+    // serverName is still the official namespaced name; the provider continues to see only the canonical name.
     aliases: officialCuaProviderSpellingAliases(name, descriptor, officialCuaAuthorityVerified),
     capability: `MCP tool exposed by ${descriptor.serverName}: ${descriptor.toolName}`,
-    // 项目级 CUA 授权只能复用不可伪造的 official authority gate。
-    // server/tool 名可以被第三方仿冒，因此绝不能用名称 wildcard 表达这一权限。
+    // Project-level CUA authorization must reuse the unforgeable official-authority gate.
+    // Server/tool names can be spoofed by third parties, so never express this permission with a name wildcard.
     ...(officialCuaAuthorityVerified
       ? {
           permissionCapabilityGroup: OFFICIAL_CUA_PERMISSION_CAPABILITY_GROUP,
-          // 最终栅格和紧随其后的 image_ref 共同定义模型唯一可用的像素坐标系。
-          // modelContentProtection 是唯一 Host authority；通用 resultBudget / hook
-          // 投影据此不能截断、丢弃或重排这组块，避免并行 boolean 漂移。
+          // The final raster and immediately following image_ref together define the only pixel coordinate system available to the model.
+          // modelContentProtection is the sole Host authority; generic resultBudget / hook
+          // projections cannot truncate, discard, or reorder these blocks, avoiding drift between parallel booleans.
           modelContentProtection: OFFICIAL_CUA_FRAME_MODEL_CONTENT_PROTECTION,
         }
       : {}),
@@ -245,15 +245,15 @@ export function createMcpToolEntry(
       searchHint: descriptor.searchHint,
       concurrentSafe: readOnly || descriptor.annotations?.idempotentHint === true,
       destructive,
-      // 必须把 MCP tool 的 description 透传到 metadata，让 registry 把它带进模型输入，
-      // 否则模型侧只看到 name + inputSchema，调用 MCP 工具时缺乏判断依据。
+      // Pass the MCP tool description through to metadata so the registry includes it in model input;
+      // otherwise the model sees only name + inputSchema and lacks context for calling the MCP tool.
       description: descriptor.description,
       name,
       mcpPresentation: {
         serverName: descriptor.serverName,
         toolName: descriptor.toolName,
         ...(descriptor.description ? { description: descriptor.description } : {}),
-        // 只有官方 MCP 的结果才允许携带被客户端信任的结构化标识（额度耗尽 / 无套餐）。
+        // Only results from official MCPs may carry structured identifiers trusted by the client (quota exhausted / no plan).
         ...(descriptor.official ? { official: true } : {}),
         ...(presentation.pluginId ? { pluginId: presentation.pluginId } : {}),
         ...(descriptor.ui ? { ui: descriptor.ui } : {}),
@@ -315,8 +315,8 @@ export function createMcpToolEntry(
             ...(context.workspaceIdentity?.trim()
               ? { workspaceIdentity: context.workspaceIdentity.trim() }
               : {}),
-            // 修复原因：本地会话曾一律用工作目录当 key；受管 worktree 会话的工作目录是 worktree，
-            // Host 按 key 隔离的 MCP 找不到所属项目。会话 key 由协议入口给出（docs/git/worktree.md §9.3）。
+            // Fix reason: local sessions used to always key by working directory; a managed worktree session's working directory is the worktree,
+            // so the Host's key-isolated MCP could not find the owning project. The session key is supplied by the protocol entry (docs/git/worktree.md §9.3).
             workspaceKey:
               context.workspaceKey ??
               (context.workspaceIdentity?.trim() || context.workingDirectory),
@@ -327,7 +327,7 @@ export function createMcpToolEntry(
           {
             signal: context.abortSignal,
             timeoutMs,
-            // MCP 进度通知（A8）→ ToolCallProgress：与 Bash 输出进度同一事件，UI 走已有工具行进度路径。
+            // MCP progress notifications (A8) → ToolCallProgress: use the same event as Bash output progress, so the UI uses its existing tool-row progress path.
             ...(context.emitEvent
               ? {
                   onProgress: (progress: {
@@ -344,17 +344,17 @@ export function createMcpToolEntry(
           },
         )
         .catch((error: unknown) => {
-          // 修复原因：调用期 401 由 adapter 发起授权，链接发布后以原始错误结束这次调用；原始错误
-          // 不告诉模型需要用户授权。此时 server 已是 needs-auth，改用与执行准入相同的固定文本。
-          // 用户取消不改写；其他失败（含恢复耗尽）仍返回原始错误。
+          // Fix reason: a 401 during the call makes the adapter start authorization, and after the link is published the call ends with the raw error;
+          // the raw error does not tell the model that user authorization is needed. By then the server is already needs-auth, so use the same fixed text as execution admission.
+          // User cancellation is not rewritten; other failures (including exhausted recovery) still return the raw error.
           const authorization = context.abortSignal?.aborted
             ? undefined
             : target?.authorizationReason();
           if (authorization) throw unavailableToolError(name, authorization);
           throw error;
         });
-      // MCP server 会返回大 base64 图片；resultBudget 只看到图片占位文本，
-      // 必须在 handler 阶段保存副本并替换模型可见内容，避免 provider 请求体被打爆。
+      // MCP servers can return large base64 images, while resultBudget sees only image placeholder text.
+      // Save a copy and replace model-visible content in the handler to prevent oversized provider requests.
       return normalizeMcpToolResultForModel({
         compressOversizedImages: isHostNodeReplExecution,
         context,
@@ -520,8 +520,8 @@ function createModelFacingMcpInputSchema(
     ? schema.required.filter((value): value is string => typeof value === "string")
     : [];
 
-  // 原因：title 是 ZCode 给用户看的意图摘要，不属于上游 zcode-cua 参数。只在模型 contract
-  // 叠加必填字段，runtime dispatch 再剥离，既让模型稳定生成可读标题，也保持上游严格 schema 兼容。
+  // title is an intent summary shown to the user by ZCode, not an upstream zcode-cua parameter. Add the required field only to the model contract
+  // and strip it during runtime dispatch, so the model consistently generates a readable title while remaining compatible with the strict upstream schema.
   return {
     ...schema,
     properties: {
@@ -554,7 +554,7 @@ export function formatMcpToolResult(output: unknown): ModelMessageContent {
   }
 
   const blocks = output.content.flatMap(formatContentBlock);
-  // content 是服务端给模型的表示；仅在没有可见块时回退结构化结果，避免兼容双写。
+  // content is the server's representation for the model; fall back to the structured result only when there are no visible blocks, avoiding double-written compatibility output.
   if (blocks.length === 0 && output.structuredContent !== undefined) {
     blocks.push({
       type: "text",
@@ -564,8 +564,8 @@ export function formatMcpToolResult(output: unknown): ModelMessageContent {
 
   const content = blocks.length > 0 ? collapseModelBlocks(blocks) : stringify(output);
   if (!output.isError) return content;
-  // 展示策略由 MCP result 显式声明；通用 bridge 不应识别具体 server，
-  // 也不应通过解析错误字符串来猜测哪些内容属于堆栈。
+  // The MCP result explicitly declares its display policy; the generic bridge should not identify specific servers
+  // or parse error strings to guess which content is a stack trace.
   const errorPresentation = output._meta?.[ZCODE_MCP_ERROR_PRESENTATION_META_KEY];
   return typeof errorPresentation === "string" &&
     errorPresentation === ZCODE_MCP_ERROR_PRESENTATION_MESSAGE_ONLY

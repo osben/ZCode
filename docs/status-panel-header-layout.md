@@ -1,5 +1,5 @@
 # Status Panel Header Layout
 
-右上角 Status 面板及 mini／panel 切换已由输入框上方胶囊替代。现行规则与验收记录统一维护在 [Chat Status Panel](ui/chat-summary-panel.md)。
+The Status panel at the top right and the mini/panel switch have been replaced by the capsule above the input box. The current rules and acceptance records are maintained in one place in [Chat Status Panel](ui/chat-summary-panel.md).
 
-详情复用各类内容与操作，不再设置旧面板的收起按钮、顶部避让或横向偏移。Goal 控制、Git 操作与后台停止仍使用原有能力判定。
+The details reuse the existing content and actions, and no longer have the old panel's collapse button, top clearance or horizontal offset. Goal controls, Git actions and background stop keep using the existing capability checks.

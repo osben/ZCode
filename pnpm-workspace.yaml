@@ -18,15 +18,43 @@ supportedArchitectures:
     - current
     - glibc
 allowBuilds:
+  # Root prepare installs hooks once, including migration from legacy hooksPath.
+  lefthook: false
+  # core-js (packages/web, from upstream 3.18.0) only prints a funding banner on postinstall.
+  core-js: false
   cpu-features: true
   edgedriver: true
   electron: true
   electron-winstaller: true
   esbuild: true
   geckodriver: true
-  koffi: true
+  # koffi 3 loads its prebuilt addon straight from the @koromix platform package; its cnoke
+  # install script is unnecessary and hangs macos CI runners, so it is deliberately not run.
+  koffi: false
   msw: true
   node-pty: true
   protobufjs: true
   ssh2: true
   unsafe-pointer: true
+
+nodeLinker: hoisted
+# Keep script execution free of implicit installs, as with the pnpm 10 toolchain.
+verifyDepsBeforeRun: false
+overrides:
+  "@electron/rebuild>node-abi": "4.37.0"
+  electron-to-chromium: "1.5.452"
+  react: "19.3.0"
+  react-dom: "19.3.0"
+  koffi: "3.0.2"
+  builder-util-runtime: "9.7.0"
+  extract-zip>yauzl: "3.4.0"
+patchedDependencies:
+  "@radix-ui/react-collapsible@1.1.12": patches/@radix-ui__react-collapsible@1.1.12.patch
+  "vitest@4.1.7": patches/vitest@4.1.7.patch
+  "wdio-electron-service@9.2.1": patches/wdio-electron-service@9.2.1.patch
+  "@arms/rum-electron@0.0.3": patches/@arms__rum-electron@0.0.3.patch
+  "@ai-sdk/openai-compatible@2.0.60": patches/@ai-sdk__openai-compatible@2.0.60.patch
+  "@ai-sdk/anthropic@3.0.81": patches/@ai-sdk__anthropic@3.0.81.patch
+  "@aiden0z/pptx-renderer@1.2.4": patches/@aiden0z__pptx-renderer@1.2.4.patch
+  "@extend-ai/react-xlsx@0.16.0": patches/@extend-ai__react-xlsx@0.16.0.patch
+  "@radix-ui/react-menu@2.1.16": patches/@radix-ui__react-menu@2.1.16.patch

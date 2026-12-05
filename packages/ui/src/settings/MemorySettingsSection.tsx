@@ -39,7 +39,7 @@ const LOCAL_MEMORY_DEVICE = { kind: "local" } as const;
 
 export function MemorySettingsPage(props: MemorySettingsPageProps) {
   const services = useBaseWorkspaceServices();
-  // 手机保留当前 Host 的入口，不挂载桌面设备目录或申请 source-settings attachment。
+  // Mobile keeps the current Host's entry; it does not mount the desktop device directory or request a source-settings attachment.
   if (props.isDesktop) return <DesktopMemorySettingsPage {...props} />;
   return (
     <ServiceProvider services={services}>
@@ -53,7 +53,7 @@ export function MemorySettingsPage(props: MemorySettingsPageProps) {
   );
 }
 
-/** 设备选择与其他配置页同源；开关属于设备，不提供项目级选项。 */
+/** Device selection shares its source with the other settings pages; the switches belong to the device, with no project-level option. */
 function DesktopMemorySettingsPage({
   workspacePath,
   workspaceIdentity,
@@ -90,7 +90,7 @@ function DesktopMemorySettingsPage({
       {blocked ? (
         <SettingsScopeBlockedNotice state={blocked} device={scope.device} />
       ) : user ? (
-        // 切换设备时卸载旧投影，防止旧开关、保存错误和 catalog 短暂显示在新设备下。
+        // Unmount the old projection when the device changes so the old switch, save error and catalog never flash under the new device.
         <ServiceProvider services={user.unscopedServices} key={scope.selectedScopeKey}>
           <MemoryDeviceSettings
             services={user.unscopedServices}
@@ -128,7 +128,7 @@ function MemoryDeviceSettings({
         await runUserActionAsync({
           input: { featureId: "settings.memory", action: "toggle_memory", trigger: "switch" },
           operation: async () => {
-            // 原先开关固定写 base Host，远端因此无效。整次写入绑定所选设备，不同步本机设置。
+            // The switch used to write the base Host only, so it had no effect remotely. The whole write is now bound to the selected device and does not sync local settings.
             await updateSettingsAndRefreshSnapshot({
               settingService: services.settingService,
               patch: { memoryEnabled: enabled },
@@ -157,6 +157,43 @@ function MemoryDeviceSettings({
     },
     [device, isLocal, services],
   );
+  // Fork: "memory index as context" is a device-scoped switch saved through the same shared settings write.
+  const onMemoryIndexAsContextChange = useCallback(
+    async (enabled: boolean) => {
+      setSaving(true);
+      setSaveError(null);
+      try {
+        await runUserActionAsync({
+          input: {
+            featureId: "settings.memory",
+            action: "toggle_memory_index_as_context",
+            trigger: "switch",
+          },
+          operation: async () => {
+            await updateSettingsAndRefreshSnapshot({
+              settingService: services.settingService,
+              patch: { memoryIndexAsContext: enabled },
+            });
+          },
+          completed: {
+            resultSource: "shared_settings",
+            stateAfter: enabled ? "enabled" : "disabled",
+          },
+          failureStage: "settings_commit",
+        });
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        setSaveError(message);
+        logger.warn("[memory-settings] Saving the memory index context switch failed", {
+          device,
+          error: message,
+        });
+      } finally {
+        setSaving(false);
+      }
+    },
+    [device, services],
+  );
   const readError = error instanceof Error ? error.message : error ? String(error) : null;
 
   return (
@@ -176,8 +213,10 @@ function MemoryDeviceSettings({
       ) : settings ? (
         <MemorySettingsSection
           memoryEnabled={settings.memoryEnabled === true}
+          memoryIndexAsContext={settings.memoryIndexAsContext === true}
           memoryService={services.memoryService}
           onMemoryEnabledChange={onMemoryEnabledChange}
+          onMemoryIndexAsContextChange={onMemoryIndexAsContextChange}
           disabled={loading || saving || Boolean(readError)}
           projectMemoryViewerAvailable={isDesktop && isLocal}
           remoteDevice={!isLocal}
@@ -188,7 +227,10 @@ function MemoryDeviceSettings({
   );
 }
 
-type MemoryCatalogService = Pick<IMemoryService, "listProjectMemories">;
+type MemoryCatalogService = Pick<
+  IMemoryService,
+  "listProjectMemories" | "readProjectMemoryFile" | "getProjectMemoryDirectory"
+>;
 
 function normalizeWorkspaceDisplayName(value: string): string {
   const slug = value
@@ -223,16 +265,20 @@ function getErrorMessage(error: unknown): string {
 
 export function MemorySettingsSection({
   memoryEnabled,
+  memoryIndexAsContext,
   memoryService,
   onMemoryEnabledChange,
+  onMemoryIndexAsContextChange,
   disabled = false,
   projectMemoryViewerAvailable,
   remoteDevice = false,
   workspaceDisplayNames = [],
 }: {
   memoryEnabled: boolean;
+  memoryIndexAsContext: boolean;
   memoryService: MemoryCatalogService;
   onMemoryEnabledChange: (enabled: boolean) => Promise<void>;
+  onMemoryIndexAsContextChange: (enabled: boolean) => Promise<void>;
   disabled?: boolean;
   projectMemoryViewerAvailable: boolean;
   remoteDevice?: boolean;
@@ -358,6 +404,26 @@ export function MemorySettingsSection({
             />
           }
         />
+        <SettingsRow
+          label={intl.formatMessage({
+            id: "settings.memory.indexAsContext",
+          })}
+          description={intl.formatMessage({
+            id: "settings.memory.indexAsContextDescription",
+          })}
+          control={
+            <Switch
+              aria-label={intl.formatMessage({
+                id: "settings.memory.indexAsContext",
+              })}
+              checked={memoryIndexAsContext}
+              data-testid={TID_SETTINGS_MEMORY_SWITCH}
+              onCheckedChange={(checked) => {
+                void onMemoryIndexAsContextChange(checked);
+              }}
+            />
+          }
+        />
       </SettingsGroupCard>
 
       {!projectMemoryViewerAvailable ? (
@@ -375,6 +441,7 @@ export function MemorySettingsSection({
         <MemorySettingsViewer
           catalogError={catalogError}
           catalogState={catalogState}
+          memoryService={memoryService}
           selectedWorkspace={selectedWorkspace}
           workspaces={displayWorkspaces}
           onRefresh={handleRefresh}

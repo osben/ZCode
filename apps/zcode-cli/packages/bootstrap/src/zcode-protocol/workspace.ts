@@ -16,7 +16,7 @@ export function buildWorkspaceRef(input: {
 }
 
 /**
- * 将 V4 workspaceId 的本地路径/远程 identity 双形态统一还原为 workspace ref。
+ * Resolve the local-path / remote-identity forms of a V4 workspaceId to a workspace ref.
  */
 export function resolveWorkspaceRefFromId(workspaceId: string): ZCodeWorkspaceRef {
   const parsedRemote = parseRemoteWorkspaceIdentity(workspaceId);
@@ -29,8 +29,9 @@ export function resolveWorkspaceRefFromId(workspaceId: string): ZCodeWorkspaceRe
     return buildWorkspaceRef({ workspacePath: workspaceId });
   }
 
-  // 带显式 user 的 WSL identity 以前解析失败后会落入本地路径分支，
-  // 使完整 identity 被当成 workingDirectory。这里统一通过 shared parser 拆分身份与路径。
+  // WSL identities with an explicit user previously fell through to the local-path branch when
+  // parsing failed, causing the full identity to be treated as workingDirectory. Use the shared
+  // parser to separate identity and path consistently.
   return buildWorkspaceRef({
     workspaceIdentity: workspaceId,
     workspacePath: parsedRemote.workspacePath,

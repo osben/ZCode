@@ -63,7 +63,8 @@ export function trackUnsettledComposerSubmission(
     (resolution) => {
       if (trackedByScope.get(scopeKey) !== tracked) return;
       if (!isAuthoritativeResolution(resolution)) {
-        // 明确失败或 discarded：原文继续留在草稿；unknown 不会产生结算通知。
+        // Explicit failure or discarded: the original text stays in the draft; an unknown query result
+        // produces no settlement notification.
         trackedByScope.delete(scopeKey);
         return;
       }

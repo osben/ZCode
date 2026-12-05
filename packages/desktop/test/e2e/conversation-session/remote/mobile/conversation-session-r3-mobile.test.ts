@@ -54,8 +54,9 @@ import {
 
 const CASE_MARKER = "E2E_R3_MOBILE";
 const artifactDir = resolve(process.env.ZCODE_E2E_ARTIFACT_DIR ?? ".e2e-artifacts/r3-mobile");
-// Linux e2e 服务器上没有 macOS 版 Chrome：用 R3_MOBILE_CHROME 指向该机 playwright 下载的
-// chromium（缺省仍回退开发机 macOS 路径），否则本 case 在服务器上直接起不了手机浏览器。
+// The Linux e2e server has no macOS Chrome: point R3_MOBILE_CHROME at the chromium playwright
+// downloaded on that machine (default still falls back to the dev machine's macOS path), or this
+// case cannot even launch the mobile browser on the server.
 const CHROME =
   process.env.R3_MOBILE_CHROME?.trim() ||
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -80,7 +81,7 @@ async function countRemoteSshSessions(container: string): Promise<number> {
   return Number.parseInt(stdout.trim() || "0", 10);
 }
 
-/** 打开 Desktop 的“移动端远程控制”对话框并拦截剪贴板取得配对链接（含配对材料，只留内存、不落记录）。 */
+/** Opens Desktop's "mobile remote control" dialog and intercepts the clipboard to obtain the pairing link (contains pairing material; memory only, never recorded). */
 async function obtainPairUrl(): Promise<string> {
   await browser.execute(() => {
     const clipboard = navigator.clipboard;
@@ -165,7 +166,7 @@ async function mobileUserRows(page: PwPage): Promise<Array<{ id: string; text: s
   return page.evaluate(readV4UserMessagesInBrowser, testId(TID_V4_SESSION_PANE, "workspace-main"));
 }
 
-/** 只扣真实发送前读取帧；SSH、Host 与业务服务不替换，恢复仍走产品的失效通知入口。 */
+/** Withholds only the read frame before the real send; SSH, Host, and business services are not replaced, and recovery still goes through the product's invalidation notification entry. */
 async function installSubmissionBridgeProbe(page: Page) {
   let armed = false;
   let bridgeId: string | undefined;
@@ -219,7 +220,7 @@ async function installSubmissionBridgeProbe(page: Page) {
           }
         }
       }
-      // 扣帧期间也扣住其 replay 与后续旧 bridge 数据，避免夹具自己制造缺片或漏放原请求。
+      // While the frame is withheld, also hold its replay and later stale bridge data, so the fixture itself creates no missing frames or replayed original requests.
       if (
         held &&
         payload?.zcode_type === "rpc-frame" &&
@@ -256,7 +257,7 @@ async function installSubmissionBridgeProbe(page: Page) {
     });
     server.onMessage((message) => {
       const payload = parseWebRemoteControlAppPayload(JSON.parse(String(message)).payload);
-      // MRS06 放行真实提交，只扣该代下行；模型请求是远端接纳的独立证据。
+      // MRS06 lets the real submission through and withholds only that generation's downstream; the model request is independent evidence of remote admission.
       if (
         accepted &&
         payload?.zcode_type === "rpc-frame" &&
@@ -299,7 +300,7 @@ async function readMobileControllerServices(
 ) {
   return page.evaluate(
     async ({ moduleUrl, target }) => {
-      // 读取当前真实服务注册，不向 store 写入测试状态，也不另建 RPC 连接。
+      // Reads the current real service registry; writes no test state into the store and opens no extra RPC connection.
       const { getRemoteWorkspaceSession } = await import(moduleUrl);
       const services = getRemoteWorkspaceSession(target.remoteSessionId)?.services;
       if (!services) throw new Error("MRS05 remote services unavailable");
@@ -362,7 +363,7 @@ describe(`${CASE_MARKER}: 手机 viewport 经真实 relay 配对，选择 SSH ta
     };
     facts.baseline = baseline;
 
-    // MOB-01：配对。
+    // MOB-01: pairing.
     const pairUrl = await obtainPairUrl();
     const parsed = new URL(pairUrl);
     facts.pairEntry = {
@@ -380,7 +381,7 @@ describe(`${CASE_MARKER}: 手机 viewport 经真实 relay 配对，选择 SSH ta
         viewport: MOBILE_VIEWPORT,
         isMobile: true,
         hasTouch: true,
-        locale: "zh-CN",
+        locale: "en-US",
       });
       await seedMobileFixtureLogin(context);
       const page = await context.newPage();
@@ -406,7 +407,7 @@ describe(`${CASE_MARKER}: 手机 viewport 经真实 relay 配对，选择 SSH ta
     });
     facts.paired = { desktopCard: await readDesktopMobileStatus() };
     await closeRemoteControlDialog();
-    // 手机首页列出远程 workspace 与 SSH task；点击进入。
+    // The phone home page lists the remote workspace and the SSH task; click into it.
     const homeText = await mobileText(mobile);
     const hasNewRemoteEntry = await mobile.evaluate(
       (triggerId: string) =>
@@ -451,7 +452,7 @@ describe(`${CASE_MARKER}: 手机 viewport 经真实 relay 配对，选择 SSH ta
       taskA.remoteSessionId,
     );
 
-    // MRS05：控制端反馈/Gen UI 读取经过真实手机 attachment，不落到 Linux Source 或等待未知频道。
+    // MRS05: controller feedback / Gen UI reads go through the real phone attachment, not to the Linux Source or waiting on an unknown channel.
     const controllerServices = await readMobileControllerServices(mobile, {
       remoteSessionId: taskA.remoteSessionId,
       workspacePath: workspaceA,
@@ -486,7 +487,7 @@ describe(`${CASE_MARKER}: 手机 viewport 经真实 relay 配对，选择 SSH ta
     await submissionInput.fill("");
     facts.mrs05 = { controllerServices, draftRestored: true, staleFrameReleased: true };
 
-    // MRS06：真实 Agent 已接纳，手机还没收到 ACK/投影；终结旧 RPC 不能重复发送或清除后续草稿。
+    // MRS06: the real Agent has admitted the input but the phone has not received ACK/projection; terminating the old RPC must not re-send or clear later drafts.
     const acceptedMarker = `${CASE_MARKER}_MRS_ACK`;
     const laterDraft = `${CASE_MARKER}_MRS_LATER_DRAFT`;
     const acceptedStart = await getUpstreamRequestRecordCount();
@@ -546,8 +547,9 @@ describe(`${CASE_MARKER}: 手机 viewport 经真实 relay 配对，选择 SSH ta
     await mobile.screenshot({ path: resolve(artifactDir, "mrs06-accepted-recovered.png") });
     await submissionInput.fill("");
 
-    // WebSocket 路由只用于 MRS05 扣帧。原有 setOffline 回归必须使用未经拦截的新连接，
-    // 避免 Playwright 的转发连接改变浏览器真实断网行为。
+    // The WebSocket routing is for the MRS05 frame withholding only. The existing setOffline
+    // regression must use a fresh un-intercepted connection so Playwright's forwarding connection
+    // does not alter the browser's real offline behavior.
     await mobileContext.close();
     const uninstrumented = await newMobileContext();
     mobile = uninstrumented.page;
@@ -558,7 +560,7 @@ describe(`${CASE_MARKER}: 手机 viewport 经真实 relay 配对，选择 SSH ta
       .click();
     await mobile.getByText(taskA.firstReply, { exact: false }).first().waitFor({ timeout: 60_000 });
 
-    // MOB-02：桌面发起慢回合（running），手机断网 15s 再恢复：手机独立 replay 补齐，桌面持续推进。
+    // MOB-02: the desktop starts a slow turn (running), the phone goes offline 15s then recovers: the phone's independent replay catches up while the desktop keeps advancing.
     const slowStart = await getUpstreamRequestRecordCount();
     await sendV4Prompt(`${CASE_MARKER}_SLOW 慢慢回答`);
     await waitForV4TimelineContaining("R3_MOBILE_STREAMING", 60_000);
@@ -577,7 +579,7 @@ describe(`${CASE_MARKER}: 手机 viewport 经真实 relay 配对，选择 SSH ta
     await browser.pause(15_000);
     const desktopDuringOffline = await getV4ConversationState();
     expect(desktopDuringOffline.state).toBe("streaming");
-    // 手机仍离线时结束桌面流，独立完成标记只能在手机恢复 replay 后出现。
+    // End the desktop stream while the phone is still offline; the independent completion marker may only appear after the phone resumes replay.
     await releaseControlledReplay("r3-mob-slow");
     await waitForV4AssistantMessageContaining("R3_MOBILE_STREAM_DONE", 120_000);
     await waitForV4ConversationState(
@@ -613,7 +615,7 @@ describe(`${CASE_MARKER}: 手机 viewport 经真实 relay 配对，选择 SSH ta
       ),
     ).toBe(1);
 
-    // 隧道健康探针：远端 loopback 上的回放隧道端口在手机发送前必须仍可连接（区分隧道掉线与产品问题）。
+    // Tunnel health probe: the replay tunnel port on the remote loopback must still be reachable before the phone sends (distinguishes tunnel dropout from a product issue).
     const tunnelPort = new URL(provider.tunnel.baseURL).port;
     const probeTunnel = async (label: string) => {
       const result = await runSSHCommand(
@@ -636,7 +638,7 @@ PY`,
     facts.tunnelProbes = {};
     await probeTunnel("afterOfflineRecovery");
 
-    // MOB-03：手机回合运行时桌面输入进入同一队列；释放后按顺序消费，两端各显示一次。
+    // MOB-03: desktop input while a phone turn is running enters the same queue; after release it is consumed in order and displayed once on each end.
     const fifoStart = await getUpstreamRequestRecordCount();
     const mobilePrompt = `${CASE_MARKER}_FROM_MOBILE 请回复`;
     const composer = mobile.locator(`[data-testid="${TID_V4_COMPOSER_INPUT}"]`).first();
@@ -745,7 +747,7 @@ PY`,
       requestOrder: ["r3-mob-from-mobile", "r3-mob-from-desktop"],
     });
 
-    // 全新浏览器上下文重新配对（同一链接）：恢复到同一 task，不新增 Host/SSH/Agent。
+    // Re-pair with a brand-new browser context (same link): recovers to the same task without adding Host/SSH/Agent.
     await mobileContext.close();
     const second = await newMobileContext();
     mobile = second.page;
@@ -764,7 +766,7 @@ PY`,
       agents: (await listRemoteAgentProcesses(prepared.config)).length,
     };
     facts.afterRepair = afterRepair;
-    // 合同是“不增加”：远端 Agent 可能因空闲回收而减少。
+    // The contract is "no increase": the remote Agent count may drop through idle reclamation.
     expect(afterRepair.hosts).toBe(baseline.hosts);
     expect(afterRepair.ssh).toBeLessThanOrEqual(baseline.ssh);
     expect(afterRepair.agents).toBeLessThanOrEqual(baseline.agents);
@@ -773,7 +775,7 @@ PY`,
       `${CASE_MARKER}: 桌面 pane 不在 task A`,
       10_000,
     );
-    // RDUX-08：手机网络保持在线，断开真实 SSH Source，验证设备断线投影与手机原地重连。
+    // RDUX-08: the phone network stays online while the real SSH Source is disconnected; verifies the device-offline projection and the phone's in-place reconnect.
     const sourceId = parseRemoteWorkspaceIdentity(taskA.identity)?.sourceServerId;
     if (!sourceId) throw new Error(`${CASE_MARKER}: 缺少 Source identity`);
     const unsentDraft = `${CASE_MARKER}_DISCONNECTED_DRAFT`;
@@ -798,13 +800,13 @@ PY`,
       await mobile.locator(`[data-testid="${TID_V4_COMPOSER_SEND}"]`).first().isDisabled(),
     ).toBe(true);
     await mobile.getByTestId("remote-send-unavailable").waitFor();
-    // 同一真实手机 Web attachment 下检查设备断线时的深浅主题，保留现有 replayable 链路。
+    // Checks light/dark themes during device disconnect under the same real phone Web attachment, keeping the existing replayable chain.
     await mkdir(artifactDir, { recursive: true });
     for (const [theme, label] of [
       ["light", "浅色主题"],
       ["dark", "深色主题"],
     ]) {
-      await mobile.getByRole("button", { name: "选择主题", exact: true }).click();
+      await mobile.getByRole("button", { name: "Choose theme", exact: true }).click();
       await mobile.getByRole("menuitemradio", { name: label, exact: true }).click();
       await mobile.waitForFunction(
         (value: string) => document.documentElement.classList.contains(`theme-zai-${value}`),
@@ -817,7 +819,7 @@ PY`,
         animations: "disabled",
       });
     }
-    await disconnectedBanner.getByRole("button", { name: "重新连接", exact: true }).click();
+    await disconnectedBanner.getByRole("button", { name: "Reconnect", exact: true }).click();
     await disconnectedBanner.waitFor({ state: "hidden", timeout: 60_000 });
     await mobileDraftInput.waitFor().catch(async (error: unknown) => {
       await mobile.screenshot({
@@ -853,8 +855,9 @@ PY`,
     const workspacePath = config.workspacePaths[0];
     await mkdir(artifactDir, { recursive: true });
     await prepareSSHConnectionPage(marker);
-    // 上个场景仍停在远程任务；准备函数要求默认项目，不能空等它自动切回。
-    // 单独运行时保留正常登录路径；已有侧栏才执行项目导航。
+    // The previous scenario is still on the remote task; the prepare function requires the
+    // default project, so do not idle-wait for it to switch back on its own.
+    // When run standalone, keep the normal login path; only navigate via project when the sidebar already exists.
     if (await $('[data-testid="sidebar"]').isDisplayed())
       await openWorkspaceDraftFromSidebar(DEFAULT_WORKSPACE);
     await prepareV4ConversationE2E({ skipProvider: true });
@@ -867,7 +870,7 @@ PY`,
       "data-project-id",
     );
     if (!projectId) throw new Error(`${marker}: SSH 项目缺少 projectId`);
-    // 项目创建已打开所属 Source 的草稿；全局新建会改为本地未分类任务。
+    // Project creation already opened that Source's draft; the global new-task entry would switch to a local unclassified task instead.
     await browser.execute(() => {
       const actions = (window as Window & { __testActions?: { setLocale(locale: string): void } })
         .__testActions;
@@ -879,7 +882,7 @@ PY`,
 
     const pairUrl = await obtainPairUrl();
     const { chromium } = await import("playwright-core");
-    // 前一场景仅关闭了 context；覆盖句柄前关闭本轮拥有的旧浏览器，避免泄漏进程。
+    // The previous scenario only closed the context; close this run's old browser before overwriting the handle to avoid leaking processes.
     await mobileBrowser?.close();
     mobileBrowser = null;
     mobileBrowser = await chromium.launch({ headless: true, executablePath: CHROME });
@@ -887,7 +890,7 @@ PY`,
       viewport: MOBILE_VIEWPORT,
       isMobile: true,
       hasTouch: true,
-      locale: "zh-CN",
+      locale: "en-US",
     });
     await seedMobileFixtureLogin(context);
     const mobile = await context.newPage();
@@ -904,7 +907,7 @@ PY`,
         { timeout: 60_000 },
       );
       await closeRemoteControlDialog();
-      // 手机与桌面共用 ProjectSidebar；通过原项目的新建入口进入空草稿，不发送准备消息。
+      // Phone and desktop share ProjectSidebar; enter the empty draft through the original project's new-task entry without sending preparation messages.
       const workspaceCard = mobile.locator(`[data-project-id="${projectId}"]`);
       await workspaceCard.waitFor();
       expect(await workspaceCard.count()).toBe(1);
@@ -917,8 +920,8 @@ PY`,
       const unsentDraft = `${marker}_UNSENT`;
       await composer.click();
       await mobile.keyboard.type(unsentDraft);
-      // 项目草稿已按 client/host/project 隔离；旧 workspace 草稿 key 不再承载 __draft__。
-      // 核对本项目的持久正文，不能用旧 key 超时误判为产品丢草稿。
+      // Project drafts are isolated by client/host/project; the old workspace draft key no longer carries __draft__.
+      // Assert on this project's persisted body — do not mis-timeout on the old key and misread it as the product losing the draft.
       await mobile.waitForFunction(
         ({ text, projectId, hostId }: { text: string; projectId: string; hostId: string }) => {
           const prefix = "zcode-v4-composer-project-drafts:v1:";
@@ -934,7 +937,7 @@ PY`,
         { text: unsentDraft, projectId, hostId: `remote:server:${sourceId}` },
       );
       expect(await mobileUserRows(mobile)).toHaveLength(0);
-      // 沿用 RDUX-08-07：手机保持当前聊天 owner，不用首页/浏览器历史制造额外冷态。
+      // Same as RDUX-08-07: the phone keeps the current chat owner; home/browser history is not used to fabricate extra cold states.
       phase = "disconnect-source";
       await disconnectRemoteSource(sourceId, marker);
       await browser.waitUntil(
@@ -953,7 +956,7 @@ PY`,
         ["light", "浅色主题"],
         ["dark", "深色主题"],
       ] as const) {
-        await mobile.getByRole("button", { name: "选择主题", exact: true }).click();
+        await mobile.getByRole("button", { name: "Choose theme", exact: true }).click();
         await mobile.getByRole("menuitemradio", { name: label, exact: true }).click();
         await mobile.waitForFunction(
           (value: string) => document.documentElement.classList.contains(`theme-zai-${value}`),
@@ -970,7 +973,7 @@ PY`,
         });
       }
       phase = "reconnect-original-project";
-      await banner.getByRole("button", { name: "重新连接", exact: true }).click();
+      await banner.getByRole("button", { name: "Reconnect", exact: true }).click();
       await banner.waitFor({ state: "hidden", timeout: 120_000 });
       await composer.waitFor({ timeout: 60_000 });
       expect(await composer.textContent()).toContain(unsentDraft);

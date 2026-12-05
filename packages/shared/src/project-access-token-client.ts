@@ -51,7 +51,7 @@ export interface ProjectAccessTokenInput {
   readonly family: "bigmodel" | "zai";
   readonly loginToken: string;
   readonly accountId: string;
-  /** 保留各调用端既有项目选择；CLI 默认项目不排除团队类型。 */
+  /** Preserves each caller's existing project selection; the CLI's default project does not exclude team-type projects. */
   readonly personalProjectSelection?: "non-team" | "default";
   readonly team?: {
     readonly organizationId: string;
@@ -79,7 +79,7 @@ interface LoginSession {
   cache: ProjectAccessTokenCache;
 }
 
-/** Host/CLI 各自持有实例；网络由已有 adapter 注入，凭据不进入配置或磁盘。 */
+/** Host/CLI each hold their own instance; the network is injected via the existing adapter, and credentials never reach config or disk. */
 export class ProjectAccessTokenClient {
   readonly #sessions = new Map<string, LoginSession>();
   #generation = 0;
@@ -155,17 +155,17 @@ export class ProjectAccessTokenClient {
           try {
             saved = await this.options.locationStore?.load(storageKey);
           } catch (error) {
-            // 异常分支也必须先校验代次；clear 后的迟到失败不得触发恢复副作用。
+            // The exception path must also validate the generation first; a late failure after clear must not trigger recovery side effects.
             assertCurrent();
             if (!isCredentialDecryptError(error) || !this.options.locationStore?.recoverUnreadable)
               throw error;
-            // 恢复端口本身可能发生 IO 错误；先保留固定诊断，避免外层错误归一后丢失解密线索。
+            // The recovery port itself can hit IO errors; keep the fixed diagnostics first so error normalization does not lose the decryption clue.
             this.options.observe?.({
               family: input.family,
               stage: "resolve",
               code: "project_token_location_unreadable",
             });
-            // 位置是可重建缓存，不是登录事实。恢复端口在共享锁内重读并仅删除仍坏的记录。
+            // Locations are a rebuildable cache, not login facts. The recovery port re-reads inside the shared lock and deletes only records still broken.
             saved = await this.options.locationStore.recoverUnreadable(storageKey, assertCurrent);
             assertCurrent();
             this.options.observe?.({
@@ -180,7 +180,7 @@ export class ProjectAccessTokenClient {
             try {
               parsed = JSON.parse(saved);
             } catch {
-              /* 损坏记录通过正常元数据流程重建。 */
+              /* A corrupted record is rebuilt through the normal metadata flow. */
             }
             const value = locationSchema.safeParse(parsed);
             if (
@@ -215,8 +215,8 @@ export class ProjectAccessTokenClient {
         },
         async (hasValidFallback) => {
           let raw: unknown;
-          // 首签临时失败曾直接终止整轮；仅在已知 Key ID 的同一 pending 内重试一次。
-          // 不把查询/创建 Key 或 OAuth 纳入重试，失败后先核对代次，避免旧账号继续签发。
+          // A transient failure during the first issuance used to abort the whole round; retry once within the same pending for a known Key ID.
+          // Key queries/creation and OAuth are not retried; check the generation after a failure so an old account does not keep issuing.
           for (let attempt = 1; ; attempt++) {
             try {
               raw = await request(
@@ -237,7 +237,7 @@ export class ProjectAccessTokenClient {
                 failure?.kind === "timeout" ||
                 (failure?.kind === "http" &&
                   (failure.status === 429 || (failure.status >= 500 && failure.status < 600)));
-              // 提前刷新已有可用 PAT 时直接走同一 pending 的降级，避免多等一轮超时。
+              // When proactively refreshing with an existing usable PAT, take the same pending fallback directly to avoid waiting another timeout round.
               if (attempt >= MAX_TOKEN_ISSUE_ATTEMPTS || !retryable || hasValidFallback())
                 throw error;
               if (failure?.kind === "http" && failure.status === 429) {
@@ -252,7 +252,7 @@ export class ProjectAccessTokenClient {
                 const delay =
                   minimumDelay +
                   Math.floor((MAX_RATE_LIMIT_RETRY_DELAY_MS - minimumDelay) * random);
-                // 限流不能紧接着重复请求；长 Retry-After 不截短重试，交还上层处理。
+                // Rate limiting must not be followed by an immediate repeat request; a long Retry-After is not shortened and is handed back to the caller.
                 await new Promise((resolve) => setTimeout(resolve, delay));
                 assertCurrent();
               }
@@ -263,7 +263,7 @@ export class ProjectAccessTokenClient {
               });
             }
           }
-          // 仅明确不存在才废弃 ID；权限/网络/开关错误不能触发创建或 Key 回退。
+          // Discard the ID only on an explicit not-found; permission/network/switch errors must not trigger creation or key fallback.
           if (raw && typeof raw === "object" && "code" in raw && raw.code === 404) {
             current.locations.delete(locationKey);
             await this.options.locationStore?.delete(storageKey, assertCurrent);
@@ -276,8 +276,10 @@ export class ProjectAccessTokenClient {
       if (!value.enabled) throw new Error("project_token_disabled");
       return { token: value.token, ...location };
     } catch (error) {
-      // 上游错误体或网络异常可能携带凭据；只传播固定错误码，不保留原始 cause/message。
-      // adapter 已结构化归类的请求失败按类别投影，其余未知异常仍归 request_failed。
+      // Upstream error bodies or network exceptions may carry credentials; propagate only the
+      // fixed error code, keeping neither the original cause nor message. Request failures the
+      // adapter already classified structurally project by category; other unknown exceptions
+      // still map to request_failed.
       const code =
         error instanceof ProjectAccessTokenError
           ? error.code
@@ -303,7 +305,7 @@ export class ProjectAccessTokenClient {
     loginToken: string,
     request: (url: string, init: RequestInit) => Promise<unknown>,
   ): Promise<KeyLocation> {
-    // customerInfo 要求裸业务 token；Bearer 格式拒绝会被误判为登录失效。
+    // customerInfo requires the bare business token; a Bearer-format rejection would be misread as signed-out.
     const headers = {
       Authorization: loginToken,
       "Content-Type": "application/json",
@@ -362,14 +364,14 @@ export class ProjectAccessTokenClient {
         }
       : {
           ...headers,
-          // 个人 Key 管理保留既有格式，不能套用 customerInfo 的鉴权约定。
           Authorization: input.family === "zai" ? `Bearer ${loginToken}` : loginToken,
         };
     const list = z
       .array(z.unknown())
       .safeParse(readData(await request(url, { method: "GET", headers: keyHeaders })));
     if (!list.success) throw new Error("project_token_invalid_response");
-    // 列表可能含无关坏条目。个人同名条目缺 ID 时禁止重复创建；团队只复用有效条目。
+    // The list may contain unrelated bad entries. Never re-create when a personal same-name entry
+    // lacks an ID; teams reuse only valid entries.
     const candidate = list.data.find((entry) => {
       if (!entry || typeof entry !== "object" || !("name" in entry) || entry.name !== name)
         return false;

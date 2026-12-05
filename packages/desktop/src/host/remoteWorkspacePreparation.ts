@@ -12,10 +12,17 @@ interface RemoteWorkspaceIdentityInput {
   signal?: AbortSignal;
 }
 
-// Bug 原因（ZCT-2113660144497782784）：截止只结束 Desktop 的等待，远端那次 readdir 仍占着 Core 的一个
-// libuv 线程。用户每次重试都再发一次，4 次后 Core 线程池占满，同设备所有文件操作都不再返回。
-// 修复：同一连接、同一路径上一次读取还没返回时复用它，不再发新的远端调用；返回后立即删除，不缓存结果。
-// 远端 File Service 对物理连接唯一，按它的实例区分连接。
+export interface RemoteWorkspacePreparationOptions {
+  /** Budget for the remote directory check. Defaults to REMOTE_WORKSPACE_PREPARATION_TIMEOUT_MS (30 seconds); tests shorten it. */
+  timeoutMs?: number;
+}
+
+// Bug cause (ZCT-2113660144497782784): the deadline only ended Desktop's wait, while the remote readdir still held one
+// libuv thread on Core. Each user retry sent another one; after 4 retries Core's thread pool was full and every file
+// operation on the same device stopped returning.
+// Fix: while a read for the same connection and path has not returned, reuse it instead of sending a new remote call.
+// Entries are removed as soon as the read settles; results are never cached.
+// The remote File Service is unique per physical connection, so connections are keyed by that instance.
 const inFlightDirectoryReads = new WeakMap<object, Map<string, Promise<unknown>>>();
 
 function readWorkspaceDirectory(
@@ -35,24 +42,28 @@ function readWorkspaceDirectory(
   return read;
 }
 
-// Bug 原因（R8）：远端对项目目录的文件系统调用可能永久不返回（例如 macOS 等待文件夹访问授权、
-// 网络盘无响应）。这段 RPC 等待过去没有截止时间，连接一直停在“启动并检查兼容性”。
-// 截止后只结束本次等待并报出卡在哪一步；远端那次调用不会因此结束，Source 连接保持在线。
+/**
+ * Verifies the remote project folder and binds its identity, within a bounded budget.
+ * A folder that does not answer in time is reported as unresponsive (retryable), which is distinct from a folder that
+ * is missing or unreadable (not retryable), so the UI can tell a slow or disconnected mount from a deleted project.
+ * Bug cause (R8): the remote filesystem call on the project directory may never return (for example, macOS waiting for
+ * folder access authorization, or an unresponsive network drive). The RPC wait used to have no deadline, so the connection
+ * stayed at "Starting and checking compatibility". After the deadline only this wait ends and the stuck step is reported;
+ * the remote call itself is not ended, and the Source connection stays online.
+ */
 export async function prepareRemoteWorkspaceIdentity(
   fileService: Pick<IFileService, "readdir">,
   input: RemoteWorkspaceIdentityInput,
   bindWorkspaceIdentity?: (input: RemoteWorkspaceIdentityInput) => Promise<void>,
-  options: { timeoutMs?: number } = {},
+  options: RemoteWorkspacePreparationOptions = {},
 ): Promise<void> {
   const timeoutMs = options.timeoutMs ?? REMOTE_WORKSPACE_PREPARATION_TIMEOUT_MS;
-  // Bug 原因：截止过去只让等待失败，不取消本次 admission。Host 的 bind 路径失败时不会 abort
-  // 调用方信号，远端读目录在截止后返回，仍会继续登记身份。截止必须 abort 本次 admission。
-  const deadlineController = new AbortController();
-  const signal = input.signal
-    ? AbortSignal.any([input.signal, deadlineController.signal])
-    : deadlineController.signal;
+  const budget = new AbortController();
+  // The inner check sees the budget signal, so a late readdir result cannot bind a workspace after the timeout.
+  // The deadline must abort this admission, not only fail the wait: the Host bind path does not abort the caller's signal on failure.
+  const signal = input.signal ? AbortSignal.any([input.signal, budget.signal]) : budget.signal;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_resolve, reject) => {
+  const expired = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
       const error = Object.assign(
         new Error(
@@ -60,14 +71,14 @@ export async function prepareRemoteWorkspaceIdentity(
         ),
         { code: REMOTE_WORKSPACE_DIRECTORY_UNRESPONSIVE_ERROR_CODE, retryable: true },
       );
-      deadlineController.abort(error);
+      budget.abort(error);
       reject(error);
     }, timeoutMs);
   });
   try {
     await Promise.race([
       prepareWorkspace(fileService, { ...input, signal }, bindWorkspaceIdentity),
-      deadline,
+      expired,
     ]);
   } finally {
     clearTimeout(timer);
@@ -87,15 +98,16 @@ async function prepareWorkspace(
       ),
       { code: REMOTE_WORKSPACE_DIRECTORY_UNAVAILABLE_ERROR_CODE, retryable: false },
     );
-  // 叶目录收回权限后 stat 仍会成功，身份映射也保存在目录之外，不能据此放行。
-  // 复用远端 readdir 验证读取权限；保留末尾 /. 让远端同时检查目标目录的遍历权限。
-  // 不用 path.join 归一化掉 /.，也不使用控制端的平台路径规则或本地文件系统。
+  // A leaf directory whose permission was revoked still passes stat, and the identity mapping is stored outside the directory,
+  // so that result cannot be trusted to allow access.
+  // Reuse the remote readdir to verify read permission; keep the trailing /. so the remote also checks traversal permission on the target directory.
+  // Do not normalize away /. with path.join, and do not use the controller's platform path rules or the local filesystem.
   try {
     await readWorkspaceDirectory(fileService, input.workspacePath);
   } catch (error) {
     input.signal?.throwIfAborted();
-    // 符号链接循环也属于目录不可用；透传 ELOOP 会跳过 Renderer 的 Host ready 通知，
-    // 导致同一 Source 的其他项目无法继续恢复。
+    // Symlink loops also count as an unavailable directory. Passing ELOOP through would skip the Renderer's Host ready notification,
+    // so other projects of the same Source could not continue recovering.
     if (
       error &&
       typeof error === "object" &&
@@ -104,7 +116,7 @@ async function prepareWorkspace(
     ) {
       throw unavailable();
     }
-    // 网络/协议错误保持原语义，不能据此判断远端目录已被删除。
+    // Network/protocol errors keep their original meaning and cannot be used to conclude that the remote directory was deleted.
     throw error;
   }
   input.signal?.throwIfAborted();

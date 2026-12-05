@@ -3,11 +3,13 @@ import { isGlobalLibValue } from "./callbacks.js";
 import { boundIdentifiers } from "./causality-order-functions.js";
 import type { TraceState } from "./causality-order-state.js";
 
-// 走查原本只有一个全局 `settled` 集合，于是内联的 `async` 体里的 `await` 会替整个
-// 脚本把 step 结算掉——把 `A ∥ B → C` 压成一条串行时间线。改成「每条 strand 一个 frame」之后，记账（strand 记录、frame 栈、被 await 的
-// 位置扫描、join 解析）本该落在 -state / -settle 两个兄弟模块，但它们已经贴着 oxlint
-// max-lines 上限（400 行），所以单开本文件。这里只读写 {@link TraceState}，不递归进 walk；
-// 公开面仍从 causality-order.ts 导出。
+// Traversal originally had one global `settled` set, so an await inside an inlined `async` body
+// settled steps for the whole script—collapsing `A ∥ B → C` into a serial timeline. After switching
+// to one frame per strand, the bookkeeping (strand records, frame stack, scans for awaited
+// positions, join resolution) could have gone into the sibling -state / -settle modules, but both
+// were already near oxlint's max-lines limit (400), so it has its own file. This file only
+// reads/writes {@link TraceState} and does not recurse into walk; the public surface is still
+// exported from causality-order.ts.
 
 /**
  * One open activation's settled set. The root body is the first frame and is never a
@@ -61,11 +63,12 @@ export function isVisiblySettled(state: TraceState, step: string): boolean {
   return state.frames.some((frame) => frame.settled.has(step));
 }
 
-// 修复原因：下面几处查找原本都线性扫 `state.strands`——找最内层的开着的 strand、
-// 找某个 mark 之后开的 strand、按 region 找 summary、找可被提升（lift）的 strand——
-// 每次 issue / await 都扫一遍目前开过的所有 strand，走查时间是 trace 长度的平方
-// （80 个 helper 串成链、800 处调用时走查 16 秒）。strand 严格按嵌套开闭（walk 递归），
-// 所以开着的 strand 就是 frame 栈；其余改成索引，结果与原扫描逐项相同。
+// Fix reason: the lookups below all used to linearly scan `state.strands` — find the innermost open
+// strand, find strands opened after a mark, find a summary by region, find a liftable strand — each
+// issue / await rescanned every strand ever opened, making the walk quadratic in trace length
+// (16s for a chain of 80 helpers with 800 call sites). Strands open and close strictly nested
+// (walk recursion), so the open strands are exactly the frame stack; the rest become indexes, with
+// results identical to the original scans item by item.
 
 /** The strand an `issue` belongs to: the innermost one still being walked. */
 export function innermostOpenStrand(state: TraceState): StrandRecord | undefined {

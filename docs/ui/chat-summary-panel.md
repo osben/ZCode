@@ -1,64 +1,64 @@
 # Chat Status Panel
 
-> **实现状态（2026-11-09）**：四类胶囊已接入 Composer，替代右上角 Status 与原后台徽标。下文是当前规格。浏览器候选已通过，桌面开发版已完成真实会话冒烟；手机实机、重连和 CI 转正未在本轮执行。
+> **Implementation status (2026-11-09)**: The four capsule types are wired into the Composer and replace the top-right Status and the old background badge. The text below is the current spec. The browser candidate passed and a real-session smoke check was done on the desktop dev build. Real-phone checks, reconnection and promotion into CI were not run in this round.
 
-## 新状态栏规格
+## New status bar spec
 
-### 1. 目标与范围
+### 1. Goal and scope
 
-将对话右上角 Status 内容和 Composer 后台活动入口统一到输入框上方的状态栏。错误、额度和初始化失败保留原独立横幅。
+Move the content of the top-right Status of the conversation and the Composer background activity entry into one status bar above the input box. Errors, quota and initialization failures keep their original separate banners.
 
-固定顺序为 **Goal → Todo → Git 变更 → 后台活动**。各类有内容才显示，无内容不占位，全部为空时状态栏不占高度。
+The fixed order is **Goal -> Todo -> Git changes -> Background activity**. Each type shows only when it has content and takes no space otherwise. When all are empty the status bar takes no height.
 
-| 类别     | 收起摘要                            | 展开内容                                      |
-| -------- | ----------------------------------- | --------------------------------------------- |
-| Goal     | 短目标标题与状态                    | 完整目标、累计耗时、现有轮次信息和暂停／恢复  |
-| Todo     | 状态及已完成数／总数                | 完整的权威 Todo 清单                          |
-| Git 变更 | 文件数、总新增／删除行数            | 工作区未提交文件列表和 Git 操作         |
-| 后台活动 | 头像／图标、优先状态及对应数量            | 终端、Subagent、Workflow 的当前运行列表 |
+| Type                | Collapsed summary                                  | Expanded content                                                         |
+| ------------------- | -------------------------------------------------- | ------------------------------------------------------------------------ |
+| Goal                | Short goal title and status                        | Full goal, accumulated time, existing iteration info, and pause / resume |
+| Todo                | Status and completed / total count                 | Full authoritative Todo list                                             |
+| Git changes         | File count, total added / removed lines            | List of uncommitted files in the workspace and Git actions               |
+| Background activity | Avatars / icons, top-priority status and its count | Current running list of terminals, Subagents and Workflows               |
 
-### 2. 布局与公共交互
+### 2. Layout and shared interaction
 
 ```text
-对话内容
-待发送恢复提示（按需）
-消息队列（按需）
-待处理交互（按需，沿用原有阻塞规则）
+Conversation content
+Pending-send recovery hint (as needed)
+Message queue (as needed)
+Pending interaction (as needed, existing blocking rules)
 
-             当前胶囊的详情浮层
-┌────────────────────────────────────────────────┐
-│ 内容区：限高，长列表内部滚动                    │
-└────────────────────────────────────────────────┘
-[Goal] [Todo] [Git 变更] [后台活动]
-┌────────────────────────────────────────────────┐
-│ 项目／分支（草稿按需）、编辑提示、附件、引用      │
-│ 文本编辑区                                     │
-│ 模式  Hook / MCP  Computer Use             发送 │
-└────────────────────────────────────────────────┘
+             Detail popover of the current capsule
+┌──────────────────────────────────────────────────────────┐
+│ Content area: height-capped, long lists scroll inside    │
+└──────────────────────────────────────────────────────────┘
+[Goal] [Todo] [Git changes] [Background activity]
+┌──────────────────────────────────────────────────────────────────┐
+│ Project / branch (draft, as needed), edit hint, attachments, quotes │
+│ Text editor                                                      │
+│ Mode  Hook / MCP  Computer Use                            Send   │
+└──────────────────────────────────────────────────────────────────┘
 ```
 
-- 状态栏跟随当前 Composer 主列宽度，不再占据对话右上角，也不因浮层开关挤压消息或输入框。移除旧 Status 专属的宽屏横向让位和顶部避让，保留其余对话布局规则。
-- 普通用户消息轮次（含会话首轮）保留 `pt-14`（56px）；不再通过 Timeline 的旧状态栏避让标记清零首轮间距。没有用户气泡的工作流通知等轮次仍按原规则使用 `pt-0`。
-- 胶囊相对输入框水平居中，保持单行，不换行、不提供横向滚动；窄屏进一步收缩规则待确认。四类胶囊不包含异常提示。
-- 点击胶囊向上展开，点击同一胶囊、外部区域或按 Escape 关闭；点击另一胶囊直接切换详情，同时最多打开一个。
-- 浮层相对对应胶囊居中（`align="center"`），沿用共享 Popover 默认 offset（当前 4px），不单独覆盖；采用共享 Popover 的视口碰撞处理。四类浮层宽度统一为 320px（`w-80`），最大宽度为视口减 24px。浮层受当前视口宽高约束，长列表内部滚动；固定标题及主要操作不能被裁掉。
-- 四类详情面板移除重复的分类标题；目标正文、列表项名称及暂停／恢复等操作保留。
-- 四类详情面板统一使用 `--shadow-status-panel` 柔和外投影（小偏移、宽扩散、低透明度），面板自身获得焦点时保留外投影；全局焦点重置不清除此容器阴影。
-- Goal、Todo、Git 变更、后台活动胶囊统一使用 `0.5px` 边框、`border-input-border` 边框色、`bg-input bg-clip-border` 背景（默认态与输入框一致；背景覆盖至边框下方，不继承基础按钮的 padding-box 裁剪）、与输入框共用的 `--shadow-composer-soft` 阴影、紧凑圆角胶囊外形和现有边框 token；详情浮层按 [DESIGN.md](../../DESIGN.md) 的容器圆角、层级和阴影规则实现，不将胶囊圆角和边框宽度直接复制到详情。
-- 胶囊文字统一使用 `text-ui-base`，跟随全局基础字号（默认 14px），不使用缩小一级的 `text-ui-sm`。使用现有语义色与本地化文案；支持 Zai Light／Zai Dark、中英文、桌面和手机触摸。颜色不是唯一状态说明。
-- 标题可以截断，详情保留完整文案。按钮有可访问名称、展开状态和键盘焦点；Enter／Space 可打开，Escape 关闭后返回触发器。桌面 hover 说明不承担唯一操作入口。
-- 浮层开关属于当前 pane 的本地展示状态；切换 session／workspace 后关闭，不能把旧详情带到新会话。正在展开的类别因内容清空而消失时，同时关闭浮层。
-- 常规四类沿用真实会话的展示范围，不因草稿预热创建虚假活动。异常提示仍覆盖现有草稿发送／初始化失败场景。只读、待确认交互及浮窗模式继续遵守原有能力和 Composer 显隐边界，不额外开放写操作。
+- The status bar follows the width of the Composer main column. It no longer sits at the top right of the conversation, and opening or closing a popover does not squeeze the messages or the input box. The wide-screen horizontal yield and top avoidance that belonged to the old Status are removed. The other conversation layout rules stay.
+- Normal user message turns (including the first turn of a session) keep `pt-14` (56px). The first-turn spacing is no longer cleared through the Timeline's old status bar avoidance marker. Turns without a user bubble, such as workflow notifications, still use `pt-0` as before.
+- The capsules are horizontally centered relative to the input box and stay on one line: no wrapping and no horizontal scroll. The rule for further shrinking on narrow screens is still to be confirmed. The four capsule types do not include error prompts.
+- Clicking a capsule expands it upward. Clicking the same capsule, clicking outside, or pressing Escape closes it. Clicking another capsule switches the detail directly, and at most one is open at a time.
+- The popover is centered on its capsule (`align="center"`), uses the default offset of the shared Popover (currently 4px) without overriding it, and uses the viewport collision handling of the shared Popover. All four popovers are 320px wide (`w-80`), with a maximum width of the viewport minus 24px. A popover is bounded by the current viewport width and height, long lists scroll inside, and the fixed title and main actions must not be clipped.
+- The four detail panels drop the duplicated category title. The goal text, list item names and actions such as pause / resume stay.
+- The four detail panels share the soft drop shadow `--shadow-status-panel` (small offset, wide spread, low opacity). The drop shadow stays when the panel itself has focus, and the global focus reset does not clear this container shadow.
+- The Goal, Todo, Git changes and Background activity capsules share a `0.5px` border, the `border-input-border` border color, a `bg-input bg-clip-border` background (the default state matches the input box; the background extends under the border and does not inherit the padding-box clipping of the base button), the `--shadow-composer-soft` shadow shared with the input box, a compact rounded capsule shape and the existing border tokens. The detail popovers follow the container radius, layering and shadow rules in [DESIGN.md](../../DESIGN.md), and the capsule radius and border width are not copied to the detail directly.
+- Capsule text uses `text-ui-base` and follows the global base font size (14px by default), not the one-step smaller `text-ui-sm`. Existing semantic colors and localized copy are used. Zai Light / Zai Dark, Chinese and English, and desktop and mobile touch are supported. Color is not the only status cue.
+- Titles may be truncated and the detail keeps the full text. Buttons have an accessible name, expanded state and keyboard focus. Enter / Space opens, and Escape closes and returns to the trigger. A desktop hover hint is never the only way to act.
+- The popover open state is local display state of the current pane. It closes after a session / workspace switch, so an old detail is never carried into a new conversation. When the expanded category disappears because its content became empty, the popover closes with it.
+- The four regular types follow the display scope of a real session and do not create fake activity because of draft warm-up. Error prompts still cover the existing draft send / initialization failure cases. Read-only mode, pending confirmation interactions and floating-window mode keep following the existing capabilities and Composer visibility boundaries and open no extra write operations.
 
-### 3. 异常提示（恢复独立横幅）
+### 3. Error prompts (independent banners restored)
 
-会话／发送错误、额度及服务限制、初始化失败不进入状态胶囊。恢复改版前的展示位置、横幅样式和条件：
+Conversation / send errors, quota and service limits, and initialization failures do not go into the status capsules. The display position, banner style and conditions from before the redesign are restored:
 
-- 会话／发送错误使用原 `ChatErrorBanner`，横幅边框为 `0.5px`，颜色继续使用 `border-border`，关闭按钮使用 `ghost`，其他操作按钮统一使用 `secondary`。复制按钮仅显示本地化文字，不显示图标。横幅内边距为 `py-2 pl-3 pr-2`（上下 8px、左侧 12px、右侧 8px），直接展示在输入区上方；无需点击胶囊查看。沿用错误优先级、模型失效与额度接管去重、重试／重连／复制／反馈／忽略能力。
-- 额度及服务限制使用原 `ConversationQuotaBanner`，位于 bottom dock 中恢复提示与队列之前；保留原显隐、曝光、关闭与发送门禁。与 Composer 的阻塞交互显隐分离。横幅背景与会话／发送错误统一为 `bg-surface backdrop-blur-md`，避免滚动消息清晰透入半透明背景；按钮样式保持原样。横幅外层无左右 padding，与会话／发送错误横幅保持相同可用宽度。横幅使用 `border-[0.5px] border-border` 和 `py-2 pl-3 pr-2`；升级按钮保留原主按钮及活动渐变样式，关闭按钮保留原 ghost 样式。
-- 初始化失败保留 Composer 中的独立提示和重试按钮；视觉与会话／发送错误统一：`bg-surface`、`rounded-xl`、0.5px `border-border`、`py-2 pl-3 pr-2`，左侧 16px Info 图标，正文 `text-ui-base font-medium text-foreground`，重试使用 secondary 小按钮；初始化进行中不额外显示提示。
-- 会话／发送错误及初始化失败横幅的关闭按钮使用 `ghost`，其他按钮（含升级、配置、详情、复制、反馈、重试、重连）使用 `secondary`；升级入口移除覆盖次要按钮外观的渐变背景，保留活动徽标与原有操作。
-- 移除异常胶囊、异常数量汇总、胶囊内两行错误详情及其专用样式。其他四类状态胶囊保留。
+- Conversation / send errors use the original `ChatErrorBanner`. The banner border is `0.5px` and keeps the `border-border` color, the close button uses `ghost`, and the other action buttons all use `secondary`. The copy button shows only localized text, no icon. The banner padding is `py-2 pl-3 pr-2` (8px top and bottom, 12px left, 8px right), and the banner is shown directly above the input area with no capsule click needed. The existing error priority, the de-duplication of invalid model and quota takeover, and the retry / reconnect / copy / feedback / dismiss abilities stay.
+- Quota and service limits use the original `ConversationQuotaBanner`, placed before the recovery hint and the queue in the bottom dock. The original show / hide logic, exposure reporting, closing and send gating stay. It is separate from the show / hide of the Composer's blocking interactions. The banner background matches the conversation / send error banner (`bg-surface backdrop-blur-md`) so scrolling messages do not show through the translucent background clearly. Button styles stay as they were. The banner has no left or right outer padding and has the same usable width as the conversation / send error banner. It uses `border-[0.5px] border-border` and `py-2 pl-3 pr-2`. The upgrade button keeps the original primary button and active gradient style, and the close button keeps the original ghost style.
+- Initialization failure keeps the separate prompt and retry button in the Composer. Its look matches the conversation / send error: `bg-surface`, `rounded-xl`, a 0.5px `border-border`, `py-2 pl-3 pr-2`, a 16px Info icon on the left, body text `text-ui-base font-medium text-foreground`, and a small secondary retry button. No extra prompt shows while initialization is in progress.
+- The close button of the conversation / send error and initialization failure banners uses `ghost`, and the other buttons (including upgrade, configure, details, copy, feedback, retry and reconnect) use `secondary`. The upgrade entry loses the gradient background that overrode the secondary button look, and keeps the activity badge and the existing actions.
+- The error capsule, the error count summary, the two-line error detail inside the capsule and their dedicated styles are removed. The other four status capsules stay.
 
 ### 4. Goal
 
@@ -69,406 +69,408 @@
 - 不生成推测百分比。Goal active 不代表 Agent 当前正在输出，不能只因未完成就持续播放忙碌动画。
 - 目标计时沿用已有累计值和 active 起点；暂停及完成后冻结，界面计时刷新不成为业务状态源。
 
-- 状态胶囊及详情统一使用已注册的语义颜色类（如 `text-success`、`text-foreground-subtle`、`border-border`），不再用 `text-[var(--color-…)]` 等重复引用。
+- Status capsules and their details use the registered semantic color classes (such as `text-success`, `text-foreground-subtle`, `border-border`) and no longer reference them again through `text-[var(--color-...)]` and similar.
 
-### 5. Plan（不进入状态栏）
+### 5. Plan (not in the status bar)
 
-状态栏不再展示 Plan 胶囊及计划目录浮层。计划生成、待确认交互、消息中的计划入口及已有计划详情保持不变；仅存在计划时不产生状态胶囊。
+The status bar no longer shows a Plan capsule or the plan catalog popover. Plan generation, pending confirmation interactions, the plan entry in messages and existing plan details stay unchanged. A session that has only plans produces no status capsule.
+
+### Last turn and Context
+
+Spec: `specs/status-panel-context-and-last-turn.md`. Both sections only read the v4 projection, are collapsed by default and do not take part in `hasContent`: they never mount the status panel on their own, add no inline offset and do not enter the mini capsule. Last turn follows Git Tools and shows the most recent turn that has file changes (the same selection rule as the Review "Last turn" source). It reads the `fileChanges` details only when expanded. Context comes last of all sections and shows the context usage of `snapshot.usage`, the auto-compaction threshold, the source breakdown and cumulative tokens. The secondary meta information in the bodies of the two sections (directories, write counts, legend, `used / max` and cumulative token rows) uses `text-ui-sm`.
 
 ### 6. Todo
 
-| 状态               | 摘要                   |
-| ------------------ | ---------------------- |
-| 尚未开始           | `待处理 0/4`           |
-| 有进行项           | `处理中 1/4`           |
-| 部分完成且无进行项 | `已完成 2/4`           |
-| 全部完成           | `已完成 4/4`，完成图标 |
+| State                            | Summary                          |
+| -------------------------------- | -------------------------------- |
+| Not started                      | `Pending 0/4`                    |
+| Has an in-progress item          | `In progress 1/4`                |
+| Partly done, no in-progress item | `Completed 2/4`                  |
+| All done                         | `Completed 4/4`, completion icon |
 
-- 沿用现有 Goal 最新轮次 Todo、live plan 和 session Todo 的选择规则。当前 Goal 轮次尚无 Todo 时，不回退展示旧轮次清单。
-- Todo 浮层不显示顶部“进程／Progress”标题及完成数量，完成数量仅保留在胶囊摘要中。
-- Todo 全部完成时，胶囊完成图标使用 `text-success`，与 Goal 完成态颜色一致；状态文字和计数保持各自文字层级。
-- 胶囊状态文字使用主文字色与 `text-ui-base`；完成数／总数使用 `text-ui-sm text-foreground-subtle tabular-nums`，两者间距 6px，不加分隔符。图标、胶囊尺寸及状态判定保持不变。
-- 浮层完整渲染当前权威清单，保持原始顺序；替代旧面板的三项聚焦窗口及前后隐藏分组预览，不再用第二级 hover 才能看完整清单。
-- pending、inProgress、completed 使用对应图标；进行项突出，已完成项弱化。长文字可换行，通过列表滚动阅读。
-- 首次打开定位当前进行项；无进行项时从顶部显示。打开期间状态更新不反复抢夺用户滚动位置。
-- 不提供手动勾选，状态由原 TodoWrite 投影更新；不让 Goal 暂停状态替代 Todo 项状态。
-- 全部完成后按会话保留，后续真实用户消息、发送失败及系统续跑均不清除；新 TodoWrite 替换当前清单。空清单隐藏，不显示 `0/0`。
+- Keep the existing selection rules for the latest Goal iteration Todo, the live plan and the session Todo. When the current Goal iteration has no Todo yet, the list of an older iteration is not shown as a fallback.
+- The Todo popover does not show the top "Progress" title or the completed count. The completed count stays only in the capsule summary.
+- When all Todos are done, the capsule completion icon uses `text-success`, matching the Goal completed color. The status text and the count keep their own text levels.
+- Capsule status text uses the main text color and `text-ui-base`. The completed / total count uses `text-ui-sm text-foreground-subtle tabular-nums`, with a 6px gap between the two and no separator. The icon, the capsule size and the status rules stay unchanged.
+- The popover renders the full current authoritative list in its original order. It replaces the three-item focus window and the hidden before / after group previews of the old panel, and the full list no longer needs a second-level hover.
+- pending, inProgress and completed use their own icons. In-progress items stand out and completed items are de-emphasized. Long text can wrap, and the list scrolls for reading.
+- On first open the popover positions on the current in-progress item. With no in-progress item it shows from the top. Status updates while it is open do not repeatedly take the scroll position from the user.
+- There is no manual checking. Status is updated by the original TodoWrite projection, and a paused Goal state does not replace the state of a Todo item.
+- After all are done the list is kept per session. Later real user messages, send failures and system continuation do not clear it, and a new TodoWrite replaces the current list. An empty list is hidden and `0/0` is not shown.
 
-### 7. Git 变更
+### 7. Git changes
 
-**统计范围确认沿用当前工作目录的未提交变更：未暂存 + 已暂存，不按当前会话归因，不包含已提交但未推送的差异。**
-
-```text
-Git repository 数据源
-   ├─ unstaged 的文件及增删行数 ─┐
-   └─ staged 的文件及增删行数 ───┴→ 总摘要及可审查文件列表
-                                      ├→ 文件 Diff
-                                      ├→ 分支切换
-                                      └→ 提交／推送
-```
-
-- 胶囊显示文件数量及总 `+added -removed`；行数沿用两种来源相加，不因 Git 面板所选 source 改变。
-- 文件数量以当前仓库内唯一文件身份去重；同一文件同时存在 staged／unstaged 变更时，不计为两个文件。保留每种来源的稳定身份以便打开正确 Diff。
-- 列表单行显示项目已有的文件类型图标（`FileDisplayIcon`）、文件名，右侧对齐增删行数；不显示行内状态及暂存来源文字，来源通过悬停提示和无障碍名称区分；同名文件补充目录，完整路径可访问。存在双来源时在悬停提示和无障碍名称中明确标注，使用已有 source 选择能力查看对应差异，不静默丢掉其中一种。
-- 点击行打开已有 Git review／Diff 路径，悬停使用弱背景反馈。新增、删除、重命名及二进制沿用现有 Git 数据语义；无法统计时不伪造 `+0 -0`。
-- 文件列表底部保留分支切换和提交／推送相关入口，复用现有 `GitBranchSwitcher`、`GitActionMenu` 能力和确认流程；它们不随长文件列表滚出可达区域。
-- 有变更文件时显示，即使仅有二进制或零行数变化的重命名；这替代旧 `added + removed > 0` 的展示门槛。干净或非 Git 工作区隐藏。仅有待推送提交不单独保留胶囊。
-- 提交后按刷新后的未提交数据更新，归零则隐藏；不提前假定全部文件已经提交。读取失败不解释成“无变更”，沿用现有错误来源和恢复路径。
-
-### 8. 后台活动
-
-合并终端后台任务、Subagent 和 Workflow。胶囊优先显示当前 Subagent／Workflow actor 的叠放头像（最多 3 个，按会话身份去重）；无可用头像时显示单个 SVG 监视器活动图标，显示器轮廓与活动波形共用描边，不叠加带背景的图标。按下文优先级展示顶层活动对应状态的数量，展开为一个列表，不再要求用户分别展开三个分区。
-
-| 类型     | 展示字段                         | 点击行为           |
-| -------- | -------------------------------- | ------------------ |
-| 终端     | 图标、权威标题、运行时长         | 打开已有输出视图   |
-| Subagent | 头像／图标、标题、运行时长       | 打开已有子会话详情 |
-| Workflow | 图标、名称、阶段／状态、运行时长 | 打开工作流详情     |
-
-- 计数与活动列表使用同一份归一化结果。终端和 Subagent 沿用现有 running 判定，Workflow 沿用 pending／running 判定；不把已结束项计入当前活动。
-- Workflow 与其后台 work 按现有稳定 ID 合并；Workflow 内部 Subagent 不重复计入顶层活动，在所属 Workflow 的详情查看。
-- **实现前必须核实 Workflow 与 Subagent 的权威归属字段。** 不按名称、相近时间或列表位置推断；无法证明归属时不隐藏独立项。若现有协议缺乏必要关联，先列出证据与最小契约方案再确认，不偷偷扩展协议或用延时协调。
-- 顶层列表按启动顺序稳定排列；时间缺失时保持数据源稳定顺序，以稳定身份消除并列歧义，不生成虚假时间。状态更新不重排已有项。
-- 停止操作按已有 cancellable／控制句柄和平台能力显示，pending 时禁用重复操作；停止只控制对应项，不冒泡打开详情。
-- 点击后台活动胶囊始终打开统一列表，不再保留“仅一个 Workflow 就直接跳详情”的旧入口分支。点击具体行才导航。
-- 已结束活动的描述与标题去掉首尾空白后相同时，隐藏描述行；空白描述也隐藏。不同描述保持原文展示，标题、结果状态与耗时不变。终端、Subagent 和 Workflow 共用此展示规则，不改写权威记录。
-- 运行项结束后转为本批结果并保留；浮层底部提供 Subagents / Workflow runs 历史目录入口，独立目录页保留完整历史记录。
-- 头像组与摘要文字分开计算：有运行活动时，同时保留运行／等待与已完成代理的头像，成功项保留完成徽标；Workflow 内已完成 actor 也保留。文字和数量仍只按活跃中 > 失败 > 已完成选择，不因头像个数变化。先按稳定身份去重，运行头像先占名额，其次等待头像，余位由已完成头像补足，总计最多三个；选定后显示顺序为已完成在左、运行／等待在右，同状态保持原有顺序。三个或更多运行／等待头像占满时不显示已完成头像；没有可用头像时使用活动图标。无运行活动时沿用失败／完成摘要的头像规则，详情仍展示各项真实状态。
-- 独立 Subagent 的胶囊、运行／结束详情与消息头像共用 `ToolPresentationCapabilities.agentColor` 配置身份色；未配置时按原始 `subagentType` 使用同一名称散列规则。颜色只表达身份，不表达运行状态；Workflow actor 保持其现有身份色来源。
-- 胶囊只显示最高优先级状态：P0 `活跃中 {活跃数量}` → P1 `失败 {失败数量}` → P2 `已完成 {完成数量}`；数量只统计对应状态，不混入其他状态。前缀沿用头像组／活动图标。
-- 失败数量只属于当前展示批次。下一条真实用户消息被接纳后，复用权威 `activitySummaryDismissed` 收起上一批结束明细，失败数归零；Subagent／Workflow 成功结束记录继续计入完成数量，后台 Bash 成功数量只属于当前轮，下一条输入被接纳后清除；发送失败、草稿编辑和系统续跑不清理。新结束的活动按新批次统计。桌面 continuous 与手机 snapshot/replay 使用同一投影，不另设 UI 计数缓存。
-- 跨轮成功数由 CLI 权威投影 `completedActivityCount` 提供：按 child/run 身份的最新状态计数，包含成功的独立 Subagent 与 completed Workflow，排除 Workflow actor 重复计数。Bash 本轮成功数仍在 UI 按未收起结果相加。100 条 Subagent／8 条 Workflow 只限制明细与头像预览，不能限制成功总数；目录数包含失败／停止，与成功数并非同一口径。
-- CLI 从既有事件及冷恢复完整 child 种子重建计数；Workflow 冷恢复另读 journal 的完整身份／状态／sequence 和 actor sessionId 摘要，不受八条详细回放上限影响，不读取脚本、节点或结果正文，状态索引随原子投影事务一起提交／回滚；同身份恢复运行时移出成功集合，重新成功后只计一次。Workflow 以 run 内 sequence 拒绝旧计数更新；journal 摘要水位与已消费事件水位分开，摘要读取期间到达的 buffer 仍须更新预览，不能被较新的计数水位吞掉；重复事件不累加。新输入只清除本轮提示，不清除历史成功；会话间独立。桌面 continuous 与手机 replayable 都消费相同 snapshot/delta，不新增查询或计时同步。旧 CLI 未提供该可选字段时保留旧预览计数兼容，只有升级后的 CLI 提供完整总数。
-- 回归：9 个成功 run 后为 9，再加入失败／停止 run 仍为 9；105 个成功 child 超出 100 条预览后仍为 105；重放、恢复同身份、冷恢复、事务拒绝、双 delivery profile 和重连保持一致。头像仅使用现有预览，不扩大快照体积。
-- 全部停止时沿用停止摘要；停止不计为成功。只剩历史目录时显示 `已完成 {完成数量}`，不再回退“活跃”；没有成功项时为 `已完成 0`，不把失败或停止算成成功。展开列表保留各项真实结果。
+**The counting scope is confirmed to stay with the uncommitted changes of the current working directory: unstaged + staged. It is not attributed to the current session and does not include committed but unpushed differences.**
 
 ```text
-真实输入被接纳 → 权威投影标记上一批结束身份 → UI 收起旧结束明细、排除旧失败计数，保留 Subagent／Workflow 成功计数、清除 Bash 成功计数
-当前运行与未收起结果 → 活跃数 > 0 ? 活跃中 N
-                    → 失败数 > 0 ? 失败 N
-                    → 完成数 > 0 ? 已完成 N
-                    → 原停止摘要／已完成 0 的历史入口
+Git repository data source
+   ├─ unstaged files and added / removed lines ─┐
+   └─ staged files and added / removed lines ───┴→ total summary and reviewable file list
+                                                    ├→ file diff
+                                                    ├→ branch switch
+                                                    └→ commit / push
 ```
 
-- 无详情能力的平台仍可查看状态及执行其已有操作，不绘制无效导航按钮；手机远控不能因新布局绕过现有子会话访问边界。
+- The capsule shows the file count and the total `+added -removed`. The line counts keep summing the two sources and do not change with the source selected in the Git panel.
+- The file count is de-duplicated by unique file identity in the current repository. A file that has both staged and unstaged changes is not counted as two files. The stable identity of each source is kept so the right diff can be opened.
+- Each list row shows the project's existing file type icon (`FileDisplayIcon`) and the file name, with the added / removed counts aligned on the right. It shows no inline status or staging source text. The source is told apart through the hover hint and the accessible name. Files with the same name get their directory added, and the full path is reachable. When both sources exist, the hover hint and accessible name say so clearly, and the existing source selection is used to view the matching diff, so neither source is dropped silently.
+- Clicking a row opens the existing Git review / diff path, and hover gives weak background feedback. Added, deleted, renamed and binary files keep the existing Git data semantics. When counts cannot be computed, no fake `+0 -0` is shown.
+- The bottom of the file list keeps the branch switch and commit / push entries, reusing the existing `GitBranchSwitcher` and `GitActionMenu` abilities and confirmation flow. They do not scroll out of reach with a long file list.
+- The capsule shows when there are changed files, even when there is only a binary file or a rename with zero line changes. This replaces the old `added + removed > 0` display threshold. A clean or non-Git workspace hides it. Pending-push commits alone do not keep the capsule.
+- After a commit the capsule updates from the refreshed uncommitted data and hides when it reaches zero. It does not assume ahead of time that all files are committed. A read failure is not explained as "no changes" and keeps the existing error source and recovery path.
 
-### 9. 迁移清单
+### 8. Background activity
 
-| 旧内容                                  | 新位置／处理                                 |
-| --------------------------------------- | -------------------------------------------- |
-| ChatErrorBanner、额度提示、初始化失败条 | 恢复原独立横幅、位置与展示条件 |
-| 右上角 Goal、Todo、Git、后台资源  | 对应胶囊；移除旧右上角 Status 壳及其专属避让 |
-| 输入框 leadingActions 后台数量入口      | 后台活动胶囊；移除重复入口                   |
-| Git 分支／提交／推送                    | Git 浮层底部；其他已有工作区入口不删除       |
-| 模式、Computer Use                      | 保留原位置                                   |
-| Hook／MCP 待审核                        | 保留原位置及 Sky 未读点，不进入本状态栏      |
-| 消息队列、待发送恢复                    | 保留独立展示和原有操作                       |
-| 权限、问答、计划确认等阻塞交互          | 保留原交互及输入框显隐规则                   |
-| 附件、引用、编辑提示、引用限制提示      | 保留输入框内部原位置                         |
+Merges terminal background tasks, Subagents and Workflows. The capsule first shows stacked avatars of the current Subagent / Workflow actors (at most 3, de-duplicated by session identity). When no avatar is available it shows a single SVG monitor activity icon, where the monitor outline and the activity waveform share one stroke and no icon with a background is stacked on top. It shows the count of the status that matches the top-level activity by the priority below, and expands into one list. Users no longer expand three separate sections.
 
-旧 `panel`／`mini`／自动形态偏好不再驱动新状态栏，不迁移成新业务状态，也不写回远端。设置切换和浮层变化不得导致消息列宽度动画。
+| Type     | Fields shown                             | Click behavior                          |
+| -------- | ---------------------------------------- | --------------------------------------- |
+| Terminal | Icon, authoritative title, running time  | Opens the existing output view          |
+| Subagent | Avatar / icon, title, running time       | Opens the existing child session detail |
+| Workflow | Icon, name, phase / status, running time | Opens the workflow detail               |
 
-### 10. 状态所有权与同步约束
+- The counts and the activity list use the same normalized result. Terminals and Subagents keep the existing running rule, and Workflows keep the pending / running rule. Finished items are not counted as current activity.
+- A Workflow and its background work are merged by the existing stable ID. A Subagent inside a Workflow is not counted again as top-level activity and is viewed in the detail of its Workflow.
+- **Before implementation, the authoritative ownership fields of Workflow and Subagent must be verified.** Ownership is not inferred from names, nearby times or list position. When ownership cannot be proven, the independent item is not hidden. If the existing protocol lacks a needed link, first list the evidence and a minimal contract proposal and confirm it, and do not quietly extend the protocol or coordinate with delays.
+- The top-level list is ordered stably by start order. When the time is missing, the stable order of the data source is kept, and the stable identity breaks ties. No fake time is generated. A status update does not reorder existing items.
+- The stop action shows according to the existing cancellable / control handle and the platform ability. It is disabled while pending to prevent repeated operations. Stop controls only its own item and does not bubble up to open the detail.
+- Clicking the background activity capsule always opens the unified list. The old branch that jumped straight to the detail when there was only one Workflow is gone. Only clicking a specific row navigates.
+- For a finished activity whose description equals its title after trimming leading and trailing whitespace, the description row is hidden. A blank description is hidden too. A different description is shown as written, and the title, result status and elapsed time stay unchanged. Terminals, Subagents and Workflows share this display rule, and the authoritative record is not rewritten.
+- A running item that ends turns into a result of the current batch and is kept. The bottom of the popover offers entries to the Subagents / Workflow runs history catalogs, and the standalone catalog pages keep the full history.
+- The avatar group and the summary text are computed separately. While there is running activity, the avatars of running / waiting and of completed agents are all kept, and successful items keep the completion badge. Completed actors inside a Workflow are kept too. The text and the count still follow active > failed > completed only and do not change with the avatar count. Avatars are first de-duplicated by stable identity. Running avatars take slots first, then waiting avatars, and completed avatars fill the remaining slots, at most three in total. After selection the display order is completed on the left and running / waiting on the right, and avatars of the same state keep their existing order. When three or more running / waiting avatars fill the slots, no completed avatar is shown. When no avatar is available the activity icon is used. With no running activity the avatar rule of the failed / completed summary is kept, and the detail still shows the real state of each item.
+- The capsule, the running / finished detail and the message avatar of an independent Subagent share `ToolPresentationCapabilities.agentColor` to configure the identity color. When it is not configured, the same name hash rule on the raw `subagentType` is used. The color expresses identity only, not running state. Workflow actors keep their existing identity color source.
+- The capsule shows only the highest-priority status: P0 `Active {active count}` -> P1 `Failed {failed count}` -> P2 `Completed {completed count}`. A count includes only its own status and does not mix in other statuses. The prefix keeps the avatar group / activity icon.
+- The failed count belongs only to the current display batch. After the next real user message is accepted, the authoritative `activitySummaryDismissed` is reused to fold the previous batch of finished details, and the failed count returns to zero. Successful finish records of Subagents / Workflows keep counting toward the completed count, while the background Bash success count belongs only to the current turn and is cleared once the next input is accepted. Send failures, draft edits and system continuation do not clear anything. Newly finished activity counts as a new batch. Desktop continuous and mobile snapshot / replay use the same projection and have no separate UI counting cache.
+- The cross-turn success count comes from the CLI authoritative projection `completedActivityCount`. It counts by the latest state of each child / run identity, includes successful independent Subagents and completed Workflows, and excludes the duplicate count of Workflow actors. The Bash success count of the current turn is still summed in the UI over results that are not folded. The limits of 100 Subagents / 8 Workflows apply only to details and avatar previews and cannot limit the total success count. The catalog count includes failed / stopped runs, so it is not on the same basis as the success count.
+- The CLI rebuilds the counts from existing events and from the full child seed of a cold restore. A Workflow cold restore also reads the full identity / status / sequence and the actor sessionId summary from the journal. It is not limited by the eight-item detailed replay cap, reads no script, node or result body, and the status index is committed / rolled back together with the atomic projection transaction. When the same identity resumes running it is moved out of the success set and counted only once after succeeding again. A Workflow rejects stale count updates by the in-run sequence. The journal summary watermark is kept separate from the consumed event watermark, and a buffer that arrives during the summary read must still update the preview and must not be swallowed by a newer count watermark. Repeated events do not add up. New input clears only the hint of the current turn and not the historical successes, and sessions are independent. Desktop continuous and mobile replayable both consume the same snapshot / delta and add no query or timer sync. When an old CLI does not provide this optional field, the old preview count is kept for compatibility, and only an upgraded CLI provides the full total.
+- Regression: after 9 successful runs the count is 9, and adding failed / stopped runs keeps it at 9. 105 successful children exceeding the 100-item preview still give 105. Replay, resuming the same identity, cold restore, transaction rejection, both delivery profiles and reconnection stay consistent. Avatars use only the existing preview and do not enlarge the snapshot.
+- When everything is stopped, the stop summary is kept, and stopping is not counted as success. When only the history catalog is left, `Completed {completed count}` is shown and no longer falls back to "Active". With no successful items it is `Completed 0`, and failed or stopped items are not counted as success. The expanded list keeps the real result of each item.
 
 ```text
-CLI 目标／计划／Todo／活动事实 ─→ 会话权威投影 ─┐
-Git repository 服务 ───────────→ Git 数据集 ───┼→ 当前 pane 的摘要／列表
-                                                         ↓
-                                        互斥详情浮层（本地展示状态）
-                                                         │ 用户操作
-                                                         ↓
-                                      原有命令／Git 操作／详情导航
-                                                         │
-                                               权威结果回传更新
-
-desktop continuous ── ordered delta ─┐
-mobile replayable ── snapshot/replay ┴→ 相同事实和展示规则
+Real input accepted -> authoritative projection marks the previous batch's finished identities -> UI folds the old finished details, excludes the old failed count, keeps the Subagent / Workflow success count and clears the Bash success count
+Current running and unfolded results -> active count > 0 ? Active N
+                                      -> failed count > 0 ? Failed N
+                                      -> completed count > 0 ? Completed N
+                                      -> original stop summary / "Completed 0" history entry
 ```
 
-- 保留每种事实的现有 owner。新增层只做展示归类、摘要和有证据的去重，不复制 accepted 状态，不另建业务缓存、数据库或全局轮询。
-- 暂停、恢复、重试、停止必须走现有入口；不得先修改本地状态宣告成功。
-- session、workspace、Goal target 和活动稳定身份沿用现有隔离规则，迟到结果不能更新已切换的浮层。协议重连后从当前投影恢复，不从本地胶囊计数推导业务状态。
-- 运行耗时的刷新只负责显示，不用 timeout 解决状态同步；关闭／卸载按现有生命周期清理资源。
-
-### 11. 验收场景
-
-实施时先维护现有 E2E case／spec，再改交互实现；不新增 App 业务单测。复用真实组件浏览器场景和桌面／手机路径，不能将模拟视口称为实机验收。
-
-| 编号 | 必须覆盖的可重复场景                                                                                                            |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------- |
-| ST01 | 四类同时出现、任意子集、全部为空；顺序正确，无空占位和重复旧入口                                                                |
-| ST02 | 点击切换、再次点击、外部点击、Escape、键盘、触摸；同时仅一个详情，切换会话不串内容                                              |
-| ST03 | Zai Light／Dark、中英文、桌面宽／窄、手机；长标题、无横向滚动、浮层碰撞、内部滚动，输入框和消息列不被挤压                         |
-| ST04 | 三类原横幅直接展示、额度同源去重、允许忽略／不可忽略、恢复失败；保留原门禁，不生成异常胶囊 |
-| ST05 | Goal active／verifying／paused／notSatisfied／verified、暂停恢复、目标替换、已有轮次与计时；完成保留至下次成功发送，无虚假百分比              |
-| ST06 | Plan 无／单／多项均不显示胶囊；待确认计划及消息详情入口仍走原交互                                               |
-| ST07 | Todo 空／未开始／进行／部分完成／全完成、超长列表、原顺序、首次定位、更新不抢滚动、Goal 换轮不显示旧清单                        |
-| ST08 | Git unstaged／staged／双来源同文件、同名路径、二进制、重命名、读取失败、提交清空；文件数去重，Diff 来源可达，查看全部变更与提交操作保留 |
-| ST09 | 三类活动单独／混合、Workflow 与 work 合并、内部 Subagent 有证据去重、未知归属不误隐藏；胶囊计数与顶层列表一致                   |
-| ST10 | 活动完成、停止 pending／失败、仅历史、历史能力缺失、稳定排序、详情打开与停止不互相触发                                          |
-| ST11 | desktop continuous 与 mobile replayable：重连／快照恢复、工作区与会话切换、迟到更新隔离；无新增轮询或第二份状态源               |
-| ST12 | 队列、待发送恢复、阻塞交互、附件引用、编辑模式、只读、草稿、浮窗；保留原行为，Hook／MCP／Computer Use 不被迁移                  |
-
-完成标准：相关类型、Lint（含 Hooks 诊断复核）、架构、受影响检查及上述适用运行时验收通过；未执行、模拟验证和实机验证分别报告。实施完成后更新本文状态，并删除失效的迁移前展示说明，保留仍有效的数据契约。
-
-## 实现与验证记录
-
-- `ConversationStatusPanel.tsx` 提供胶囊行、互斥弹层和四类会话详情；三类异常使用原独立横幅。会话／工作区切换通过展示 key 清理弹层，不清除业务状态。
-- Git 文件列表复用 `App` 已持有的 `useGitRepository` 数据，通过 Context 注入，不新增仓库轮询。文件 Diff 请求只接受当前工作区、当前点击代次的结果。Office 模式沿用原有 Git 隐藏规则。
-- Workflow 只按活动 run 的 `actors[].sessionId` 消除同一子代理的重复入口；没有身份关联时独立显示。启动时间缺失的活动稳定排在已知时间之后。
-- Goal 保留现有轮次摘要、Todo 预览与计时函数；Todo 清单保留投影顺序。当前目标与历史轮次的选择仍由既有模型决定。
-- 额度提示的曝光回调继续由 `ConversationQuotaBanner` 的可见性检测触发；独立横幅可见时上报，不改变额度门禁。
-
-浏览器候选：`packages/ui/test/browser/manual-review/pending/composer-status-capsules.test.mjs`。
-运行：`node --test packages/ui/test/browser/manual-review/pending/composer-status-capsules.test.mjs`。
-2026-11-09：12/12 通过；截图目录 `packages/desktop/.e2e-artifacts/composer-status-capsules-browser`。覆盖桌面／390px 触摸视口 × 深浅主题 × 中英文，以及真实 Goal 控制、Todo、Plan 目录、Git 双来源、异常恢复回调、Workflow 子代理去重。候选仍为 manual-review/pending，不自动进入 CI。
-
-桌面开发版使用已有会话检查 Goal、Todo、Plan、历史活动、真实 Git 文件列表与错误详情，未观察到新增 pageerror。没有执行提交／推送、真实停止任务或付费升级；浏览器中的控制验证使用隔离回调，不代表宿主命令链路端到端覆盖。未将上述证据记为全部 ST01–ST12 covered，移动远控重连、整机多平台及手机实机仍待专项验收。
-
-静态检查：`pnpm typecheck`、`pnpm lint`、`pnpm architecture:check --changed` 通过。Lint 为 0 errors，保留仓库已有 warnings；本次涉及的五个逻辑文件与 HEAD 对比，没有新增 Hooks 诊断。修改的源码及浏览器用例格式检查、diff 空白检查通过。
-
-2026-11-09 错误详情排版修正：使用真实 `ChatErrorBanner` 增加 390/1200px × 深浅主题 × 中英文的 8 组浏览器断言，验证正文不截断、按钮低于正文、内层无边框；候选合计 20/20 通过。原横幅场景保留原布局，恢复和忽略操作的能力判定不变。
-
-2026-11-09：按用户要求恢复三类异常的原横幅逻辑与样式；此前异常胶囊及其排版验证仅为历史记录，不再定义当前行为。
-
-本次恢复验证：类型、Lint（0 errors）、架构检查及现有浏览器候选 19/19 通过；桌面真实会话确认错误横幅直接可见且无异常胶囊。初始化失败和额度条件、回调与位置按改版前实现恢复；未触发真实额度耗尽或初始化故障。
-
-2026-11-10 Todo 生命周期验证：源码与编译后 bootstrap 投影分别通过 15 项回归（含完成后保留、下次真实输入清除、未完成保留、新清单替换与冷恢复一致）。已重建桌面 Agent 并验证 CLI 入口启动；未将此记录视为真实桌面发送端到端验收。
-
-### 队列与输入框相邻布局
-
-状态胶囊 → 消息队列 → 输入框。消息队列外边框为 0.5px。队列通过 Composer 的 queueContent 插槽渲染在状态栏之后，负下边距只与输入框衔接，不再跨过状态胶囊。队列状态、编辑、删除、排序和立即发送回调仍由 SessionPane 提供，不改变消息发送时序。桌面与手机共用此结构。
-
-### Activity item 统一排版
-
-后台任务、Workflow 和 Subagent 的停止按钮统一使用 Lucide `CircleStop` 线框图标，保持原有尺寸、停止文案与操作行为。
-
-终端与独立 Subagent：首行 16px 图标／头像及 ui-base 标题，末行 ui-sm 次要色耗时与独立停止按钮。Workflow：首行状态圆点及标题，第二行并排 16px Agent 头像，末行耗时与停止按钮。头像直接按 runId 读取现有 workflowRuns 投影，不新增状态源或轮询。所有后续行与标题左对齐，停止按钮不再悬停替换耗时，保留原能力判断与回调。
-
-Activity 与 Workflow 目录状态圆点复用工作流卡片的 stationLampClass：10px，运行态 warning 色并带呼吸光晕，停止态空心，完成态 success 色，错误态 destructive 色；遵守 reduced-motion。
-
-### Activity 保留结果与历史目录
-
-Activity 胶囊展示当前会话运行项和本轮结束项；下一条成功输入收起结束明细。依据已收起的两类历史身份提供 Subagents 和 Workflow runs 历史目录入口，不受本轮结束明细影响：对应已结束总数大于零、具备当前会话身份与宿主打开回调时显示，复用目录页的权威查询与导航。目录计数不进入运行数量；仅剩可打开历史目录时按下文阶段表显示“已完成”和完整成功数，已知零值显示 0，未知总数不显示数字。手机远控没有目录宿主时不显示无效入口。
-
-权限或问答阻塞期间，排队区域以 pending-guide 过滤后的可见队列为准；删除最后一项后同时移除队列内容及其外层间距，不能用 React 元素是否存在代替可见项判断。
-
-验收：运行中、完成后均可打开已有历史目录；目录与当前会话对应，重复点击复用同一标签；成功发送后目录记录保留，旧结束明细不复活；仅剩目录时保留阶段表规定的完成摘要。并行 Subagent 的胶囊计数、真实浮层行和对话工具入口分别核验，不能重复读取同一属性充当交叉验证。
-
-### 叠放头像描边
-
-Activity 叠放头像使用 SVG 本体圆角路径绘制 1px 外侧可见描边，颜色为 input，与胶囊默认背景一致；描边与头像共用 rx，不用外层 CSS ring 的独立圆角。头像尺寸及叠放间距保持不变。
-
-### 胶囊统一结构
-
-四类胶囊统一为 16px 图标槽、可收缩的 ui-base 主文字、不可收缩的 ui-sm 次要信息槽。主文字溢出使用 mask 淡出；次要信息使用次要文字色与 tabular-nums，Git 增删保留语义色。Goal 耗时及暂停状态、Todo 进度、Git 增删、Activity 数量都使用次要信息槽。胶囊允许收缩，保持单行，不横向滚动。
-
-### 统一胶囊验收执行（2026-11-10）
-
-先保留现有 26 项浏览器回归，再新增真实四类内容的宽度／主题／语言矩阵、长标题 mask、32px 高度、16px 图标、12px 次要信息、0.5px 边框、输入框 token 对齐、SVG 头像描边、键盘与外部关闭断言。新增用例执行前不标记 covered。浏览器夹具状态更新不代表真实 Agent 生命周期；桌面命令链路和实体手机远控单独记录。
-
-窄容器（不足 640px）胶囊内部与胶囊之间间距降至 4px；左右内边距仍为 8px／10px；图标与次要信息保留。胶囊使用图标／可压缩标题／次要信息三列，最小宽度必须包含固定槽位，不得只缩外框让内容溢出。
-
-
-#### 本轮验收证据与边界
-
-- 早期五类胶囊版本浏览器回归 40/40 通过（原有 26 项 + 12 组几何矩阵 + 2 项投影更新）；`acceptance-before.log` 与 `acceptance-final.log` 保留前后结果。类型、Lint（671 项既有告警、0 错误）、架构与 E2E 类型检查通过。
-- 浏览器证据目录：`packages/desktop/.e2e-artifacts/composer-status-capsules-browser/`，`geometry-*.json/png` 保存当时五类内容的边界、尺寸和截图，`*-focus.json` 记录 Escape 前的实际焦点与 tooltip 层级。
-- 初轮新增几何检查复现窄屏缺陷：390px 容器可用宽度 358px，行 scrollWidth 为 366px；多个胶囊外框小于固定图标和数字，内容互相覆盖。当时修复为 Grid 固定槽位最小宽度加窄容器留白压缩；最终内边距以本文末尾规格为准。未更改协议或状态源。
-- Escape 不是面板关闭缺陷：Goal 自动聚焦暂停按钮时 tooltip 已打开，第一次 Escape 关闭 tooltip，第二次关闭面板。测试按实际层级验收，不增加业务事件处理或超时。
-
-| 验收项 | 证据与结果 | 未覆盖边界 |
-| --- | --- | --- |
-| 统一结构、尺寸、字号、背景／边框／阴影 token、头像轮廓 | 新增 12 组真实组件几何场景，390/600/1200px × Zai 深浅主题 × 中英文；修复后定向回归 12/12 通过 | 手机为浏览器触摸视口，不是实体远控 |
-| Todo 真实链路 | 独立临时项目实际 TodoWrite：进行中 1/3 → 完成 3/3；本轮结束后保留；下一条用户消息被接受并回复后胶囊消失 | 发送失败、刷新恢复、跨端重连尚未验收 |
-| 后台任务真实停止 | 终端实际启动每 5 秒输出时间的后台任务；Activity 1 出现，面板显示耗时；点击该项 Stop 后胶囊与面板消失 | 自然结束、失败停止、混合活动真实命令链路尚未验收 |
-| Goal 真实链路 | 阻塞：当前模型返回不存在 Goal 工具；未创建或伪造目标 | 暂停／继续／完成／发送后隐藏均未作真实验收 |
-| Plan 与 Git 真实链路 | 解锁后已验证当时 Plan 详情入口、暂存 Diff 来源和重命名展示；临时仓库变更已提交清空 | 二进制文件未出现在胶囊列表，原因未确认；清空后隐藏未验收。Plan 胶囊之后已移除 |
-| 手机远控 | 发现已连接 Android 实体设备 | 未执行登录配对、触摸命令、刷新和断线恢复；不能据此标为通过 |
-| 队列、附件、编辑、只读和发送失败共存 | 本轮未执行完整组合；原错误横幅浏览器场景保留 | 仍属 ST11/ST12 待验收 |
-
-用户已停止后续运行时测试。移除 Plan、修改留白及 Git 底部操作之后未重跑浏览器用例，历史 40/40 不代表当前版本已通过。
-
-整体状态维持 partial / manual-review pending；不自动转正或纳入 CI。未完成真实桌面与手机验收前，不将组件回调测试写成完整端到端通过。
-
-状态胶囊在所有容器宽度下内边距统一为 `pl-2 pr-2.5`（左侧 8px、右侧 10px），窄容器不覆盖内边距；其他间距收缩规则保持不变。
-
-状态栏外层统一使用 `px-3`（左右各 12px），胶囊组在剩余内容宽度内居中；胶囊自身内边距不受影响。
-
-状态胶囊使用 `backdrop-blur-md`，在 hover 和展开态保留原有背景透明度，同时模糊后方消息内容。
-
-Git 胶囊文件列表与底部操作之间使用独立的 0.5px 分隔线，上下各 4px 间距；没有文件列表时隐藏分隔线。底部操作布局不变。
-
-Git 胶囊浮层在文件列表分隔线下依次展示查看全部变更、当前分支、提交／推送。复用真实 gitSummary 与既有分支标签解析，detached HEAD 使用现有国际化文案；整行使用既有 GitBranchSwitcher 打开分支切换面板，右侧下拉箭头固定在最右侧，使用次要文字色，与查看全部变更的数量右对齐；切换沿用现有服务、确认与刷新链路。分支行与操作行统一为 32px 高、16px 图标、ui-base 字号、8px 横向内边距及图文间距；长名称单行裁切并在溢出时 mask 淡出，不用省略号；左右图标不收缩，title 保留完整名称。该浮层单独使用 `gap-0`，避免共享 Popover 的 16px 间距与分隔线留白叠加；分隔线上下各 4px。
-
-Git 浮层分隔线颜色使用 `border-border/50`（边框语义色的 50% 透明度）。
-
-Git 浮层底部在提交／推送入口上方展示 FileDiff 图标与“查看全部变更”（View all changes）按钮，复用当前工作区 Git Review 回调及来源身份；无打开能力时禁用。按钮右侧显示与胶囊相同的去重文件数，使用 ui-sm 次要文字色；标签占剩余空间，数量不收缩。
-
-### 横幅与状态栏互斥
-
-会话／发送错误、额度及服务限制、初始化失败横幅实际显示时，隐藏整个状态栏及已打开的状态浮层。三类横幅均不显示后恢复符合条件的胶囊。复用横幅渲染条件，不清除 Goal、Todo、Git、Activity 的业务状态；被过滤或已关闭的错误不隐藏状态栏。桌面和手机共用此规则。
-
-### 胶囊主文案溢出
-
-Todo 状态文案、Git 文件数量文案和 Activity 名称无法完整展示时整段隐藏，不截断或淡出；图标和次要数字保持显示。Goal 标题继续 mask 淡出。通过实际文本宽度与可用宽度判断，容器变宽或文案变化后重新测量并恢复；隐藏时文字脱离布局，移除文字槽位及多余间距，胶囊随之收缩。按完整文案所需宽度判断恢复，避免折叠后宽度回弹造成显隐循环。
-
-### 状态栏纵向间距
-
-以 Timeline 既有输入框底部 `pb-4`（16px）为基准：滚动到底部按钮沿用整个输入区顶部锚点，使用 `mb-4`（16px）；状态栏仅保留 `pb-4`（16px），无顶部 padding。正常输入态：按钮到胶囊、胶囊到输入框、输入框到底部均为 16px；没有胶囊时状态栏不占高度，按钮到输入框仍为 16px。按钮尺寸、输入框内部 padding、底部安全区和浮窗既有布局不变。
-
-滚动到底部按钮保留原有 28px 尺寸和 16px 图标，与状态胶囊使用相同外观：0.5px `border-input-border` 边框、`bg-input bg-clip-border backdrop-blur-md` 背景和 `--shadow-composer-soft` 阴影，沿用 outline hover；按钮保持圆形。
-
-### Activity 会话级结束保留
-
-头像回归约束：本轮仍可见的 Workflow 即使已停止或异常，其已完成 actor 仍可进入头像组并保留自身完成徽标；不复活下一轮已收起的明细。三个名额按运行、等待、结束的顺序选择，选定后仍按完成在左、进行中在右展示；文字及数量优先级不变。浏览器覆盖停止／异常父 run 与完成 actor、三个等待 actor 与一个运行中独立代理，包含 390/1200 视口、深浅主题。
-
-Activity 按当前 session 保留终端、Subagent、Workflow 的真实结束状态；后续成功输入只收起明细，转为可用历史目录。运行项优先，全部结束显示结果状态。桌面与远控共享 snapshot/delta，不增加 UI 缓存。Subagent 预览仍最多 100 条，标题 256、类型 128、结果 4096 个 UTF-16 code unit；完整结果和总数通过历史目录读取。
-
-### 评审回归：连续清除与阻塞交互队列
-
-- Activity 已结束摘要在后续成功输入后收起，权威记录和历史目录继续保留；同一 child 的新执行更新对应记录。连续输入、无关事件和进程重启保持相同结果。
-- 权限／问答等待只隐藏输入区域；已接纳队列仍独立显示并可删除。正常布局保持状态栏 → 队列 → 输入框；阻塞态队列仍位于底部交互区域，不改变队列 owner 或命令回调。
-
-### Activity 结束徽标（2026-11-11）
-
-面板头像与胶囊聚合徽标复用同一 SVG：左下角，按 20 单位头像中的 11 单位圆等比缩放；16px 头像对应约 8.8px 徽标。完成为 success 圆底与对比色勾，停止为灰色实心圆底与对比色小正方形，异常为 destructive 圆底与对比色感叹号。外沿沿用背景色分隔。单个头像只表示自身结果；胶囊只叠一个聚合结果徽标，运行期间不显示结束徽标。Workflow 内部已完成 Agent 保留完成勾，不随 Workflow 停止而改成停止。保留现有状态优先级与生命周期，不改协议。
-
-视觉验收：`composer-status-capsules.test.mjs` 的 `activity badge parity` 12/12 通过，覆盖三种结果 × 390px 触摸／1200px 桌面视口 × Zai Light／Dark。验证共享 SVG 内容、16px 头像、左下角定位和停止方块，并保存 `packages/desktop/.e2e-artifacts/composer-status-capsules-browser/badge-*.png`。这是共享组件浏览器验收，不代表真实手机远控或工具生命周期 E2E。
-
-结束头像表情：停止使用 idle 的普通双眼并停止动画；失败使用已有 failed → sad 表情，不能传 undefined 回退等待三点。面板和胶囊均遵守此映射；胶囊结束头像静止，等待三点只用于等待状态。
-
-表情回归：修复前停止态浏览器断言复现 `dots` 而非 `pill`；修复后 12/12 通过，并覆盖运行到完成／停止／失败的切换，确认旧动画 cleanup 不覆盖当前结果表情。
-
-
-## 状态胶囊 E2E 入口迁移（CR-01，accepted）
-
-旧统一面板已移除。正式 E2E 使用 `data-status-capsule` 打开 Goal、Git、Activity，再在 `data-status-capsule-content` 浮层内验证原操作。浮层通过 Portal 渲染，不能在 SessionPane 子树内查找。Goal 状态从当前 pane 的只读投影属性读取；活动计数读取胶囊对应的去重运行项，不把已结束摘要当作运行项。Plan 详情沿用对话流计划卡入口，不恢复 Plan 胶囊。原左右偏移布局断言迁移为输入框上方状态行与消息列不偏移。
-
-保留暂停／继续、单项停止执行身份、Git 来源、计划顺序和会话隔离断言。此次不改变产品生命周期；历史目录入口现已按“Activity 保留结果与历史目录”恢复。迁移验证状态：partial，本地相关回放 14 项通过，SSH Goal 未执行；证据与审计阻塞见覆盖矩阵本节。按用户要求不运行 Docker。
-
-迁移运行证据见 [E2E 覆盖矩阵](../testing/conversation-session-e2e-coverage-matrix.md)。Goal 只读诊断属性归属 SessionPane；Activity 运行计数与渲染共用去重模型。未完成的远端验证与基线审计错误单独列明。
-
-迁移清理：消息列与输入区使用同一套正常宽度；不再传递固定为 none 的旧摘要布局参数，也不保留 inline 偏移分支。旧分区和折叠文案删除，保留实际使用的停止及查看全部变更文案。宽窄窗口与手机 Web 的现有布局回归负责防止偏移复活。
-
-### Workflow 恢复后的摘要身份
-
-Workflow 使用同一 runId 恢复时更新原记录，其他会话内活动保留。再次结束后继续展示本次结果，live 与 hydration 共用此规则。
-
-迁移清理补充：删除旧 Composer 后台入口的六个多语言键、已无消费者的工作流徽标直达/行文案辅助函数，以及旧 Plan 胶囊的 sessionPlans 模型与 props。对话流计划数据及计划详情入口保留。
-
-分支入口回归（2026-11-12）：真实桌面 `conversation-session-git-review-entry` 2 项通过，覆盖展开分支列表、Escape 关闭及继续进入变更审阅；产物 `packages/desktop/.e2e-artifacts/desktop-e2e-20261112024516477-p36510-654f164723258622`。浏览器深浅主题 × 390/1200 宽度 4 项验证长名称 mask、无省略号与固定图标尺寸。手机实机、Windows/Linux 未执行。
-
-### Git 文件列表滚动边界
-
-文件列表最大高度 256px，滚动视口延伸至浮层左右内边界，文件行仍保留原有内边距；滚动条位于面板右侧。复用 ScrollFadeViewport：无溢出不淡出，在顶部仅底部淡出、中间上下淡出、到底仅顶部淡出。分支及操作区不参与列表滚动；滚轮到边界不传递到聊天。
-
-### 整轮完成后的 Git 刷新
-
-当前可操作会话在同一 live 投影和日志代内从 running 进入 completedSuccess 时调用现有 onRefreshGit，立即统一重取 Git 摘要、文件列表、增删数和分支。只观察整轮状态，不按工具或子 Agent 完成触发；冷历史挂载、切换会话、断连重订阅、失败和停止不触发本次新增刷新。原文件 watcher 的 60 秒防抖及 Git 操作后刷新保持不变。
-
-验证（2026-11-12）：旧构建在受控整轮成功后 15 秒内未显示新文件，红证据 `packages/desktop/.e2e-artifacts/desktop-e2e-20261112031535993-p57477-bd58c7bc81be613e`。修复后重建 App/Agent，`conversation-session-git-review-entry` 3 项通过，产物 `packages/desktop/.e2e-artifacts/desktop-e2e-20261112031644793-p58417-26babb11f063f0e7`；其中新增完成刷新用例在 watcher 防抖前读到文件。类型、lint、架构及 fixture 校验通过；手机实机和 Windows/Linux 未执行。
-
-### 分支菜单打开 Git 图谱
-
-Git 胶囊中的分支菜单打开图谱时，同一次操作关闭分支菜单和外层胶囊。图谱由状态栏之外的会话 Git 操作宿主持有，避免关闭胶囊时连带卸载图谱；关闭图谱后不自动重开两层菜单。其他分支入口继续使用原有图谱行为，不通过提高全局 z-index 掩盖嵌套浮层生命周期问题。
-
-图谱联动回归（2026-11-12）：旧构建 `desktop-e2e-20261112033327465-p66461-9546c59277bd9a9c` 复现图谱打开后 Git 胶囊未移除。修复后 `desktop-e2e-20261112033741769-p72296-56d245e960681d68` 通过打开图谱、两层菜单消失、Escape 关闭及重新进入变更审阅；同构建的另外两项 Git 回归在 `desktop-e2e-20261112033449266-p67591-a1ced37903e3ed9e` 通过。均位于 `packages/desktop/.e2e-artifacts/`。类型、lint、架构检查通过；Windows/Linux 与手机实机未执行。
-
-Git 操作区 E2E 回归（2026-11-12）：查看全部变更使用稳定 test id 定位，验证去重计数与胶囊一致、操作顺序、箭头和数量右对齐及次要颜色一致。桌面入口场景通过，产物 `packages/desktop/.e2e-artifacts/desktop-e2e-20261112051237469-p10610-d52261764416896f`；同构建的任务完成刷新与大文件内存场景在 `desktop-e2e-20261112050817003-p5005-35a0b7881f12be98` 通过。此前尝试等待退出动画后再打开；后续 Windows CI 证明该措施不足，实际焦点恢复问题与修复见下文。手机实机与 Windows/Linux 未执行。
-
-胶囊内的分支菜单关闭后由 Radix 恢复焦点到分支触发按钮，不调用工具栏入口的输入框聚焦路径。退出动画结束不代表异步聚焦完成；此前迟到的输入框聚焦会关闭已重新打开的菜单。独立工具栏分支入口保留原有输入框聚焦行为。
-
-焦点回归（2026-11-12）：CI 的 Windows 日志显示第二次搜索框创建后被卸载；本地事件记录复现搜索框获焦后，焦点再次进入输入框。修复后真实桌面 Git 三项 E2E 同轮通过：`packages/desktop/.e2e-artifacts/desktop-e2e-20261112060213251-p30241-cee8ce4053678c65`。用例直接断言 Escape 后焦点回到分支按钮。类型、E2E 类型、lint 和架构检查通过；该版 Windows CI 后续重跑通过，不代表下述稳定宿主修复已完成 Windows 验证，手机实机未执行。
-
-### Git 操作稳定宿主
-
-分支控制器与所有分支确认弹窗、Git 图谱由 SessionPane 的稳定 Git 操作宿主持有，按 workspaceIdentity、会话和 gitCwd 隔离。胶囊仅挂载控制器的入口视图；进入模态流程时关闭两层菜单。文件数归零、错误/初始化失败/额度横幅隐藏状态栏均不卸载操作宿主。提交成功刷新为零修改后，切换失败的错误与恢复界面必须保留。显式关闭或切换会话/目录释放界面，不能把图谱交回胶囊子树。
-
-验收：真实组件浏览器覆盖新建分支、受阻后取消、提交成功后受控延迟的切换失败，以及错误/额度隐藏入口期间图谱保留；桌面现有 Git 入口与刷新 E2E 回归。
-
-会话连接期间暂存的输入框自动聚焦不得抢占已打开的 Popover/Dialog；兑现聚焦时若焦点已进入浮层，取消本次旧请求。该检查发生在实际聚焦前，不用超时或重新打开菜单补偿。
-
-稳定宿主回归（2026-11-12）：新增真实组件浏览器验收 10 项通过，覆盖深浅主题、390/1200px；受控服务验证提交成功后清空变更、切换失败时错误仍可处理，隐藏状态栏后图谱 DOM 与加载内容保留。证据 `packages/desktop/.e2e-artifacts/git-action-lifecycle-browser/`。这是组件及结构卸载验证，不代表真实错误/额度服务端事件或手机远控验收。既有胶囊浏览器 64 项通过。
-
-桌面新构建三项通过：`packages/desktop/.e2e-artifacts/desktop-e2e-20261112074805483-p96073-986c3cffda268120`，包含真实新建分支、连接就绪后保持 Git 浮层、分支菜单 Escape/重开、图谱与变更审阅、任务成功刷新和大文件内存检查。修复前事件及调用栈定位到连接恢复时 `flushPendingFocus` 兑现旧意图，主动聚焦输入框导致浮层关闭；修复在实际聚焦前保留浮层焦点，没有延时重试。根类型、桌面 E2E 类型、lint、架构与 fixture 检查通过，lint 为既有告警；本版 Windows/Linux、手机实机及 Docker 未执行。
-
-Git 隔离仅重置控制器，不通过包围 paneContent 的 React key 重挂输入框与时间线。首发晋升、同 pane 切任务和异步 cwd 更新保持子树节点身份；旧 scope 的异步 Git 响应不得写入新 scope；已经确认的提交/切换继续在来源目录完成，保持原有操作语义。新建分支提交按钮验收使用表单 submit 语义定位，不依赖中英文按钮文本。
-
-本次 Git scope 修复验证：真实组件浏览器验收 14 项通过（含中英文创建分支、切会话/目录及旧响应隔离）；桌面 E2E `conversation-session-git-review-entry.test.ts` 3 项通过，运行记录 `desktop-e2e-20261112090850482-p56991-76d518ce6fab5bcc`。Windows CI 需在推送后单独确认，不以本地 macOS 结果代替。
-
-图谱请求隔离：只按 Git scope 重建图谱子树，聊天区节点保持不变。图谱关闭、重开或 scope 变化后，上一轮首次加载、刷新、分页的结果与错误均失效，不能覆盖当前提交、选中项、分页状态或弹出旧错误提示。验收使用真实组件与可控延迟响应，覆盖同目录 A→B→A、目录切换、关闭重开及旧分页/刷新失败。
-
-图谱隔离回归（2026-11-12）：修复前真实浏览器复现旧首次加载覆盖当前历史；修复后生命周期浏览器 20 项通过，其中 6 项受控乱序覆盖旧首次加载成功/失败、刷新失败、分页、目录切换和关闭重开。新构建桌面 3 项通过，记录 `desktop-e2e-20261112092219804-p74164-8e751acf3220226d`；类型、lint（既有 669 条告警、0 错误）、架构、格式检查通过。
-
-会话列宽：统一使用 `w-full max-w-6xl`，移除 864px 和 1280px 两档断点扣宽规则。内容填满可用宽度，统一受 `max-w-6xl` 上限约束，并沿用既有居中布局。空白新对话宽度及正文/输入区 padding 保持不变。
-
-### 会话级胶囊常驻（2026-11-13）
-
-Goal、Todo、Activity 均来自 Agent 的会话权威投影。Goal 和 Todo 常驻，由新目标／清单替换；Activity 按下文的明细／历史入口阶段展示，不删除结束记录。Subagent 仍保留最近 100 条有界预览，完整历史由目录查询，避免快照无限膨胀。切换会话不串状态，刷新和冷恢复按同一事件归约恢复；Git 保持有变更才显示。
+- Platforms without a detail ability can still view status and run their existing actions, and no dead navigation button is drawn. Mobile remote control must not bypass the existing child session access boundary because of the new layout.
+
+### 9. Migration checklist
+
+| Old content                                                         | New place / handling                                                                      |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| ChatErrorBanner, quota prompt, initialization failure bar           | Restore the original separate banners, positions and display conditions                   |
+| Top-right Goal, Todo, Git, background resources                     | Matching capsules. The old top-right Status shell and its dedicated avoidance are removed |
+| Background count entry in the input box leadingActions              | Background activity capsule. The duplicate entry is removed                               |
+| Git branch / commit / push                                          | Bottom of the Git popover. Other existing workspace entries are not removed               |
+| Mode, Computer Use                                                  | Keep the original position                                                                |
+| Hook / MCP pending review                                           | Keep the original position and the Sky unread dot. They do not enter this status bar      |
+| Message queue, pending-send recovery                                | Keep the separate display and the existing actions                                        |
+| Blocking interactions such as permission, Q&A and plan confirmation | Keep the original interaction and the input box show / hide rules                         |
+| Attachments, quotes, edit hint, quote limit hint                    | Keep the original position inside the input box                                           |
+
+The old `panel` / `mini` / auto form preference no longer drives the new status bar. It is not migrated into new business state and is not written back to the remote. Settings switches and popover changes must not cause a width animation of the message column.
+
+### 10. State ownership and sync constraints
 
 ```text
-会话事件 → Agent 投影 → snapshot/delta → 桌面与手机
-新消息 → 保留 Goal / Todo，Activity 收起旧明细并展示可用目录
-目标或清单更新 → 替换对应内容
-活动事件 → 更新运行及结束记录
+CLI goal / plan / Todo / activity facts -> session authoritative projection -+
+Git repository service -----------------> Git dataset --------------------+-> summary / list of the current pane
+                                                                           |
+                                                      exclusive detail popover (local display state)
+                                                                           | user action
+                                                                           v
+                                                  existing command / Git operation / detail navigation
+                                                                           |
+                                                              authoritative result returns and updates
+
+desktop continuous -- ordered delta -+
+mobile replayable -- snapshot/replay +-> same facts and display rules
 ```
 
-验收：完成后连续发送两次仍可展开；失败发送不改变状态；刷新／重启保留；新目标和 Todo 替换；Activity 同一 child/run 恢复不重复；会话隔离和 100 条容量上限不变。
+- Keep the existing owner of each kind of fact. The new layer only does display grouping, summaries and evidence-based de-duplication. It does not copy accepted state and builds no separate business cache, database or global polling.
+- Pause, resume, retry and stop must go through the existing entries. Local state must not be changed first to announce success.
+- Session, workspace, Goal target and the stable activity identity keep the existing isolation rules, and a late result cannot update a popover that has already switched. After a protocol reconnect, state is restored from the current projection and not derived from local capsule counts.
+- Refreshing the running time is for display only, and no timeout is used to solve state sync. Closing / unmounting cleans up resources through the existing lifecycle.
 
-本轮验证：CLI 投影及相关回归 289/289，真实组件浏览器 64/64（中英文、深浅主题、宽窄与触摸视口）；桌面 Subagent／Workflow 2/2，见 `desktop-e2e-20261113-082400-552`，终端修正刷新等待后 1/1，见 `desktop-e2e-20261113-082757-520`。前一轮终端失败是测试将新草稿隔离断言误改，随后一次是刷新后仅等待 pane 挂载而未等待快照。Root 与 CLI 包级类型检查、E2E 类型、lint 和架构通过；CLI 汇总命令用等效包级 typecheck 及临时 pnpm JS 转发运行原 lint 准入，未修改工程脚本。Goal/Todo 未作真实模型端到端验收，手机实机未执行。
+### 11. Acceptance scenarios
 
-### Activity 明细与历史入口阶段（2026-11-13）
+When implementing, first maintain the existing E2E case / spec, then change the interaction implementation. No App business unit tests are added. Reuse the real-component browser scenarios and the desktop / mobile paths, and a simulated viewport must not be called a real-device acceptance.
 
-此规则替代 Activity 的结束明细永久常驻；Goal、Todo 常驻规则不变。
+| ID   | Repeatable scenarios that must be covered                                                                                                                                                                                |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| ST01 | All four types together, any subset, all empty. Order is correct, with no empty placeholders and no duplicate old entries                                                                                                |
+| ST02 | Click to switch, click again, outside click, Escape, keyboard, touch. Only one detail at a time, and switching sessions does not mix content                                                                             |
+| ST03 | Zai Light / Dark, Chinese / English, desktop wide / narrow, mobile. Long titles, no horizontal scroll, popover collision, inner scroll, and the input box and message column are not squeezed                            |
+| ST04 | The three original banners shown directly, quota de-duplicated from the same source, dismissible / not dismissible, recovery failure. The original gating is kept and no error capsule is generated                      |
+| ST05 | Goal active / verifying / paused / notSatisfied / verified, pause and resume, goal replacement, existing iterations and timing. A completed goal is kept until the next successful send, and no fake percentage is shown |
+| ST06 | Plan none / one / several never show a capsule. Pending plan confirmation and the message detail entry still use the original interaction                                                                                |
+| ST07 | Todo empty / not started / in progress / partly done / all done, very long list, original order, first-open positioning, updates do not take over scrolling, and a Goal iteration change does not show the old list      |
+| ST08 | Git unstaged / staged / same file in both, same-name paths, binary, rename, read failure, commit clears. The file count is de-duplicated, the diff source is reachable, and view-all-changes and commit actions are kept |
+| ST09 | The three activity types alone / mixed, Workflow merged with work, internal Subagent de-duplicated with evidence, unknown ownership not hidden by mistake. The capsule count matches the top-level list                  |
+| ST10 | Activity finished, stop pending / failed, history only, history ability missing, stable ordering, and opening a detail and stopping do not trigger each other                                                            |
+| ST11 | Desktop continuous and mobile replayable: reconnect / snapshot recovery, workspace and session switching, late update isolation. No new polling and no second state source                                               |
+| ST12 | Queue, pending-send recovery, blocking interactions, attachments / quotes, edit mode, read-only, draft, floating window. Original behavior is kept, and Hook / MCP / Computer Use are not migrated                       |
 
-| 阶段 | 胶囊 | 浮层 |
-| --- | --- | --- |
-| 当前轮有运行项 | 运行头像优先占名额，展示完成在左、运行在右；活跃中 N | 当前运行与本轮结束明细 |
-| 当前轮全部结束 | 头像／图标及各自结果徽标；失败 N 优先于已完成 N，全部停止沿用停止摘要 | 本轮结束明细；已有上一轮历史时同时显示对应目录 |
-| 下一条真实用户消息成功接纳 | 已结束明细收起；仍运行项保留 | 按已收起的子智能体／工作流身份分别显示可打开的目录，与本轮明细共存 |
-| 仅剩历史目录 | 已完成 N（无成功项为 0）；保留可用成功头像及徽标 | 仅目录，无顶部空白分割线 |
-| 仅终端历史，没有可打开目录 | 隐藏 | 不生成空面板 |
+Completion criteria: the related types, lint (including the Hooks diagnostics review), architecture, affected checks and the applicable runtime acceptance above pass. Not run, simulated and real-device checks are reported separately. After implementation, update the status of this document, delete the obsolete pre-migration display notes, and keep the data contracts that still apply.
 
-Agent 在真实输入接纳事件记录已结束活动身份边界，完整数据和目录记录不删除。发送失败、系统续跑不推进边界。新执行或同一身份恢复后重新展示本轮明细；桌面、手机通过同一 snapshot/delta 恢复。目录入口受宿主能力约束，不显示不可操作入口。历史计数不进入运行数。已进入历史的两类目录独立显示；本轮新增运行项或结束明细不能隐藏已有目录。只有本轮记录、尚无归档身份时不提前显示目录。
+## Implementation and verification record
+
+- `ConversationStatusPanel.tsx` provides the capsule row, the exclusive popover and the four conversation details. The three error types use the original separate banners. Switching conversation / workspace clears the popover through the display key and does not clear business state.
+- The Git file list reuses the `useGitRepository` data already held by `App` and is injected through Context, so no repository polling is added. A file diff request accepts only the result of the current workspace and the current click generation. Office mode keeps the existing Git hiding rule.
+- A Workflow removes the duplicate entry of the same sub-agent only by `actors[].sessionId` of the active run. Without an identity link, the item shows independently. Activity with a missing start time is ordered stably after the ones with a known time.
+- Goal keeps the existing iteration summary, Todo preview and timing functions. The Todo list keeps the projection order. The choice of the current goal and historical iterations is still decided by the existing model.
+- The exposure callback of the quota prompt is still triggered by the visibility detection of `ConversationQuotaBanner`. It is reported when the separate banner is visible and does not change the quota gating.
+
+Browser candidate: `packages/ui/test/browser/manual-review/pending/composer-status-capsules.test.mjs`.
+Run: `node --test packages/ui/test/browser/manual-review/pending/composer-status-capsules.test.mjs`.
+2026-11-09: 12/12 passed. Screenshot directory: `packages/desktop/.e2e-artifacts/composer-status-capsules-browser`. Coverage: desktop / 390px touch viewport x light / dark theme x Chinese / English, plus real Goal control, Todo, Plan catalog, Git dual sources, error recovery callbacks and Workflow sub-agent de-duplication. The candidate is still manual-review/pending and does not enter CI automatically.
+
+The desktop dev build checked Goal, Todo, Plan, historical activity, the real Git file list and error details with an existing session, and no new pageerror was observed. No commit / push, real task stop or paid upgrade was run. Control checks in the browser used isolated callbacks and do not represent end-to-end coverage of the host command chain. The above evidence is not recorded as all of ST01-ST12 covered. Mobile remote reconnection, multi-platform whole-machine runs and real phones still need dedicated acceptance.
+
+Static checks: `pnpm typecheck`, `pnpm lint` and `pnpm architecture:check --changed` passed. Lint has 0 errors and keeps the repository's existing warnings. Comparing the five logic files touched this time with HEAD shows no new Hooks diagnostics. The format check and diff whitespace check of the changed sources and browser cases passed.
+
+2026-11-09 error detail layout fix: 8 browser assertion groups (390 / 1200px x light / dark x Chinese / English) with the real `ChatErrorBanner` verify that the body is not truncated, the buttons sit below the body and there is no inner border. The candidate totals 20/20 passed. Original banner scenarios keep the original layout, and the capability checks of the recover and dismiss actions are unchanged.
+
+2026-11-09: At the user's request the original banner logic and style of the three error types were restored. The earlier error capsule and its layout checks are history only and no longer define current behavior.
+
+Verification of this restore: types, lint (0 errors), the architecture check and the existing browser candidate 19/19 passed. In a real desktop session the error banner is directly visible and there is no error capsule. The initialization failure and quota conditions, callbacks and positions were restored to the pre-redesign implementation. A real quota exhaustion or initialization fault was not triggered.
+
+2026-11-10 Todo lifecycle verification: the source and the compiled bootstrap projection each passed 15 regression checks (including keep after completion, clear on the next real input, keep when unfinished, replace by a new list, and cold restore consistency). The desktop Agent was rebuilt and the CLI entry start was verified. This record is not treated as end-to-end acceptance of a real desktop send.
+
+### Queue next to the input box
+
+Status capsules -> message queue -> input box. The outer border of the message queue is 0.5px. The queue renders through the Composer queueContent slot after the status bar, and its negative bottom margin only joins the input box and no longer crosses the status capsules. Queue state, edit, delete, reorder and send-now callbacks are still provided by SessionPane, and the message send timing is unchanged. Desktop and mobile share this structure.
+
+### Unified layout of activity items
+
+The stop buttons of background tasks, Workflows and Subagents all use the Lucide `CircleStop` outline icon, with the original size, stop text and action behavior kept.
+
+Terminals and independent Subagents: the first row has a 16px icon / avatar and a ui-base title, and the last row has the elapsed time in ui-sm secondary color and a separate stop button. Workflow: the first row has a status dot and the title, the second row has side-by-side 16px Agent avatars, and the last row has the elapsed time and the stop button. Avatars read the existing workflowRuns projection directly by runId, and no new state source or polling is added. All later rows are left-aligned with the title, the stop button no longer replaces the elapsed time on hover, and the original capability checks and callbacks are kept.
+
+The status dots of Activity and the Workflow catalog reuse the stationLampClass of the workflow card: 10px, the running state uses the warning color with a breathing glow, the stopped state is hollow, the completed state uses the success color and the error state uses the destructive color. They respect reduced-motion.
+
+### Activity kept results and history catalogs
+
+The Activity capsule shows the running items of the current session and the items finished in the current turn. The next successful input folds the finished details. Entries to the Subagents and Workflow runs history catalogs are provided based on the two kinds of folded history identities, and they are not affected by the finished details of the current turn. An entry shows when the matching finished total is above zero and the current session identity and the host open callback are available, and it reuses the authoritative query and navigation of the catalog page. The catalog count does not enter the running count. When only an openable history catalog is left, "Completed" and the full success count are shown according to the stage table below, a known zero shows 0, and an unknown total shows no number. On mobile remote control without a catalog host, no dead entry is shown.
+
+While permission or Q&A blocks, the queue area follows the visible queue after the pending-guide filter. After the last item is deleted, the queue content and its outer spacing are removed together, and the existence of a React element must not stand in for the check of visible items.
+
+Acceptance: the existing history catalog can be opened both while running and after completion. The catalog matches the current session, and repeated clicks reuse the same tab. After a successful send the catalog records are kept and old finished details do not come back. When only the catalog is left, the completed summary required by the stage table is kept. For parallel Subagents, the capsule count, the real popover rows and the conversation tool entry are checked separately, and the same attribute must not be read twice to pose as cross-checking.
+
+### Stacked avatar outline
+
+The stacked Activity avatars draw a 1px visible outer outline with the rounded path of the SVG itself. The color is input, matching the default capsule background. The outline and the avatar share the same rx, and the independent radius of an outer CSS ring is not used. The avatar size and the stacking spacing stay unchanged.
+
+### Unified capsule structure
+
+The four capsule types share one structure: a 16px icon slot, a shrinkable ui-base main text, and a non-shrinkable ui-sm secondary info slot. Main text overflow fades out with a mask. Secondary info uses the secondary text color and tabular-nums, and Git additions / deletions keep their semantic colors. Goal time and paused state, Todo progress, Git additions / deletions and Activity counts all use the secondary info slot. Capsules may shrink, stay on one line and do not scroll horizontally.
+
+### Unified capsule acceptance run (2026-11-10)
+
+Keep the existing 26 browser regressions first, then add a width / theme / language matrix with the real four types of content, and assertions for the long title mask, 32px height, 16px icon, 12px secondary info, 0.5px border, input box token alignment, SVG avatar outline, and keyboard and outside close. New cases are not marked covered before they run. A browser fixture state update does not stand for the real Agent lifecycle. The desktop command chain and a physical phone remote are recorded separately.
+
+In narrow containers (under 640px) the spacing inside and between capsules drops to 4px. The left / right padding stays 8px / 10px, and the icon and secondary info are kept. A capsule uses three columns: icon, compressible title and secondary info. The minimum width must include the fixed slots, and only shrinking the outer frame so that content overflows is not allowed.
+
+#### Evidence and limits of this round's acceptance
+
+- The browser regression of the earlier five-type capsule version passed 40/40 (the original 26 + a 12-group geometry matrix + 2 projection update cases). `acceptance-before.log` and `acceptance-final.log` keep the before and after results. Types, lint (671 existing warnings, 0 errors), architecture and the E2E type check passed.
+- Browser evidence directory: `packages/desktop/.e2e-artifacts/composer-status-capsules-browser/`. `geometry-*.json/png` store the bounds, sizes and screenshots of the five types of content at that time, and `*-focus.json` records the real focus and the tooltip layering before Escape.
+- The first new geometry check reproduced a narrow-screen defect: the usable width of a 390px container was 358px while the row scrollWidth was 366px, and several capsule frames were smaller than the fixed icon and number so the contents covered each other. The fix then was a Grid with a fixed slot minimum width plus compressing the whitespace in narrow containers. The final padding follows the spec at the end of this document. The protocol and the state source were not changed.
+- Escape was not a panel closing defect: when Goal auto-focused the pause button the tooltip was already open, so the first Escape closed the tooltip and the second closed the panel. The test accepts the real layering, and no business event handling or timeout was added.
+
+| Acceptance item                                                                         | Evidence and result                                                                                                                                                                                                    | Boundary not covered                                                                                                                                       |
+| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unified structure, size, font size, background / border / shadow tokens, avatar outline | 12 new real-component geometry scenarios, 390 / 600 / 1200px x Zai light / dark x Chinese / English. After the fix the targeted regression passed 12/12                                                                | The phone is a browser touch viewport, not a physical remote                                                                                               |
+| Real Todo chain                                                                         | A real TodoWrite in an independent temporary project: in progress 1/3 -> done 3/3. It is kept after the turn ends. After the next user message is accepted and answered, the capsule disappears                        | Send failure, refresh recovery and cross-device reconnection are not accepted yet                                                                          |
+| Real background task stop                                                               | A terminal actually started a background task that prints the time every 5 seconds. Activity 1 appeared and the panel showed the elapsed time. After clicking Stop on that item, the capsule and the panel disappeared | Natural end, failed stop and the real command chain of mixed activity are not accepted yet                                                                 |
+| Real Goal chain                                                                         | Blocked: the current model reported that the Goal tool does not exist. No goal was created or faked                                                                                                                    | Pause / resume / complete / hide after send were not accepted on a real run                                                                                |
+| Real Plan and Git chain                                                                 | After unblocking, the Plan detail entry at that time, the staged diff source and the rename display were verified. The temporary repository changes were committed and cleared                                         | A binary file did not appear in the capsule list and the reason is unconfirmed. Hiding after clearing was not accepted. The Plan capsule was removed later |
+| Phone remote control                                                                    | A connected physical Android device was found                                                                                                                                                                          | Login pairing, touch commands, refresh and disconnect recovery were not run, so this cannot be marked as passed                                            |
+| Queue, attachment, edit, read-only and send failure together                            | The full combination was not run this round. The original error banner browser scenario is kept                                                                                                                        | Still pending acceptance under ST11/ST12                                                                                                                   |
+
+The user stopped further runtime tests. The browser cases were not rerun after Plan was removed, the whitespace was changed and the Git bottom actions were changed. The historical 40/40 does not mean the current version passed.
+
+The overall status stays partial / manual-review pending. It is not promoted automatically or added to CI. Before real desktop and phone acceptance is done, component callback tests are not written up as a full end-to-end pass.
+
+Status capsules use the same padding `pl-2 pr-2.5` (8px left, 10px right) at all container widths, and narrow containers do not override the padding. The other spacing shrink rules stay unchanged.
+
+The outer status bar uses `px-3` (12px on each side), and the capsule group is centered in the remaining content width. The capsule's own padding is not affected.
+
+Status capsules use `backdrop-blur-md`, keeping the original background opacity on hover and when expanded while blurring the message content behind.
+
+The Git capsule uses a separate 0.5px divider between the file list and the bottom actions, with 4px spacing above and below. With no file list the divider is hidden. The bottom action layout is unchanged.
+
+Below the file list divider, the Git capsule popover shows, in order, view all changes, the current branch, and commit / push. It reuses the real gitSummary and the existing branch label parsing, and a detached HEAD uses the existing i18n text. The whole branch row uses the existing GitBranchSwitcher to open the branch switch panel, and the right dropdown arrow is fixed at the far right in the secondary text color, right-aligned with the count of view all changes. Switching keeps the existing service, confirmation and refresh chain. The branch row and the action rows share a 32px height, a 16px icon, ui-base font size, 8px horizontal padding and icon-text spacing. A long name is clipped to one line and fades out with a mask on overflow, with no ellipsis. The left and right icons do not shrink, and the title keeps the full name. This popover uses `gap-0` on its own, so the 16px gap of the shared Popover does not stack on top of the divider whitespace. The divider has 4px above and below.
+
+The Git popover divider color uses `border-border/50` (the border semantic color at 50% opacity).
+
+At the bottom of the Git popover, above the commit / push entry, there is a FileDiff icon and a "View all changes" button. It reuses the Git Review callback of the current workspace and the source identity, and is disabled when there is no open ability. The right side of the button shows the same de-duplicated file count as the capsule, in the ui-sm secondary text color. The label takes the remaining space and the count does not shrink.
+
+### Banner and status bar are mutually exclusive
+
+When a conversation / send error, quota and service limit, or initialization failure banner is actually shown, the whole status bar and any open status popover are hidden. After any of the three banners is gone, the capsules that qualify come back. The banner render conditions are reused, and the business state of Goal, Todo, Git and Activity is not cleared. An error that is filtered out or already closed does not hide the status bar. Desktop and mobile share this rule.
+
+### Capsule main text overflow
+
+When the Todo status text, the Git file count text or the Activity name cannot be shown in full, the whole text is hidden and is not truncated or faded. The icon and the secondary number stay. The decision uses the real text width and the available width, and it is measured again and restored when the container gets wider or the text changes. While hidden, the text leaves the layout and its slot and extra spacing are removed, so the capsule shrinks. Restoring is decided by the width needed for the full text, to avoid a show / hide loop caused by the width bouncing back after collapsing. The Goal title keeps fading out with a mask.
+
+### Vertical spacing of the status bar
+
+Based on the existing `pb-4` (16px) at the bottom of the Timeline input box: the scroll-to-bottom button keeps the top anchor of the whole input area and uses `mb-4` (16px). The status bar keeps only `pb-4` (16px) and has no top padding. In the normal input state, the button to the capsules, the capsules to the input box, and the input box to the bottom are all 16px. With no capsules the status bar takes no height and the button to the input box is still 16px. The button size, the input box inner padding, the bottom safe area and the existing floating window layout are unchanged.
+
+The scroll-to-bottom button keeps its original 28px size and 16px icon, and shares the look of the status capsules: a 0.5px `border-input-border` border, a `bg-input bg-clip-border backdrop-blur-md` background and the `--shadow-composer-soft` shadow, with the outline hover kept. The button stays round.
+
+### Activity session-level kept results
+
+Avatar regression constraint: for a Workflow that is still visible this turn, even when it is stopped or abnormal, its completed actors can still enter the avatar group and keep their own completion badge. Details folded for the next turn are not revived. The three slots are chosen in the order running, waiting, finished, and after selection are still shown with completed on the left and in progress on the right. The text and count priority is unchanged. Browser coverage includes a stopped / abnormal parent run with a completed actor, and three waiting actors with one running independent agent, across 390 / 1200 viewports and light / dark themes.
+
+Activity keeps the real finished state of terminals, Subagents and Workflows per current session. A later successful input only folds the details and turns them into an available history catalog. Running items come first, and when everything is finished the result status is shown. Desktop and remote control share the snapshot / delta and no UI cache is added. The Subagent preview still holds at most 100 items, with a title of 256, a type of 128 and a result of 4096 UTF-16 code units. The full result and the total are read through the history catalog.
+
+### Review regression: continuous clearing and the queue under blocking interactions
+
+- The Activity finished summary folds after a later successful input, while the authoritative record and the history catalog stay. A new execution of the same child updates its record. Continuous input, unrelated events and a process restart give the same result.
+- Waiting for permission / Q&A only hides the input area. An accepted queue still shows independently and can be deleted. The normal layout stays status bar -> queue -> input box. In the blocked state the queue stays in the bottom interaction area, and the queue owner and command callbacks are not changed.
+
+### Activity finished badge (2026-11-11)
+
+The panel avatar and the capsule aggregate badge reuse the same SVG: bottom left, scaled in proportion from an 11-unit circle in a 20-unit avatar. A 16px avatar gets a badge of about 8.8px. Completed is a success circle with a contrast check mark, stopped is a gray solid circle with a contrast small square, and abnormal is a destructive circle with a contrast exclamation mark. The outer edge keeps the background color as separation. A single avatar expresses only its own result. The capsule stacks only one aggregate result badge, and no finished badge is shown while running. A completed Agent inside a Workflow keeps its completion check and does not turn into stopped when the Workflow stops. The existing status priority and lifecycle are kept and the protocol is not changed.
+
+Visual acceptance: `activity badge parity` in `composer-status-capsules.test.mjs` passed 12/12, covering three results x 390px touch / 1200px desktop viewport x Zai Light / Dark. It verifies the shared SVG content, the 16px avatar, the bottom-left position and the stop square, and saves `packages/desktop/.e2e-artifacts/composer-status-capsules-browser/badge-*.png`. This is a shared-component browser acceptance and does not stand for a real phone remote or a tool lifecycle E2E.
+
+Finished avatar expression: stopped uses the plain idle eyes and stops the animation. Failed uses the existing failed -> sad expression, and undefined must not be passed because it falls back to the waiting three dots. The panel and the capsule both follow this mapping. A finished avatar in the capsule is still, and the waiting three dots are used only for the waiting state.
+
+Expression regression: before the fix the stopped-state browser assertion reproduced `dots` instead of `pill`. After the fix it passed 12/12 and covers switching from running to completed / stopped / failed, confirming that the old animation cleanup does not overwrite the current result expression.
+
+## Status capsule E2E entry migration (CR-01, accepted)
+
+The old unified panel is removed. The formal E2E uses `data-status-capsule` to open Goal, Git and Activity, then verifies the original actions inside the `data-status-capsule-content` popover. The popover renders through a Portal, so it cannot be found inside the SessionPane subtree. The Goal state is read from the read-only projection attribute of the current pane. The activity count reads the de-duplicated running items of the capsule and does not treat the finished summary as running items. Plan details keep the plan card entry in the conversation flow, and the Plan capsule is not restored. The old left / right offset layout assertion is migrated to "the status row above the input box and the message column do not shift".
+
+The assertions for pause / resume, single item stop execution identity, Git source, plan order and session isolation are kept. This change does not alter the product lifecycle. The history catalog entry is now restored per "Activity kept results and history catalogs". Migration verification status: partial, 14 related local replays passed, and the SSH Goal was not run. The evidence and the audit blockers are in the coverage matrix section. At the user's request Docker was not run.
+
+The migration run evidence is in the [E2E coverage matrix](../testing/conversation-session-e2e-coverage-matrix.md). The Goal read-only diagnostic attribute belongs to SessionPane. The Activity running count and the rendering share one de-duplicated model. Unfinished remote verification and the baseline audit errors are listed separately.
+
+Migration cleanup: the message column and the input area use the same normal width. The old summary layout parameter that was always none is no longer passed, and no inline offset branch is kept. The old section and collapse copy is deleted, and the stop and view-all-changes copy that is actually used is kept. The existing layout regressions for wide and narrow windows and mobile Web prevent the offset from coming back.
+
+### Workflow summary identity after resume
+
+When a Workflow resumes with the same runId, the original record is updated and other in-session activity is kept. After it ends again, this result is still shown. Live and hydration share this rule.
+
+Migration cleanup addition: delete the six multilingual keys of the old Composer background entry, the workflow badge direct-jump / row copy helper functions that no longer have consumers, and the sessionPlans model and props of the old Plan capsule. The conversation flow plan data and the plan detail entry are kept.
+
+Branch entry regression (2026-11-12): the real desktop `conversation-session-git-review-entry` passed 2 cases, covering expanding the branch list, closing with Escape and continuing into change review. Artifact: `packages/desktop/.e2e-artifacts/desktop-e2e-20261112024516477-p36510-654f164723258622`. Four browser checks across light / dark themes x 390 / 1200 width verify the long name mask, no ellipsis and the fixed icon size. Real phones and Windows / Linux were not run.
+
+### Git file list scroll boundary
+
+The file list has a maximum height of 256px, the scroll viewport extends to the left and right inner edges of the popover, and the file rows keep their original padding. The scrollbar sits on the right side of the panel. ScrollFadeViewport is reused: no fade without overflow, only the bottom fades at the top, both top and bottom fade in the middle, and only the top fades at the bottom. The branch and action area does not take part in list scrolling. Wheel scrolling at the boundary does not pass on to the chat.
+
+### Git refresh after a whole turn completes
+
+When the current actionable session goes from running to completedSuccess within the same live projection and log generation, the existing onRefreshGit is called, and the Git summary, file list, added / removed counts and branch are fetched again at once. Only the whole-turn state is observed, and tool or sub-agent completion does not trigger it. A cold history mount, a session switch, a disconnect and resubscribe, a failure and a stop do not trigger this new refresh. The 60-second debounce of the original file watcher and the refresh after Git operations stay unchanged.
+
+Verification (2026-11-12): the old build showed no new file within 15 seconds after a controlled whole-turn success, red evidence `packages/desktop/.e2e-artifacts/desktop-e2e-20261112031535993-p57477-bd58c7bc81be613e`. After the fix, App / Agent were rebuilt and `conversation-session-git-review-entry` passed 3 cases, artifact `packages/desktop/.e2e-artifacts/desktop-e2e-20261112031644793-p58417-26babb11f063f0e7`. In it the new completion refresh case read the file before the watcher debounce. Types, lint, architecture and the fixture check passed. Real phones and Windows / Linux were not run.
+
+### Branch menu opens the Git graph
+
+When the branch menu in the Git capsule opens the graph, the same action closes the branch menu and the outer capsule. The graph is owned by the session Git operation host outside the status bar, so closing the capsule does not unmount the graph. After the graph closes, the two layers of menus do not reopen automatically. Other branch entries keep the original graph behavior, and the lifecycle problem of nested popovers is not covered up by raising the global z-index.
+
+Graph linkage regression (2026-11-12): the old build `desktop-e2e-20261112033327465-p66461-9546c59277bd9a9c` reproduced that the Git capsule was not removed after the graph opened. After the fix, `desktop-e2e-20261112033741769-p72296-56d245e960681d68` passed opening the graph, both menu layers disappearing, closing with Escape and re-entering change review. The other two Git regressions of the same build passed in `desktop-e2e-20261112033449266-p67591-a1ced37903e3ed9e`. All are under `packages/desktop/.e2e-artifacts/`. Types, lint and the architecture check passed. Windows / Linux and real phones were not run.
+
+Git actions area E2E regression (2026-11-12): "View all changes" is located by a stable test id, and the checks cover that the de-duplicated count matches the capsule, the action order, and that the arrow and count alignment on the right and the secondary color are consistent. The desktop entry scenario passed, artifact `packages/desktop/.e2e-artifacts/desktop-e2e-20261112051237469-p10610-d52261764416896f`. The task completion refresh and large-file memory scenarios of the same build passed in `desktop-e2e-20261112050817003-p5005-35a0b7881f12be98`. An earlier attempt waited for the exit animation before opening, and a later Windows CI showed this measure was not enough. The real focus restore problem and its fix are described below. Real phones and Windows / Linux were not run.
+
+After the branch menu in the capsule closes, Radix restores focus to the branch trigger button and does not call the input box focus path of the toolbar entry. The end of the exit animation does not mean the async focus is done. A late input box focus used to close a menu that had been reopened. The standalone toolbar branch entry keeps its original input box focus behavior.
+
+Focus regression (2026-11-12): the Windows log of CI showed that the search box was unmounted after it was created a second time. A local event record reproduced that after the search box got focus, focus went into the input box again. After the fix, the three real desktop Git E2E cases passed in the same run: `packages/desktop/.e2e-artifacts/desktop-e2e-20261112060213251-p30241-cee8ce4053678c65`. The case asserts directly that focus returns to the branch button after Escape. Types, E2E types, lint and the architecture check passed. Windows CI of that version later passed on rerun, which does not mean the stable host fix below has been verified on Windows. Real phones were not run.
+
+### Git operation stable host
+
+The branch controller, all branch confirmation dialogs and the Git graph are owned by the stable Git operation host of SessionPane, isolated by workspaceIdentity, session and gitCwd. The capsule mounts only the entry view of the controller. Entering a modal flow closes both layers of menus. The file count reaching zero, and the error / initialization failure / quota banners hiding the status bar, do not unmount the operation host. After a commit succeeds and the refresh shows zero modifications, the error and recovery UI of a failed switch must be kept. An explicit close or a session / directory switch releases the UI, and the graph must not be handed back to the capsule subtree.
+
+Acceptance: real-component browser coverage of creating a branch, canceling after being blocked, a switch failure with a controlled delay after a commit success, and the graph being kept while the error / quota hides the entry. The existing desktop Git entry and refresh E2E regressions.
+
+The input box auto focus staged while the session connects must not take over an already open Popover / Dialog. When the focus is fulfilled and focus has already entered the popover, this old request is canceled. This check happens before the real focus and does not use a timeout or reopening the menu to compensate.
+
+Stable host regression (2026-11-12): 10 new real-component browser acceptance cases passed, covering light / dark themes and 390 / 1200px. A controlled service verified that changes are cleared after a commit succeeds, that the error can still be handled when the switch fails, and that the graph DOM and loaded content are kept after the status bar is hidden. Evidence: `packages/desktop/.e2e-artifacts/git-action-lifecycle-browser/`. This is a component and structure unmount check and does not stand for real error / quota server events or a phone remote acceptance. The existing capsule browser suite passed 64 cases.
+
+The new desktop build passed three cases: `packages/desktop/.e2e-artifacts/desktop-e2e-20261112074805483-p96073-986c3cffda268120`, including a real branch creation, keeping the Git popover after the connection is ready, branch menu Escape / reopen, the graph and change review, task success refresh and the large-file memory check. Before the fix, events and call stacks located that on connection recovery `flushPendingFocus` fulfilled an old intent and focused the input box, which closed the popover. The fix keeps the popover focus before the real focus and uses no delayed retry. The root types, desktop E2E types, lint, architecture and fixture checks passed. Lint has existing warnings. This version was not run on Windows / Linux, a real phone or Docker.
+
+Git isolation only resets the controller and does not remount the input box and the timeline through a React key around paneContent. First-send promotion, switching task in the same pane and an async cwd update keep the subtree node identity. An async Git response of an old scope must not be written into a new scope. A commit / switch that was already confirmed keeps finishing in its source directory and keeps the original operation semantics. The acceptance of the new-branch submit button locates it by form submit semantics and does not depend on the Chinese or English button text.
+
+Verification of this Git scope fix: 14 real-component browser acceptance cases passed (including creating a branch in Chinese and English, switching session / directory and old response isolation). The desktop E2E `conversation-session-git-review-entry.test.ts` passed 3 cases, run record `desktop-e2e-20261112090850482-p56991-76d518ce6fab5bcc`. Windows CI needs separate confirmation after push, and the local macOS result does not stand in for it.
+
+Graph request isolation: only the graph subtree is rebuilt by Git scope, and the chat area nodes stay unchanged. After the graph is closed, reopened or the scope changes, the results and errors of the previous first load, refresh and pagination become invalid and cannot overwrite the current commit, the selected item, the pagination state or pop up an old error hint. Acceptance uses real components and controllable delayed responses, covering the same directory A -> B -> A, directory switching, close and reopen, and an old pagination / refresh failure.
+
+Graph isolation regression (2026-11-12): before the fix, the real browser reproduced the old first load overwriting the current history. After the fix, the lifecycle browser suite passed 20 cases, of which 6 controlled out-of-order cases cover an old first load success / failure, refresh failure, pagination, directory switching and close and reopen. The new build passed 3 desktop cases, record `desktop-e2e-20261112092219804-p74164-8e751acf3220226d`. Types, lint (existing 669 warnings, 0 errors), architecture and the format check passed.
+
+Conversation column width: `w-full max-w-6xl` is used uniformly, and the width deduction rules of the 864px and 1280px breakpoints are removed. The content fills the available width, is capped uniformly by `max-w-6xl` and keeps the existing centered layout. The width of an empty new conversation and the body / input area padding stay unchanged.
+
+### Session-level capsules always shown (2026-11-13)
+
+Goal, Todo and Activity all come from the Agent's session authoritative projection. Goal and Todo stay shown and are replaced by a new goal / list. Activity shows according to the details / history entry stages below and finished records are not deleted. Subagent still keeps a bounded preview of the latest 100 items, and the full history is queried through the catalog, so the snapshot does not grow without limit. Switching session does not mix state, and refresh and cold restore recover through the same event reduction. Git still shows only when there are changes.
 
 ```text
-本轮结果 → 下一条成功输入 → 收起已结束明细 → 历史目录入口
-仍在运行 → 保留运行态 → 新结果 → 本轮结果
+Session event -> Agent projection -> snapshot/delta -> desktop and phone
+New message -> keep Goal / Todo, Activity folds old details and shows the available catalog
+Goal or list update -> replace the matching content
+Activity event -> update the running and finished records
 ```
 
-验收：三类结果完成／停止／失败的阶段切换；连续发送、失败发送、刷新重启；运行与历史混合；同 child/run 恢复；无目录宿主／终端-only 不出现空胶囊。验证通过：Agent 投影与相关回归 289 项；真实组件浏览器 67 项（含深浅主题、宽窄／触摸视口和无目录边界）；桌面终端／Subagent 见 `desktop-e2e-20261113-084740-671`，Workflow 见 `desktop-e2e-20261113-085159-611`。Workflow 首轮失败为旧用例在本轮结果阶段查目录，断言迁移后通过。Root/CLI 类型、E2E 类型、lint、架构、格式检查通过；手机实机未执行。
+Acceptance: after completion it can still be expanded after two consecutive sends. A failed send does not change the state. It is kept across refresh / restart. A new goal and Todo replace the old ones. The same child / run of Activity does not repeat on recovery. Session isolation and the 100-item capacity limit are unchanged.
 
-### Activity 历史入口与本轮结果共存修复（2026-11-13）
+Verification of this round: CLI projection and related regressions 289/289, real-component browser 64/64 (Chinese and English, light / dark themes, wide / narrow and touch viewports). Desktop Subagent / Workflow 2/2, see `desktop-e2e-20261113-082400-552`, and after the terminal fix to the refresh wait 1/1, see `desktop-e2e-20261113-082757-520`. The earlier terminal failure was caused by the test changing the new-draft isolation assertion by mistake, and the one after that waited only for the pane to mount after refresh and not for the snapshot. The root and CLI package type checks, E2E types, lint and architecture passed. The CLI summary command ran the original lint admission with the equivalent package-level typecheck and a temporary pnpm JS forwarder, and no engineering script was modified. Goal / Todo had no real model end-to-end acceptance, and real phones were not run.
 
-根因：统一的 `endedActivities.length === 0` 条件使本轮终端或新完成项遮掉上一轮历史目录。目录改为分别读取 Agent 的已收起 subagentIds / workflowRunIds，结合已有目录计数与宿主能力判断。已有历史入口在本轮新增结果后继续显示；首次完成不提前显示目录。明细与首个目录之间保留一条分隔线，仅目录时无顶部分隔线。无历史、不支持目录、运行数量和结果徽标规则保持不变。
+### Activity details and history entry stages (2026-11-13)
 
-回归：上一轮双目录＋本轮终端完成；只有一类归档时不提前显示另一类目录；两类目录可点击，宽窄屏与深浅主题。浏览器 72 项通过；桌面 Workflow 回归通过，证据 `desktop-e2e-20261113-091404-466`。手机实机未执行。
+This rule replaces the permanent display of Activity finished details. The always-shown rule of Goal and Todo is unchanged.
 
-CR-01 冷恢复补入旧 child：Agent seed 同时补齐已接纳输入边界内的归档身份，保留历史记录。UI 继续消费同一归档投影，旧结果只经目录访问，边界后结果仍显示本轮明细；连续输入与再次冷恢复不改变归档阶段。
+| Stage                                      | Capsule                                                                                                               | Popover                                                                                                 |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| The current turn has running items         | Running avatars take slots first, shown with completed on the left and running on the right. Active N                 | Current running items and the finished details of this turn                                             |
+| All items of the current turn finished     | Avatars / icon and their own result badges. Failed N comes before Completed N, and all stopped keeps the stop summary | Finished details of this turn. When history of the previous turn exists, the matching catalog shows too |
+| The next real user message is accepted     | Finished details fold, and still-running items stay                                                                   | Openable catalogs by folded sub-agent / workflow identity, shown together with this turn's details      |
+| Only history catalogs left                 | Completed N (0 with no successful items). Available successful avatars and badges are kept                            | Only the catalogs, with no blank divider on top                                                         |
+| Only terminal history, no openable catalog | Hidden                                                                                                                | No empty panel is generated                                                                             |
 
-Activity 胶囊中文主文案使用“活跃”，英文仍为“Activity”；仅调整 `chat.capsule.activityLabel`，不改变其他活动区域文案或状态语义。
+The Agent records the boundary of finished activity identities at the real input accepted event, and the full data and catalog records are not deleted. A send failure and system continuation do not advance the boundary. After a new execution or after the same identity resumes, the details of this turn are shown again. Desktop and phone recover through the same snapshot / delta. The catalog entry is bounded by the host ability and no entry that cannot be operated is shown. The history count does not enter the running count. The two kinds of catalogs that already entered history show independently. New running items or finished details of this turn cannot hide an existing catalog. When there are only records of this turn and no archived identity yet, the catalog is not shown ahead of time.
 
-CR-01 验证：CLI 投影与 publisher 回归 345 项、浏览器 78 项、桌面 Subagent 生命周期及两次重启通过（`desktop-e2e-20261113-094900-803`）。根类型、CLI 各包类型、根/CLI lint、架构与格式检查通过；CLI 总入口受本机缺少 Turbo 和 pnpm 可执行格式限制，使用各包原有类型脚本及同一 lint 入口验证。精确孤立 seed 场景由 CLI 测试覆盖；手机实机未执行。
+```text
+This turn's results -> next successful input -> fold finished details -> history catalog entry
+Still running -> keep running state -> new result -> this turn's results
+```
 
-### Activity 头像独立状态（2026-11-13）
+Acceptance: stage switching for completed / stopped / failed of the three result kinds. Continuous sends, failed sends, refresh and restart. Running and history mixed. Resuming the same child / run. No empty capsule without a catalog host / terminal-only. Passed: Agent projection and related regressions 289 cases, real-component browser 67 cases (including light / dark themes, wide / narrow / touch viewports and the no-catalog boundary), desktop terminal / Subagent see `desktop-e2e-20261113-084740-671`, and Workflow see `desktop-e2e-20261113-085159-611`. The first Workflow failure was an old case that looked up the catalog in the this-turn-results stage, and it passed after the assertion was migrated. Root / CLI types, E2E types, lint, architecture and format checks passed. Real phones were not run.
 
-胶囊头像逐个消费对应 Subagent 或 Workflow actor 状态，移除头像组共用结果徽标。独立 Subagent 完成/取消/失败分别使用勾/灰圆方块/感叹号；Workflow actor 沿用协议 waiting/running/completed 三态，completed 表示工作已结算，不从 run 结果推造 actor 级错误或停止。各头像徽标使用既有 16px 头像内的同比例绘制，叠放按从左到右递增层级且允许溢出，避免前后头像遮住徽标。无头像的终端仍保留 monitor-activity 结果徽标。整体胶囊数量、状态文字与生命周期不变。
+### Fix for history entries coexisting with this turn's results (2026-11-13)
 
-Activity 独立头像徽标验收：真实组件浏览器 86 项通过，包含三头像完成徽标逐个可见、混合完成/运行/等待状态、独立 Subagent 三类结果及深浅主题；截图在 `composer-status-capsules-browser/all-actor-badges-{light,dark}.png`。类型、lint、架构及格式检查通过；手机为浏览器触摸视口，未作实机验收。
+Root cause: the shared condition `endedActivities.length === 0` made this turn's terminal or newly completed item hide the history catalog of the previous turn. The catalogs now read the folded subagentIds / workflowRunIds of the Agent separately and combine them with the existing catalog counts and the host ability. An existing history entry keeps showing after this turn adds results, and the first completion does not show a catalog ahead of time. One divider is kept between the details and the first catalog, and there is no top divider with the catalog only. The rules for no history, an unsupported catalog, running counts and result badges are unchanged.
 
-全宽会话布局保留 `w-full max-w-6xl`。左侧轮次导航的可点击范围须位于正文左侧预留空间内，不得截获行首链接点击或文本选择；不为导航恢复旧响应式正文限宽。横线统一左对齐，以左端为缩放原点向右伸长；导航距会话左边缘 12px，命中区保持 24px，横线最大 24px，不因长短变化移动左边缘。宽屏且存在至少两条 query、导航未被分享选择隐藏时，正文滚动区增加 12px 左侧留白，避免恢复间距后导航侵入正文；手机不增加留白。
+Regression: two catalogs of the previous turn plus a terminal finished in this turn. With only one kind archived, the other catalog is not shown ahead of time. Both catalogs are clickable, across wide / narrow screens and light / dark themes. The browser suite passed 72 cases, and the desktop Workflow regression passed with evidence `desktop-e2e-20261113-091404-466`. Real phones were not run.
 
-## 胶囊导航与目录加载（2026-11-13）
+CR-01 cold restore adds old children: the Agent seed also fills in the archived identities within the accepted input boundary and keeps the history records. The UI keeps consuming the same archive projection, old results are reached only through the catalog, results after the boundary still show as this turn's details, and continuous input and another cold restore do not change the archive stage.
 
-- 从 Activity 打开后台输出、子智能体、工作流或历史目录，以及从 Git 打开文件／全部变更时，先关闭当前胶囊浮层，再导航。子会话标签被隐藏但仍挂载，不能依赖卸载清理浮层。
-- 导航不改变任务状态或输出归属。暂停、继续、停止等原地操作不关闭浮层。
-- 工作流目录区分加载中、成功（含空列表）和不可用；查询未完成时显示通用加载文案，不显示不可用提示。过期请求不得覆盖当前会话查询。
+The Chinese main label of the Activity capsule uses the Chinese word for "active", while English stays "Activity". Only `chat.capsule.activityLabel` is adjusted, and other activity area copy and status semantics are unchanged.
 
-### 冷恢复故障边界（2026-11-18）
+CR-01 verification: CLI projection and publisher regression 345 cases, browser 78 cases, desktop Subagent lifecycle and two restarts passed (`desktop-e2e-20261113-094900-803`). The root types, CLI package types, root / CLI lint, architecture and format checks passed. The CLI top-level entry is limited by the lack of Turbo and a runnable pnpm format on this machine, so the original per-package type scripts and the same lint entry were used. The exact orphan seed scenario is covered by CLI tests. Real phones were not run.
 
-- 孤儿 run 收敛只改 journal 行时，冷回放结算是合成状态，不是真实 journal 事件。它可更新停止预览，但不得占用下一条真实事件序号或推进真实事件去重水位；恢复同一 run 的启动事件必须进入投影，运行态和停止操作立即恢复，最终成功只计一次。
-- 完整活动摘要读取失败只影响完整计数，不能阻止 transcript、详细 run 回放和 live buffer 恢复。bridge 记录带 sessionId 的 warn；`completedActivityCount: null` 表示完整数未知，不可把预览数或 0 当作完整成功数。完成摘要暂不显示数量，运行／失败的既有数量与停止语义不变；字段缺席仅保留旧 CLI 兼容。重新取得完整种子后恢复数字，不加计时重试或 UI 缓存。
-- 回归：SQLite 中断只更新行后重开并恢复同 run，验证启动、停止入口及一次成功；注入摘要读取异常，验证历史和实时尾部保留、warn 可定位、snapshot/delta 持续保持未知直到完整恢复。桌面 continuous 与手机 replayable 共用投影，浏览器在两种主题与宽窄视口验证未知计数。
+### Independent Activity avatar state (2026-11-13)
 
-冷恢复首帧与混合结果补充（2026-11-18）：已有持久历史但尚无 runtime record 的 history-first 首帧，必须显式标记完整计数未知；新建空会话仍为 0。初始化失败和重连保留未知及历史正文，ready 后从完整种子恢复准确值。总数是否已知不决定已观察到的成功状态：无运行／失败且有成功结果时显示“已完成”，未知时不显示数字；只有全部停止且没有已知成功时保留停止摘要。失败仍按既有优先级显示失败数量。回归覆盖两种 delivery profile 的首帧／失败／重试 ready，以及 unknown + 成功停止混合／仅停止／失败。
+Capsule avatars consume the state of their own Subagent or Workflow actor one by one, and the result badge shared by the avatar group is removed. An independent Subagent uses a check / gray round square / exclamation mark for completed / cancelled / failed. A Workflow actor keeps the three protocol states waiting / running / completed, where completed means the work is settled, and no actor-level error or stop is made up from the run result. Each avatar badge is drawn in the same proportion inside the existing 16px avatar, and the stacking raises the level from left to right and allows overflow, so avatars in front or behind do not cover the badges. A terminal without an avatar still keeps the monitor-activity result badge. The overall capsule count, status text and lifecycle are unchanged.
+
+Acceptance of the independent Activity avatar badges: 86 real-component browser cases passed, including each completion badge of three avatars being visible, mixed completed / running / waiting states, the three result types of an independent Subagent and light / dark themes. Screenshots are in `composer-status-capsules-browser/all-actor-badges-{light,dark}.png`. Types, lint, architecture and format checks passed. The phone is a browser touch viewport and no real device was run.
+
+The full-width conversation layout keeps `w-full max-w-6xl`. The clickable area of the left turn navigation must sit inside the reserved space to the left of the body and must not intercept clicks on links at the start of a line or text selection. The old responsive body width limit is not restored for the navigation. The horizontal lines are all left-aligned and stretch to the right with the left end as the scale origin. The navigation is 12px from the left edge of the conversation, the hit area stays 24px, the lines are at most 24px, and the left edge does not move as the length changes. On a wide screen with at least two queries and the navigation not hidden by share selection, the body scroll area gets 12px of extra left whitespace, so that the navigation does not intrude into the body after the spacing is restored. The phone gets no extra whitespace.
+
+## Capsule navigation and catalog loading (2026-11-13)
+
+- When opening background output, a sub-agent, a workflow or a history catalog from Activity, and when opening a file / all changes from Git, the current capsule popover is closed first and then navigation happens. A hidden child session tab is still mounted, so closing the popover cannot rely on unmount cleanup.
+- Navigation does not change task state or output ownership. In-place actions such as pause, resume and stop do not close the popover.
+- The workflow catalog tells loading, success (including an empty list) and unavailable apart. While a query is unfinished a generic loading text is shown and no unavailable hint is shown. An expired request must not overwrite the query of the current session.
+
+### Cold restore fault boundary (2026-11-18)
+
+- When orphan run convergence only changes the journal row, the cold replay settlement is a synthetic state and not a real journal event. It may update the stop preview but must not take the next real event sequence number or advance the real event de-duplication watermark. The start event that resumes the same run must enter the projection, the running state and the stop action recover at once, and the final success is counted only once.
+- A failure to read the full activity summary affects only the full count and cannot block the recovery of the transcript, the detailed run replay and the live buffer. The bridge records a warn with the sessionId. `completedActivityCount: null` means the full number is unknown, and the preview count or 0 must not be taken as the full success count. The completed summary shows no number for now, and the existing count and stop semantics of running / failed are unchanged. A missing field is kept only for old CLI compatibility. After the full seed is obtained again the number is restored, with no timer retry or UI cache.
+- Regression: SQLite interrupted after updating only the row, then reopened and resumed the same run, verifying the start, the stop entry and one success. A summary read exception was injected, verifying that the history and the live tail are kept, the warn can be located, and snapshot / delta keep the unknown state until the full recovery. Desktop continuous and mobile replayable share the projection, and the browser verifies the unknown count in two themes and wide / narrow viewports.
+
+Cold restore first frame and mixed results addition (2026-11-18): a history-first first frame that has persisted history but no runtime record yet must explicitly mark the full count as unknown, while a newly created empty session is still 0. An initialization failure and a reconnect keep the unknown state and the history body, and after ready the exact value is restored from the full seed. Whether the total is known does not decide the success state already observed: with no running / failed items and some success results, "Completed" is shown, and when the total is unknown no number is shown. The stop summary is kept only when everything is stopped and there is no known success. Failures are still shown by the existing priority with their count. The regression covers the first frame / failure / retry ready of both delivery profiles, and the mixed unknown + success-stop / stop-only / failure cases.

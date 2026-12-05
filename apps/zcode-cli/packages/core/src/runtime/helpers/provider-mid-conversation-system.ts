@@ -72,7 +72,7 @@ export function projectMidConversationSystemEntries(
       return;
     }
 
-    // 没有合法锚点时整组降级为一条 user reminder，只包一次。
+    // With no legal anchor, the whole group degrades to a single user reminder, wrapped once.
     projected.push(
       midSystemFallbackEntry(
         body,
@@ -82,8 +82,10 @@ export function projectMidConversationSystemEntries(
     );
   };
 
-  // 同一段 user run 的 MCS 文本只在 assistant / system 前或结尾落点，可以越过 run 内的 user 输入。
-  // 修复原因：在每个带标记的输入前截断时，通知前的公告留在通知之前，落点错误。
+  // MCS text of the same user run lands only before an assistant/system entry or at the end,
+  // so it may pass over user inputs inside the run.
+  // Fix rationale: when splitting before every marked input, announcements preceding a
+  // notification stayed before it, putting the landing point in the wrong place.
   for (const entry of entries) {
     const projectedText = midConversationSystemText(entry);
     if (projectedText !== undefined) {
@@ -115,17 +117,17 @@ function midConversationSystemText(entry: RuntimeMessageEntry): string | undefin
 
 function shouldFlushMidConversationSystemBefore(entry: RuntimeMessageEntry): boolean {
   if (isRuntimeAttachmentEntry(entry)) return false;
-  // pending system reminder 需要等到 assistant 或系统边界再落点，
-  // 避免插入同一组 tool results 中间导致 provider-visible 顺序非法。
+  // A pending system reminder must wait for an assistant or system boundary,
+  // avoiding an invalid provider-visible order by inserting it in the middle of a tool-result group.
   return entry.message.role === "assistant" || entry.message.role === "system";
 }
 
 function canAnchorMidConversationSystemAfter(entry: ProjectedRuntimeMessageEntry): boolean {
-  // 留在 user 侧的 attachment 渲染为 user 消息，可以作为锚点。
+  // Attachments kept on the user side render as user messages and can serve as anchors.
   if (isRuntimeAttachmentEntry(entry)) return true;
   const message = entry.message;
-  // mid-conversation system 的合法 anchor 对齐 provider-visible role，
-  // model-only user（如目标续跑）仍然是 user 消息，不能因内部 source metadata 被误降级。
+  // A valid mid-conversation system anchor follows the provider-visible role.
+  // A model-only user (such as goal continuation) is still a user message and must not be incorrectly downgraded because of internal source metadata.
   if (message.role === "tool") return true;
   return message.role === "user";
 }
@@ -150,8 +152,8 @@ function validateMidConversationSystemPositions(
       continue;
     }
 
-    // mid-conversation system 只有在 provider 合法边界才保留；
-    // 其他位置降级为旧的 user system-reminder，避免在请求体中生成非法 role 顺序。
+    // Keep a mid-conversation system message only at a provider-valid boundary;
+    // elsewhere, downgrade it to the legacy user system-reminder to avoid an invalid role order in the request body.
     projected.push(
       midSystemFallbackEntry(entry.midSystemProjection.fallbackBody, [entry], origins),
     );
@@ -168,7 +170,8 @@ function midSystemFallbackEntry(
   const fallback: RuntimeMessageEntry = {
     message: {
       role: "user",
-      // MCS 正文未经过 user 包装，降级必须自行转义，不能假设 producer 已处理。
+      // MCS bodies are not user-wrapped; the downgrade must sanitize itself and cannot assume
+      // the producer already did.
       content: wrapSystemReminder(sanitizeSystemReminderBody(body)),
     },
     metadata: { source: "legacy_synthetic" },
@@ -197,8 +200,8 @@ function isProjectedMidSystemEntry(
 export function moveLegacySystemRemindersAfterToolResultRun(
   entries: readonly ProjectedRuntimeMessageEntry[],
 ): ProjectedRuntimeMessageEntry[] {
-  // legacy/fallback system-reminder 是普通 user text；
-  // 若夹在同一组 tool results 中间，Anthropic 序列化只会合并 role，不会自动把 tool_result 排回 text 前。
+  // The legacy/fallback system-reminder is ordinary user text.
+  // If inserted in the middle of a tool-result group, Anthropic serialization only merges roles; it does not move tool_result before the text.
   const projected: ProjectedRuntimeMessageEntry[] = [];
   const pendingLegacyReminders: ProjectedRuntimeMessageEntry[] = [];
 
@@ -234,7 +237,8 @@ export function moveLegacySystemRemindersAfterToolResultRun(
 function isLegacySystemReminderEntry(entry: ProjectedRuntimeMessageEntry): boolean {
   if (isRuntimeAttachmentEntry(entry)) return true;
   if (entry.message.role !== "user") return false;
-  // 带媒体的中途消息是 user 消息，同样不能拆开同一组 tool results。
+  // Mid-turn messages carrying media are user messages; they likewise must not split the same
+  // group of tool results.
   return entry.metadata?.source === "legacy_synthetic" || isMidTurnInput(entry);
 }
 

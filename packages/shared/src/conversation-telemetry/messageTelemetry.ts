@@ -1061,13 +1061,89 @@ function assignUsageToStep(step: ActiveAgentStep, attribution: AgentStepUsageAtt
     : attribution;
 }
 
+// Fork: per-session subagent tool usage store. ConversationAgentToolCallRow reads it to show live
+// subagent token usage; recordSubagentToolAttribution feeds it when a usageSessionKey is supplied.
+const subagentToolUsageByTask = new Map<string, Map<string, ZCodeUsage>>();
+const subagentToolUsageListenersByTask = new Map<string, Map<string, Set<() => void>>>();
+
+export function buildSubagentUsageSessionKey(workspaceScopeKey: string, sessionId: string): string {
+  return `${workspaceScopeKey}\u0000${sessionId}`;
+}
+
+function sameUsage(left: ZCodeUsage, right: ZCodeUsage): boolean {
+  return (
+    left.inputTokens === right.inputTokens &&
+    left.outputTokens === right.outputTokens &&
+    left.totalTokens === right.totalTokens &&
+    left.reasoningTokens === right.reasoningTokens &&
+    left.cachedInputTokens === right.cachedInputTokens &&
+    left.cachedWriteInputTokens === right.cachedWriteInputTokens
+  );
+}
+
+function notifySubagentToolUsageListeners(taskId: string, toolCallId: string): void {
+  const listeners = subagentToolUsageListenersByTask.get(taskId)?.get(toolCallId);
+  if (!listeners) return;
+  for (const listener of Array.from(listeners)) listener();
+}
+
+export function setSubagentToolUsage(taskId: string, toolCallId: string, usage: ZCodeUsage): void {
+  let taskUsage = subagentToolUsageByTask.get(taskId);
+  if (!taskUsage) {
+    taskUsage = new Map();
+    subagentToolUsageByTask.set(taskId, taskUsage);
+  }
+  const previous = taskUsage.get(toolCallId);
+  if (previous && sameUsage(previous, usage)) return;
+  taskUsage.set(toolCallId, { ...usage });
+  notifySubagentToolUsageListeners(taskId, toolCallId);
+}
+
+export function getSubagentToolUsage(taskId: string, toolCallId: string): ZCodeUsage | null {
+  return subagentToolUsageByTask.get(taskId)?.get(toolCallId) ?? null;
+}
+
+export function subscribeSubagentToolUsage(
+  taskId: string,
+  toolCallId: string,
+  listener: () => void,
+): () => void {
+  let taskListeners = subagentToolUsageListenersByTask.get(taskId);
+  if (!taskListeners) {
+    taskListeners = new Map();
+    subagentToolUsageListenersByTask.set(taskId, taskListeners);
+  }
+  let listeners = taskListeners.get(toolCallId);
+  if (!listeners) {
+    listeners = new Set();
+    taskListeners.set(toolCallId, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners?.delete(listener);
+    if (listeners?.size === 0) taskListeners?.delete(toolCallId);
+    if (taskListeners?.size === 0) subagentToolUsageListenersByTask.delete(taskId);
+  };
+}
+
+export function discardSubagentToolUsageSession(sessionKey: string): void {
+  const toolCallIds = [...(subagentToolUsageByTask.get(sessionKey)?.keys() ?? [])];
+  subagentToolUsageByTask.delete(sessionKey);
+  for (const toolCallId of toolCallIds) {
+    notifySubagentToolUsageListeners(sessionKey, toolCallId);
+  }
+  subagentToolUsageListenersByTask.delete(sessionKey);
+}
+
 /**
  * 将 Subagent 的真实模型与累计 usage 写入其 Agent step。
  * foreground 使用父 task state，background 使用 detached child state。
  */
 export function recordSubagentToolAttribution(input: {
   taskId: string;
+  usageSessionKey?: string;
   toolCallId: string;
+  displayToolCallId?: string;
   requestIds: string[];
   requestCount: number;
   modelName: string;
@@ -1077,6 +1153,13 @@ export function recordSubagentToolAttribution(input: {
   agentRole?: AgentStepRole;
   usage?: ZCodeUsage;
 }): void {
+  if (input.usage && input.usageSessionKey) {
+    setSubagentToolUsage(
+      input.usageSessionKey,
+      input.displayToolCallId ?? input.toolCallId,
+      input.usage,
+    );
+  }
   const state = agentStepTelemetryByTask.get(input.taskId);
   const step = state?.toolStepsById.get(input.toolCallId);
   if (!step) return;

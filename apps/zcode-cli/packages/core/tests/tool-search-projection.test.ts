@@ -35,8 +35,14 @@ function result(
 it.each<ResolvedToolSearchMode>(["native", "local", "off"])(
   "%s reuses unchanged tool result entries and their content",
   (mode) => {
-    const entries = [result([{ type: "text", text: "ordinary tool output" }]), result("text")];
-    for (const entry of entries) entry.message.toolName = "TaskOutput";
+    // Ordinary outputs are not search rows, so Local mode must not copy them for a search-name rewrite.
+    const ordinary = (content: RuntimeMessageMessageEntry["message"]["content"]) => ({
+      message: { role: "tool" as const, toolName: "Bash", toolCallId: "bash", content },
+    });
+    const entries = [
+      ordinary([{ type: "text", text: "ordinary tool output" }]),
+      ordinary("text"),
+    ];
     for (const entry of entries) {
       Object.freeze(entry.message.content);
       Object.freeze(entry.message);
@@ -101,7 +107,7 @@ it("preserves Native discovery ordering when an earlier error reference is disco
   expect(discovered.entries[1]).toBe(successful);
 });
 
-// 模式切换复用同一份原始历史，不能依赖上一请求改写后的名称或公告。
+// A mode switch reuses the same original history and must not depend on names or announcements rewritten by the previous request.
 it.each(["ToolSearch", "LocalToolSearch"])(
   "projects %s history across every mode transition",
   (storedName) => {

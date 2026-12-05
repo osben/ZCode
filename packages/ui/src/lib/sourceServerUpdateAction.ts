@@ -19,7 +19,7 @@ function getErrorCode(error: unknown): string | undefined {
   return typeof error.code === "string" ? error.code : undefined;
 }
 
-/** Host 无法静默取得连接凭据（例如 SSH 密码未保存且设备离线）时的管理错误码。 */
+/** Management error code when the Host cannot silently obtain connection credentials (for example an unsaved SSH password while the device is offline). */
 export function isSourceServerCredentialsRequiredError(error: unknown): boolean {
   return getErrorCode(error) === "credentials-required";
 }
@@ -29,9 +29,10 @@ export type SourceServerLifecycleActionAvailability =
   | { visible: true; enabled: boolean; requiresRemoteUpdate: boolean };
 
 /**
- * 设备卡「更多」中远端服务生命周期操作（重启与停止）共用的可用状态（RDLC-01）：
- * 需要处理（五态 pending）时隐藏；最近握手的远端版本低于首个支持版本或未知时禁用并提示更新；
- * 连接中、更新中或本设备有其他操作时禁用；已连接、未连接、连接失败时可用。
+ * Shared availability of the remote service lifecycle actions (restart and stop) in the device card "More" menu (RDLC-01):
+ * hidden while the device needs attention (five-state pending); disabled with an update hint when the last seen remote
+ * version is below the first supported version or unknown; disabled while connecting, updating, or while the device has
+ * another action in progress; available when connected, disconnected, or failed to connect.
  */
 export function resolveSourceServerLifecycleActionAvailability(input: {
   status: RemoteConnectionStatus;
@@ -39,7 +40,8 @@ export function resolveSourceServerLifecycleActionAvailability(input: {
   lastSeenVersion?: string;
 }): SourceServerLifecycleActionAvailability {
   if (input.status === "pending") return { visible: false };
-  // 不发命令试探能力：旧 CLI 会把未知命令转交 TUI 而卡住，或把 `stop --wait` 当成 ack 型 stop。
+  // Do not probe capability by sending a command: an old CLI hands unknown commands to the TUI and hangs,
+  // or treats `stop --wait` as an ack-style stop.
   const comparison = input.lastSeenVersion
     ? compareSemverVersions(input.lastSeenVersion, SOURCE_SERVER_LIFECYCLE_CONTROL_MIN_VERSION)
     : null;
@@ -56,10 +58,13 @@ export type SourceServerReinstallAvailability =
   | { visible: true; enabled: boolean };
 
 /**
- * 「重新安装远端服务」（RDRI-01）的可用状态，设备卡「更多」、设备卡错误条与连接向导失败页共用。
- * 重装由本机 archive 内的 CLI 执行，不依赖远端控制命令，所以不设远端最低版本门槛。
- * 需要处理（五态 pending）与已卸载时隐藏：前者有各自的主操作，后者主操作已是“重新安装并连接”。
- * 最近握手的远端版本高于本机时隐藏：同一入口实际是降级，降级只走既有确认；真正的拦截仍由远端 CLI 的降级守卫负责。
+ * Availability of "Reinstall remote service" (RDRI-01), shared by the device card "More" menu, the
+ * device card error bar, and the connection wizard failure page. Reinstall is executed by the CLI
+ * bundled in the local archive, so it sets no minimum remote version. Hidden while the device needs
+ * attention (five-state pending) or is uninstalled: the former has its own primary action and the
+ * latter already offers "Reinstall and connect". Hidden when the last seen remote version is newer
+ * than the local one: that entry would actually be a downgrade, and downgrades keep their own
+ * confirmation; the real guard remains the remote CLI's downgrade check.
  */
 export function resolveSourceServerReinstallAvailability(input: {
   status: RemoteConnectionStatus;
@@ -76,7 +81,7 @@ export function resolveSourceServerReinstallAvailability(input: {
   return { visible: true, enabled: !input.deviceBusy && input.status !== "connecting" };
 }
 
-/** 设备卡与连接向导共用的重装确认；不是 destructive 操作，运行中任务由更新链的强制确认另行处理。 */
+/** Reinstall confirmation shared by the device card and the connection wizard; not destructive — running tasks are covered by the update chain's force confirmation. */
 export function getSourceServerReinstallConfirmation(input: {
   source: string;
   version: string;
@@ -97,7 +102,7 @@ export async function runSourceServerUpdate(options: {
   management: ISourceServerManagementService;
   profileId: string;
   expectedTarget?: SourceServerUpdateTarget;
-  /** 用户已确认把较新的远端切换到本机 Desktop 版本。 */
+  /** The user confirmed switching a newer remote to this machine's Desktop version. */
   allowDowngrade?: boolean;
   confirmForce: () => Promise<boolean>;
 }): Promise<SourceServerManagementSnapshot | null> {
@@ -119,7 +124,7 @@ export async function runSourceServerUpdate(options: {
   }
 }
 
-/** 向导与设备卡共用的降级二次确认；版本取 Host 快照，Renderer 不自行比较。 */
+/** Downgrade second confirmation shared by the wizard and the device card; versions come from the Host snapshot, the Renderer does not compare them. */
 export function getSourceServerDowngradeConfirmation(
   state: Pick<SourceServerConnectionStateSnapshot, "currentVersion" | "availableVersion">,
   formatMessage: (descriptor: { id: string }, values?: Record<string, string>) => string,
@@ -153,14 +158,14 @@ export async function getSourceServerForceUpdateDescription(
   );
 }
 
-/** 运行中任务清单的展示（强制更新与停止 / 重启远端服务共用）：每行 `sessionId — workspacePath`。 */
+/** Display of the running-task list (shared by forced update and stop/restart of the remote service): one `sessionId — workspacePath` per line. */
 export function formatSourceServerRunningTasks(tasks: readonly SourceServerRunningTask[]): string {
   return tasks.map((task) => `${task.sessionId} — ${task.workspacePath}`).join("\n");
 }
 
 /**
- * 停止 / 重启确认前读取设备上的运行中任务（RDLC-01）。凭据不可静默取得时原样抛出，由调用方给出补充
- * 凭据提示且不打开确认；其他读取失败不能当作“没有任务”，按清单不可用继续确认。
+ * Reads the running tasks on the device before a stop/restart confirmation (RDLC-01). When credentials cannot be obtained silently the error is rethrown as-is, and the caller shows a credentials prompt without opening the confirmation;
+ * other read failures must not be treated as "no tasks"; the confirmation continues with the list marked unavailable.
  */
 export async function readSourceServerRunningTasksForConfirmation(
   management: ISourceServerManagementService,
@@ -182,9 +187,9 @@ export async function readSourceServerRunningTasksForConfirmation(
 }
 
 /**
- * 停止 / 重启远端服务的危险确认说明（RDLC-01），依次为：中断说明；任务清单（不可用时说明设备未提供，
- * 为空时说明没有运行中的任务）；其他电脑上的 ZCode 可能重新启动远端服务；仅停止且「启动时自动重连」
- * 开启时，下次打开 ZCode 会重新启动远端服务。
+ * Danger confirmation text for stopping/restarting the remote service (RDLC-01), in order: the interruption notice; the task list (when unavailable, notes that the device did not provide it;
+ * when empty, notes that no task is running); ZCode on other computers may restart the remote service; when only stopping and "reconnect on startup"
+ * is enabled, the next ZCode launch restarts the remote service.
  */
 export function getRemoteServiceLifecycleDescription(input: {
   action: "restart" | "stop";

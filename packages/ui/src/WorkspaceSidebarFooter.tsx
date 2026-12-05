@@ -8,6 +8,7 @@ import {
   TID_LOGIN_MENU_ITEM,
   TID_LOGIN_TRIGGER,
   TID_LOGOUT_BUTTON,
+  TID_SIDEBAR_INTERFACE_ZOOM_TRIGGER,
   TID_TASK_SETTINGS_BUTTON,
 } from "@zcode/shared/test-ids";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar.js";
@@ -333,7 +334,7 @@ export const WorkspaceSidebarFooter = memo(function WorkspaceSidebarFooterCompon
                       id: "sidebar.settings.systemDefault",
                     })}
                   </DropdownMenuRadioItem>
-                  {/* 语言选项显示各语言本名（LOCALE_NATIVE_NAMES），不随界面语言翻译。 */}
+                  {/* Locale options show each language's native name (LOCALE_NATIVE_NAMES) and are not translated with the UI language. */}
                   {SUPPORTED_LOCALES.map((locale) => (
                     <DropdownMenuRadioItem key={locale} value={locale} lang={locale}>
                       {LOCALE_NATIVE_NAMES[locale]}
@@ -394,7 +395,7 @@ export const WorkspaceSidebarFooter = memo(function WorkspaceSidebarFooterCompon
                 合并时保留本版本，不要再补第二份缩放子菜单。 */}
             {isDesktop ? (
               <DropdownMenuSub>
-                <DropdownMenuSubTrigger>
+                <DropdownMenuSubTrigger data-testid={TID_SIDEBAR_INTERFACE_ZOOM_TRIGGER}>
                   <ZoomIn className="size-4" />
                   {intl.formatMessage({ id: "sidebar.settings.interfaceZoom" })}
                 </DropdownMenuSubTrigger>

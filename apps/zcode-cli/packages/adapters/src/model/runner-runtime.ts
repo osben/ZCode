@@ -14,9 +14,17 @@ export type AiSdkGenerateTextOptions = Parameters<typeof aiGenerateText>[0];
 export type AiSdkGenerateTextResult = Awaited<ReturnType<typeof aiGenerateText>>;
 export type AiSdkStreamTextOptions = Parameters<typeof aiStreamText>[0];
 export type AiSdkStreamTextResult = ReturnType<typeof aiStreamText>;
+
+/** Adapter-internal marker for ChatGPT plan (SIWC) account models; carries no wire payload. */
+export interface ChatgptPlanAccountAccess {
+  readonly type: "chatgpt-account";
+}
+
+export type AiSdkAccountAccess = ZCodeProviderAccountAccess | ChatgptPlanAccountAccess;
+
 export type ResolvedAiSdkModel = AiSdkResolvedModel & {
   properties: ModelProperties;
-  accountAccess?: ZCodeProviderAccountAccess;
+  accountAccess?: AiSdkAccountAccess;
 };
 
 export interface AiSdkModelRuntime {
@@ -27,8 +35,8 @@ export interface AiSdkModelRuntime {
 export interface AiSdkModelTextRequest extends ModelTextRequest {
   abortSignal?: AbortSignal;
   traceContext?: TraceContext;
-  // Start Plan 的账号鉴权材料按 attempt 刷新；adapter 内部 retry 也是真实模型请求，
-  // 必须在每个 attempt 发送前给 core/host 一个刷新机会。
+  // Refresh Start Plan account credentials per attempt. An adapter-internal retry is also a real
+  // model request, so core/host must have a chance to refresh before every attempt is sent.
   refreshRuntimeHeadersBeforeAttempt?: (input: {
     accountAccess?: ZCodeProviderAccountAccess;
     expectedAccountScope?: string;
@@ -43,13 +51,15 @@ export interface AiSdkModelTextRequest extends ModelTextRequest {
     headersApplied: boolean;
     requestAuth?: ModelRequestAuth;
   }>;
-  // adapter 测试和开发态常直接使用源文件；这里显式接住 core recovery 透传的 SSE idle timeout 递增序号。
+  // Adapter tests and development often use source files directly; explicitly accept the increasing
+  // SSE idle-timeout sequence forwarded by core recovery here.
   streamIdleTimeoutRetryNumber?: number;
-  // 同一源文件加载边界还需显式接住 compact 专用 provider stream 边界，
-  // 避免 contracts 构建产物尚未刷新时 adapter 独立 typecheck 丢失该 runtime-only 字段。
+  // This source-file loading boundary must also accept the compact-specific provider stream boundary,
+  // so an independent adapter typecheck does not lose this runtime-only field before contracts build
+  // output has been refreshed.
   preserveProviderStreamBoundaries?: boolean;
-  // runtime 层的会话能力标签只经调用上下文到达 adapter（docs/design/v2/model/session-features-header.md），
-  // 不属于业务 ModelTextRequest；runner 展开调用上下文时由这里接住。
+  // Runtime-level session feature flags reach the adapter only via the call context (docs/design/v2/model/session-features-header.md);
+  // they are not part of the business ModelTextRequest; the runner expands the call context and they land here.
   modelRequestSessionFeatures?: readonly ModelRequestSessionFeature[];
 }
 

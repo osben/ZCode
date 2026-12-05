@@ -14,6 +14,7 @@ import type { ToolCallBlockRenderContext } from "../shared.js";
 import { getLatestAgentChildSummaryFromChildren } from "@/ToolCallBlocks/renderers/explore.js";
 import { AgentPromptSection } from "./agentPromptSection.js";
 import {
+  combineAgentSecondarySummary,
   formatAgentMessage,
   getAgentColor,
   getAgentKindLabel,
@@ -259,6 +260,14 @@ export function AgentToolCallBlock(context: ToolCallBlockRenderContext) {
         includeChildActionKindLabel: true,
       })
     : null;
+  const summarySecondaryText = combineAgentSecondarySummary(
+    collapsedChildSummary?.secondaryText ? (
+      <span className="min-w-0 truncate text-foreground-subtlest">
+        {collapsedChildSummary.secondaryText}
+      </span>
+    ) : undefined,
+    context.agentUsageSummary,
+  );
   const backgroundAgentInfo = readBackgroundAgentInfo(toolCall);
   const activityContent = getAgentActivityContent(toolCall);
   const activityThought = toolCall.thought?.trim();
@@ -400,16 +409,11 @@ export function AgentToolCallBlock(context: ToolCallBlockRenderContext) {
           )
         }
         expandedPrimaryText={expandedPrimaryText}
-        secondaryText={
-          collapsedChildSummary?.secondaryText ? (
-            <span className="min-w-0 truncate text-foreground-subtlest">
-              {collapsedChildSummary.secondaryText}
-            </span>
-          ) : undefined
-        }
+        secondaryText={summarySecondaryText}
         expandedSecondaryText={null}
         animateSummaryContent
         disableSummaryContentAnimation={context.disableSummaryContentAnimation}
+        summaryContentRefreshVersion={context.agentUsageSummaryVersion}
         summaryContentKey={
           collapsedChildSummary?.animationKey ?? `agent:${toolCall.toolId}:${primaryText}`
         }

@@ -12,6 +12,8 @@ import type {
   WindowHostTaskAddress,
   WindowHostControllerTaskActivity,
 } from "@/project-sidebar/contract.js";
+import type { TaskChildSessionFacts } from "@/v4/windowControllerTaskListRegistry.js";
+import type { ConfirmDialogRequest } from "@/store/confirmDialogStore.js";
 import { attachTaskListRowActivity } from "@/v4/taskListRowActivity.js";
 import { compareTaskListItemsByTime, compareZCodeTaskListItems } from "@/lib/taskListOrdering.js";
 import { buildTaskEntityKey } from "@/lib/taskQueryCache.js";
@@ -21,27 +23,32 @@ import {
   stabilizeTaskListItems,
 } from "@/v4/taskListItemStabilization.js";
 
-/** 活动态只覆盖已有行的 UI sidecar；Controller 快照不能替代项目树的行集合和事实。 */
-export function applyProjectTaskActivities(
+/**
+ * Activity only overlays a UI sidecar on existing rows; a Controller snapshot cannot replace the project tree's row set and facts.
+ * Child-conversation facts ride the same overlay: the task index never stores them, so dropping
+ * them here hid the sidebar child marker in every view (spec sidebar-child-conversation-counts §7).
+ */
+export function applyProjectTaskOverlays(
   tree: ProjectTree,
-  activities: readonly {
+  overlays: readonly {
     address: WindowHostTaskAddress;
-    activity: WindowHostControllerTaskActivity;
+    activity?: WindowHostControllerTaskActivity;
+    childFacts?: TaskChildSessionFacts;
   }[],
 ): ProjectTree {
-  const byKey = new Map(
-    activities.map(({ address, activity }) => [buildTaskEntityKey(address), activity]),
-  );
+  const byKey = new Map(overlays.map((overlay) => [buildTaskEntityKey(overlay.address), overlay]));
   return {
     ...tree,
     tasks: tree.tasks.map((task) => {
-      const activity = byKey.get(buildTaskEntityKey(task));
-      return activity ? attachTaskListRowActivity(task, activity) : task;
+      const overlay = byKey.get(buildTaskEntityKey(task));
+      if (!overlay) return task;
+      const withFacts = overlay.childFacts ? { ...task, ...overlay.childFacts } : task;
+      return overlay.activity ? attachTaskListRowActivity(withFacts, overlay.activity) : withFacts;
     }),
   };
 }
 
-/** 复用等价对象以保留行 memo；组织变化和 activity 都参加比较，不把旧项目归属粘在行上。 */
+/** Reuses equivalent objects to preserve row memoization; both reorganization and activity take part in comparison, so old project membership never sticks to a row. */
 export function stabilizeProjectTree(previous: ProjectTree, next: ProjectTree): ProjectTree {
   const previousProjects = new Map(
     previous.projects.map((project) => [projectKey(project), project]),
@@ -67,7 +74,7 @@ export type ProjectRowSelection =
   | { kind: "unread" }
   | { kind: "pinned" };
 
-/** 选择器和行列表共用同一比较器，避免时间线在渲染时又被运行优先覆盖。 */
+/** Selector and row list share one comparator so the timeline is not re-overridden by run priority at render time. */
 export function compareProjectTaskRows(
   left: ProjectTask,
   right: ProjectTask,
@@ -82,7 +89,7 @@ export function compareProjectTaskRows(
     )
   );
 }
-/** 只从 Host 已提交的行派生显示；相同 cwd 不代表相同项目。 */
+/** Display derives only from Host-committed rows; an identical cwd does not mean the same project. */
 export function selectProjectRows(
   tree: ProjectTree,
   selection: ProjectRowSelection,
@@ -109,7 +116,7 @@ export function projectHasUnread(
   tree: ProjectTree,
   project: Pick<VirtualProject, "id" | "hostId">,
 ): boolean {
-  // 置顶只改变显示位置，不改变项目归属；不能只从截断/排除置顶的可见行汇总。
+  // Pinning only changes display position, not project membership; do not aggregate from visible rows that truncate/exclude pinned ones.
   return tree.tasks.some(
     (task) =>
       task.projectId === project.id &&
@@ -198,10 +205,11 @@ function unreadTaskKey(task: ProjectTask): string {
   ]);
 }
 
-/** 筛选与角标共用同一集合，避免未读列表显示无法对应角标的历史孤儿任务。 */
+/** Filtering and the badge share one set, so the unread list never shows historical orphan tasks with no matching badge count. */
 function selectUnreadProjectRows(tree: ProjectTree): ProjectTask[] {
-  // 只统计侧边栏实际渲染的项目（非软删）：孤儿任务（项目不存在）与已删项目的
-  // 未读在界面上没有蓝点落点，计入只会产生「有角标没蓝点」的幽灵提醒。
+  // Count only projects the sidebar actually renders (not soft-deleted): unread on orphan tasks
+  // (project missing) and on deleted projects has no blue-dot anchor in the UI; counting them
+  // only produces ghost "badge without dot" reminders.
   const renderedProjectKeys = new Set(
     tree.projects
       .filter((project) => !project.deleted)
@@ -214,8 +222,9 @@ function selectUnreadProjectRows(tree: ProjectTree): ProjectTask[] {
       continue;
     }
 
-    // 可见性对齐渲染分区：置顶区跨项目渲染；本地无项目任务区只渲染
-    // host=local 的 null-project 任务；其余任务必须归属渲染项目。
+    // Visibility aligns with render sections: the pinned section renders across projects; the
+    // local no-project section renders only host=local null-project tasks; all other tasks must
+    // belong to a rendered project.
     const visible =
       task.pinned ||
       (task.projectId == null && task.hostId === "local") ||
@@ -261,7 +270,7 @@ export function resolveEntryProject(
   return candidates.length === 1 ? candidates[0] : undefined;
 }
 
-/** 聚合是展示投影，不复制远端事实；离线后只保留本机入口基础缓存。 */
+/** The aggregate is a display projection, not a copy of remote facts; offline only the local entry base cache remains. */
 export function mergeProjectTrees(
   local: ProjectTree,
   directory: RemoteProjectDirectory,
@@ -278,6 +287,7 @@ export function mergeProjectTrees(
 } {
   const projects = [...local.projects];
   const tasks = [...local.tasks];
+  // Local deletion facts carry hostId "local" (see LOCAL_TASK_HOST_ID in deletedTaskFacts.ts); the remote rows below are filtered by host id.
   const deletedTasks = [...(local.deletedTasks ?? [])];
   const availability = new Map(
     local.projects.map((project) => [projectKey(project), { online: true } as ProjectAvailability]),
@@ -293,7 +303,7 @@ export function mergeProjectTrees(
       name: entry.name,
       roots: entry.roots,
       pinned: false,
-      // Bug 原因：缓存行曾写死未删除，在线删除的项目在离线或远端读取失败时复现；改读刷新写入的删除态缓存。
+      // Bug cause: cached rows once hard-coded not-deleted, so projects deleted online reappeared offline or on remote read failure; now reads the deletion-state cache written by refresh.
       deleted: entry.deleted === true,
       nameOverridden: false,
       position: projects.length,
@@ -336,7 +346,7 @@ export function mergeProjectTrees(
   };
 }
 
-/** Host position 仅作为控制端首次初始化的种子；实际显示顺序由侧栏偏好覆盖。 */
+/** Host position is only the seed for first-time controller initialization; the actual display order is overridden by sidebar preference. */
 export function selectSortedProjects(tree: ProjectTree): VirtualProject[] {
   return tree.projects
     .filter((project) => !project.deleted)
@@ -351,7 +361,7 @@ export function projectSourceServerId(project: VirtualProject): string | undefin
       )?.sourceServerId;
 }
 
-/** 内部错误码只用于判断；展示边界翻译已知状态，保留未知服务错误的诊断信息。 */
+/** Internal error codes are for decisions only; the display boundary translates known states and keeps diagnostic info for unknown service errors. */
 export function formatProjectError(
   cause: unknown,
   formatMessage: (descriptor: { id: string }) => string,
@@ -369,4 +379,23 @@ export function formatProjectError(
     return formatMessage({ id: "project.dataDeleteFailed" });
   if (code === "project.data-unavailable") return formatMessage({ id: "project.dataUnavailable" });
   return String(cause);
+}
+
+/**
+ * Confirmation for deleting a project. Both delete entries (row menu and editor) use this one
+ * request so the copy and the destructive variant cannot drift. Deleting a project keeps its
+ * tasks, so the description says so instead of warning about task loss.
+ */
+export function projectDeleteConfirmRequest(
+  formatMessage: (descriptor: { id: string }, values?: Record<string, string>) => string,
+  projectName: string,
+): ConfirmDialogRequest {
+  return {
+    title: formatMessage({ id: "project.deleteConfirmTitle" }, { name: projectName }),
+    description: formatMessage({ id: "project.deleteConfirmDescription" }),
+    confirmLabel: formatMessage({ id: "project.deleteConfirmAction" }),
+    cancelLabel: formatMessage({ id: "project.cancel" }),
+    confirmVariant: "destructive",
+    testId: "project-delete-confirm",
+  };
 }

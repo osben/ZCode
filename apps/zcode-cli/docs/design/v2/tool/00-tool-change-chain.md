@@ -48,6 +48,22 @@ Agent 卡片的“执行失败”hover 仍只显示原文；只影响新产生�
   `PostToolUseFailure:<ToolName> hook additional context:`。tool_result 字节、`is_error`、`ToolCallResult` 事件和 UI 不变
   （hooks.md「失败的定义」）。
 
+## Bash uniq 只读权限收口（2026-11-30）
+
+`uniq INPUT OUTPUT` 的第二个操作数是输出文件，会写文件，但共享 readonly policy 里 `uniq` 原先是
+`allowAnyArgs`，`uniq in.txt out.txt` 被判为只读并免审批。现对齐上游 4.1.2：`uniq` 改用参数白名单
+（`-D -c -d -i -u -z`、带数字值的 `-f -s -w --skip-fields --skip-chars --check-chars`、可选值的
+`--all-repeated --group` 及几个无值长选项）加 `uniqCommandIsDangerous` 回调：未知选项、第一个操作数之后的
+任何参数、`--` 之后多于一个参数、数字选项缺少纯数字值都算危险；`--opt=value` 形式不按带值选项处理。
+`uniq` 同时进入 `GLOB_SENSITIVE_READONLY_COMMANDS`，未加引号的 glob 不再算只读。
+
+链路不变：Bash AST → readonly policy → runtime capability（`readOnly`/`needsApproval`）→ PermissionService →
+executor。影响面：Plan 模式下带输出文件或未知选项的 `uniq` 改为拒绝，Build 下改为请求审批；单个输入文件、
+`-c`、`-f N`、`sort x | uniq -c` 等仍免审批。Rust 版（`packages/rust-cli/crates/policy`，
+`readonly-policy.json`、`callbacks.rs`、`argv.rs`）同步改动，用同一份用例。Bash schema、权限事件结构、
+Hook 与 V4/UI 投影不变。规格与用例见 `specs/readonly-uniq-output-file.md`，回归为 core
+`tests/uniq-readonly.test.ts` 与 Rust `readonly_tests.rs`。
+
 ## Skill 结果的工作流工具未激活提示（2026-11-21）
 
 只改 `Skill` 工具结果的模型可见文本，且只在一种情况下：会话的动态工作流 mode 为 onDemand、工具面尚未激活、
@@ -447,6 +463,32 @@ Plan 拒绝、审批拒绝前执行端零调用以及能力事件。规则与白
 白名单也不放行；其余 shell 保持原来的 Bash AST 判定，包括 POSIX 上回落到 `/bin/sh` 的 `legacy-shell`（`#` 同样是注释，
 绕过不成立，不因本次修复收紧）。策略和 executor 读同一份 shell 选择快照，见 [Memory](../memory/README.md)。
 
+## Memory Agent Dream Journal Path Protection (2026-10-30)
+
+The Night Learning Dream run journal (`.fork_dream-journal/` under the memory root) is runtime-owned: the
+Memory agent must not create, modify or delete anything inside it, or a journaled run would point at
+snapshots the runtime no longer controls. Two permission surfaces changed together:
+
+- Write/Edit: `packages/core/src/memory/memory-file-path.ts` adds the journal directory to
+  `SENSITIVE_MEMORY_PATH_SEGMENTS` (segments compare case-insensitively, so upper-case variants are
+  covered), so `resolveSafeMemoryFilePath` refuses every path inside it and the contained-markdown
+  auto-authorization no longer applies.
+- Bash: `packages/core/src/memory/memory-agent-loop.ts` auto-allows exactly one Bash shape, a single plain
+  `rm` of absolute contained `.md` paths (`isContainedMarkdownBashRemoval`). That allowlist now rejects
+  journal-relative paths, so removing a snapshot falls back to the standard Memory agent Bash denial
+  (`denyMemoryAgentBash`); read-only Bash and ordinary memory `.md` removal are unchanged.
+
+The directory's public name stays owned by the journal module (`DREAM_JOURNAL_DIRECTORY_NAME` in
+`packages/core/src/memory/dream-journal/journal.ts`); the policy file keeps a pinned literal so a renamed
+directory cannot silently drop the protection. The runtime writes journal rows and snapshots itself
+(atomic temp-file + rename, serialized per project) and never goes through the agent tool policy, so this
+change must not be read as granting Write/Edit anywhere. Read is unchanged: journal listing is exposed by
+the runtime adapter, not by a Memory-agent Read exception.
+
+Spec: `specs/night-learning.md` (journal ownership and event order). Regression:
+`packages/core/tests/memory-agent-loop.test.ts` (Write/Edit/`rm` denied inside the journal directory,
+including an upper-case variant, while ordinary memory `.md` removal stays allowed),
+`packages/core/tests/memory-dream-journal.test.ts`, `packages/core/tests/runtime-memory-dream.test.ts`.
 ## Bash 注入会话上下文环境变量（2026-11-01）
 
 Bash handler → `createExecutionRequest` → `ExecutionRequest.env.set`：每次 Bash 调用（前台、显式后台、
@@ -1491,6 +1533,10 @@ MCP 动态 tool 还需要额外确认：
   root 内、不包含既有敏感 path segment 的严格小写 `.md` Write/Edit 自动授权，并保留既有
   显式 tool/path deny、project ask 与 hook ask。不得因此补 Read、改变普通 Bash 权限，或让
   child runtime 继承 Main 的 Recall/Extraction/Dream 状态。
+  The Dream run journal directory (`.fork_dream-journal`, compared case-insensitively) is part of that
+  sensitive-segment rule, and the Memory agent's single Bash `rm` auto-allow refuses journal-relative paths
+  the same way
+  (see [Memory Agent Dream Journal Path Protection (2026-10-30)](#memory-agent-dream-journal-path-protection-2026-10-30)).
 - UI/ZCode app-server/Debug 投影：diff preview、权限请求、tool result、trace 和日志应消费结构化 output，不反向解析模型可见文本。
 - TUI `Edit` 文件 diff 投影必须保持审计信息紧凑：生命周期标题使用动作名加文件路径；路径在当前 workspace 内显示相对路径，workspace 外保留绝对路径；输入字段中的 `file_path` / `replace_all`、diff 标题行和 hunk header 不作为默认结果行重复展示；正文 diff 消费结构化 hunk，由 TUI 内部按终端宽度渲染 unified 或 split。语法高亮使用 Shiki tokenization，再转换为 OpenTUI `StyledText`，语言从文件路径推断；Shiki 不支持、加载失败或超过本地预算时必须降级为纯文本 diff，不能影响 tool result 展示。
 - TUI 侧边栏的 current-session modified-file 统计只能消费

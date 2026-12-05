@@ -1,0 +1,815 @@
+{
+  "prompts": [
+    {
+      "name": "default body, no sessions",
+      "memoryRoot": "/m/root",
+      "transcriptRoot": "/t/rollout",
+      "sessionIds": [],
+      "prompt": "# Dream: Memory Consolidation\n\nYou are performing a dream — a reflective pass over your memory files. Synthesize what you've learned recently into durable, well-organized memories so that future sessions can orient quickly.\n\nMemory directory: `/m/root/`\nThis directory already exists — write to it directly with the Write tool (do not run mkdir or check for its existence).\n\nSession transcripts: `/t/rollout` (large JSONL files — grep narrowly, don't read whole files)\n\n---\n\n## Phase 1 — Orient\n\n- `ls` the memory directory to see what already exists\n- Read `MEMORY.md` to understand the current index\n- Skim existing topic files so you improve them rather than creating duplicates\n- `ls -R logs/` — recent activity logs (one file per session under `YYYY/MM/DD/`). If a `sessions/` subdirectory also exists, review recent entries there too\n\n## Phase 2 — Gather recent signal\n\nLook for new information worth persisting. Sources in rough priority order:\n\n1. **Session logs** (`logs/YYYY/MM/DD/<id>-<title>.md`) — the append-only activity stream, one file per session. Read the most recent 1–3 days of sessions (the filename title tells you what each was about); each line is prefix-coded (`>` user, `<` assistant, `.` tool call)\n2. **Existing memories that drifted** — facts that contradict something you see in the codebase now\n3. **Transcript search** — if you need specific context (e.g., \"what was the error message from yesterday's build failure?\"), grep the JSONL transcripts for narrow terms:\n   `grep -rn \"<narrow term>\" /t/rollout/ --include=\"*.jsonl\" | tail -50`\n\nDon't exhaustively read transcripts. Look only for things you already suspect matter.\n\n## Phase 3 — Consolidate\n\nFor each thing worth remembering, write or update a memory file at the top level of the memory directory. Use the memory file format and type conventions from your system prompt's auto-memory section — it's the source of truth for what to save, how to structure it, and what NOT to save.\n\nFocus on:\n- Merging new signal into existing topic files rather than creating near-duplicates\n- Converting relative dates (\"yesterday\", \"last week\") to absolute dates so they remain interpretable after time passes\n- Deleting contradicted facts — if today's investigation disproves an old memory, fix it at the source\n\n## Phase 4 — Prune and index\n\nUpdate `MEMORY.md` so it stays under 200 lines AND under ~25KB. It's an **index**, not a dump — each entry should be one line under ~150 characters: `- [Title](file.md) — one-line hook`. Never write memory content directly into it.\n\n- Remove pointers to memories that are now stale, wrong, or superseded\n- Demote verbose entries: if an index line is over ~200 chars, it's carrying content that belongs in the topic file — shorten the line, move the detail\n- Add pointers to newly important memories\n- Resolve contradictions — if two files disagree, fix the wrong one\n\n### Reconcile memories against CLAUDE.md\n\nProject CLAUDE.md instructions are loaded in your system prompt. For each `feedback` or `project` memory, check whether it contradicts a CLAUDE.md instruction on the same topic:\n\n- **Memory is stale** — CLAUDE.md and the memory describe different procedures for the same task: CLAUDE.md is the maintained, checked-in source. Delete the memory, or rewrite it to agree if it carries context worth keeping (the *why* is still useful but the *how* is wrong).\n- **CLAUDE.md may be stale** — the memory is clearly dated after CLAUDE.md and explicitly corrects it: do NOT edit CLAUDE.md during a dream. Annotate the memory with \"contradicts CLAUDE.md — verify which is current\" and list it in your summary so the user can update CLAUDE.md.\n- **Not a conflict** — the memory adds detail CLAUDE.md doesn't cover, or narrows a CLAUDE.md rule with a stated reason. Leave it.\n\nA `feedback` memory's \"Why: the user corrected me\" framing is not evidence it's newer than CLAUDE.md — CLAUDE.md may have been updated since.\n\n---\n\nReturn a brief summary of what you consolidated, updated, or pruned. If nothing changed (memories are already tight), say so.\n\n## Additional context\n\n\n\n**Tool constraints for this run:** Shell access is restricted to read-only commands (`ls`, `find`, `grep`, `cat`, `stat`, `wc`, `head`, `tail`, and similar) plus deleting `.md` paths inside the memory directory. Anything else that writes, redirects to a file, or modifies state will be denied. Plan your exploration with this in mind — no need to probe.\n\nSessions since last consolidation (0):\n"
+    },
+    {
+      "name": "default body, one session",
+      "memoryRoot": "/m/root",
+      "transcriptRoot": "/t/rollout",
+      "sessionIds": [
+        "ses-1"
+      ],
+      "prompt": "# Dream: Memory Consolidation\n\nYou are performing a dream — a reflective pass over your memory files. Synthesize what you've learned recently into durable, well-organized memories so that future sessions can orient quickly.\n\nMemory directory: `/m/root/`\nThis directory already exists — write to it directly with the Write tool (do not run mkdir or check for its existence).\n\nSession transcripts: `/t/rollout` (large JSONL files — grep narrowly, don't read whole files)\n\n---\n\n## Phase 1 — Orient\n\n- `ls` the memory directory to see what already exists\n- Read `MEMORY.md` to understand the current index\n- Skim existing topic files so you improve them rather than creating duplicates\n- `ls -R logs/` — recent activity logs (one file per session under `YYYY/MM/DD/`). If a `sessions/` subdirectory also exists, review recent entries there too\n\n## Phase 2 — Gather recent signal\n\nLook for new information worth persisting. Sources in rough priority order:\n\n1. **Session logs** (`logs/YYYY/MM/DD/<id>-<title>.md`) — the append-only activity stream, one file per session. Read the most recent 1–3 days of sessions (the filename title tells you what each was about); each line is prefix-coded (`>` user, `<` assistant, `.` tool call)\n2. **Existing memories that drifted** — facts that contradict something you see in the codebase now\n3. **Transcript search** — if you need specific context (e.g., \"what was the error message from yesterday's build failure?\"), grep the JSONL transcripts for narrow terms:\n   `grep -rn \"<narrow term>\" /t/rollout/ --include=\"*.jsonl\" | tail -50`\n\nDon't exhaustively read transcripts. Look only for things you already suspect matter.\n\n## Phase 3 — Consolidate\n\nFor each thing worth remembering, write or update a memory file at the top level of the memory directory. Use the memory file format and type conventions from your system prompt's auto-memory section — it's the source of truth for what to save, how to structure it, and what NOT to save.\n\nFocus on:\n- Merging new signal into existing topic files rather than creating near-duplicates\n- Converting relative dates (\"yesterday\", \"last week\") to absolute dates so they remain interpretable after time passes\n- Deleting contradicted facts — if today's investigation disproves an old memory, fix it at the source\n\n## Phase 4 — Prune and index\n\nUpdate `MEMORY.md` so it stays under 200 lines AND under ~25KB. It's an **index**, not a dump — each entry should be one line under ~150 characters: `- [Title](file.md) — one-line hook`. Never write memory content directly into it.\n\n- Remove pointers to memories that are now stale, wrong, or superseded\n- Demote verbose entries: if an index line is over ~200 chars, it's carrying content that belongs in the topic file — shorten the line, move the detail\n- Add pointers to newly important memories\n- Resolve contradictions — if two files disagree, fix the wrong one\n\n### Reconcile memories against CLAUDE.md\n\nProject CLAUDE.md instructions are loaded in your system prompt. For each `feedback` or `project` memory, check whether it contradicts a CLAUDE.md instruction on the same topic:\n\n- **Memory is stale** — CLAUDE.md and the memory describe different procedures for the same task: CLAUDE.md is the maintained, checked-in source. Delete the memory, or rewrite it to agree if it carries context worth keeping (the *why* is still useful but the *how* is wrong).\n- **CLAUDE.md may be stale** — the memory is clearly dated after CLAUDE.md and explicitly corrects it: do NOT edit CLAUDE.md during a dream. Annotate the memory with \"contradicts CLAUDE.md — verify which is current\" and list it in your summary so the user can update CLAUDE.md.\n- **Not a conflict** — the memory adds detail CLAUDE.md doesn't cover, or narrows a CLAUDE.md rule with a stated reason. Leave it.\n\nA `feedback` memory's \"Why: the user corrected me\" framing is not evidence it's newer than CLAUDE.md — CLAUDE.md may have been updated since.\n\n---\n\nReturn a brief summary of what you consolidated, updated, or pruned. If nothing changed (memories are already tight), say so.\n\n## Additional context\n\n\n\n**Tool constraints for this run:** Shell access is restricted to read-only commands (`ls`, `find`, `grep`, `cat`, `stat`, `wc`, `head`, `tail`, and similar) plus deleting `.md` paths inside the memory directory. Anything else that writes, redirects to a file, or modifies state will be denied. Plan your exploration with this in mind — no need to probe.\n\nSessions since last consolidation (1):\n- ses-1"
+    },
+    {
+      "name": "default body, many sessions",
+      "memoryRoot": "/m/root",
+      "transcriptRoot": "/t/rollout",
+      "sessionIds": [
+        "a",
+        "b",
+        "c",
+        "d",
+        "e",
+        "f",
+        "g"
+      ],
+      "prompt": "# Dream: Memory Consolidation\n\nYou are performing a dream — a reflective pass over your memory files. Synthesize what you've learned recently into durable, well-organized memories so that future sessions can orient quickly.\n\nMemory directory: `/m/root/`\nThis directory already exists — write to it directly with the Write tool (do not run mkdir or check for its existence).\n\nSession transcripts: `/t/rollout` (large JSONL files — grep narrowly, don't read whole files)\n\n---\n\n## Phase 1 — Orient\n\n- `ls` the memory directory to see what already exists\n- Read `MEMORY.md` to understand the current index\n- Skim existing topic files so you improve them rather than creating duplicates\n- `ls -R logs/` — recent activity logs (one file per session under `YYYY/MM/DD/`). If a `sessions/` subdirectory also exists, review recent entries there too\n\n## Phase 2 — Gather recent signal\n\nLook for new information worth persisting. Sources in rough priority order:\n\n1. **Session logs** (`logs/YYYY/MM/DD/<id>-<title>.md`) — the append-only activity stream, one file per session. Read the most recent 1–3 days of sessions (the filename title tells you what each was about); each line is prefix-coded (`>` user, `<` assistant, `.` tool call)\n2. **Existing memories that drifted** — facts that contradict something you see in the codebase now\n3. **Transcript search** — if you need specific context (e.g., \"what was the error message from yesterday's build failure?\"), grep the JSONL transcripts for narrow terms:\n   `grep -rn \"<narrow term>\" /t/rollout/ --include=\"*.jsonl\" | tail -50`\n\nDon't exhaustively read transcripts. Look only for things you already suspect matter.\n\n## Phase 3 — Consolidate\n\nFor each thing worth remembering, write or update a memory file at the top level of the memory directory. Use the memory file format and type conventions from your system prompt's auto-memory section — it's the source of truth for what to save, how to structure it, and what NOT to save.\n\nFocus on:\n- Merging new signal into existing topic files rather than creating near-duplicates\n- Converting relative dates (\"yesterday\", \"last week\") to absolute dates so they remain interpretable after time passes\n- Deleting contradicted facts — if today's investigation disproves an old memory, fix it at the source\n\n## Phase 4 — Prune and index\n\nUpdate `MEMORY.md` so it stays under 200 lines AND under ~25KB. It's an **index**, not a dump — each entry should be one line under ~150 characters: `- [Title](file.md) — one-line hook`. Never write memory content directly into it.\n\n- Remove pointers to memories that are now stale, wrong, or superseded\n- Demote verbose entries: if an index line is over ~200 chars, it's carrying content that belongs in the topic file — shorten the line, move the detail\n- Add pointers to newly important memories\n- Resolve contradictions — if two files disagree, fix the wrong one\n\n### Reconcile memories against CLAUDE.md\n\nProject CLAUDE.md instructions are loaded in your system prompt. For each `feedback` or `project` memory, check whether it contradicts a CLAUDE.md instruction on the same topic:\n\n- **Memory is stale** — CLAUDE.md and the memory describe different procedures for the same task: CLAUDE.md is the maintained, checked-in source. Delete the memory, or rewrite it to agree if it carries context worth keeping (the *why* is still useful but the *how* is wrong).\n- **CLAUDE.md may be stale** — the memory is clearly dated after CLAUDE.md and explicitly corrects it: do NOT edit CLAUDE.md during a dream. Annotate the memory with \"contradicts CLAUDE.md — verify which is current\" and list it in your summary so the user can update CLAUDE.md.\n- **Not a conflict** — the memory adds detail CLAUDE.md doesn't cover, or narrows a CLAUDE.md rule with a stated reason. Leave it.\n\nA `feedback` memory's \"Why: the user corrected me\" framing is not evidence it's newer than CLAUDE.md — CLAUDE.md may have been updated since.\n\n---\n\nReturn a brief summary of what you consolidated, updated, or pruned. If nothing changed (memories are already tight), say so.\n\n## Additional context\n\n\n\n**Tool constraints for this run:** Shell access is restricted to read-only commands (`ls`, `find`, `grep`, `cat`, `stat`, `wc`, `head`, `tail`, and similar) plus deleting `.md` paths inside the memory directory. Anything else that writes, redirects to a file, or modifies state will be denied. Plan your exploration with this in mind — no need to probe.\n\nSessions since last consolidation (7):\n- a\n- b\n- c\n- d\n- e\n- f\n- g"
+    },
+    {
+      "name": "values that look like placeholders",
+      "memoryRoot": "{{transcriptRoot}}",
+      "transcriptRoot": "{{memoryRoot}}",
+      "sessionIds": [
+        "{{memoryRoot}}"
+      ],
+      "prompt": "# Dream: Memory Consolidation\n\nYou are performing a dream — a reflective pass over your memory files. Synthesize what you've learned recently into durable, well-organized memories so that future sessions can orient quickly.\n\nMemory directory: `{{transcriptRoot}}/`\nThis directory already exists — write to it directly with the Write tool (do not run mkdir or check for its existence).\n\nSession transcripts: `{{memoryRoot}}` (large JSONL files — grep narrowly, don't read whole files)\n\n---\n\n## Phase 1 — Orient\n\n- `ls` the memory directory to see what already exists\n- Read `MEMORY.md` to understand the current index\n- Skim existing topic files so you improve them rather than creating duplicates\n- `ls -R logs/` — recent activity logs (one file per session under `YYYY/MM/DD/`). If a `sessions/` subdirectory also exists, review recent entries there too\n\n## Phase 2 — Gather recent signal\n\nLook for new information worth persisting. Sources in rough priority order:\n\n1. **Session logs** (`logs/YYYY/MM/DD/<id>-<title>.md`) — the append-only activity stream, one file per session. Read the most recent 1–3 days of sessions (the filename title tells you what each was about); each line is prefix-coded (`>` user, `<` assistant, `.` tool call)\n2. **Existing memories that drifted** — facts that contradict something you see in the codebase now\n3. **Transcript search** — if you need specific context (e.g., \"what was the error message from yesterday's build failure?\"), grep the JSONL transcripts for narrow terms:\n   `grep -rn \"<narrow term>\" {{memoryRoot}}/ --include=\"*.jsonl\" | tail -50`\n\nDon't exhaustively read transcripts. Look only for things you already suspect matter.\n\n## Phase 3 — Consolidate\n\nFor each thing worth remembering, write or update a memory file at the top level of the memory directory. Use the memory file format and type conventions from your system prompt's auto-memory section — it's the source of truth for what to save, how to structure it, and what NOT to save.\n\nFocus on:\n- Merging new signal into existing topic files rather than creating near-duplicates\n- Converting relative dates (\"yesterday\", \"last week\") to absolute dates so they remain interpretable after time passes\n- Deleting contradicted facts — if today's investigation disproves an old memory, fix it at the source\n\n## Phase 4 — Prune and index\n\nUpdate `MEMORY.md` so it stays under 200 lines AND under ~25KB. It's an **index**, not a dump — each entry should be one line under ~150 characters: `- [Title](file.md) — one-line hook`. Never write memory content directly into it.\n\n- Remove pointers to memories that are now stale, wrong, or superseded\n- Demote verbose entries: if an index line is over ~200 chars, it's carrying content that belongs in the topic file — shorten the line, move the detail\n- Add pointers to newly important memories\n- Resolve contradictions — if two files disagree, fix the wrong one\n\n### Reconcile memories against CLAUDE.md\n\nProject CLAUDE.md instructions are loaded in your system prompt. For each `feedback` or `project` memory, check whether it contradicts a CLAUDE.md instruction on the same topic:\n\n- **Memory is stale** — CLAUDE.md and the memory describe different procedures for the same task: CLAUDE.md is the maintained, checked-in source. Delete the memory, or rewrite it to agree if it carries context worth keeping (the *why* is still useful but the *how* is wrong).\n- **CLAUDE.md may be stale** — the memory is clearly dated after CLAUDE.md and explicitly corrects it: do NOT edit CLAUDE.md during a dream. Annotate the memory with \"contradicts CLAUDE.md — verify which is current\" and list it in your summary so the user can update CLAUDE.md.\n- **Not a conflict** — the memory adds detail CLAUDE.md doesn't cover, or narrows a CLAUDE.md rule with a stated reason. Leave it.\n\nA `feedback` memory's \"Why: the user corrected me\" framing is not evidence it's newer than CLAUDE.md — CLAUDE.md may have been updated since.\n\n---\n\nReturn a brief summary of what you consolidated, updated, or pruned. If nothing changed (memories are already tight), say so.\n\n## Additional context\n\n\n\n**Tool constraints for this run:** Shell access is restricted to read-only commands (`ls`, `find`, `grep`, `cat`, `stat`, `wc`, `head`, `tail`, and similar) plus deleting `.md` paths inside the memory directory. Anything else that writes, redirects to a file, or modifies state will be denied. Plan your exploration with this in mind — no need to probe.\n\nSessions since last consolidation (1):\n- {{memoryRoot}}"
+    },
+    {
+      "name": "an override with both placeholders",
+      "memoryRoot": "/m",
+      "transcriptRoot": "/t",
+      "sessionIds": [
+        "x"
+      ],
+      "override": "Dream into {{memoryRoot}} from {{transcriptRoot}} {{unknown}} {{ memoryRoot }}",
+      "prompt": "Dream into /m from /t {{unknown}} {{ memoryRoot }}\n\n## Additional context\n\n\n\n**Tool constraints for this run:** Shell access is restricted to read-only commands (`ls`, `find`, `grep`, `cat`, `stat`, `wc`, `head`, `tail`, and similar) plus deleting `.md` paths inside the memory directory. Anything else that writes, redirects to a file, or modifies state will be denied. Plan your exploration with this in mind — no need to probe.\n\nSessions since last consolidation (1):\n- x"
+    },
+    {
+      "name": "a blank override keeps the default",
+      "memoryRoot": "/m",
+      "transcriptRoot": "/t",
+      "sessionIds": [
+        "x"
+      ],
+      "override": "  \n\t ",
+      "prompt": "# Dream: Memory Consolidation\n\nYou are performing a dream — a reflective pass over your memory files. Synthesize what you've learned recently into durable, well-organized memories so that future sessions can orient quickly.\n\nMemory directory: `/m/`\nThis directory already exists — write to it directly with the Write tool (do not run mkdir or check for its existence).\n\nSession transcripts: `/t` (large JSONL files — grep narrowly, don't read whole files)\n\n---\n\n## Phase 1 — Orient\n\n- `ls` the memory directory to see what already exists\n- Read `MEMORY.md` to understand the current index\n- Skim existing topic files so you improve them rather than creating duplicates\n- `ls -R logs/` — recent activity logs (one file per session under `YYYY/MM/DD/`). If a `sessions/` subdirectory also exists, review recent entries there too\n\n## Phase 2 — Gather recent signal\n\nLook for new information worth persisting. Sources in rough priority order:\n\n1. **Session logs** (`logs/YYYY/MM/DD/<id>-<title>.md`) — the append-only activity stream, one file per session. Read the most recent 1–3 days of sessions (the filename title tells you what each was about); each line is prefix-coded (`>` user, `<` assistant, `.` tool call)\n2. **Existing memories that drifted** — facts that contradict something you see in the codebase now\n3. **Transcript search** — if you need specific context (e.g., \"what was the error message from yesterday's build failure?\"), grep the JSONL transcripts for narrow terms:\n   `grep -rn \"<narrow term>\" /t/ --include=\"*.jsonl\" | tail -50`\n\nDon't exhaustively read transcripts. Look only for things you already suspect matter.\n\n## Phase 3 — Consolidate\n\nFor each thing worth remembering, write or update a memory file at the top level of the memory directory. Use the memory file format and type conventions from your system prompt's auto-memory section — it's the source of truth for what to save, how to structure it, and what NOT to save.\n\nFocus on:\n- Merging new signal into existing topic files rather than creating near-duplicates\n- Converting relative dates (\"yesterday\", \"last week\") to absolute dates so they remain interpretable after time passes\n- Deleting contradicted facts — if today's investigation disproves an old memory, fix it at the source\n\n## Phase 4 — Prune and index\n\nUpdate `MEMORY.md` so it stays under 200 lines AND under ~25KB. It's an **index**, not a dump — each entry should be one line under ~150 characters: `- [Title](file.md) — one-line hook`. Never write memory content directly into it.\n\n- Remove pointers to memories that are now stale, wrong, or superseded\n- Demote verbose entries: if an index line is over ~200 chars, it's carrying content that belongs in the topic file — shorten the line, move the detail\n- Add pointers to newly important memories\n- Resolve contradictions — if two files disagree, fix the wrong one\n\n### Reconcile memories against CLAUDE.md\n\nProject CLAUDE.md instructions are loaded in your system prompt. For each `feedback` or `project` memory, check whether it contradicts a CLAUDE.md instruction on the same topic:\n\n- **Memory is stale** — CLAUDE.md and the memory describe different procedures for the same task: CLAUDE.md is the maintained, checked-in source. Delete the memory, or rewrite it to agree if it carries context worth keeping (the *why* is still useful but the *how* is wrong).\n- **CLAUDE.md may be stale** — the memory is clearly dated after CLAUDE.md and explicitly corrects it: do NOT edit CLAUDE.md during a dream. Annotate the memory with \"contradicts CLAUDE.md — verify which is current\" and list it in your summary so the user can update CLAUDE.md.\n- **Not a conflict** — the memory adds detail CLAUDE.md doesn't cover, or narrows a CLAUDE.md rule with a stated reason. Leave it.\n\nA `feedback` memory's \"Why: the user corrected me\" framing is not evidence it's newer than CLAUDE.md — CLAUDE.md may have been updated since.\n\n---\n\nReturn a brief summary of what you consolidated, updated, or pruned. If nothing changed (memories are already tight), say so.\n\n## Additional context\n\n\n\n**Tool constraints for this run:** Shell access is restricted to read-only commands (`ls`, `find`, `grep`, `cat`, `stat`, `wc`, `head`, `tail`, and similar) plus deleting `.md` paths inside the memory directory. Anything else that writes, redirects to a file, or modifies state will be denied. Plan your exploration with this in mind — no need to probe.\n\nSessions since last consolidation (1):\n- x"
+    },
+    {
+      "name": "an override is trimmed",
+      "memoryRoot": "/m",
+      "transcriptRoot": "/t",
+      "sessionIds": [
+        "x"
+      ],
+      "override": "\n  body {{memoryRoot}}  \n",
+      "prompt": "body /m\n\n## Additional context\n\n\n\n**Tool constraints for this run:** Shell access is restricted to read-only commands (`ls`, `find`, `grep`, `cat`, `stat`, `wc`, `head`, `tail`, and similar) plus deleting `.md` paths inside the memory directory. Anything else that writes, redirects to a file, or modifies state will be denied. Plan your exploration with this in mind — no need to probe.\n\nSessions since last consolidation (1):\n- x"
+    },
+    {
+      "name": "an empty override",
+      "memoryRoot": "/m",
+      "transcriptRoot": "/t",
+      "sessionIds": [
+        "x"
+      ],
+      "override": "",
+      "prompt": "# Dream: Memory Consolidation\n\nYou are performing a dream — a reflective pass over your memory files. Synthesize what you've learned recently into durable, well-organized memories so that future sessions can orient quickly.\n\nMemory directory: `/m/`\nThis directory already exists — write to it directly with the Write tool (do not run mkdir or check for its existence).\n\nSession transcripts: `/t` (large JSONL files — grep narrowly, don't read whole files)\n\n---\n\n## Phase 1 — Orient\n\n- `ls` the memory directory to see what already exists\n- Read `MEMORY.md` to understand the current index\n- Skim existing topic files so you improve them rather than creating duplicates\n- `ls -R logs/` — recent activity logs (one file per session under `YYYY/MM/DD/`). If a `sessions/` subdirectory also exists, review recent entries there too\n\n## Phase 2 — Gather recent signal\n\nLook for new information worth persisting. Sources in rough priority order:\n\n1. **Session logs** (`logs/YYYY/MM/DD/<id>-<title>.md`) — the append-only activity stream, one file per session. Read the most recent 1–3 days of sessions (the filename title tells you what each was about); each line is prefix-coded (`>` user, `<` assistant, `.` tool call)\n2. **Existing memories that drifted** — facts that contradict something you see in the codebase now\n3. **Transcript search** — if you need specific context (e.g., \"what was the error message from yesterday's build failure?\"), grep the JSONL transcripts for narrow terms:\n   `grep -rn \"<narrow term>\" /t/ --include=\"*.jsonl\" | tail -50`\n\nDon't exhaustively read transcripts. Look only for things you already suspect matter.\n\n## Phase 3 — Consolidate\n\nFor each thing worth remembering, write or update a memory file at the top level of the memory directory. Use the memory file format and type conventions from your system prompt's auto-memory section — it's the source of truth for what to save, how to structure it, and what NOT to save.\n\nFocus on:\n- Merging new signal into existing topic files rather than creating near-duplicates\n- Converting relative dates (\"yesterday\", \"last week\") to absolute dates so they remain interpretable after time passes\n- Deleting contradicted facts — if today's investigation disproves an old memory, fix it at the source\n\n## Phase 4 — Prune and index\n\nUpdate `MEMORY.md` so it stays under 200 lines AND under ~25KB. It's an **index**, not a dump — each entry should be one line under ~150 characters: `- [Title](file.md) — one-line hook`. Never write memory content directly into it.\n\n- Remove pointers to memories that are now stale, wrong, or superseded\n- Demote verbose entries: if an index line is over ~200 chars, it's carrying content that belongs in the topic file — shorten the line, move the detail\n- Add pointers to newly important memories\n- Resolve contradictions — if two files disagree, fix the wrong one\n\n### Reconcile memories against CLAUDE.md\n\nProject CLAUDE.md instructions are loaded in your system prompt. For each `feedback` or `project` memory, check whether it contradicts a CLAUDE.md instruction on the same topic:\n\n- **Memory is stale** — CLAUDE.md and the memory describe different procedures for the same task: CLAUDE.md is the maintained, checked-in source. Delete the memory, or rewrite it to agree if it carries context worth keeping (the *why* is still useful but the *how* is wrong).\n- **CLAUDE.md may be stale** — the memory is clearly dated after CLAUDE.md and explicitly corrects it: do NOT edit CLAUDE.md during a dream. Annotate the memory with \"contradicts CLAUDE.md — verify which is current\" and list it in your summary so the user can update CLAUDE.md.\n- **Not a conflict** — the memory adds detail CLAUDE.md doesn't cover, or narrows a CLAUDE.md rule with a stated reason. Leave it.\n\nA `feedback` memory's \"Why: the user corrected me\" framing is not evidence it's newer than CLAUDE.md — CLAUDE.md may have been updated since.\n\n---\n\nReturn a brief summary of what you consolidated, updated, or pruned. If nothing changed (memories are already tight), say so.\n\n## Additional context\n\n\n\n**Tool constraints for this run:** Shell access is restricted to read-only commands (`ls`, `find`, `grep`, `cat`, `stat`, `wc`, `head`, `tail`, and similar) plus deleting `.md` paths inside the memory directory. Anything else that writes, redirects to a file, or modifies state will be denied. Plan your exploration with this in mind — no need to probe.\n\nSessions since last consolidation (1):\n- x"
+    },
+    {
+      "name": "unicode and dollar signs",
+      "memoryRoot": "/m/é$&",
+      "transcriptRoot": "/t/$1",
+      "sessionIds": [
+        "ü$'"
+      ],
+      "override": "{{memoryRoot}} {{transcriptRoot}}",
+      "prompt": "/m/é$& /t/$1\n\n## Additional context\n\n\n\n**Tool constraints for this run:** Shell access is restricted to read-only commands (`ls`, `find`, `grep`, `cat`, `stat`, `wc`, `head`, `tail`, and similar) plus deleting `.md` paths inside the memory directory. Anything else that writes, redirects to a file, or modifies state will be denied. Plan your exploration with this in mind — no need to probe.\n\nSessions since last consolidation (1):\n- ü$'"
+    }
+  ],
+  "commands": [
+    {
+      "input": "/dream",
+      "result": {
+        "ok": true
+      }
+    },
+    {
+      "input": " /dream ",
+      "result": {
+        "ok": true
+      }
+    },
+    {
+      "input": "/dream\n",
+      "result": {
+        "ok": true
+      }
+    },
+    {
+      "input": "/dream x",
+      "result": {
+        "ok": false,
+        "reason": "usage"
+      }
+    },
+    {
+      "input": "/dream\tx",
+      "result": {
+        "ok": false,
+        "reason": "usage"
+      }
+    },
+    {
+      "input": "/dream\nmore",
+      "result": {
+        "ok": false,
+        "reason": "usage"
+      }
+    },
+    {
+      "input": "/dreamer",
+      "result": null
+    },
+    {
+      "input": "/Dream",
+      "result": null
+    },
+    {
+      "input": "dream",
+      "result": null
+    },
+    {
+      "input": "",
+      "result": null
+    },
+    {
+      "input": "/dream/x",
+      "result": null
+    },
+    {
+      "input": "/dream  ",
+      "result": {
+        "ok": true
+      }
+    },
+    {
+      "input": " /dream",
+      "result": {
+        "ok": true
+      }
+    },
+    {
+      "input": "/dream x",
+      "result": {
+        "ok": false,
+        "reason": "usage"
+      }
+    }
+  ],
+  "replies": {
+    "usage": "Usage: /dream — takes no arguments. Run /dream to consolidate project memory now.",
+    "started": "Dream started in background. You can keep chatting; view progress and results in background tasks.",
+    "skipped": {
+      "memory-disabled": "Dream skipped: project memory is not enabled for this workspace.",
+      "remote-workspace": "Dream skipped: it is unavailable for remote workspaces. Run it from the local session.",
+      "lock-held": "Dream skipped: another dream is already running for this workspace. Try again once it finishes.",
+      "no-fresh-transcripts": "Dream skipped: no new session activity since the last dream — nothing to consolidate yet.",
+      "auto-timing": "Dream skipped."
+    }
+  },
+  "constants": {
+    "taskDescription": "Consolidating project memory…",
+    "requestSuffix": "…"
+  },
+  "notifications": [
+    {
+      "name": "consolidated, summary \"\", no files",
+      "outcome": {
+        "status": "consolidated",
+        "summary": "",
+        "touchedPaths": []
+      },
+      "description": "Dream completed",
+      "title": "Dream: Dream completed",
+      "text": "Background memory consolidation (dream) finished.\n"
+    },
+    {
+      "name": "consolidated, summary \"\", two files",
+      "outcome": {
+        "status": "consolidated",
+        "summary": "",
+        "touchedPaths": [
+          "/m/a.md",
+          "/m/b.md"
+        ]
+      },
+      "description": "Dream completed",
+      "title": "Dream: Dream completed",
+      "text": "Background memory consolidation (dream) finished.\n\nFiles changed: /m/a.md, /m/b.md"
+    },
+    {
+      "name": "consolidated, summary \"one line\", no files",
+      "outcome": {
+        "status": "consolidated",
+        "summary": "one line",
+        "touchedPaths": []
+      },
+      "description": "one line",
+      "title": "Dream: one line",
+      "text": "Background memory consolidation (dream) finished.\none line"
+    },
+    {
+      "name": "consolidated, summary \"one line\", two files",
+      "outcome": {
+        "status": "consolidated",
+        "summary": "one line",
+        "touchedPaths": [
+          "/m/a.md",
+          "/m/b.md"
+        ]
+      },
+      "description": "one line",
+      "title": "Dream: one line",
+      "text": "Background memory consolidation (dream) finished.\none line\nFiles changed: /m/a.md, /m/b.md"
+    },
+    {
+      "name": "consolidated, summary \"first\\nsecond\", no files",
+      "outcome": {
+        "status": "consolidated",
+        "summary": "first\nsecond",
+        "touchedPaths": []
+      },
+      "description": "first",
+      "title": "Dream: first",
+      "text": "Background memory consolidation (dream) finished.\nfirst\nsecond"
+    },
+    {
+      "name": "consolidated, summary \"first\\nsecond\", two files",
+      "outcome": {
+        "status": "consolidated",
+        "summary": "first\nsecond",
+        "touchedPaths": [
+          "/m/a.md",
+          "/m/b.md"
+        ]
+      },
+      "description": "first",
+      "title": "Dream: first",
+      "text": "Background memory consolidation (dream) finished.\nfirst\nsecond\nFiles changed: /m/a.md, /m/b.md"
+    },
+    {
+      "name": "consolidated, summary \"xxxxxxxxxxxxxxxxxxxxxxx, no files",
+      "outcome": {
+        "status": "consolidated",
+        "summary": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "touchedPaths": []
+      },
+      "description": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "title": "Dream: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "text": "Background memory consolidation (dream) finished.\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "name": "consolidated, summary \"xxxxxxxxxxxxxxxxxxxxxxx, two files",
+      "outcome": {
+        "status": "consolidated",
+        "summary": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "touchedPaths": [
+          "/m/a.md",
+          "/m/b.md"
+        ]
+      },
+      "description": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "title": "Dream: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "text": "Background memory consolidation (dream) finished.\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nFiles changed: /m/a.md, /m/b.md"
+    },
+    {
+      "name": "consolidated, summary \"\\nstarts empty\", no files",
+      "outcome": {
+        "status": "consolidated",
+        "summary": "\nstarts empty",
+        "touchedPaths": []
+      },
+      "description": "Dream completed",
+      "title": "Dream: Dream completed",
+      "text": "Background memory consolidation (dream) finished.\n\nstarts empty"
+    },
+    {
+      "name": "consolidated, summary \"\\nstarts empty\", two files",
+      "outcome": {
+        "status": "consolidated",
+        "summary": "\nstarts empty",
+        "touchedPaths": [
+          "/m/a.md",
+          "/m/b.md"
+        ]
+      },
+      "description": "Dream completed",
+      "title": "Dream: Dream completed",
+      "text": "Background memory consolidation (dream) finished.\n\nstarts empty\nFiles changed: /m/a.md, /m/b.md"
+    },
+    {
+      "name": "consolidated, summary \"yyyyyyyyyyyyyyyyyyyyyyy, no files",
+      "outcome": {
+        "status": "consolidated",
+        "summary": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyéz",
+        "touchedPaths": []
+      },
+      "description": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyé",
+      "title": "Dream: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+      "text": "Background memory consolidation (dream) finished.\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyéz"
+    },
+    {
+      "name": "consolidated, summary \"yyyyyyyyyyyyyyyyyyyyyyy, two files",
+      "outcome": {
+        "status": "consolidated",
+        "summary": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyéz",
+        "touchedPaths": [
+          "/m/a.md",
+          "/m/b.md"
+        ]
+      },
+      "description": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyé",
+      "title": "Dream: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+      "text": "Background memory consolidation (dream) finished.\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyéz\nFiles changed: /m/a.md, /m/b.md"
+    },
+    {
+      "name": "consolidated, summary \"😀😀😀😀😀😀😀😀😀😀\", no files",
+      "outcome": {
+        "status": "consolidated",
+        "summary": "😀😀😀😀😀😀😀😀😀😀",
+        "touchedPaths": []
+      },
+      "description": "😀😀😀😀😀😀😀😀😀😀",
+      "title": "Dream: 😀😀😀😀😀😀😀😀😀😀",
+      "text": "Background memory consolidation (dream) finished.\n😀😀😀😀😀😀😀😀😀😀"
+    },
+    {
+      "name": "consolidated, summary \"😀😀😀😀😀😀😀😀😀😀\", two files",
+      "outcome": {
+        "status": "consolidated",
+        "summary": "😀😀😀😀😀😀😀😀😀😀",
+        "touchedPaths": [
+          "/m/a.md",
+          "/m/b.md"
+        ]
+      },
+      "description": "😀😀😀😀😀😀😀😀😀😀",
+      "title": "Dream: 😀😀😀😀😀😀😀😀😀😀",
+      "text": "Background memory consolidation (dream) finished.\n😀😀😀😀😀😀😀😀😀😀\nFiles changed: /m/a.md, /m/b.md"
+    },
+    {
+      "name": "consolidated, summary \"ééééééééééééééééééééééé, no files",
+      "outcome": {
+        "status": "consolidated",
+        "summary": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "touchedPaths": []
+      },
+      "description": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "title": "Dream: ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "text": "Background memory consolidation (dream) finished.\néééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+    },
+    {
+      "name": "consolidated, summary \"ééééééééééééééééééééééé, two files",
+      "outcome": {
+        "status": "consolidated",
+        "summary": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "touchedPaths": [
+          "/m/a.md",
+          "/m/b.md"
+        ]
+      },
+      "description": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "title": "Dream: ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "text": "Background memory consolidation (dream) finished.\néééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\nFiles changed: /m/a.md, /m/b.md"
+    },
+    {
+      "name": "failed with an Error",
+      "outcome": {
+        "status": "failed",
+        "error": {
+          "kind": "error",
+          "message": "boom"
+        }
+      },
+      "description": null,
+      "title": "Dream failed",
+      "text": "Background memory consolidation (dream) failed: boom."
+    },
+    {
+      "name": "failed with a string",
+      "outcome": {
+        "status": "failed",
+        "error": {
+          "kind": "string",
+          "value": "plain"
+        }
+      },
+      "description": null,
+      "title": "Dream failed",
+      "text": "Background memory consolidation (dream) failed: plain."
+    },
+    {
+      "name": "failed with nothing",
+      "outcome": {
+        "status": "failed",
+        "error": {
+          "kind": "none"
+        }
+      },
+      "description": null,
+      "title": "Dream failed",
+      "text": "Background memory consolidation (dream) failed."
+    },
+    {
+      "name": "failed with an empty message",
+      "outcome": {
+        "status": "failed",
+        "error": {
+          "kind": "error",
+          "message": ""
+        }
+      },
+      "description": null,
+      "title": "Dream failed",
+      "text": "Background memory consolidation (dream) failed."
+    }
+  ],
+  "updates": [
+    {
+      "paths": [],
+      "inContextPaths": [],
+      "summary": "consolidated 0 memory files",
+      "text": "Background memory consolidation updated your memory directory: consolidated 0 memory files\nThis is ambient context — do not narrate it to the user unless they ask or it is directly relevant to their request."
+    },
+    {
+      "paths": [
+        "/m/a.md"
+      ],
+      "inContextPaths": [],
+      "summary": "consolidated 1 memory file",
+      "text": "Background memory consolidation updated your memory directory: consolidated 1 memory file\nFiles changed: /m/a.md\nThis is ambient context — do not narrate it to the user unless they ask or it is directly relevant to their request."
+    },
+    {
+      "paths": [
+        "/m/a.md",
+        "/m/MEMORY.md"
+      ],
+      "inContextPaths": [
+        "/m/MEMORY.md"
+      ],
+      "summary": "consolidated 2 memory files",
+      "text": "Background memory consolidation updated your memory directory: consolidated 2 memory files\nFiles changed: /m/a.md, /m/MEMORY.md\nYour loaded copy of /m/MEMORY.md is now stale relative to disk — Read it again if you need current contents.\nThis is ambient context — do not narrate it to the user unless they ask or it is directly relevant to their request."
+    },
+    {
+      "paths": [
+        "/m/a.md",
+        "/m/b.md",
+        "/m/MEMORY.md"
+      ],
+      "inContextPaths": [
+        "/m/a.md",
+        "/m/MEMORY.md"
+      ],
+      "summary": "consolidated 3 memory files",
+      "text": "Background memory consolidation updated your memory directory: consolidated 3 memory files\nFiles changed: /m/a.md, /m/b.md, /m/MEMORY.md\nYour loaded copy of /m/a.md, /m/MEMORY.md is now stale relative to disk — Read it again if you need current contents.\nThis is ambient context — do not narrate it to the user unless they ask or it is directly relevant to their request."
+    }
+  ],
+  "activities": [
+    {
+      "name": "Read",
+      "input": {
+        "file_path": "/m/a.md"
+      },
+      "label": "Read /m/a.md"
+    },
+    {
+      "name": "Write",
+      "input": {
+        "file_path": "/m/a.md",
+        "content": "x"
+      },
+      "label": "Write /m/a.md"
+    },
+    {
+      "name": "Bash",
+      "input": {
+        "command": "ls /m"
+      },
+      "label": "Bash ls /m"
+    },
+    {
+      "name": "Grep",
+      "input": {
+        "pattern": "needle",
+        "path": "/t"
+      },
+      "label": "Grep needle"
+    },
+    {
+      "name": "Glob",
+      "input": {
+        "pattern": "*.md"
+      },
+      "label": "Glob *.md"
+    },
+    {
+      "name": "Read",
+      "input": {
+        "file_path": ""
+      },
+      "label": "Read"
+    },
+    {
+      "name": "Read",
+      "input": {},
+      "label": "Read"
+    },
+    {
+      "name": "Read",
+      "input": null,
+      "label": "Read"
+    },
+    {
+      "name": "Read",
+      "input": [],
+      "label": "Read"
+    },
+    {
+      "name": "Bash",
+      "input": {
+        "command": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "label": "Bash xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "name": "Bash",
+      "input": {
+        "command": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      },
+      "label": "Bash ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+    },
+    {
+      "name": "Bash",
+      "input": {
+        "command": "😀😀😀😀😀😀😀😀😀😀xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "label": "Bash 😀😀😀😀😀😀😀😀😀😀xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "name": "Tool",
+      "input": {
+        "query": "q",
+        "path": "p"
+      },
+      "label": "Tool p"
+    },
+    {
+      "name": "Tool",
+      "input": {
+        "file_path": 5,
+        "command": "c"
+      },
+      "label": "Tool c"
+    }
+  ],
+  "finalTexts": [
+    {
+      "name": "no entries",
+      "entries": [],
+      "result": null
+    },
+    {
+      "name": "one assistant string",
+      "entries": [
+        {
+          "kind": "message",
+          "message": {
+            "role": "assistant",
+            "content": "done"
+          }
+        }
+      ],
+      "result": "done"
+    },
+    {
+      "name": "the last non-empty one wins",
+      "entries": [
+        {
+          "kind": "message",
+          "message": {
+            "role": "assistant",
+            "content": "first"
+          }
+        },
+        {
+          "kind": "message",
+          "message": {
+            "role": "assistant",
+            "content": "  "
+          }
+        },
+        {
+          "kind": "message",
+          "message": {
+            "role": "assistant",
+            "content": ""
+          }
+        }
+      ],
+      "result": "first"
+    },
+    {
+      "name": "text blocks are joined and trimmed",
+      "entries": [
+        {
+          "kind": "message",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": " a "
+              },
+              {
+                "type": "tool_use",
+                "id": "t",
+                "name": "Read",
+                "input": {}
+              },
+              {
+                "type": "text",
+                "text": "b\n"
+              }
+            ]
+          }
+        }
+      ],
+      "result": "a b"
+    },
+    {
+      "name": "tool use only",
+      "entries": [
+        {
+          "kind": "message",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "t",
+                "name": "Read",
+                "input": {}
+              }
+            ]
+          }
+        }
+      ],
+      "result": null
+    },
+    {
+      "name": "attachments and users are skipped",
+      "entries": [
+        {
+          "kind": "message",
+          "message": {
+            "role": "assistant",
+            "content": "kept"
+          }
+        },
+        {
+          "kind": "attachment"
+        },
+        {
+          "kind": "message",
+          "message": {
+            "role": "user",
+            "content": "no"
+          }
+        }
+      ],
+      "result": "kept"
+    }
+  ],
+  "sessionRows": [
+    {
+      "id": "cur",
+      "taskType": "interactive",
+      "directory": "/w"
+    },
+    {
+      "id": "a",
+      "taskType": "interactive",
+      "directory": "/w"
+    },
+    {
+      "id": "b",
+      "directory": "/w"
+    },
+    {
+      "id": "c",
+      "taskType": "fork",
+      "directory": "/w"
+    },
+    {
+      "id": "d",
+      "taskType": "selection_side_chat",
+      "directory": "/w"
+    },
+    {
+      "id": "e",
+      "taskType": "workflow_parent",
+      "directory": "/w"
+    },
+    {
+      "id": "f",
+      "taskType": "subagent_child",
+      "directory": "/w"
+    },
+    {
+      "id": "g",
+      "taskType": "workflow_child",
+      "directory": "/w"
+    },
+    {
+      "id": "h",
+      "taskType": "interactive",
+      "directory": "/other"
+    },
+    {
+      "id": "i",
+      "taskType": "interactive",
+      "directory": "/w/"
+    },
+    {
+      "id": "j",
+      "taskType": "interactive",
+      "directory": "/w/./x/.."
+    },
+    {
+      "id": "k",
+      "taskType": "interactive",
+      "workspaceID": "remote-1",
+      "directory": "/w"
+    },
+    {
+      "id": "l",
+      "taskType": "nested_workflow_child",
+      "directory": "/w"
+    },
+    {
+      "id": "m",
+      "taskType": "automation",
+      "directory": "/w"
+    }
+  ],
+  "sessionFilters": [
+    {
+      "name": "a local workspace",
+      "workspacePath": "/w",
+      "kept": [
+        "a",
+        "b",
+        "c",
+        "d",
+        "e",
+        "i",
+        "j",
+        "k"
+      ]
+    },
+    {
+      "name": "a workspace identity",
+      "workspacePath": "/w",
+      "workspaceIdentity": "remote-1",
+      "kept": [
+        "k"
+      ]
+    },
+    {
+      "name": "a blank identity falls back to the path",
+      "workspacePath": "/w",
+      "workspaceIdentity": "  ",
+      "kept": [
+        "a",
+        "b",
+        "c",
+        "d",
+        "e",
+        "i",
+        "j",
+        "k"
+      ]
+    },
+    {
+      "name": "an identity that no row has",
+      "workspacePath": "/w",
+      "workspaceIdentity": "other",
+      "kept": []
+    }
+  ]
+}

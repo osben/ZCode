@@ -6,14 +6,14 @@ export function useConfirmDialog() {
   return useConfirmDialogStore((state) => state.requestConfirmation);
 }
 
-/** 只包装显式入口；scope 必须稳定，并随原状态 owner 的目标换代而改变。 */
+/** Only wrap explicit entry points; the scope must be stable and change when the original state owner's target changes. */
 export function useYoloModeConfirmation(scope: unknown, currentMode: string | undefined) {
   const { intl } = useZCodeIntl();
   const requestConfirmation = useConfirmDialog();
   const pending = useRef<AbortController | null>(null);
   useLayoutEffect(
     () => () => {
-      // 不能只在弹窗关闭时检查 mounted：确认结算与微任务提交之间也可能发生导航。
+      // Checking mounted only when the dialog closes is not enough: navigation may also happen between confirmation settlement and the microtask submission.
       pending.current?.abort();
       pending.current = null;
     },

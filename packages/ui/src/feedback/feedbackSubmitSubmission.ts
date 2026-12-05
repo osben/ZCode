@@ -1,5 +1,6 @@
 import {
   DEFAULT_FEEDBACK_TICKET_FRAMEWORK,
+  toServiceLocale,
   type FeedbackTicketModule,
   type FeedbackTicketSeverity,
   type FeedbackTicketType,
@@ -102,7 +103,7 @@ export async function startSimplifiedFeedbackSubmission({
       },
       source: "desktop-app",
       contact: trimmedContact || undefined,
-      locale,
+      locale: toServiceLocale(locale),
     },
     screenshots: attachmentDrafts,
     includeLogs,

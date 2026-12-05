@@ -32,7 +32,7 @@ export interface SkillRoot {
   scope: SkillScope;
   source: SkillSource;
   priority: number;
-  /** 所属 plugin 的完整 id；仅 plugin root 可用。 */
+  /** Full id of the owning plugin; available only at the plugin root. */
   pluginId?: string;
 }
 
@@ -45,10 +45,15 @@ export interface SkillMetadata {
   description: string;
   whenToUse?: string;
   pluginName?: string;
-  /** 所属 plugin 的完整 id；非 plugin skill 不设置。 */
+  /** Full id of the owning plugin; omitted for skills that are not from a plugin. */
   pluginId?: string;
   qualifiedName?: string;
   path: string;
+  /**
+   * Physical identity of `path` (resolved real path, lower-cased on Windows), set by the adapter
+   * at discovery. Symlinked copies of one SKILL.md share it. Consumers fall back to `path`.
+   */
+  identity?: string;
   directory: string;
   rootPath: string;
   scope: SkillScope;
@@ -58,7 +63,7 @@ export interface SkillMetadata {
   policy?: SkillPolicy;
 }
 
-/** Skill tool result 中允许跨边界传播的最小 metadata；不包含正文或 description。 */
+/** Minimal metadata allowed to cross boundaries in a Skill tool result; excludes the body and description. */
 export interface SkillTelemetryMetadata {
   /** 实际解析的技能原始名称；不限插件来源。 */
   name?: string;
@@ -98,6 +103,11 @@ export interface SkillDiscoverRequest {
 
 export interface SkillLoadRequest {
   name: string;
+  /**
+   * Exact SKILL.md to load; when set, the skill is selected by physical identity and `name` is
+   * used only for errors.
+   */
+  path?: string;
   workingDirectory: string;
   roots?: SkillRoot[];
   maxBytes?: number;

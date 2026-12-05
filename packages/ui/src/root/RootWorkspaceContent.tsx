@@ -7,12 +7,14 @@ import { logger } from "@/logger.js";
 import { WorkspaceSettingsLayer } from "@/root/WorkspaceSettingsLayer.js";
 import type { AppProps } from "@/app-shell/types.js";
 import type { RootProps, WorkspaceSettingsLayerProps } from "@/root/types.js";
+import type { OpenExistingSessionTarget } from "@/hooks/useOpenExistingSession.js";
 import type { IFeedbackService, IServiceAccessor } from "@zcode/services";
 import { ConversationTelemetryWorkspaceAttachment } from "@/v4/telemetry/ConversationTelemetryAttachment.js";
 
 const StableWorkspaceApp = memo(App);
 
 interface RootWorkspaceContentProps {
+  onOpenSession?: (target: OpenExistingSessionTarget) => Promise<void>;
   workspaceScopedServices: IServiceAccessor;
   baseFeedbackService: IFeedbackService;
   workspaceShellPath: string;
@@ -57,6 +59,7 @@ interface RootWorkspaceContentProps {
 }
 
 export function RootWorkspaceContent({
+  onOpenSession,
   workspaceScopedServices,
   baseFeedbackService,
   workspaceShellPath,
@@ -201,6 +204,7 @@ export function RootWorkspaceContent({
           className="absolute inset-0 z-10"
         >
           <WorkspaceSettingsLayer
+            onOpenSession={onOpenSession}
             workspaceScopedServices={workspaceScopedServices}
             isDesktop={isDesktop}
             isMacDesktop={isMacDesktop}
@@ -213,6 +217,9 @@ export function RootWorkspaceContent({
             onOpenWorkspace={handleOpenWorkspace}
             onOpenRemoteWorkspace={handleOpenRemoteWorkspace}
             allowOpenWorkspace={allowOpenWorkspace}
+            // Bugfix: without this flag the phone settings layer treated Web remote control as local,
+            // so permanent Delete and other desktop-only settings actions stayed enabled on the phone.
+            isWebRemoteControl={Boolean(webRemoteControlWorkspaceSwitcher)}
             onLogin={onLogin}
             onLogout={handleLogout}
             user={user}

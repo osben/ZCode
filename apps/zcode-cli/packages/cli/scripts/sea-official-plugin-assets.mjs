@@ -200,6 +200,15 @@ export const officialSeaPlugins = [
     version: "0.1.0",
   },
   {
+    // Fork feature: TypeScript LSP plugin (fork-only; not in upstream 3.16.1).
+    marketplace: "zcode-plugins-official",
+    name: "typescript-lsp",
+    packageName: "@zcode/typescript-lsp-plugin",
+    requiresRuntime: false,
+    rootPath: join("packages", "typescript-lsp-plugin"),
+    version: "0.1.0",
+  },
+  {
     marketplace: "zcode-plugins-official",
     name: "plugin-creator",
     packageName: "@zcode/plugin-creator-plugin",
@@ -222,8 +231,8 @@ export const officialSeaPlugins = [
     version: "0.3.0",
   },
   {
-    // skill + start.sh 模板 + 零依赖的 zcode-site CLI，加上 Sites 面板（dist/ 下的 MCP server 与页面，
-    // 由插件自己的 build 脚本构建）。版本与 package.json / plugin.json / official-plugin-definitions.ts 同步 bump。
+    // skill + start.sh template + the zero-dependency zcode-site CLI, plus the Sites panel (MCP server and page under dist/,
+    // built by the plugin's own build script). Bump the version together with package.json / plugin.json / official-plugin-definitions.ts.
     marketplace: "zcode-plugins-official",
     name: "zcode-site",
     packageName: "@zcode/zcode-site-plugin",
@@ -236,7 +245,7 @@ export const officialSeaPlugins = [
       "skills/site-deploy/SKILL.md",
     ],
     rootPath: join("packages", "zcode-site-plugin"),
-    // package/manifest 已升到 0.5.1；SEA 仍用旧版本会使打包校验失败并沿用旧缓存身份。
+    // package/manifest is already at 0.5.1; if SEA kept the old version, packaging validation would fail and the old cache identity would be reused.
     version: "0.5.1",
   },
   {

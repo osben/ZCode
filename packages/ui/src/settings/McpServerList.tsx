@@ -32,11 +32,11 @@ export function McpStatusDot({
   const color = disabled
     ? "text-foreground-subtlest"
     : status === "connected"
-      ? "text-green-500"
+      ? "text-success"
       : status === "connecting"
-        ? "text-yellow-500"
+        ? "text-warning"
         : status === "error"
-          ? "text-red-500"
+          ? "text-destructive"
           : attention || status === "untrusted"
             ? "text-warning"
             : "text-foreground-subtlest";
@@ -99,7 +99,7 @@ function McpServerItem({
                 : "settings.mcp.status.unknownReason",
   });
 
-  // 工作区声明只在 Host 脱敏的审核摘要中展示，列表不能先泄露 args/URL 里的凭据。
+  // Workspace declarations are shown only in the Host-redacted review summary; the list must not leak credentials from args/URL first.
   const description =
     server.scope === "workspace"
       ? typeLabel
@@ -157,7 +157,7 @@ function McpServerItem({
           <McpFailurePresentation error={server.error} failureKind={server.failureKind} />
         ) : null}
       </div>
-      {/* 手机窄屏把新增信任按钮放到下一行，避免挤压声明名称和信任状态。 */}
+      {/* On narrow mobile screens the add-trust button moves to the next line so it does not squeeze the declaration name or trust state. */}
       <div
         className={`flex shrink-0 items-center gap-2 ${server.scope === "workspace" && onTrust ? "col-span-2 justify-self-end sm:col-span-1" : ""}`}
       >
@@ -183,7 +183,7 @@ function McpServerItem({
           <Button
             variant="link"
             size="sm"
-            className="text-sky-500 hover:text-sky-600 dark:text-sky-400 dark:hover:text-sky-300"
+            className="text-icon-blue hover:text-icon-blue/80"
             aria-label={openAuthorizationLabel}
             data-testid={testId(TID_MCP_OPEN_AUTHORIZATION_BUTTON, server.name)}
             title={openAuthorizationLabel}

@@ -11,12 +11,12 @@ import type {
 } from "@zcode/shared";
 
 interface UseCommandsOptions {
-  // service 曾隐式取自 useServices()，而 workspacePath 由调用方按 Scope target 传入，
-  // 于是 B 的路径会被发往 A 的 remote host。改为必传，由调用方按 target 解析后注入。
+  // The service was implicitly taken from useServices(), while the caller supplied workspacePath for a Scope target,
+  // so B's path could be sent to A's remote host. Make it required and have the caller resolve/inject it for the target.
   commandsService: ICommandsService;
   workspacePath?: string;
   workspaceIdentity?: string;
-  /** 远端「用户」的 authority；同 home 的两台设备只靠它区分。 */
+  /** Authority of the remote "user"; it is the only thing distinguishing two devices on the same home. */
   cacheAuthorityKey?: string;
   enabled?: boolean;
 }
@@ -40,10 +40,10 @@ export function useCommands(options: UseCommandsOptions) {
   const loadedWorkspacePath = useCommandsStore((state) => state.loadedWorkspacePath);
   const loadedWorkspaceIdentity = useCommandsStore((state) => state.loadedWorkspaceIdentity);
   const loadedAuthorityKey = useCommandsStore((state) => state.loadedAuthorityKey);
-  // commandsStore 是单例，Scope 可在同一页面切 target。投影尚未对齐当前 target 时
-  // 不能把上一个 host 的命令交给调用方渲染——那些行的 filePath 属于别的主机，一旦被
-  // delete/toggle 就会拿着旧路径在当前 target 的 host 上执行。同 home 的两台远端「用户」
-  // 路径相同、都没有 identity，必须再比对 authority。
+  // commandsStore is a singleton, and Scope can switch targets on the same page. Until its projection matches the current
+  // target, do not render commands from the previous host: their filePath belongs to another machine, and delete/toggle
+  // delete/toggle would then run stale paths on the current target's host. Two remote "users" on the same home
+  // share the same paths and have no identity, so authority must be compared as well.
   const projectionMatchesTarget =
     (loadedAuthorityKey ?? "") === (cacheAuthorityKey?.trim() || "") &&
     (loadedWorkspaceIdentity?.trim() || loadedWorkspacePath || "") ===

@@ -25,58 +25,58 @@ import type {
   ToolInputValidationResult,
 } from "../types.js";
 
-/** 技能正文的默认字节上限；超出部分由 adapter 从尾部截掉。 */
+/** Default byte limit for skill content; the adapter truncates excess bytes from the end. */
 export const MAX_SKILL_BYTES = 100_000;
 
 /**
- * `dynamic-workflows` 技能的字节上限（docs/dynamic-workflow/authoring.md「The skill」）。
- * 2026-09-30 放宽：这份技能从 09-22 起一直贴在 100 000 上，每加一个功能都得先删掉已有的指导。
- * 判据是请求里的名字，与技能门认的是同一个（workflow-skill-gate.ts）。
+ * Byte limit for the `dynamic-workflows` skill (docs/dynamic-workflow/authoring.md, “The skill”).
+ * Raised on 2026-09-30: this skill had been capped at 100,000 since 09-22, forcing existing guidance to be removed for each new feature.
+ * Match by the requested name, the same value checked by the skill gate (workflow-skill-gate.ts).
  */
 export const WORKFLOW_SKILL_MAX_BYTES = 200_000;
 
-/** 结果外壳（`<skill_content>` 标签、标题、Base directory 行）的余量；工具级预算要装得下它。 */
+/** Headroom for the result wrapper (`<skill_content>` tag, title, Base directory line); the tool-level budget must accommodate it. */
 export const SKILL_RESULT_WRAPPER_BYTES = 4_096;
 
-/** `skill` 去掉空白后为空。 */
+/** `skill` is empty after trimming whitespace. */
 const SKILL_INVALID_FORMAT_CODE = 1;
-/** 目录重读之后仍找不到。 */
+/** Still not found after the catalog was re-read. */
 const SKILL_UNKNOWN_CODE = 2;
-/** 相近名称建议的最大编辑距离。 */
+/** Maximum edit distance for similar-name suggestions. */
 const SKILL_SUGGESTION_MAX_DISTANCE = 2;
 
 /**
- * onDemand 会话在激活之前加载 `dynamic-workflows` 技能时，排在 `<skill_content>` 之前的提示
- * （docs/dynamic-workflow/launch.md「On demand: activation」）。
+ * Notice placed before `<skill_content>` when an onDemand session loads the `dynamic-workflows` skill before activation
+ * (docs/dynamic-workflow/launch.md, "On demand: activation").
  *
- * 修复原因：onDemand 下技能仍在列表里（`/workflow` 的 `skills:` 预加载要读得到它），用户只用文字说
- * 「用工作流做 X」时模型会加载它；正文要求点名工作流就必须调 CreateWorkflow，而十个工作流工具在激活前
- * 没有注册——模型卡住，或悄悄改用 Agent，用户不知道该发 `/workflow`。
+ * Fix reason: under onDemand the skill is still in the listing (the `skills:` preload of `/workflow` must be able to read it), and when the user only says
+ * in words "do X with a workflow" the model loads it; the body requires calling CreateWorkflow whenever a workflow is named, yet the ten workflow tools
+ * are not registered before activation, so the model gets stuck or quietly switches to Agent, and the user does not know to send `/workflow`.
  *
- * 为什么放在 Skill 结果里：只有真的加载这份技能的那一次调用才付这段 token，没提工作流的会话的工具声明、
- * 系统提示、技能列表逐字不变。`/workflow` 命令路径读不到它：命令的激活发生在展开处，早于 `skills:`
- * 预加载，那时探针已经是 false。文字请求仍然不是激活触发条件，这里只告知、不激活。
+ * Why it lives in the Skill result: only the call that actually loads this skill pays these tokens, and the tool declarations, system prompt and skill listing
+ * of a session that never mentions workflows stay byte-identical. The `/workflow` command path cannot read it: the command's activation happens at expansion, before the
+ * `skills:` preload, when the probe is already false. A request in words is still not an activation trigger; this only informs and does not activate.
  */
 export const DYNAMIC_WORKFLOW_TOOLS_DEFERRED_NOTICE =
   "Note: the workflow tools (CreateWorkflow and the others this skill names) were not enabled in this session at the moment this skill was loaded, so the instructions below cannot be followed yet. Do not try to call those tools, and do not stand in for a workflow with the Agent tool. Tell the user, in the user's language, to send a message that starts with `/workflow` to enable workflows in this session; the tools appear after that.";
 
 /**
- * 子 runtime 版本的提示（Agent 子代理、`/expert` 等 workflow 子会话）。修复原因（评审 CR-01）：子 runtime
- * 的工具面是创建时从父配置带来的，它没有 `/workflow` 入口，用户在父会话发命令也不会让工具出现在这个已经
- * 启动的子会话里。上面那段话在这里是一条无法兑现的恢复步骤，所以它只被告知「这里跑不了工作流、把限制
- * 报告给父代理」，由有命令入口的父会话去转告用户。
+ * Notice for child runtimes (Agent subagents, workflow child sessions such as `/expert`). Fix reason (review CR-01): a child runtime's
+ * tool surface is carried over from the parent config at creation, it has no `/workflow` entry, and a command the user sends in the parent session
+ * will not make the tools appear in this already-started child session. The text above would be a recovery step that cannot be honored here, so the child is only told
+ * "workflows cannot run here, report the limitation to the parent agent", and the parent session, which has the command entry, relays it to the user.
  */
 export const DYNAMIC_WORKFLOW_TOOLS_DEFERRED_SUBAGENT_NOTICE =
   "Note: the workflow tools (CreateWorkflow and the others this skill names) are not available in this child agent session and will not become available in it, so the instructions below cannot be followed here. Do not try to call those tools, and do not stand in for a workflow with the Agent tool. Report this limitation in your result to the parent agent: workflows can only be started from the main session, after the user sends a message there that starts with `/workflow`.";
 
-/** 未激活形态 → 提示；`none` 没有提示。 */
+/** Deferral form -> notice; `none` has no notice. */
 const DEFERRED_NOTICE_BY_DEFERRAL: Record<DynamicWorkflowToolSurfaceDeferral, string> = {
   none: "",
   session: DYNAMIC_WORKFLOW_TOOLS_DEFERRED_NOTICE,
   subagent: DYNAMIC_WORKFLOW_TOOLS_DEFERRED_SUBAGENT_NOTICE,
 };
 
-/** 工具级结果预算是静态的，所以取最大的正文上限，再加外壳与较长的那段未激活提示。 */
+/** The tool-level result budget is static, so use the largest body limit, plus the wrapper and the longer of the two deferral notices. */
 const MAX_SKILL_RESULT_BYTES =
   WORKFLOW_SKILL_MAX_BYTES +
   SKILL_RESULT_WRAPPER_BYTES +
@@ -216,7 +216,7 @@ function validateSkillInput(input: unknown): ToolInputValidationResult {
 }
 
 function expandSkillContextVariables(content: string, baseDirectory: string): string {
-  // 只有 Skill 工具加载后才有明确的当前 skill 目录，因此变量替换限定在这里完成。
+  // Only after the Skill tool loads do we know the current skill directory, so resolve variables here.
   return content.replace(/\$\{(CLAUDE_SKILL_DIR|ZCODE_SKILL_DIR)\}/gu, baseDirectory);
 }
 
@@ -224,7 +224,7 @@ export const skillToolEntry: ToolEntry = {
   capability: "Load local skill instructions into the current session context",
   metadata: {
     name: "Skill",
-    // 描述只写已支持的能力：不含 fork/后台 skill、目录作用域 skill 名。
+    // The description lists only supported capabilities: no fork/background skills, no directory-scoped skill names.
     description: `Invoke a skill.
 
 A skill is a packaged set of instructions the user or project has set up for a particular kind of task (deploy steps, a review checklist, a repo-specific workflow). Available skills appear in a system-reminder listing with one-line descriptions. When the task at hand is one a listed skill covers, call this tool first — the skill's instructions load into the turn for you to follow in place of your default approach. Users may also ask for one by name (\`/<name>\`, or "slash command"); that's a request to invoke it.

@@ -4,6 +4,7 @@
  * 不引入第三方库，用 React portal 渲染到 body，3 秒自动消失。
  * 调用方式：`import { toast } from "@/components/ui/toast.js"; toast("message");`
  */
+import { TID_TOAST } from "@zcode/shared";
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
 import { CircleCheck, Info, LoaderCircle, TriangleAlert, X } from "lucide-react";
@@ -13,7 +14,7 @@ import { Progress } from "@/components/ui/progress.js";
 export type ToastPosition = "top-center" | "top-right" | "bottom-left" | "bottom-center";
 type ToastVariant = "default" | "update" | "source-server-update" | "info" | "warning" | "success";
 
-/** 长耗时操作的进度：value 取 0..1，label 为进度条下方的数量说明。只在 notice 样式中渲染。 */
+/** Progress of a long-running operation: value is 0..1, label is the count note below the bar. Rendered only in the notice style. */
 export interface ToastProgress {
   value: number;
   label: string;
@@ -79,12 +80,16 @@ const pendingToastUpdates = new Map<number, ToastUpdate>();
 const dismissedBeforeMountToastIds = new Set<number>();
 const DEFAULT_TOAST_DURATION_MS = 3000;
 const TOAST_TRANSITION_DURATION_MS = 200;
+// addToast is only assigned once the container's effect runs, so toasts fired before that commit
+// each created another host and React root that were never unmounted.
+let hostMountPending = false;
 
 function ensureHost() {
-  if (addToast) {
+  if (addToast || hostMountPending) {
     return;
   }
 
+  hostMountPending = true;
   const host = document.createElement("div");
   host.id = "zcode-toast-host";
   document.body.appendChild(host);
@@ -96,6 +101,7 @@ function ToastContainer() {
   const [items, setItems] = useState<ToastItem[]>([]);
 
   useEffect(() => {
+    hostMountPending = false;
     addToast = (item: ToastItem) => {
       pendingToastIds.delete(item.id);
       const pendingUpdate = pendingToastUpdates.get(item.id);
@@ -322,6 +328,7 @@ export function ToastMessageView({
 
   return (
     <div
+      data-testid={TID_TOAST}
       className={cn(
         "rounded-2xl border bg-toast/60 text-ui-base shadow-lg backdrop-blur-xl transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.77,0,0.175,1)] motion-reduce:transform-none motion-reduce:transition-opacity",
         isSourceServerUpdate
@@ -423,7 +430,7 @@ export function ToastMessageView({
           {item.progress ? (
             <div
               data-testid="toast-progress"
-              className="flex min-w-0 flex-[1_0_0] flex-col gap-1.5 py-3 text-sm"
+              className="flex min-w-0 flex-[1_0_0] flex-col gap-1.5 py-3 text-ui-base"
             >
               <span className="truncate text-foreground">{displayTitle}</span>
               <Progress
@@ -438,7 +445,7 @@ export function ToastMessageView({
               </span>
             </div>
           ) : (
-            <div className="flex min-w-0 flex-[1_0_0] items-start gap-4 py-3 text-sm">
+            <div className="flex min-w-0 flex-[1_0_0] items-start gap-4 py-3 text-ui-base">
               <div className="min-w-0 flex-1 leading-5">
                 <div className="text-foreground">{displayTitle}</div>
                 {displayBody ? (

@@ -22,50 +22,58 @@ export default defineConfig(({ mode }) => {
   const endpointOrigin = resolveRuntimeZCodeEndpointOrigin(endpointEnv);
   const oauthOrigin = resolveZaiOAuthOrigin(endpointEnv);
   const oauthClientId = resolveZaiOAuthClientId(endpointEnv);
-  // BigModel 授权入口必须跟随 ZCODE_ENV，否则测试环境会把测试账号带到生产授权页。
+  // The BigModel OAuth entry must follow ZCODE_ENV, otherwise the test
+  // environment sends test accounts to the production authorization page.
   const bigmodelOAuthOrigin = resolveBigModelApiOrigin(endpointEnv);
 
   return {
     root: resolve(HERE),
     base: "/cn/share/",
-    // Share 复用 Web 的 material-icons 素材，但不复制完整 Web 源码/依赖。
-    // 这样 dev:web-share 与 Docker 生产构建都从同一份 public 资源读取图标。
+    // Share reuses Web's material-icons assets instead of copying the full Web
+    // source/dependencies, so dev:web-share and the Docker production build both
+    // read icons from the same public assets.
     publicDir: resolve(REPO_ROOT, "packages/web/public"),
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: [
         { find: "@", replacement: resolve(REPO_ROOT, "packages/ui/src") },
-        // Docker 只给 web-share 安装依赖，复用的 Web/UI 源文件找不到同级依赖链接。
-        // 根入口必须精确匹配，避免把 shared/mcp-apps 等子路径改写成 index.ts/mcp-apps。
+        // String aliases match by prefix, which rewrites subpath imports such as
+        // "@zcode/shared/mcp-apps" into ".../shared/src/index.ts/mcp-apps"
+        // (subdirectory appended after a file path, ENOTDIR), breaking the
+        // web-share build. Use a regex that matches exactly the root import;
+        // subpath imports are resolved by @zcode/shared's exports map (also
+        // pointing at TS sources).
         {
           find: /^@zcode\/shared$/,
           replacement: resolve(REPO_ROOT, "packages/shared/src/index.ts"),
         },
-        // Bugfix：message.tsx 的文件链接菜单静态引用 useWorkspaceServices / file-menu，二者值导入
-        // @zcode/rpc，分享只读时间线因此带上 rpc；镜像未安装它，Docker 构建解析失败。rpc 无三方依赖，
-        // 分享页没有 services 时也不会走到该分支，所以直接指向源码（Dockerfile 同步复制 rpc/src）。
+        // Bugfix: message.tsx's file-link menu statically references useWorkspaceServices and
+        // file-menu, which value-import @zcode/rpc, so the read-only share timeline pulls in rpc.
+        // The share image does not install it and the Docker build fails to resolve it. rpc has
+        // no third-party deps and the share page never reaches that branch without services, so
+        // point directly at source (the Dockerfile copies rpc/src).
         {
           find: /^@zcode\/rpc$/,
           replacement: resolve(REPO_ROOT, "packages/rpc/src/index.ts"),
         },
-        // Bugfix：shared/app-control 值导入 session-control 契约；镜像只复制该包源码（唯一三方依赖 zod 已由 shared
-        // 安装），未登记别名时 Docker 构建解析失败。
+        // Bugfix: shared/app-control value-imports the session-control contract. The image copies
+        // only that package's source (its sole third-party dep, zod, is already installed by shared),
+        // and without this alias the Docker build fails to resolve it.
         {
           find: /^@zcode\/session-control\/contracts$/,
           replacement: resolve(REPO_ROOT, "packages/session-control/src/contract.ts"),
         },
-        // Share 镜像不安装 @zcode/ui（它会带入 services 闭包），子路径导入必须显式指向源码。
+        // The share image does not install @zcode/ui (it would pull in the
+        // services/rpc closure), so subpath imports must point at source files
+        // explicitly.
         {
           find: "@zcode/ui/useTheme",
           replacement: resolve(REPO_ROOT, "packages/ui/src/useTheme.ts"),
         },
-        // 只读时间线的协议子路径同时是 shareBuildBoundary 守卫的准入声明。
         {
           find: "@zcode/shared/zcode-protocol-v4",
           replacement: resolve(REPO_ROOT, "packages/shared/src/zcode-protocol-v4/index.ts"),
         },
-        // Bugfix：test-ids 改为只从子路径导入后，reasoning.tsx、ToolSummaryRow.tsx 等 share 闭包
-        // 文件引用了它；镜像没有 packages/ui 的依赖链接，未登记别名时 Docker 构建解析失败。
         {
           find: "@zcode/shared/test-ids",
           replacement: resolve(REPO_ROOT, "packages/shared/src/test-ids.ts"),
@@ -87,7 +95,10 @@ export default defineConfig(({ mode }) => {
           find: "@zcode/ui/conversation-share-readonly",
           replacement: resolve(REPO_ROOT, "packages/share-ui/src/index.ts"),
         },
-        // 登录卡片要用 provider 图标；只依赖 shared/lucide/cn，不引入 services/rpc。
+        // The login card needs provider icons (svg resolved via the
+        // @ -> packages/ui/src alias). This module only depends on
+        // shared/lucide/cn, keeping the services/rpc closure out of the share
+        // image.
         {
           find: "@zcode/ui/oauth-provider-icon",
           replacement: resolve(REPO_ROOT, "packages/ui/src/lib/oauthProviderIcon.tsx"),

@@ -94,7 +94,7 @@ a project summary. See the [discovery contract](../../../../docs/ios-simulator-p
 - macOS.
 - Full Xcode selected by `xcode-select`.
 - An installed iOS Simulator runtime.
-- Node.js 24.
+- Node.js 26.x
 - Optional: `idb` and `idb-companion` for tap/swipe/type/accessibility UI automation.
 
 Run `ios_preflight` inside a model session to get precise missing setup checks.

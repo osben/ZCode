@@ -1,14 +1,16 @@
+import type { ProjectReservationCleanupContract } from "#src/project-storage/reservation-contract.js";
+
 export interface ProjectRoot {
   rootPath: string;
   position: number;
   isPrimary: boolean;
 }
 export interface VirtualProject {
-  /** 所属 Host 异步探测的只读投影，不写入项目数据库或远端入口缓存；旧 Server 可省略。 */
+  /** Read-only projection probed asynchronously from the owning Host; not written to the project database or the remote entry cache. Old Servers may omit it. */
   primaryRootStatus?: "available" | "missing" | "unavailable";
-  /** 旧 Server 的只读单 root 投影，不是本机持久化项目。 */
+  /** Read-only single-root projection from an old Server; not a locally persisted project. */
   legacySingleRoot?: true;
-  /** 旧单 root 按所属 Host 规则派生的目录匹配值；不落库，不改变原 root、项目 ID 或任务 cwd。 */
+  /** Directory match value derived from the old single root under the owning Host's rules; not stored, and it does not change the original root, project ID, or task cwd. */
   directoryMatchPath?: string;
   id: string;
   hostId: string;
@@ -36,14 +38,12 @@ export interface ProjectTree {
   legacySingleRoot?: true;
   projects: VirtualProject[];
   tasks: ProjectTask[];
-  /** 仅显式请求时返回删除事实；离线缺席不能替代这些引用。 */
+  /** Returns deletion facts only when explicitly requested; an offline absence cannot replace these references. */
   deletedTasks?: Array<ProjectTaskRef & { hostId: string }>;
 }
 
 export const LEGACY_SINGLE_ROOT_PROJECT_PREFIX = "legacy-single-root:";
 export interface SaveProjectInput {
-  /** 显式本地单目录打开：同事务复用未删除项目或创建，不修改匹配项目。 */
-  reuseExistingRoot?: boolean;
   id?: string;
   hostId?: string;
   name?: string;
@@ -52,13 +52,18 @@ export interface SaveProjectInput {
   primaryRoot?: string;
   pinned?: boolean;
   restoreProjectId?: string;
+  /**
+   * Open-directory intent: return the local project already bound to this single root instead of creating a
+   * duplicate. Only valid for one local root with no other fields (see the project service schema).
+   */
+  reuseExistingRoot?: boolean;
 }
 export interface ProjectDirectories {
-  /** 任务所属 workspace；worktree 任务是项目主目录，不是 cwd。 */
+  /** Workspace the task belongs to; for a worktree task this is the project's main directory, not the cwd. */
   workspacePath: string;
-  /** 任务 cwd；只在与 workspacePath 不同时出现（受管 worktree 任务，docs/git/worktree.md §6.6.1）。 */
+  /** Task cwd; present only when it differs from workspacePath (managed worktree task, docs/git/worktree.md §6.6.1). */
   cwd?: string;
-  /** 远端装配层登记后的 attachment 身份；执行仍使用 workspacePath。 */
+  /** Attachment identity registered by the remote assembly layer; execution still uses workspacePath. */
   workspaceIdentity?: string;
   additionalDirectories: string[];
   projectId: string | null;
@@ -67,15 +72,13 @@ export interface AutoArchiveInput {
   cutoff: number;
   activeTasks: readonly ProjectTaskRef[];
 }
-
-/** 项目组织态仓储契约；迁移与装配契约保留在 contract.ts，公开导入路径不变。 */
-export interface ProjectRepositoryContract {
-  /** CLI 首次分配时读取目录关联；软删项目及已移除 root 的历史任务仍保留项目归属。 */
+/** Project organization repository contract; migration and assembly contracts stay in contract.ts, and the public import path is unchanged. */
+export interface ProjectRepositoryContract extends ProjectReservationCleanupContract {
+  /** Read on the CLI's first allocation; soft-deleted projects and historical tasks of removed roots keep their project ownership. */
   hasProjectWorkspace(workspace: { workspacePath: string; workspaceIdentity?: string }): boolean;
-
-  /** 单事务按 CLI 最后活动时间筛选，置顶与 activeTasks 除外；归档并暂停绑定定时任务，覆盖未归类 cwd。 */
+  /** Filters purely by CLI last activity time in a single transaction, excluding pinned tasks and activeTasks; archives and pauses bound scheduled tasks, and covers unassigned cwds. */
   archiveInactive(input: AutoArchiveInput): ProjectTaskRef[];
-  /** 可只取目录，并参与调用方已有的 SQLite 读快照。 */
+  /** May fetch directories only, and participates in the caller's existing SQLite read snapshot. */
   readTree(options?: {
     includeDeleted?: boolean;
     includeDeletedTasks?: boolean;
@@ -83,55 +86,87 @@ export interface ProjectRepositoryContract {
   }): ProjectTree;
   saveProject(input: SaveProjectInput): VirtualProject;
   deleteProject(id: string): void;
-  /** 在写事务内只为空项目初始化 root；并发编辑已添加的目录优先。 */
+  /** Initializes roots only for an empty project inside the write transaction; directories added by a concurrent edit take precedence. */
   initializeProjectRoot(id: string, path: string): VirtualProject;
   moveTask(input: { task: ProjectTaskRef; projectId: string; addMissingRoot?: boolean }): void;
   reorderProjects(ids: string[]): void;
   resolveSessionDirectories(task: ProjectTaskRef): ProjectDirectories;
   /**
-   * 只读按创建命令查回执，不带 workspace：重试时项目主目录可能已变，回执及其任务行是重试的唯一事实源。
-   * 返回每条回执对应任务的目录（cwd 创建后不变）；无回执返回空数组；回执指向的任务已不存在时报错。
+  /**
+   * Atomically reserves ownership before the CLI create; a reservation row without facts does not enter the list, and a retry does not overwrite organization operations.
+   * While the forked parent row has no owner yet (host_id NULL), returns null: no child row is written, and admitForkSummary claims it once the parent is owned.
+   */
+  reserveCreatedTask<T extends ReserveCreatedTaskInput>(input: T): ReserveCreatedTaskResult<T>;
+  /**
+   * Read-only lookup of creation receipts by creation command, without a workspace: the project's main directory may have changed by the retry, so the receipt and its task row are the only source of truth for the retry.
+   * Returns each receipt's task directories (cwd does not change after creation); no receipts returns an empty array; an error is raised when a receipt's task no longer exists.
    */
   findCreationReceipts(input: {
     creationCommand: { clientId: string; commandId: string };
   }): Array<{ sessionId: string; directories: ProjectDirectories }>;
-  /** 普通创建在 CLI 首发前预留；fork 按 parentTaskId 在 ACK 返回前继承。无事实行不进入列表，重试不覆盖组织操作。 */
-  reserveCreatedTask(
-    input:
-      | {
-          task: Omit<ProjectTaskRef, "taskId"> & { taskId?: string };
-          projectId: string | null;
-          /** 创建身份回执；不承担 CLI 命令执行或 ACK 裁决。 */
-          creationCommand?: { clientId: string; commandId: string };
-          /** Host 已固化的执行目录；首次预留持久化，重试不改。undefined 为普通新建。 */
-          additionalDirectories?: string[];
-          /**
-           * worktree 任务的 cwd 与 worktree 根目录（docs/git/worktree.md §6.6.1），必须同时出现；
-           * task.workspacePath 仍是项目 workspace。只在首次预留时写入，之后不变。
-           */
-          cwd?: string;
-          worktreeRoot?: string;
-          /**
-           * 同目录 fork 的父任务 ID（App Control 分叉预留）。父任务在受管 worktree 中时，子任务行在同一
-           * 事务中继承父行的 cwd、worktree 根与附加目录（docs/git/worktree.md §3.6）。
-           */
-          forkedFromTaskId?: string;
-        }
-      | { task: ProjectTaskRef; parentTaskId: string },
-  ): ProjectDirectories & { taskId: string };
-  /** 任务行记录的 cwd（`root_path`）；没有这一行时返回 null，不回退为 workspace 路径。 */
+  /** The cwd recorded on the task row (`root_path`); returns null when there is no such row, never falling back to the workspace path. */
   readTaskCwd(task: ProjectTaskRef): string | null;
   /**
-   * 撤销一条尚无 CLI 事实的创建预留及其创建回执（worktree 创建失败后"放弃"或"不使用 worktree"，
-   * docs/git/worktree.md §3.5）。released = 已撤销；absent = 没有这一行；kept = 行已有 CLI 事实
-   * （会话已存在），不删除。
+   * Revokes a creation reservation that has no CLI facts yet, together with its creation receipt (abandon or "do not use worktree" after worktree creation fails,
+   * docs/git/worktree.md §3.5). released = revoked; absent = no such row; kept = the row already has CLI facts (the session exists) and is not deleted.
    */
   releaseReservedTask(input: { task: ProjectTaskRef }): "released" | "absent" | "kept";
   /**
-   * 只读：本 Host 上运行在指定受管 worktree 中的未删除任务（按 worktree_root 精确匹配），
-   * 用于管理弹窗的"使用它的任务"与删除前占用检查（docs/git/worktree.md §6.6.1）。
+   * Read-only: non-deleted tasks on this Host running in the given managed worktree (exact match on worktree_root),
+   * used by the management dialog's "tasks using it" and the pre-delete occupancy check (docs/git/worktree.md §6.6.1).
    */
   listTasksByWorktree(input: {
     worktreeRoot: string;
   }): Array<ProjectTaskRef & { projectId: string | null; title: string; archived: boolean }>;
 }
+
+/** A plain create always resolves its directories; a fork resolves null while its parent has no owner yet. */
+export type ReserveCreatedTaskResult<T extends ReserveCreatedTaskInput> = T extends {
+  parentTaskId: string;
+}
+  ? ProjectDirectories & { taskId: string }
+  : T extends {
+        forkOf: ProjectTaskRef;
+      }
+    ? ProjectDirectories | null
+    : ProjectDirectories & { taskId: string };
+
+/**
+ * A plain create names its project and directories. A fork names only its parent: the child takes over the parent's
+ * project, cwd and resolved directories, and a row that already has an owner is left unchanged. An unowned parent gives no claim (null).
+ */
+export type ReserveCreatedTaskInput =
+  | {
+      /** Without a taskId the Host allocates the session ID under creationCommand. */
+      task: Omit<ProjectTaskRef, "taskId"> & { taskId?: string };
+      projectId: string | null;
+      /** Creation identity receipt; does not own CLI command execution or the ACK decision. */
+      creationCommand?: { clientId: string; commandId: string };
+      /** Execution directories frozen by the Host; persisted on the first reservation and unchanged on retry. undefined means a plain create. */
+      additionalDirectories?: string[];
+      /** Managed worktree task cwd and worktree root (docs/git/worktree.md §6.6.1); both must be given together and only on the first reservation. */
+      cwd?: string;
+      worktreeRoot?: string;
+      /**
+       * Same-directory fork parent task ID (App Control fork reservation). When the parent runs in a managed worktree, the child row inherits
+       * the parent's cwd, worktree root and additional directories in the same transaction (docs/git/worktree.md §3.6).
+       */
+      forkedFromTaskId?: string;
+      forkOf?: undefined;
+    }
+  | {
+      task: ProjectTaskRef;
+      forkOf: ProjectTaskRef;
+      projectId?: undefined;
+      creationCommand?: undefined;
+      additionalDirectories?: undefined;
+    }
+  | {
+      /** Upstream 3.17.2 fork path: the child inherits the parent's project and directories when the ACK is handed over. */
+      task: ProjectTaskRef;
+      parentTaskId: string;
+      forkOf?: undefined;
+      projectId?: undefined;
+      creationCommand?: undefined;
+      additionalDirectories?: undefined;
+    };

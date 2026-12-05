@@ -1,8 +1,8 @@
 import { genUiModelContextSchema } from "../gen-ui/contract.js";
 import { conversationQuotesSchema } from "../conversationSelection.js";
 import { botGroupInputSourceSchema } from "../bots.js";
-// CLI admission 后的自包含输入事实。
-// queue / guide / runtime / transcript 只能携带同一个 intent，不允许各层重建字段。
+// Self-contained input facts after CLI admission.
+// Queue / guide / runtime / transcript must carry this same intent; individual layers must not rebuild its fields.
 import { z } from "zod";
 import { timestampSchema } from "./core.js";
 import { attachmentRefSchema } from "./attachment-ref.js";
@@ -12,9 +12,10 @@ import { submissionModeSchema } from "./submission.js";
 import { sharedContextRefSchema } from "./shared-context-ref.js";
 
 /**
- * 输入的结构化来源：插件、交互视图、会话或扩展代发时带上，落库后由卡片显示来源。
- * 缺省即用户亲自输入；会话与扩展来源由 Host 注入，不从正文推断，模型与工具不能设置。
- * 契约：apps/zcode-cli/docs/design/v2/conversation-input-source.md。
+ * Structured origin of user input: attached when a plugin UI, interactive view, session, or extension sends on the user's behalf;
+ * the stored card then shows the source. Absent means the user typed the input directly. Session and extension origins are injected
+ * by the Host and never inferred from the body text; models and tools cannot set them.
+ * Contract: apps/zcode-cli/docs/design/v2/conversation-input-source.md.
  */
 const pluginUiInputSourceSchema = z
   .object({
@@ -24,9 +25,11 @@ const pluginUiInputSourceSchema = z
   })
   .strict();
 /**
- * 扩展经 ctx.sessions.* 代发（docs/plugins/extension-host.md §17.8）。只由 Window Host 的扩展网关注入；
- * 旧 CLI 不认识它（sendText 整条拒绝、createSession.firstInput 静默剥掉），所以 Host 发送前必须确认
- * runtime/capabilities.extensionInputSource。pluginId 是扩展进程自报，只用于展示与归因。
+ * Sent by an extension through ctx.sessions.* (docs/plugins/extension-host.md §17.8). Injected only by
+ * the Window Host extension gateway. Older CLIs do not know it (sendText rejects the whole input,
+ * createSession.firstInput silently strips it), so the Host must check
+ * runtime/capabilities.extensionInputSource before sending. pluginId is self-reported by the extension
+ * process and is used only for display and attribution.
  */
 const extensionInputSourceSchema = z
   .object({
@@ -99,11 +102,11 @@ export const conversationInputIntentSchema = z
     sourceCommandId: z.string().min(1),
     queueItemId: z.string().min(1),
     clientId: z.string().min(1),
-    // compact 是可排队的维护意图；消费时走 compact lifecycle，不投影为 user row。
+    // compact is a queueable maintenance intent; when consumed, it follows the compact lifecycle and is not projected as a user row.
     kind: z.enum(["sendText", "sendGoalCommand", "compact"]),
     text: z.string(),
     attachments: z.array(attachmentRefSchema).default([]),
-    // optional 只服务旧 snapshot hydration；新 admission 必须填入完整 Submission。
+    // optional exists only for hydrating old snapshots; new admissions must include a complete Submission.
     modelSelection: modelSelectionSchema.optional(),
     mode: submissionModeSchema.optional(),
     planEnabled: z.boolean().optional(),

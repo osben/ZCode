@@ -34,14 +34,14 @@ export function isAutomationCreateLimitError(error: unknown): error is Automatio
 }
 
 export interface AutomationCreateContext {
-  /** 当前工具调用所在 runtime 的模型，由执行器注入，不来自模型输入。 */
+  /** Model for the runtime of the current tool call, injected by the executor rather than supplied in model input. */
   model?: string;
-  /** 当前工具调用所在 session；会话内 cron 后续触发复用该 session。 */
+  /** Session of the current tool call; later cron triggers reuse this session. */
   sessionId?: string;
 }
 
 export interface AutomationPauseInput {
-  /** 由执行器注入的本轮 automation 身份，不来自模型输入。 */
+  /** Automation identity for this run injected by the executor, not from model input. */
   id: string;
 }
 
@@ -50,6 +50,6 @@ export interface AutomationPort {
   update(input: CronUpdateInput): Promise<CronAutomation>;
   list(): Promise<CronAutomation[]>;
   delete(input: CronDeleteInput): Promise<boolean>;
-  /** 条件暂停：只有 active 且 enabled 的任务会转 paused；返回是否真的改变了状态。 */
+  /** Conditional pause: only active and enabled tasks become paused; returns whether the state actually changed. */
   pause(input: AutomationPauseInput): Promise<boolean>;
 }

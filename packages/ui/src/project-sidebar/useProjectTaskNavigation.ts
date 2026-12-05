@@ -16,7 +16,7 @@ import { onTaskNavigationCommitted } from "@/store/zcodeSessionStoreNavigation.j
 import { useTabStore, useTabStoreApi } from "@/store/TabStoreProvider.js";
 import { useRemoteWorkspaceConnectionGate } from "@/project-sidebar/useRemoteWorkspaceConnectionGate.js";
 
-/** 打开任务才绑定 workspace；列表 mutation 不借导航创建 scope。 */
+/** Only opening a task binds a workspace; list mutations must not create scopes via navigation. */
 export function useProjectTaskNavigation(
   props: ProjectSidebarProps,
   tree: ProjectTree,
@@ -52,12 +52,14 @@ export function useProjectTaskNavigation(
               .getWorkspaceState(props.workspacePath, activeWorkspaceIdentity ?? undefined)
           : undefined;
       const originFocus = readFocus();
+      // Child sessions are not top-level tree rows; their parent owns the workspace attachment.
+      const ownerTaskId = options?.parentTaskId ?? taskId;
       let selecting = false;
       let supersededByNavigation = false;
       const navigationObserver = onTaskNavigationCommitted(() => {
         if (!selecting) supersededByNavigation = true;
       });
-      // 同一目录内切换任务或新草稿也会使旧连接失效，不能仅比较 workspace 身份。
+      // Switching tasks or starting a new draft inside the same directory also invalidates the old connection, so comparing workspace identity alone is not enough.
       const isCurrent = () =>
         !options?.signal?.aborted &&
         !supersededByNavigation &&
@@ -67,11 +69,11 @@ export function useProjectTaskNavigation(
         readFocus()?.draftFocusVersion === originFocus?.draftFocusVersion &&
         (!identity ||
           latest.current.tree.tasks.some(
-            (task) => task.taskId === taskId && task.workspaceIdentity === identity,
+            (task) => task.taskId === ownerTaskId && task.workspaceIdentity === identity,
           ));
       const selectionResult = (): ProjectTaskNavigationResult => {
         const state = tabStore.getState();
-        // 原回调会在模型重建或远端 scope 不可用时拒绝选择；投递事件不能冒充实际打开。
+        // The original callback rejects the selection while the model rebuilds or the remote scope is unavailable; a delivered event must not pass for an actual open.
         return (state.activeWorkspaceIdentity || state.activeWorkspacePath) ===
           (identity || path) &&
           useZCodeSessionStore.getState().getWorkspaceState(path, identity).activeTaskId === taskId
@@ -82,7 +84,7 @@ export function useProjectTaskNavigation(
         if (options?.signal?.aborted) return cancelled;
         const task = tree.tasks.find(
           (item) =>
-            item.taskId === taskId &&
+            item.taskId === ownerTaskId &&
             (item.workspaceIdentity || item.workspacePath) === (identity || path),
         );
         if (props.webRemoteControlWorkspaceSwitcher) {
@@ -134,10 +136,10 @@ export function useProjectTaskNavigation(
             });
           }
         }
-        // 远端绑定会合法改变 workspace/focus；提交选择前只复验本请求的取消及代际。
+        // Remote binding may legitimately change workspace/focus; before committing the selection, only re-check this request's cancellation and generation.
         if (options?.signal?.aborted || sequence.current !== request || supersededByNavigation)
           return cancelled;
-        // 必须观察本次调用产生的完整导航提交；缓存 activeTaskId 可能仍属于已离开的草稿。
+        // Observe the full navigation commit produced by this call; the cached activeTaskId may still belong to a draft that was left.
         let committed = false;
         const subscription = onTaskNavigationCommitted((target) => {
           if (
@@ -150,7 +152,8 @@ export function useProjectTaskNavigation(
         });
         try {
           selecting = true;
-          await props.onSelectTask(path, taskId, identity, remoteSessionId, unreadAt);
+          // Child sessions carry their capability (side chat -> restricted commands) through to the shell.
+          await props.onSelectTask(path, taskId, identity, remoteSessionId, unreadAt, options);
           if (sequence.current !== request || options?.signal?.aborted) return cancelled;
           return committed
             ? selectionResult()
@@ -161,8 +164,8 @@ export function useProjectTaskNavigation(
       };
       return open()
         .catch((error): ProjectTaskNavigationResult => {
-          // Bug 原因：首连等待期间连点任务，被替代的旧点击会抛 navigation-cancelled，或与新点击共享
-          // 同一连接失败，每次都弹错误。被替代是用户的新意图，结果只由最新导航提示。
+          // Bug cause: clicking several tasks while the first connection is pending made superseded clicks throw navigation-cancelled, or share
+          // the new click's connection failure, surfacing an error every time. Superseding is the user's new intent; only the latest navigation reports the outcome.
           if (
             options?.signal?.aborted ||
             supersededByNavigation ||

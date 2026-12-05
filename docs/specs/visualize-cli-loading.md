@@ -1,70 +1,49 @@
-# Visualize 技能的 CLI 加载边界
+# Visualize Skill CLI Loading Boundary
 
-## 行为
+## Behavior
 
-内置 `visualize@zcode-plugins-official` 提供对话内交互视图，普通终端没有对应宿主。
-该插件保留内置，默认关闭。升级后首次读取旧配置时，将已保存的 visualize 启用值统一改为
-`false`，并在同一配置文件写入 `plugins.visualizeDefaultOffMigrated: true`。旧值的来源不可区分，
-因此此次迁移同时覆盖过去的默认开启和手动开启。迁移完成后，用户可以重新开启，后续启动保留新值。
+The built-in `visualize@zcode-plugins-official` provides in-conversation interactive views; a plain terminal has no matching host.
 
-```text
-读取用户 / 项目配置 → 尚未迁移且有旧开关 → 文件锁内重读 → 原子保存 false + 完成标记
-                   → 写入 / 锁失败      → warn + 该层内存关闭 → 继续合并和启动
-                   → 已迁移             → 沿用保存值
-用户重新开启       → 同一文件锁          → 原子保存 true + 完成标记 → 后续启动保持开启
-```
-
-配置文件是开关及迁移标记的唯一数据源，不新增 UI 开关或独立状态库。迁移只处理本次加载的用户、
-祖先项目和显式项目配置；未打开的项目在首次读取时迁移，不扫描磁盘。没有旧开关的配置不改写，
-沿用默认关闭；开关写入入口同时写完成标记，避免新用户首次开启又被当成旧配置关闭。
-不同配置层各自迁移，原有 workspace > user 优先级不变。并发迁移、重新开启及其他配置写入
-共用文件锁，锁内重读，迁移标记和开关一起原子落盘；迁移写入或文件锁失败时不记录成功，只输出一条包含配置路径和错误码的 warn；
-本次加载将失败配置层的 visualize 视为关闭，再参与原有优先级合并，不阻断 App 装配和插件、技能查询。
-较高层已重新开启的配置和 CLI 覆盖仍然有效；磁盘恢复可写后，下次加载再次尝试迁移。
-配置源只读取和发现一次；无待迁移项时直接合并，有待迁移项时只在文件锁内复核该文件，
-使用锁内观察到的开关更新该层。配置诊断只在最终合并入口输出一次。
-迁移在插件发现和新建 / 冷恢复会话装配前完成，桌面、手机及远端共用执行端的同一入口。
-已运行会话仍按原有重载时机生效，不改写历史提示、渲染能力或控件状态。
-
-非 `--stdio` 入口（TUI、`-p` / `--prompt` / `--target`、`skills list/inspect`）默认不注入
-该插件的技能根，模型可用技能目录和 Skill 正文加载使用同一份发现结果。
-即使 `-p` 使用 `--surface desktop` 模拟呈现面，也不自动启用该技能。
-
-`--stdio` 协议入口在创建 App 和扫描草稿技能目录时显式传入 `includeVisualize: true`。
-这是 bootstrap 内部装配选项，不是用户配置、环境变量或协议请求字段；缺省为关闭。
-它与 Desktop context 的 presentation surface 灰度独立，只允许协议端加载已启用的插件，不自动开启插件。
-用户禁用插件、禁用技能或卸载内置插件后仍然不可加载，不允许该选项覆盖用户配置。
-
-## 单一发现链路
+The plugin stays built in and is default off. On the first read of an old config after an upgrade, every saved visualize enable value is set to `false`, and `plugins.visualizeDefaultOffMigrated: true` is written into the same config file. The origin of the old value cannot be told apart, so the migration covers both a past default-on and a manual enable. After the migration the user can enable it again and later startups keep the new value.
 
 ```text
-普通 CLI ── includeVisualize 缺省 ──┐
-                                    ├─ 官方插件技能根过滤 → 技能发现 / Skill 加载
-协议宿主 ─ includeVisualize=true ───┘                       ├─ 主会话目录
-                                                           └─ workflow child 继承
-协议草稿目录 ─ includeVisualize=true → 同一过滤规则 → 引用目录
+read user / project config -> not yet migrated and has an old switch -> re-read under file lock -> atomic save false + done marker
+                           -> write / lock failure                   -> warn + this layer is off in memory -> continue merge and startup
+                           -> already migrated                       -> keep the saved value
+user enables again         -> same file lock                         -> atomic save true + done marker -> later startups stay on
 ```
 
-只按官方插件 identity 过滤，保留其他插件和用户/项目自定义的同名技能。
-插件市场目录、缓存 seed、安装记录不变；`plugins list` 仍可管理该插件。
-过滤在 App 启动解析插件技能根时完成，主会话与 workflow child 使用同一份结果；
-普通 subagent 继续继承父会话技能端口。恢复会话同样按当前启动入口重新装配。
+The config file is the single source of the switch and the migration marker; no UI switch or separate state store is added. Migration handles only the user, ancestor project and explicit project configs loaded this time; a project that is not open migrates on its first read, with no disk scan. A config with no old switch is not rewritten and keeps the default off; the switch-writing entry also writes the done marker, so a new user's first enable is not treated as an old config and turned off again. Each config layer migrates by itself, and the original workspace > user priority is unchanged. Concurrent migration, re-enable and other config writes share the file lock and re-read under it, and the migration marker and the switch land atomically together; when the migration write or file lock fails, success is not recorded, only one warn with the config path and error code is output, and this load treats visualize of the failed layer as off before the original priority merge, without blocking App assembly and plugin or skill queries. A higher layer that has already re-enabled it and the CLI override stay effective; once the disk is writable again the next load tries the migration again. Config sources are read and discovered once; with nothing to migrate they are merged directly, and with items to migrate only that file is re-checked under the file lock and the layer is updated with the switch observed under the lock. Config diagnostics are output once at the final merge entry. The migration completes before plugin discovery and before new / cold-resume session assembly, through the same entry of the execution side shared by desktop, mobile and remote. A running session takes effect at its original reload time and does not rewrite history prompts, rendering capability or control state.
 
-Desktop 本地和附着的 SSH/WSL/Docker workspace 继续走 stdio 协议；手机 `/remote`
-复用同一个 shared host。此变更不改 workspace identity、owner/lease、队列、事件流、
-snapshot 或恢复逻辑；桌面 continuous 与手机 replayable 边界保持不变。
+1. Non-`--stdio` entries (TUI, `-p` / `--prompt` / `--target`, `skills list/inspect`) do not inject this plugin's skill root by default. The skill catalog available to the model and Skill body loading use the same discovery result. Even `-p` with `--surface desktop` (simulated presentation surface) does not auto-enable the skill.
+2. The `--stdio` protocol entry passes `includeVisualize: true` explicitly when creating the App and scanning the draft skill directory. This is an internal bootstrap assembly option, not a user config, environment variable or protocol request field; the default is off. It is independent of the Desktop context presentation-surface gray rollout and only lets the protocol side load an enabled plugin and never enables it automatically.
+3. A user-disabled plugin, a disabled skill, or an uninstalled built-in plugin stays unloadable; the option never overrides user config.
 
-## 验证
+## Single Discovery Chain
 
-- 默认/显式关闭时，正式技能目录没有内置 visualize，按名称和限定名加载均报不存在。
-- 插件默认关闭时，协议入口也不发现技能、不注入 Gen UI 上下文；显式启用时可发现并读取完整技能。
-- 主会话启动和 workflow child 共享过滤后的根，其他内置技能保持可用。
-- 插件启用时协议 App 装配与草稿目录都保留 visualize；普通项目同名技能不受影响。
-- 构建实际 CLI，验证非 stdio 的 list/inspect 和 stdio 的技能目录请求。
-- 没有修改 Renderer 交互和协议 schema；用 CLI/协议集成验证加载边界，无新增 UI E2E。
-- 升级前的用户级、项目级 `true` 均关闭一次；重新开启后重复加载及并发启动不会再次关闭。
-- 缺失配置不创建文件，迁移保留其他插件及未知字段；写入失败不产生完成标记。
+```text
+plain CLI ── includeVisualize default ──┐
+                                        ├─ official-plugin skill root filter → skill discovery / Skill loading
+protocol host ─ includeVisualize=true ──┘                       ├─ main session catalog
+                                                               └─ workflow child inherits
+protocol draft directory ─ includeVisualize=true → same filter rule → referenced catalog
+```
 
-- 只读项目目录下技能发现成功，visualize 关闭且原文件不变；锁超时和原子写入失败同样降级。
-- 降级只影响失败的配置层；高优先级已迁移配置和 CLI 覆盖保持有效。
-- 无迁移时每个配置文件只加载一次，配置诊断每次调用只记录一次。
+- Filtering is by official plugin identity only; other plugins and same-named user/project skills are kept.
+- Plugin marketplace catalog, cache seed and install records are unchanged; `plugins list` can still manage the plugin.
+- Filtering happens when App startup resolves plugin skill roots; the main session and workflow children use the same result, and ordinary subagents keep inheriting the parent session's skill port. A resumed session is reassembled by the current startup entry.
+- Desktop local and attached SSH/WSL/Docker workspaces keep using the stdio protocol; mobile `/remote` reuses the same shared host. Workspace identity, owner/lease, queue, event stream, snapshot and recovery are unchanged; the desktop continuous and mobile replayable boundaries are unchanged.
+
+## Verification
+
+- With the default or explicit off, the official skill catalog has no built-in visualize and loading by name or qualified name reports not found.
+- With the plugin default off, the protocol entry also neither discovers the skill nor injects Gen UI context; when explicitly enabled, the full skill is discoverable and readable.
+- Main-session startup and workflow children share the filtered root; other built-in skills stay available.
+- With the plugin enabled, the protocol App assembly and the draft directory both keep visualize; same-named ordinary project skills are unaffected.
+- Pre-upgrade user-level and project-level `true` are turned off once; after re-enabling, repeated loads and concurrent startups do not turn it off again.
+- A missing config creates no file; the migration keeps other plugins and unknown fields; a failed write produces no done marker.
+- Under a read-only project directory skill discovery succeeds, visualize is off and the original file is unchanged; a lock timeout and an atomic write failure degrade the same way.
+- Degradation affects only the failed config layer; an already migrated higher-priority config and the CLI override stay effective.
+- With no migration, each config file is loaded once and config diagnostics are recorded once per call.
+- Build the real CLI and verify non-stdio list/inspect and the stdio skill-catalog request.
+- No Renderer interaction or protocol schema change; the loading boundary is verified by CLI/protocol integration, with no new UI E2E.

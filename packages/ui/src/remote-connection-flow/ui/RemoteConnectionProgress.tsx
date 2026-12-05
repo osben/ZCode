@@ -32,8 +32,8 @@ export function usePublishRemoteConnectionProgress(progress: RemoteConnectionPro
 }
 
 /**
- * 后台连接进度的唯一摘要：进度块与设置页设备行共用，避免两处各算一份阶段和百分比。
- * waiting 只在连接仍在进行且没有失败时成立，表示流程停下来等用户补充信息或确认。
+ * The single summary of background connection progress, shared by the progress block and the settings device row so phases and percent are computed once.
+ * waiting holds only while the connection is still in progress without a failure, meaning the flow stopped to wait for user input or confirmation.
  */
 export function summarizeRemoteConnectionProgress(
   progress: Pick<
@@ -42,7 +42,7 @@ export function summarizeRemoteConnectionProgress(
   >,
 ) {
   const phases = resolveRemoteConnectionPhases(progress.logs, {
-    includeWorkspace: Boolean(progress.workspacePath),
+    includeWorkspace: progress.workspacePath !== undefined,
   });
   const active =
     phases.find((phase) => phase.status === "active" || phase.status === "failed") ?? phases[0]!;

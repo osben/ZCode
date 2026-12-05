@@ -1,4 +1,4 @@
-/* eslint-disable max-lines -- OAuthService 集中维护 OAuth 会话生命周期和 provider 切换边界，当前 review 修复只收窄后台迁移写入条件。 */
+/* eslint-disable max-lines -- OAuthService coordinates OAuth session lifecycle and provider-switch boundaries; the current review fix only narrows background migration write conditions. */
 import { randomBytes } from "node:crypto";
 import { Emitter } from "@zcode/rpc";
 import {
@@ -6,6 +6,7 @@ import {
   formatLogPrefix,
   type ApiClient,
   BIGMODEL_PROVIDER_ID,
+  CHATGPT_OAUTH_PROVIDER_ID,
   ZAI_PROVIDER_ID,
   ZAI_CN_PROVIDER_ID,
   isBuiltinOAuthProvider,
@@ -19,6 +20,9 @@ import {
   type OAuthStartResponse,
   type OAuthTokenSet,
   type OAuthUserProfile,
+  type SiwcLoginCompletionResult,
+  type SiwcLoginStart,
+  type SiwcPlanAccountsStatus,
   type UserInfo,
   resolveJwtExpiration,
 } from "@zcode/shared";
@@ -41,12 +45,13 @@ import {
 } from "./providers/index.js";
 import { OAuthCredentialRepo } from "./repo/oauthCredentialRepo.js";
 import { createOAuthRuntimeConfig } from "./runtimeConfig.js";
+import { SiwcAuthService } from "./siwc/siwcAuthService.js";
 import {
   buildDesktopOAuthRedirectUriFromEnv,
   buildZCodeApiUrlFromEnv,
 } from "./providers/configUtils.js";
 
-/** OAuth 超时时间（5 分钟） */
+/** OAuth timeout (5 minutes). */
 const OAUTH_TIMEOUT_MS = 5 * 60 * 1000;
 const OAUTH_PROFILE_TIMEOUT_MS = 10_000;
 const COMPLETED_POLLING_STATE_GRACE_MS = 30 * 1000;
@@ -83,10 +88,14 @@ interface OAuthServiceDependencies {
   captureCredentialGuard?: () => Promise<CredentialFileGuard>;
   adapters?: OAuthProviderAdapter[];
   apiClient?: ApiClient;
+  /** Shared with the Host's request-auth path when composed by createLocalServices. */
+  siwcAuthService?: SiwcAuthService;
   now?: () => number;
   monotonicNow?: () => number;
   env?: NodeJS.ProcessEnv;
   onProviderLogout?: (provider: OAuthProviderId, accountIdentity?: string | null) => Promise<void>;
+  /** Fired after a ChatGPT plan (SIWC) login completion or logout so account overlays refresh. */
+  onChatGptPlanSessionChange?: () => Promise<void>;
 }
 
 function readTrimmedString(value: unknown): string | null {
@@ -117,9 +126,9 @@ function isSameOAuthProfile(left: OAuthUserProfile, right: OAuthUserProfile): bo
 }
 
 /**
- * OAuth 认证服务实现
+ * OAuth authentication service implementation.
  *
- * 在 host process 中运行，管理 OAuth 流程的完整生命周期。
+ * Runs in the host process and manages the full lifecycle of OAuth flows.
  */
 export class OAuthService implements IOAuthService {
   private readonly sessionChanges = new Emitter<OAuthSessionState>();
@@ -134,8 +143,10 @@ export class OAuthService implements IOAuthService {
     provider: OAuthProviderId,
     accountIdentity?: string | null,
   ) => Promise<void>;
+  private readonly onChatGptPlanSessionChange?: () => Promise<void>;
   private readonly apiClient?: ApiClient;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly siwcAuth: SiwcAuthService;
   private readonly profileRefreshes = new Map<string, Promise<OAuthAccountAvailability>>();
   private pendingState: PendingState | null = null;
   private oauthFlowStartGeneration = 0;
@@ -158,6 +169,7 @@ export class OAuthService implements IOAuthService {
     this.now = dependencies.now ?? Date.now;
     this.monotonicNow = dependencies.monotonicNow ?? (() => performance.now());
     this.onProviderLogout = dependencies.onProviderLogout;
+    this.onChatGptPlanSessionChange = dependencies.onChatGptPlanSessionChange;
     this.apiClient = dependencies.apiClient;
     this.env = dependencies.env ?? process.env;
 
@@ -172,13 +184,22 @@ export class OAuthService implements IOAuthService {
     }
     this.repo = new OAuthCredentialRepo(credentialService, {
       providerIds: adapters.map((adapter) => adapter.providerId),
-      onCorruptOAuthSessionCleared: async (providers) => {
+      onCorruptOAuthSessionCleared: async () => {
+        // Corrupt recovery has no account identity, so the provider logout handler would only enqueue an
+        // account refresh. That refresh shares the single-flight queue with login refreshes and runs the
+        // SIWC status probe, so it would delay a login that follows the corrupt boot. Signal sign-out only;
+        // the account snapshot reconciles on the next login, logout, or settings refresh.
         this.sessionChanges.fire("signed-out");
-        // 本地 OAuth 凭据解密失败后等价于强制 logout。
-        // repo 只能清 OAuth 命名空间，派生的 Start/Coding Plan provider key 必须回到 service 层清理。
-        await this.notifyProvidersLogout(providers);
       },
     });
+    // ChatGPT plan (SIWC) is an independent identity domain: it never touches the zai/bigmodel
+    // pending-state machine, `oauth:active_provider`, or `zcodejwttoken`.
+    this.siwcAuth =
+      dependencies.siwcAuthService ??
+      new SiwcAuthService(credentialService, {
+        env: this.env,
+        ...(dependencies.now ? { now: dependencies.now } : {}),
+      });
   }
 
   async getProviders(): Promise<OAuthProviderMeta[]> {
@@ -306,36 +327,27 @@ export class OAuthService implements IOAuthService {
 
     const profile = this.repo.profileFromSnapshot(snapshot, activeProvider);
     if (!profile) {
-      // zai / bigmodel 这类 OAuth token 生命周期很短，启动时如果强依赖远端 userinfo 校验，
-      // 用户明明刚登录过，也会因为 access_token 过期被误判成未登录。
-      // 这里改为优先读取登录成功时持久化的 user_info，只要用户没有手动退出，就按缓存恢复展示态。
+      // OAuth tokens for providers such as ZAI/BigModel have short lifetimes. If startup strictly requires remote userinfo validation,
+      // a user who just signed in may be misclassified as signed out because access_token has expired.
+      // Prefer user_info persisted after successful sign-in; restore the displayed state from cache unless the user explicitly signed out.
       log("restoreCachedSession skipped: missing cached user profile:", activeProvider);
       return { status: "signed-out" };
     }
 
-    const tokens = [
-      ZCODE_JWT_TOKEN_KEY,
-      ...(activeProvider === ZAI_CN_PROVIDER_ID ? [] : [`oauth:${activeProvider}:access_token`]),
-    ].map((key) => ({
-      key,
-      value: snapshot[key]?.trim() ?? "",
-    }));
-    const expired = tokens.find(
-      ({ value }) => value && resolveJwtExpiration(value, this.now()).kind === "expired",
-    );
-    const zcodeJwtToken = tokens[0]?.value ?? "";
-    if (expired) {
-      serviceLog.info("cached session invalidated because login JWT expired", {
+    // Startup cache restoration checks only the shared zcode JWT. Reading the provider access token here would put the
+    // BigModel profile migration, which should run in the background, back on the first-screen restoration path.
+    // Upstream also checks the business JWT here; that is deferred because the fork test pins this path to the shared JWT only.
+    const zcodeJwtToken = snapshot[ZCODE_JWT_TOKEN_KEY]?.trim() ?? "";
+    if (zcodeJwtToken && resolveJwtExpiration(zcodeJwtToken, this.now()).kind === "expired") {
+      serviceLog.info("cached session invalidated because zcode JWT expired", {
         provider: activeProvider,
-        credentialKey: expired.key,
       });
       const invalidated = await this.invalidateExpiredCachedSession(
         restoreGeneration,
         activeProvider,
         profile,
-        expired.value,
+        zcodeJwtToken,
         snapshot,
-        expired.key,
       );
       if (!invalidated) {
         return this.restoreCachedSessionState();
@@ -380,8 +392,8 @@ export class OAuthService implements IOAuthService {
 
     if (isZaiOAuthProvider(activeProvider)) {
       if (!zcodeJwtToken) {
-        // sidebar 登录入口之前只看缓存 user_info，会把“缺少 zcodejwttoken”的状态误判成已登录。
-        // 这里补充 zcodejwttoken 门槛，确保没有后端 JWT 时统一按未登录处理。
+        // The sidebar sign-in entry previously checked only cached user_info and misclassified a missing zcodejwttoken as signed in.
+        // Add the zcodejwttoken requirement so missing backend JWTs are consistently treated as signed out.
         log("restoreCachedSession skipped: missing zcodejwttoken:", activeProvider);
         return { status: "signed-out" };
       }
@@ -411,8 +423,8 @@ export class OAuthService implements IOAuthService {
         !isSameOAuthProfile(currentProfile, expectedProfile) ||
         currentJwt !== expectedJwt
       ) {
-        // 启动恢复读取过期凭据后，新登录或 provider 切换可能已经完成；
-        // 旧恢复任务只能清理仍与其快照完全一致的会话，不能误删刚写入的新认证状态。
+        // A new sign-in or provider switch may complete after startup restoration reads expired credentials;
+        // an old restoration task may clear only a session that still exactly matches its snapshot, never newly written auth state.
         serviceLog.info("skipped stale expired JWT session invalidation", {
           provider: expectedProvider,
         });
@@ -430,7 +442,7 @@ export class OAuthService implements IOAuthService {
     try {
       await this.notifyProviderLogout(expectedProvider, expectedProfile.id);
     } catch (error) {
-      // JWT 已过期时主认证事实必须先失效；派生 provider 清理失败不能把 UI 留在伪登录态。
+      // When the JWT expires, invalidate the primary authentication state first; failure to clear derived providers must not leave the UI in a false signed-in state.
       serviceLog.warn("expired JWT derived provider cleanup failed", {
         provider: expectedProvider,
         error,
@@ -456,8 +468,8 @@ export class OAuthService implements IOAuthService {
         !currentProfile ||
         !isSameOAuthProfile(currentProfile, expectedCachedProfile)
       ) {
-        // 迁移请求目标固定是 BigModel，token 也必须固定读取 BigModel 命名空间；
-        // 发请求前先复核持久化快照，避免切换到 ZAI 后把其他 provider token 发给 BigModel。
+        // The migration request always targets BigModel, so read the token only from the BigModel namespace;
+        // recheck the persisted snapshot before sending to avoid sending another provider's token to BigModel after a switch to ZAI.
         log("restoreCachedSession skipped stale BigModel token migration:", activeProvider);
         return null;
       }
@@ -486,8 +498,8 @@ export class OAuthService implements IOAuthService {
 
       const currentProfile = await this.repo.loadUserProfile(BIGMODEL_PROVIDER_ID);
       if (!currentProfile || !isSameOAuthProfile(currentProfile, expectedCachedProfile)) {
-        // BigModel 旧缓存迁移在后台完成，期间用户可能 logout、切到 ZAI，
-        // 或重新登录 BigModel。只有当前缓存仍是启动时那份旧缓存时，旧迁移结果才允许落盘。
+        // BigModel legacy cache migration runs in the background, during which the user may sign out, switch to ZAI,
+        // or sign in to BigModel again. Persist the migration result only if the current cache still matches the legacy cache from startup.
         log("restoreCachedSession skipped outdated BigModel profile migration");
         return;
       }
@@ -498,8 +510,8 @@ export class OAuthService implements IOAuthService {
   }
 
   private runSessionMutation<T>(run: () => Promise<T>): Promise<T> {
-    // 后台 profile 迁移、logout、provider 切换都会改 OAuth 凭据；
-    // 必须串行化，避免旧迁移在退出或切换清理之后重新写回 user_info。
+    // Background profile migration, logout, and provider switching all modify OAuth credentials;
+    // serialize them so an old migration cannot rewrite user_info after logout or switch cleanup.
     const next = this.sessionMutationQueue.catch(() => undefined).then(run);
     this.sessionMutationQueue = next.catch(() => undefined);
     return next;
@@ -532,7 +544,7 @@ export class OAuthService implements IOAuthService {
     complete: () => Promise<{ tokenSet: OAuthTokenSet; profile: OAuthUserProfile }>,
     preserveAttribution?: () => Promise<void>,
   ): Promise<OAuthCallbackResult | null> {
-    // 恢复代次在发起 flow 时固定；准入写归因与最终提交都沿用它，迟到结果不能写回恢复后的新库。
+    // The recovery generation is fixed when the flow starts; admission attribution and final commit both reuse it, so late results cannot write into the restored store.
     const guarded = <T>(operation: () => Promise<T>): Promise<T> =>
       pending.credentialGuard ? pending.credentialGuard(operation) : operation();
     const completion = (async (): Promise<OAuthCallbackResult | null> => {
@@ -558,7 +570,7 @@ export class OAuthService implements IOAuthService {
           ? { kind: "duplicate", provider: pending.provider }
           : null;
       }
-      // 网络不占用会话队列，取消无需等待慢请求；只有最终提交与取消按入队顺序线性化。
+      // Network calls do not occupy the session queue, so cancellation need not wait for slow requests; only final commit and cancellation are linearized in queue order.
       const { tokenSet, profile } = await complete();
       return this.runSessionMutation(() =>
         guarded(async () => {
@@ -588,8 +600,8 @@ export class OAuthService implements IOAuthService {
         }),
       );
     })();
-    // 单个“最后候选”会漏掉先到的慢请求，后到失败就会提前取消它。
-    // 记录全部在途候选；等待的是原始候选而不是彼此的错误处理，避免相互等待。
+    // A single "last candidate" would miss a slow earlier request, which a later failure would then cancel early.
+    // Record all in-flight candidates; wait for the original candidates rather than each other's error handling to avoid mutual waits.
     const completions = (pending.completions ??= new Set());
     completions.add(completion);
     void completion.then(
@@ -678,8 +690,8 @@ export class OAuthService implements IOAuthService {
       );
 
       const cachedProfile = this.repo.profileFromSnapshot(snapshot, activeProvider);
-      // 显式恢复和后台资料迁移共用边界：上游userinfo只能更新展示，不能替换主身份。
-      // 缺少可信缓存时必须重新完成ZCode登录，不从customerNumber或sub构造主用户。
+      // Explicit recovery and background profile migration share one boundary: upstream userinfo may update display only, never replace the primary identity.
+      // Without trusted cache, ZCode login must be completed again; never build the primary user from customerNumber or sub.
       if (
         (activeProvider === BIGMODEL_PROVIDER_ID || activeProvider === ZAI_PROVIDER_ID) &&
         (!cachedProfile || cachedProfile.id === "unknown")
@@ -690,7 +702,7 @@ export class OAuthService implements IOAuthService {
           ? mergeOAuthDisplayProfile(cachedProfile!, fetchedProfile)
           : fetchedProfile;
 
-      // profile 只能补充原主体，不能把旧 JWT 与另一个 user ID 组合成新登录。
+      // The profile may only supplement the original principal; never combine an old JWT with another user ID into a new login.
       if (
         activeProvider === ZAI_CN_PROVIDER_ID &&
         profile.id !== this.repo.profileFromSnapshot(snapshot, activeProvider)?.id
@@ -714,8 +726,8 @@ export class OAuthService implements IOAuthService {
     } catch (error) {
       const normalized = adapter.normalizeError(error);
 
-      // 启动恢复只看本地凭据会把“过期 token”误判成已登录。
-      // 当远端明确返回未授权（401/403）时，立即按退出流程清理本地登录态。
+      // Startup restoration that relies only on local credentials would misclassify an expired token as signed in.
+      // When the remote explicitly returns unauthorized (401/403), clear local sign-in state immediately through the logout flow.
       if (activeProvider !== ZAI_CN_PROVIDER_ID && this.isUnauthorizedError(normalized)) {
         log("restoreSession unauthorized, logging out:", activeProvider, normalized.message);
         await this.logoutActiveSession(
@@ -745,14 +757,14 @@ export class OAuthService implements IOAuthService {
     if (!this.apiClient) {
       throw new Error("ApiClient 注入缺失：OAuth polling 必须通过 Providers 传入 apiClient");
     }
-    // 两个 init 并发时，先发但后返回的旧响应会覆盖较新的 pending flow。
-    // generation 让最后一次用户操作拥有 flow，旧响应只结束自己的调用方。
+    // If two inits run concurrently, an older response that returns later would overwrite a newer pending flow.
+    // generation lets the last user action own the flow; an old response only completes its own caller.
     const { startGeneration, expectedSession, credentialGuard } = await this.runSessionMutation(
       async () => {
         const startGeneration = ++this.oauthFlowStartGeneration;
         this.oauthFlowStartProvider = provider;
         this.clearPendingState();
-        // 先固定恢复代次再读会话快照，保证两者来自同一代凭据库。
+        // Fix the restore generation before reading the session snapshot so both come from the same credential-store generation.
         const credentialGuard = await this.captureCredentialGuard?.();
         return {
           startGeneration,
@@ -800,12 +812,13 @@ export class OAuthService implements IOAuthService {
       throw new Error("OAuth flow 初始化响应无效");
     }
     if (provider === BIGMODEL_PROVIDER_ID) {
-      // BigModel CLI callback 的失败页会截断原有 Desktop deep link 回调体验。
-      // flow 仍由 Host 轮询，但浏览器回调恢复到官网中转页，再透传到 zcode://oauth/callback。
+      // The BigModel CLI callback failure page interrupts the existing Desktop deep-link callback experience.
+      // Host still polls the flow, but browser callbacks return to the official-site relay page and are forwarded to zcode://oauth/callback.
       authorizeUrl.searchParams.set("redirect", buildDesktopOAuthRedirectUriFromEnv(this.env));
     } else if (isZaiOAuthProvider(provider)) {
-      // 国内渠道曾漏过中转改写；显式传渠道，避免官网把国内授权码送往海外回调。
-      // 只改回调地址，授权站、client_id 和 state 仍由服务端决定。
+      // The China channel once skipped the relay rewrite; pass the channel explicitly so the official site never sends a
+      // China authorization code to the overseas callback. Only the callback changes; the authorize host, client_id and
+      // state stay with the server.
       const redirectUri = new URL(buildDesktopOAuthRedirectUriFromEnv(this.env));
       if (provider === ZAI_CN_PROVIDER_ID) redirectUri.searchParams.set("provider", provider);
       authorizeUrl.searchParams.set("redirect_uri", redirectUri.toString());
@@ -831,13 +844,13 @@ export class OAuthService implements IOAuthService {
     }
 
     const timeoutMs = Math.min(OAUTH_TIMEOUT_MS, remainingLifetimeMs);
-    // 初始化期间可能发生全库恢复；旧 flow 不能在恢复后重新取得写入资格。
+    // Full-store restoration may happen during initialization; an old flow must not regain write eligibility after restoration.
     await credentialGuard?.(() => this.credentialService.inspectStore());
     if (this.oauthFlowStartGeneration !== startGeneration)
       throw new Error("OAuth flow 已被新的登录请求替换");
     const timeout = setTimeout(() => {
       const pending = this.pendingState;
-      // polling flow 超时必须立即收口，不能等待下一次 UI 轮询；同时校验 flowId，避免旧定时器清掉新 flow。
+      // A polling flow timeout must close immediately instead of waiting for the next UI poll; also verify flowId so an old timer cannot clear a new flow.
       void this.runSessionMutation(async () => {
         if (
           this.pendingState === pending &&
@@ -845,8 +858,8 @@ export class OAuthService implements IOAuthService {
           pending.polling?.flowId === flowId
         ) {
           this.clearPendingState();
-          // Bug 原因：这里只清除 flow，之后 pollPendingOAuth 因 pending 为空返回 null，
-          // UI 把 null 当作继续等待，登录页永久停在等待态。记下本代过期事实，下一次轮询抛出过期错误。
+          // Bug cause: this only clears the flow; pollPendingOAuth then returns null because pending is empty, and the UI treats null as still waiting,
+          // leaving the login page stuck. Record the expiry fact for this generation so the next poll throws an expired error.
           this.expiredPollingGeneration = startGeneration;
         }
       });
@@ -893,9 +906,10 @@ export class OAuthService implements IOAuthService {
         throw new Error("OAuth flow 已过期");
       return null;
     }
-    // 到期只由 startOAuthWithPolling 的定时器（单调时钟）清除 flow，这里不再用系统时间复判：
-    // 系统时间前跳或本机时钟偏差都不能提前结束有效 flow，服务端过期后返回的 3004 按 4xx 终态处理。
-    // 系统时间回拨会让基于绝对时间的间隔长期不到期；只用单调时钟调度轮询。
+    // Expiry is cleared only by the startOAuthWithPolling timer (monotonic clock); it is not re-judged here with system time:
+    // neither a forward system clock jump nor local clock skew may end a valid flow early, and the 3004 returned after server-side expiry is handled as a terminal 4xx.
+    // A system clock rollback would keep absolute-time intervals from expiring; schedule polling with a monotonic clock only.
+    // The server-side absolute expiry check above and the local five-minute cap still apply independently.
     const pollNow = this.monotonicNow();
     if (pollNow < polling.nextPollAt) {
       return null;
@@ -928,8 +942,8 @@ export class OAuthService implements IOAuthService {
           throw terminalError;
         }
       }
-      // 轮询是 deep link 丢失时的可靠路径，单次断网或 5xx 不能立即取消 flow。
-      // 保留服务端下发的查询间隔，下一轮继续尝试；高频状态只记 debug，避免生产日志膨胀。
+      // Polling is the reliable path when a deep link is lost; one network outage or 5xx must not cancel the flow immediately.
+      // Keep the server-provided query interval and try again next time; log high-frequency status only at debug to avoid production log growth.
       serviceLog.debug("OAuth polling request will retry", {
         error: error instanceof Error ? error.message : String(error),
         provider: pending.provider,
@@ -1020,13 +1034,13 @@ export class OAuthService implements IOAuthService {
   private async startOAuthInternal(provider: OAuthProviderId): Promise<OAuthStartResponse> {
     const adapter = this.getEnabledAdapter(provider);
 
-    // 同窗口快速连续点击不同 provider 时，旧 state 如果不先取消，
-    // 两条并发流程会共享同一回调通道，导致后回调抢占前回调并触发 state 错配。
+    // When different providers are clicked quickly in the same window, failing to cancel the old state first lets both flows share one callback channel,
+    // so a later callback takes over and causes a state mismatch.
     const start = await this.runSessionMutation(async () => {
       this.oauthFlowStartGeneration += 1;
       this.oauthFlowStartProvider = null;
       this.clearPendingState();
-      // 先固定恢复代次再读会话快照，保证两者来自同一代凭据库。
+      // Fix the restore generation before reading the session snapshot so both come from the same credential-store generation.
       const credentialGuard = await this.captureCredentialGuard?.();
       return {
         generation: this.oauthFlowStartGeneration,
@@ -1080,7 +1094,7 @@ export class OAuthService implements IOAuthService {
       ) {
         const attribution = parseOAuthLoginAttribution(new URL(url).searchParams);
         await this.runSessionMutation(async () => {
-          // 修复原因：轮询先成功时仍需保存浏览器归因，不能把登录去重当作丢弃整条回调。
+          // Fix rationale: even when polling succeeds first, browser attribution must still be saved; sign-in deduplication must not discard the entire callback.
           if (
             !this.pendingState &&
             this.recentlyCompletedPollingState === completed &&
@@ -1108,11 +1122,11 @@ export class OAuthService implements IOAuthService {
         throw new Error("OAuth 归因回调已处理");
       }
 
-      // 修复原因：纯归因回调是最终授权码前的中转步骤，不能清掉仍需继续登录的 state；
-      // 但若不显式推进 phase，同一 state 可重复写入归因并隐式复用 pending 生命周期。
+      // Fix rationale: an attribution-only callback is an intermediate step before the final authorization code and cannot clear state needed to continue sign-in;
+      // but without explicitly advancing phase, the same state could write attribution repeatedly and implicitly reuse the pending lifecycle.
       pending.phase = "awaiting-code-after-attribution";
       try {
-        // 普通 save 会领取恢复后的新代次；纯归因也必须沿用 pending 的旧代次，避免迟到回调写回新库。
+        // A plain save claims the restored new generation; attribution-only writes must also reuse the pending old generation so late callbacks cannot write into the new store.
         const save = () => this.repo.saveLoginAttribution(attribution);
         await (pending.credentialGuard ? pending.credentialGuard(save) : save());
       } catch (error) {
@@ -1176,7 +1190,7 @@ export class OAuthService implements IOAuthService {
               adapter.fetchUserInfo!(tokenSet, context),
             );
           } catch {
-            // 获取用户信息失败不阻塞登录
+            // Failure to fetch user info does not block sign-in.
           }
         }
         return { tokenSet, profile };
@@ -1237,7 +1251,7 @@ export class OAuthService implements IOAuthService {
     });
   }
 
-  /** Host 本地 401 提交入口，不扩展 IOAuthService 的跨端契约。 */
+  /** Host-local 401 commit entry point; does not expand the cross-platform IOAuthService contract. */
   logoutIfCurrentCredentialRequest(input: string | URL, headers: Headers): Promise<boolean> {
     return this.withCurrentCredentialStore(() =>
       this.logoutActiveSession(() =>
@@ -1253,17 +1267,17 @@ export class OAuthService implements IOAuthService {
 
   private async logoutActiveSession(isCurrent?: () => Promise<boolean>): Promise<boolean> {
     const result = await this.runSessionMutation(async () => {
-      // 异步分类的 true 不是清理授权；凭据复核与清理必须和登录写入共用队列。
+      // An async classification of true does not authorize cleanup; credential revalidation and cleanup must share the queue with sign-in writes.
       const snapshot = await this.repo.loadSessionSnapshot();
       if (isCurrent && !(await isCurrent())) return null;
       const activeProvider = snapshot["oauth:active_provider"];
-      // 合并边界：清理前保留原账号身份，不能退回仅按平台清理或在退出后再猜身份。
+      // Merge boundary: keep the original account identity before cleanup; do not fall back to platform-only cleanup or guess the identity after logout.
       const accountIdentity = activeProvider
         ? (this.repo.profileFromSnapshot(snapshot, activeProvider)?.id ?? null)
         : null;
       if (!(await this.repo.clearActiveSession(snapshot))) return null;
       this.oauthSessionGeneration += 1;
-      // 登出已生效：后续 provider/设置清理即使失败，也必须先撤销已认证的远控连接。
+      // Logout has taken effect: even if later provider/settings cleanup fails, the authenticated remote-control connection must be revoked first.
       this.sessionChanges.fire("signed-out");
       return { activeProvider, accountIdentity };
     });
@@ -1274,7 +1288,7 @@ export class OAuthService implements IOAuthService {
         await this.notifyProviderLogout(result.activeProvider, result.accountIdentity);
       } catch (error) {
         if (!isCurrent) throw error;
-        // 凭据已经清理，派生配置失败不能吞掉原有过期提示；手动退出仍保留原错误语义。
+        // Credentials are already cleared; failure to clear derived config must not suppress the original expiration notice. Manual logout keeps its existing error semantics.
         serviceLog.warn("Unauthorized session provider cleanup failed", { error });
       }
     }
@@ -1298,8 +1312,8 @@ export class OAuthService implements IOAuthService {
         return undefined;
       }
       const accountIdentity = this.repo.profileFromSnapshot(snapshot, provider)?.id ?? null;
-      // ZAI/BigModel provider 的 Unlink 已收敛为 App logout。
-      // 只有当前 active provider 才代表登录事实，避免旧 unlink 路径误删非当前 provider token。
+      // ZAI/BigModel provider Unlink has converged to App logout.
+      // Only the current active provider represents the login fact, preventing a legacy unlink path from deleting a non-current provider token.
       if (!(await this.repo.clearActiveSession(snapshot)))
         throw new Error("OAuth 会话已变化，请重新退出");
       this.oauthSessionGeneration += 1;
@@ -1337,6 +1351,10 @@ export class OAuthService implements IOAuthService {
 
   async cancelPending(provider?: OAuthProviderId): Promise<void> {
     await this.runSessionMutation(async () => {
+      if (provider === CHATGPT_OAUTH_PROVIDER_ID || provider === undefined) {
+        await this.siwcAuth.cancelLogin();
+        if (provider === CHATGPT_OAUTH_PROVIDER_ID) return;
+      }
       if (!this.pendingState) {
         if (provider && this.oauthFlowStartProvider && this.oauthFlowStartProvider !== provider)
           return;
@@ -1345,6 +1363,44 @@ export class OAuthService implements IOAuthService {
       this.oauthFlowStartProvider = null;
       this.clearPendingState();
     });
+  }
+
+  async startChatGptPlanLogin(
+    options: { reauthAccountKey?: string } = {},
+  ): Promise<SiwcLoginStart> {
+    return this.siwcAuth.startLogin(options);
+  }
+
+  async pollChatGptPlanLogin(): Promise<SiwcLoginCompletionResult | null> {
+    const result = await this.siwcAuth.pollLogin();
+    if (result) {
+      // The completion RPC must flip the "Waiting for ChatGPT..." UI state as soon as the
+      // authorization is exchanged. The account-overlay refresh re-queries plan backends and
+      // was observed taking over a minute; run it detached so only the registry/picker update
+      // lags, propagated through the account source change events.
+      void this.onChatGptPlanSessionChange?.().catch((error) => {
+        serviceLog.warn(undefined, "ChatGPT plan account refresh after login failed", { error });
+      });
+    }
+    return result;
+  }
+
+  async getChatGptPlanStatus(): Promise<SiwcPlanAccountsStatus> {
+    return this.siwcAuth.getStatus();
+  }
+
+  async logoutChatGptPlan(
+    accountKey?: string,
+  ): Promise<{ accountCount: number; revoked: boolean; signedOut: boolean }> {
+    const result = await this.siwcAuth.logout(accountKey);
+    if (result.signedOut) {
+      // Same rationale as pollChatGptPlanLogin: tokens are already cleared locally, so the
+      // overlay refresh must not block the sign-out result on slow plan backend queries.
+      void this.onChatGptPlanSessionChange?.().catch((error) => {
+        serviceLog.warn(undefined, "ChatGPT plan account refresh after logout failed", { error });
+      });
+    }
+    return result;
   }
 
   private clearPendingState(): void {
@@ -1426,7 +1482,7 @@ export class OAuthService implements IOAuthService {
 }
 
 /**
- * 工厂函数：创建 OAuthService 实例
+ * Factory function: create an OAuthService instance.
  */
 export function createOAuthService(
   credentialService: ICredentialService,

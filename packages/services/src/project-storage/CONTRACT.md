@@ -2,7 +2,7 @@
 
 Host 项目组织态的持久化升级。调用者持有 app SQLite 连接，CLI 通过协议交接事实，不导入此模块。
 
-`hasProjectWorkspace` 只读取当前 Host 的未删除项目 roots 与 task 项目关联，供 Host 首次分配 CLI 使用；软删除项目的保留任务归属仍算项目工作区。默认任务迁移已清空任务归属，其软删容器的残留 roots 不参与分配。该查询不建立或持久化运行归属，不改 task.cwd，也不在移动任务时触发进程迁移。运行归属由 ProcessManager 保持到原进程退出。
+`hasProjectWorkspace` reads only the active roots of the current Host's undeleted projects and their task-project links, which the Host uses for first CLI allocation. Tasks retained by a soft-deleted project still count as project workspaces. The default-task migration cleared task ownership, and leftover roots on its soft-deleted container do not take part in allocation. The query neither creates nor persists a process ownership, does not change task.cwd, and does not trigger a process migration when a task is moved. Process ownership is kept by ProcessManager until the original process exits.
 
 - `0005_projects`（旧 ID `0001_projects`）首次迁移旧 settings 中保留的 workspace；不删除或改写旧列语义、不移动目录。
 - 首次项目集合与 position 仅来自 lastWorkspaceSession 中本 Host 保留的项目条目，按原顺序去重，保留无任务的已保存项目。conversation、历史 tasks、recentProjects 和 Group 不创建项目；settings 缺失或列表为空时不推断项目。历史任务保留 cwd 与组织态，无匹配项目时保持 NULL；已有 ledger 不重跑转换、不重排或自动清理项目。
@@ -14,9 +14,9 @@ Host 项目组织态的持久化升级。调用者持有 app SQLite 连接，CLI
 - settings 的 remote 条目只首次导入本机入口缓存，不能变成本机权威 project；普通启动不再导入。
 - 迁移依赖 sqlite-migrations 公共端口；内部文件不被 UI/其他服务直接导入。目录/备份位置与 logger 均由启动入口注入。
 
-App 控制创建与普通创建共用 `reserveCreatedTask` 的创建回执：会话 ID 由 Host 预留时按 `(workspace_key, client_id, command_id)` 分配并持久化。App 控制的 commandId 由调用者与 requestId 派生，重试复用同一回执。`findCreationReceipts` 只读按 `(client_id, command_id)` 查回执，不带 workspace，返回回执对应任务的 sessionId 与目录：App 控制在解析项目主目录之前先查它，命中则沿用首次的目录，ACK 丢失时也用它查回；不预留、不分配新 ID。回执指向的任务已不存在时报 `project.creation-task-missing`。`releaseReservedTask` 撤销尚无 CLI 事实的预留时一并删除该会话的创建回执（worktree 创建失败后的"放弃"/"不使用 worktree"，`docs/git/worktree.md` §3.5）；行已有 CLI 事实时不删除行也不删除回执，已清除任务的回执仍然保留。
+App-controlled creation and ordinary creation share the creation receipt of `reserveCreatedTask`: the Host allocates the session ID when it reserves, keyed by `(workspace_key, client_id, command_id)`, and persists it. The App-control commandId is derived by the caller from the requestId, so a retry reuses the same receipt. `findCreationReceipts` is a read-only lookup by `(client_id, command_id)` without a workspace, returning each receipt's task sessionId and directories: App control calls it before resolving the project's main directory, and on a hit reuses the directory from the first attempt, which also covers a lost ACK; it neither reserves nor allocates a new ID. When the task a receipt points to no longer exists, it reports `project.creation-task-missing`. When `releaseReservedTask` revokes a reservation that has no CLI facts yet, it also deletes that session's creation receipt (abandon or "do not use worktree" after worktree creation fails, `docs/git/worktree.md` §3.5); when the row already has CLI facts, neither the row nor the receipt is deleted, and the receipt of a cleared task is kept.
 
-项目仓库的事务面：save/delete/move/reorder/reserveCreatedTask 不写 cli\_\* 列。列表与目录解析在同步 SQLite 读事务中完成，不跨 await。缺 root 移动需要 addMissingRoot=true；恢复必须同 host 且 roots 集合完全相同。项目唯一名称在写事务中分配。新建 task 归属只在未决定时提交，后续由 moveTask 显式变更。
+The project repository's transaction surface: save/delete/move/reorder/reserveCreatedTask do not write cli\_\* columns. `discardCreatedTaskReservation` deletes only reservation rows that still match the placeholder signature (no CLI facts), and likewise does not write cli\_\* columns. List and directory resolution complete inside a synchronous SQLite read transaction and do not cross an await. Moving a task whose root is missing requires addMissingRoot=true; restore must be on the same host with an identical roots set. Project unique names are allocated inside the write transaction. A new task's ownership is committed only while undecided; later changes are explicit through moveTask.
 
 项目树任务沿用原列表/Controller 的执行后端过滤：仅 `provider=ZCODE_AGENT_PROVIDER`（当前 glm）。旧后端行即使已补齐 cli\_\* 也不进入项目、置顶、未归类、时间线、归档和未读投影；新导入的当前 CLI 会话保留，不按 migration_source、模型供应商或目录存在性过滤。只读，不改旧数据或 migration，已升级数据库无需再次转换；本地与远端持库 Host 使用同一规则。
 
@@ -38,7 +38,19 @@ App 控制创建与普通创建共用 `reserveCreatedTask` 的创建回执：会
 
 启动入口复用 session 模块公开的旧 Repo 与迁移适配器：先 SQL 迁移并提交，再逐一 ensureReady/close，最后标记 prepared。Worker 必须注入旧 settings 以完成首次项目导入；进度复制迁移事实，失败不撤回已提交计数。storage-startup 子路径保持不变。
 
-显式本地打开目录使用 saveProject 的 reuseExistingRoot 选项：仅接受无 ID、无编辑字段的单 root 请求。目录异步校验与 normalize 后，由同一 Host 写事务复用包含该 root 的未删除项目或创建单 root 项目；主要目录匹配优先，其后按 position、ID 稳定选择。复用不改项目元数据，不恢复已删除项目。普通保存、全局新任务和远程入口不启用此选项。
+## 2026-10-21 Project tree read projection
+
+`readTree` runs synchronously on the Host event loop for every navigation. Its task query must not select `tasks.searchable_text` (the full-text body, unused by the tree); it keeps every other column dynamic so older table shapes still load. The returned tree is unchanged.
+
+## 2026-10-22 Reservation placeholder startup sweep
+
+`sweepAbandonedReservations` (`project-repository.ts`) deletes only the `RESERVATION_PLACEHOLDER_SQL` rows of host `local`. It runs inside `prepareTasksIndexStorage` after the migration COMMIT and before the repos open, and only when the caller passes `sweepAbandonedReservations: true`. That option must be passed only by the first prepare attempt of the first local Host of an app process. Main sets the flag through `packages/desktop/src/main/storage-sweep-gate/contract.ts` and holds later local `InitLocal` messages until that Host reports a startup phase past `preparing_host_storage` (`preparing_session_storage`, `starting_services`, `ready`) or `failed`, or exits. Rules, the replay argument and the open race are in `specs/first-submission-lifecycle.md` ("Placeholder startup sweep").
+
+## Explicit local open reuses an existing root
+
+`saveProject` accepts a `reuseExistingRoot` option for an explicit local directory open. It is accepted only for a single-root request with no project ID and no editable fields. After the directory is validated asynchronously and normalized, the same Host write transaction either reuses the non-deleted project that contains that root or creates a single-root project. A primary directory match wins; otherwise the choice is stable by `position`, then by ID. Reuse does not change project metadata and does not restore a deleted project. Ordinary saves, the global new-task entry, and remote entries do not enable this option.
+
+## Creation command ID allocation belongs to the Host
 
 创建命令的 ID 分配属于 Host：`session_creation_commands` 以 workspace*key/client_id/command_id 为唯一键，与任务预留在同一写事务提交；首次缺省分配 `sess*${randomUUID()}`，重试只读原映射。显式 ID 冲突、映射对应任务已彻底删除均拒绝，不重新分配。无映射的旧请求仅查询原 3.16 哈希 ID，命中则保留旧 task 行并登记映射。0009 只新建映射表，不重写历史任务；命令执行与 ACK 仍由 CLI 裁决。
 

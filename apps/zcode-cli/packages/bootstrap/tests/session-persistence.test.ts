@@ -56,8 +56,8 @@ import {
 } from "./helpers/registry-backed-test-app.js";
 
 describe("session persistence", () => {
-  // ZCT-2109847556412547072：deferred 会话首条消息前切模，真实 SQLite 外键拒绝 entry 写入；
-  // 首次持久化必须以最新选择补写，且该已知时序不能以 warn 进入生产日志。
+  // ZCT-2109847556412547072: switching models before a deferred session's first message is rejected by the real SQLite foreign key on entry writes;
+  // the first persistence must backfill with the latest selection, and this known timing must not reach production logs as a warn.
   it.each([undefined, "cli-default"] as const)(
     "defers a pre-first-prompt model switch to the first persistence (modelSelectionMode=%s)",
     async (modelSelectionMode) => {
@@ -112,7 +112,7 @@ describe("session persistence", () => {
             })) ?? []
           ).map((entry) => entry.data);
 
-        // 与工单时序一致：会话刚创建、首条消息前 App 依次下发选型与思考档位。
+        // Matches the ticket's timing: session just created, before the first message, the App sends selection then thought level in turn.
         await app.setModel({
           providerId: "zai",
           modelId: "glm-4.7",
@@ -130,7 +130,7 @@ describe("session persistence", () => {
           { providerId: "zai", modelId: "glm-4.7", options: { reasoningLevel: "low" } },
         ]);
 
-        // 会话持久化后改档位直接覆盖同一 entry，不再出现 deferred/failed 日志。
+        // After the session is persisted, changing the level overwrites the same entry directly; no more deferred/failed logs.
         selectionLogs.length = 0;
         await app.setThoughtLevel("deep");
         expect(selectionLogs).toEqual([]);
@@ -777,7 +777,7 @@ describe("session persistence", () => {
       const firstRequest = requests[0]?.join("\n") ?? "";
       expect(app.getLocale()).toBe("zh-CN");
       expect(firstRequest).toContain("hello");
-      // 修复原因：现行 prompt 合同已移除 legacy # Language，UI locale 只影响界面展示。
+      // Fix reason: the current prompt contract removed legacy # Language; UI locale affects display only.
       expect(firstRequest).not.toContain("# Language");
       expect(firstRequest).not.toContain(
         "Respond in the primary language of the user's current prompt",
@@ -833,7 +833,7 @@ describe("session persistence", () => {
 
       const firstRequest = requests[0]?.join("\n") ?? "";
       expect(firstRequest).toContain("hello");
-      // locale 持久化不应重新把 UI 语言投影到 provider-visible prompt。
+      // Locale persistence must not re-project the UI language into the provider-visible prompt.
       expect(firstRequest).not.toContain("# Language");
       expect(firstRequest).not.toContain(
         "Respond in the primary language of the user's current prompt",
@@ -1077,8 +1077,9 @@ describe("session persistence", () => {
           .getSnapshot()
           .rows.window.filter((row) => row.kind === "userInput")
           .map((row) => (row.kind === "userInput" ? row.text : ""));
-      // 回归：/goal 首轮必须随 live 事件立即出现；cold hydration 复用同一条原始文本，
-      // 不能只在重启后显示，也不能退化成解析后的 objective。
+      // Regression: the /goal first turn must appear immediately with live events; cold hydration
+      // reuses the same raw text — it must not show only after a restart nor degrade to the parsed
+      // objective.
       expect(visibleGoalRows(liveProjection)).toEqual([displayText]);
       expect(visibleGoalRows(coldProjection)).toEqual([displayText]);
       const visibleGoalHeader = (projection: ProductProjection) =>
@@ -1638,7 +1639,7 @@ describe("session persistence", () => {
           output,
         }),
       ).rejects.toThrow(/SQLite migration checksum mismatch for 0001_base_session_store/);
-      // 启动控制面允许迁移进度；业务协议尚未连接，不能混入其它消息或普通 stdout。
+      // The startup control plane permits migration progress; the business protocol is not connected yet, so no other messages or plain stdout may mix in.
       const states = readStorageStartupStates(output.output());
       expect(states.at(-1)).toMatchObject({ phase: "failed", errorCode: "checksum_mismatch" });
       expect(states.some((state) => state.phase === "ready")).toBe(false);
@@ -1735,7 +1736,7 @@ describe("session persistence", () => {
       await writeFile(join(workspace, "AGENTS.md"), "Always follow marker: project-rule-314.\n");
 
       const app = await createZCodeApp({
-        // 持久化测试不读取操作者配置，避免真实插件和 MCP 混入会话生命周期。
+        // Persistence tests do not read the operator config, keeping real plugins and MCP out of the session lifecycle.
         skipUserConfig: true,
         env: {
           ZCODE_STORAGE_DIR: tempRoot,
@@ -1776,7 +1777,7 @@ describe("session persistence", () => {
 
       expect(result.response).toBe("done");
       expect(capturedSystem).not.toContain("project-rule-314");
-      // 指令作为 context_prefix 公告注入 user 侧，直接以指令前言开头，不带聚合标题，带来源标签。
+      // Instructions are injected on the user side as a context_prefix announcement, starting directly with the instruction preamble, without an aggregate title, with a source tag.
       expect(capturedMetaUser).toMatch(
         /^<system-reminder>\nCodebase and user instructions are shown below\./,
       );
@@ -1825,7 +1826,7 @@ describe("session persistence", () => {
 
     try {
       const app = await createZCodeApp({
-        // 持久化测试不读取操作者配置，避免真实插件和 MCP 混入会话生命周期。
+        // Persistence tests do not read the operator config, keeping real plugins and MCP out of the session lifecycle.
         skipUserConfig: true,
         env: {
           ZCODE_STORAGE_DIR: tempRoot,
@@ -1871,8 +1872,9 @@ describe("session persistence", () => {
           },
         } as never,
         runtimeConfig: {
-          // 该测试冻结两次 Main 请求来验证 artifact 投影；Extraction 是独立模型链，
-          // 必须关闭以免第三次请求覆盖 followupToolMessage。
+          // This test freezes two Main requests to verify artifact projection; Extraction is a
+          // separate model chain and must stay off so a third request cannot overwrite
+          // followupToolMessage.
           memory: { enabled: false },
           mode: "yolo",
           workingDirectory: tempRoot,
@@ -1899,8 +1901,9 @@ describe("session persistence", () => {
       expect(artifactPath).toContain(join(tempRoot, "cli", "artifacts", app.sessionId));
       expect(files).toHaveLength(1);
       expect(artifactContent).toContain("BEGIN_FULL_OUTPUT");
-      // 回归原因：大结果落盘后，provider-visible 内容会使用统一的
-      // <persisted-output> envelope，并保留前 2KB preview，而不是旧 artifactPath 键值。
+      // Regression reason: after a large result is persisted to disk, provider-visible content
+      // uses the unified <persisted-output> envelope keeping the first 2KB preview, not the old
+      // artifactPath key-value.
       expect(followupToolMessage).toContain("<persisted-output>");
       expect(followupToolMessage).toContain(
         `Output too large (48.8KB). Full output saved to: ${artifactPath}`,
@@ -1945,7 +1948,7 @@ describe("session persistence", () => {
 
     try {
       const app = await createZCodeApp({
-        // 持久化测试不读取操作者配置，避免真实插件和 MCP 混入会话生命周期。
+        // Persistence tests do not read the operator config, keeping real plugins and MCP out of the session lifecycle.
         skipUserConfig: true,
         env: {},
         eventStore: createInMemorySessionEventStore(),
@@ -1974,8 +1977,8 @@ describe("session persistence", () => {
 
       expect(first.response).toBe("first live answer");
       expect(second.response).toBe("second live answer");
-      // Bugfix: ensureSessionPersisted 现在会 appendEvent 一条 session.titleUpdated（source="first_input"），
-      // 紧贴在 TurnStarted 之前。这里把它作为合法首项接受。
+      // Bugfix: ensureSessionPersisted now appendEvents a session.titleUpdated (source="first_input")
+      // immediately before TurnStarted. Accept it here as a legal first item.
       expect(liveEventTypes).toEqual([
         SessionEventType.SessionTitleUpdated,
         SessionEventType.TurnStarted,
@@ -1990,6 +1993,98 @@ describe("session persistence", () => {
     }
   });
 
+  it("keeps the reserved placeholder title and derives first_input from the real first prompt", async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), "zcode-reserved-first-input-title-"));
+    const dbPath = join(tempRoot, "session.sqlite");
+    const store = await createSqliteSessionStore({ dbPath });
+    let modelCalls = 0;
+    try {
+      const app = await createZCodeApp({
+        skipUserConfig: true,
+        env: {},
+        eventStore: createInMemorySessionEventStore(),
+        modelExecutor: {
+          async generateText() {
+            modelCalls += 1;
+            if (modelCalls > 1) throw new Error("no title sidecar requests in this test");
+            return {
+              finishReason: "stop",
+              text: "reserved ok",
+              usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+            };
+          },
+        } as never,
+        runtimeConfig: {
+          workingDirectory: tempRoot,
+        },
+        sessionId: createSessionId("reserved-first-input-title"),
+        sessionStore: store,
+      });
+
+      // Reservation persists the session before any input exists (specs/
+      // first-submission-lifecycle.md): the empty input must keep the "New session"
+      // default placeholder, not stamp first_input "Untitled session".
+      await app.runtime.ensureSessionPersistedForExternalActivity("");
+      const reserved = await store.getSession(app.sessionId);
+      expect(reserved?.title).toBe("New session");
+      expect(reserved?.titleSource).toBe("default");
+
+      await app.submitPrompt("настроить интеграцию с оплатой");
+      const titled = await store.getSession(app.sessionId);
+      expect(titled?.title).toBe("настроить интеграцию с оплатой");
+      expect(titled?.titleSource).toBe("first_input");
+    } finally {
+      store.close();
+      await rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("replaces the legacy first_input placeholder on the next persisted turn input", async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), "zcode-legacy-placeholder-title-"));
+    const dbPath = join(tempRoot, "session.sqlite");
+    const store = await createSqliteSessionStore({ dbPath });
+    let modelCalls = 0;
+    try {
+      const app = await createZCodeApp({
+        skipUserConfig: true,
+        env: {},
+        eventStore: createInMemorySessionEventStore(),
+        modelExecutor: {
+          async generateText() {
+            modelCalls += 1;
+            if (modelCalls > 1) throw new Error("no title sidecar requests in this test");
+            return {
+              finishReason: "stop",
+              text: "legacy ok",
+              usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+            };
+          },
+        } as never,
+        runtimeConfig: {
+          workingDirectory: tempRoot,
+        },
+        sessionId: createSessionId("legacy-placeholder-title"),
+        sessionStore: store,
+      });
+
+      // Sessions reserved before the placeholder fix carry first_input "Untitled session".
+      await app.runtime.ensureSessionPersistedForExternalActivity("");
+      await store.updateSession({
+        id: app.sessionId,
+        title: "Untitled session",
+        titleSource: "first_input",
+      });
+
+      await app.submitPrompt("update the deployment pipeline");
+      const titled = await store.getSession(app.sessionId);
+      expect(titled?.title).toBe("update the deployment pipeline");
+      expect(titled?.titleSource).toBe("first_input");
+    } finally {
+      store.close();
+      await rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
   it("keeps builtin prompt command text visible while sending the expanded runtime prompt", async () => {
     const tempRoot = await mkdtemp(join(tmpdir(), "zcode-builtin-init-visible-prompt-"));
     const dbPath = join(tempRoot, "session.sqlite");
@@ -1998,7 +2093,7 @@ describe("session persistence", () => {
 
     try {
       const app = await createZCodeApp({
-        // 持久化测试不读取操作者配置，避免真实插件和 MCP 混入会话生命周期。
+        // Persistence tests do not read the operator config, keeping real plugins and MCP out of the session lifecycle.
         skipUserConfig: true,
         env: {},
         eventStore: createInMemorySessionEventStore(),
@@ -2063,7 +2158,7 @@ describe("session persistence", () => {
 
     try {
       const app = await createZCodeApp({
-        // 持久化测试不读取操作者配置，避免真实插件和 MCP 混入会话生命周期。
+        // Persistence tests do not read the operator config, keeping real plugins and MCP out of the session lifecycle.
         skipUserConfig: true,
         env: {},
         eventStore: createInMemorySessionEventStore(),
@@ -2135,7 +2230,7 @@ describe("session persistence", () => {
 
     try {
       const app = await createZCodeApp({
-        // 持久化测试不读取操作者配置，避免真实插件和 MCP 混入会话生命周期。
+        // Persistence tests do not read the operator config, keeping real plugins and MCP out of the session lifecycle.
         skipUserConfig: true,
         env: {},
         eventStore: createInMemorySessionEventStore(),
@@ -2207,7 +2302,7 @@ describe("session persistence", () => {
       const otherRoot = await mkdtemp(join(tmpdir(), "zcode-project-mode-other-"));
       const store = await createSqliteSessionStore({ dbPath: join(tempRoot, "session.sqlite") });
       const options = {
-        // 不读操作者配置；每个场景只创建写入方和读取方，避免在一个预算内累积多个活跃 App。
+        // Do not read the operator config; each scenario creates only a writer and a reader, to avoid accumulating several active Apps within one budget.
         skipUserConfig: true,
         env: {},
         modelExecutor: {
@@ -2306,7 +2401,7 @@ describe("session persistence", () => {
         modelExecutor: createWriteModelExecutor(secondFile, "world") as never,
         resume: true,
         runtimeConfig: {
-          // headless 未显式传 --mode 时也会把默认 yolo 作为本次 invocation mode 传入。
+          // headless also passes the default yolo as this invocation's mode when --mode is not given explicitly.
           mode: "yolo",
           workingDirectory: tempRoot,
         },
@@ -2338,7 +2433,7 @@ describe("session persistence", () => {
       await chmod(zshPath, 0o755);
 
       const app = await createZCodeApp({
-        // 持久化测试不读取操作者配置，避免真实插件和 MCP 混入会话生命周期。
+        // Persistence tests do not read the operator config, keeping real plugins and MCP out of the session lifecycle.
         skipUserConfig: true,
         env: {
           PATH: shellDir,
@@ -2395,7 +2490,7 @@ describe("session persistence", () => {
       await chmod(newBashPath, 0o755);
 
       const firstApp = await createZCodeApp({
-        // skipUserConfig 不隔离安装目录；显式隔离插件，避免本机 MCP 混入恢复测试。
+        // skipUserConfig does not isolate the install directory; isolate plugins explicitly so local MCP servers do not leak into the recovery test.
         skipUserConfig: true,
         pluginStorageRoot: join(tempRoot, "plugins"),
         env: {
@@ -2434,7 +2529,7 @@ describe("session persistence", () => {
         source: "user-config",
       };
       const secondApp = await createZCodeApp({
-        // skipUserConfig 不隔离安装目录；显式隔离插件，避免本机 MCP 混入恢复测试。
+        // skipUserConfig does not isolate the install directory; isolate plugins explicitly so local MCP servers do not leak into the recovery test.
         skipUserConfig: true,
         pluginStorageRoot: join(tempRoot, "plugins"),
         env: {
@@ -2486,7 +2581,7 @@ describe("session persistence", () => {
 
     try {
       const firstApp = await createZCodeApp({
-        // skipUserConfig 不隔离安装目录；显式隔离插件，避免本机 MCP 混入恢复测试。
+        // skipUserConfig does not isolate the install directory; isolate plugins explicitly so local MCP servers do not leak into the recovery test.
         skipUserConfig: true,
         pluginStorageRoot: join(tempRoot, "plugins"),
         env: {},
@@ -2513,7 +2608,7 @@ describe("session persistence", () => {
       await firstApp.submitPrompt("first prompt");
 
       const resumedApp = await createZCodeApp({
-        // skipUserConfig 不隔离安装目录；显式隔离插件，避免本机 MCP 混入恢复测试。
+        // skipUserConfig does not isolate the install directory; isolate plugins explicitly so local MCP servers do not leak into the recovery test.
         skipUserConfig: true,
         pluginStorageRoot: join(tempRoot, "plugins"),
         env: {},
@@ -2562,7 +2657,7 @@ describe("session persistence", () => {
     const sessionId = createSessionId("resume-git-snapshot");
     let capturedMessages: Array<{ role: string; content: string }> = [];
 
-    // 模拟历史存储的额外字段；当前 EnvInfo 契约不再声明执行模型。
+    // Simulates an extra field from historical storage; the current EnvInfo contract no longer declares the execution model.
     const firstEnvInfo: EnvInfo & { currentModel: string } = {
       cwd: tempRoot,
       platform: "darwin",
@@ -2587,7 +2682,7 @@ describe("session persistence", () => {
 
     try {
       const firstApp = await createZCodeApp({
-        // skipUserConfig 不隔离安装目录；显式隔离插件，避免本机 MCP 混入恢复测试。
+        // skipUserConfig does not isolate the install directory; isolate plugins explicitly so local MCP servers do not leak into the recovery test.
         skipUserConfig: true,
         pluginStorageRoot: join(tempRoot, "plugins"),
         env: {},
@@ -2615,7 +2710,7 @@ describe("session persistence", () => {
       await firstApp.submitPrompt("first prompt");
 
       const secondApp = await createZCodeApp({
-        // skipUserConfig 不隔离安装目录；显式隔离插件，避免本机 MCP 混入恢复测试。
+        // skipUserConfig does not isolate the install directory; isolate plugins explicitly so local MCP servers do not leak into the recovery test.
         skipUserConfig: true,
         pluginStorageRoot: join(tempRoot, "plugins"),
         env: {},
@@ -2652,12 +2747,12 @@ describe("session persistence", () => {
       const providerText = capturedMessages.map((message) => message.content).join("\n");
       const messageWith = (marker: string) =>
         capturedMessages.find((message) => message.content.includes(marker))?.content ?? "";
-      // 冷恢复保留首次会话保存的模型，不用启动参数覆盖；模型公告随实际恢复的 Model 渲染。
+      // Cold resume keeps the model saved at first session persistence instead of overriding with launch args; the model announcement renders with the actually restored Model.
       expect(messageWith("You are powered by the model named")).toContain(
         "You are powered by the model named zai/glm-4.6.",
       );
       expect(providerText).not.toContain("legacy/persisted-model");
-      // 原始 git snapshot 是首轮持久化的 session_context 公告；恢复后沿用，不被新快照覆盖。
+      // The original git snapshot is the first-turn persisted session_context announcement; after resume it is reused, not overwritten by a new snapshot.
       const gitContext = messageWith("# gitStatus");
       expect(gitContext).toContain("Current branch: feature/original");
       expect(gitContext).toContain(" M first.ts");
@@ -2678,7 +2773,7 @@ interface AiSdkWarningGlobal {
 async function createProtocolProviderEnv(root: string): Promise<Record<string, string>> {
   const zcodeBuiltinFilePath = join(root, "zcode-builtin.json");
   const personalFilePath = join(root, "provider-personal.json");
-  // 用正式编码器构造启动夹具，避免旧配置结构让用例在被测边界之前失败。
+  // Build startup fixtures with the official encoder so an old config structure does not fail the case before the boundary under test.
   const emptyBuiltinRelease = serializeZCodeBuiltinRelease({
     schemaVersion: 1,
     revision: 1,

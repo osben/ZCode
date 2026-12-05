@@ -36,7 +36,7 @@ export function ensureConversationFindHighlightStyle() {
   const style = document.getElementById(FIND_STYLE_ID) ?? document.createElement("style");
   style.id = FIND_STYLE_ID;
   if (style.textContent !== FIND_HIGHLIGHT_STYLE) {
-    // 开发态 HMR 会复用旧 style 节点；内容变化时必须同步更新。
+    // HMR reuses the old style node in development; update its contents when they change.
     style.textContent = FIND_HIGHLIGHT_STYLE;
   }
   if (!style.isConnected) {
@@ -158,7 +158,7 @@ export function applyConversationFindHighlights({
     return null;
   }
 
-  // 同一行的每个命中都重新遍历全文会放大为二次复杂度；屏外行也不应逐命中查 DOM。
+  // Re-walking the whole tree per hit on the same row degrades to quadratic complexity; offscreen rows should not query the DOM per hit either.
   const mountedRows = new Map<number, HTMLElement>();
   for (const element of root.querySelectorAll<HTMLElement>("[data-row-id]")) {
     const rowId = Number(element.dataset.rowId);
@@ -212,8 +212,8 @@ export function applySearchResultHighlight({
 export function scrollConversationFindRangeIntoView(range: Range) {
   const container = range.commonAncestorContainer;
   const element = container instanceof Element ? container : container.parentElement;
-  // 虚拟窗口居中会挂载新的缓冲行；后续测高补偿会取消原生 smooth 动画，留下错误落点。
-  // 先立即完成命中定位，再由既有锚点补偿保持相对位置，不与动画争夺滚动权。
+  // Centering the virtual window mounts new buffer rows; the later height-measurement compensation cancels the native smooth animation and leaves a wrong landing point.
+  // Complete the hit positioning immediately, then let the existing anchor compensation keep the relative position instead of fighting the animation for scroll control.
   element?.scrollIntoView({ block: "center", behavior: "auto" });
 }
 

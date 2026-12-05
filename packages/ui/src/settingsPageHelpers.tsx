@@ -151,6 +151,7 @@ export function GeneralSectionContent({
   notificationSoundEnabled,
   closeToTrayOnWindows,
   keepAwakeWhileRunning = false,
+  resourceTelemetryEnabled = false,
   mobilePushEnabled = true,
   onMobilePushEnabledChange = async () => {},
   desktopChromiumHardwareAccelerationEnabled = true,
@@ -158,6 +159,7 @@ export function GeneralSectionContent({
   autoDownloadAndInstallUpdates,
   dataBaseDir,
   terminalInheritSystemProfile = true,
+  terminalWebglEnabled = false,
   terminalFontFamily = "",
   integratedTerminalShell = { mode: "auto" },
   integratedTerminalShellOptions = [],
@@ -177,12 +179,14 @@ export function GeneralSectionContent({
   onSelectDataBaseDir,
   onTerminalInheritSystemProfileChange = async () => {},
   onTerminalFontFamilyChange = async () => {},
+  onTerminalWebglEnabledChange = () => {},
   onIntegratedTerminalShellChange = async () => {},
   onHttpProxyChange = async () => {},
   onHttpProxyNoProxyChange = async () => {},
   onHttpProxyCaCertPathChange = async () => {},
   onCloseToTrayOnWindowsChange,
   onKeepAwakeWhileRunningChange = async () => {},
+  onResourceTelemetryEnabledChange = async () => {},
   onDesktopChromiumHardwareAccelerationChange = async () => {},
   onReceivePreviewUpdatesChange,
   onAutoDownloadAndInstallUpdatesChange,
@@ -195,6 +199,7 @@ export function GeneralSectionContent({
   notificationSoundEnabled: boolean;
   closeToTrayOnWindows: boolean;
   keepAwakeWhileRunning?: boolean;
+  resourceTelemetryEnabled?: boolean;
   /** 本机 offline push 上报开关（spec：docs/web-remote-control/mobile-event-push.md 6.4），仅桌面端展示 */
   mobilePushEnabled?: boolean;
   onMobilePushEnabledChange?: (enabled: boolean) => Promise<void>;
@@ -203,6 +208,7 @@ export function GeneralSectionContent({
   autoDownloadAndInstallUpdates: boolean;
   dataBaseDir: string;
   terminalInheritSystemProfile: boolean;
+  terminalWebglEnabled: boolean;
   terminalFontFamily: string;
   integratedTerminalShell?: IntegratedTerminalShellSelection;
   integratedTerminalShellOptions?: IntegratedTerminalShellOption[];
@@ -232,12 +238,14 @@ export function GeneralSectionContent({
   onSelectDataBaseDir: () => Promise<string | null>;
   onTerminalInheritSystemProfileChange: (enabled: boolean) => Promise<void>;
   onTerminalFontFamilyChange: (fontFamily: string) => Promise<void>;
+  onTerminalWebglEnabledChange: (enabled: boolean) => void;
   onIntegratedTerminalShellChange?: (selection: IntegratedTerminalShellSelection) => Promise<void>;
   onHttpProxyChange?: (httpProxy: string) => Promise<void>;
   onHttpProxyNoProxyChange?: (noProxy: string) => Promise<void>;
   onHttpProxyCaCertPathChange?: (caCertPath: string) => Promise<void>;
   onCloseToTrayOnWindowsChange: (enabled: boolean) => Promise<void>;
   onKeepAwakeWhileRunningChange?: (enabled: boolean) => Promise<void>;
+  onResourceTelemetryEnabledChange?: (enabled: boolean) => Promise<void>;
   onDesktopChromiumHardwareAccelerationChange?: (enabled: boolean) => Promise<void>;
   onReceivePreviewUpdatesChange: (enabled: boolean) => Promise<void>;
   onAutoDownloadAndInstallUpdatesChange: (enabled: boolean) => Promise<void>;
@@ -467,6 +475,19 @@ export function GeneralSectionContent({
                 }
               }}
               className="max-w-[520px] font-mono"
+            />
+          }
+        />
+        <SettingsRow
+          searchId="settings.terminalWebgl"
+          label={intl.formatMessage({ id: "settings.terminalWebgl" })}
+          description={intl.formatMessage({ id: "settings.terminalWebglDescription" })}
+          control={
+            <Switch
+              checked={terminalWebglEnabled}
+              onCheckedChange={(checked) => {
+                onTerminalWebglEnabledChange(checked);
+              }}
             />
           }
         />
@@ -759,6 +780,26 @@ export function GeneralSectionContent({
             }
           />
         ) : null}
+        {isDesktop ? (
+          <SettingsRow
+            searchId="settings.resourceTelemetryEnabled"
+            label={intl.formatMessage({ id: "settings.resourceTelemetryEnabled" })}
+            description={intl.formatMessage({
+              id: "settings.resourceTelemetryEnabledDescription",
+            })}
+            control={
+              <Switch
+                aria-label={intl.formatMessage({
+                  id: "settings.resourceTelemetryEnabled",
+                })}
+                checked={resourceTelemetryEnabled}
+                onCheckedChange={(checked) => {
+                  void onResourceTelemetryEnabledChange(checked);
+                }}
+              />
+            }
+          />
+        ) : null}
       </SettingsGroupCard>
 
       <SettingsGroupCard>
@@ -876,6 +917,7 @@ export function AgentBehaviorSectionContent({
   messageStreamShowTodos,
   zcodeInteractionBehavior,
   askUserQuestionAutoResolutionEnabled = true,
+  codingPlanLimitAutoContinueDefaultEnabled = true,
   modelIoFullRetentionEnabled = false,
   onNativeSearchEnhancementsEnabledChange,
   onTotalTokensReminderEnabledChange = async () => {},
@@ -884,6 +926,7 @@ export function AgentBehaviorSectionContent({
   onMessageStreamShowTodosChange,
   onZCodeInteractionBehaviorChange,
   onAskUserQuestionAutoResolutionEnabledChange = async () => {},
+  onCodingPlanLimitAutoContinueDefaultEnabledChange = async () => {},
   onModelIoFullRetentionEnabledChange = async () => {},
   replyLanguage,
 }: {
@@ -896,6 +939,7 @@ export function AgentBehaviorSectionContent({
   messageStreamShowTodos: boolean;
   zcodeInteractionBehavior: ZCodeInteractionBehavior;
   askUserQuestionAutoResolutionEnabled?: boolean;
+  codingPlanLimitAutoContinueDefaultEnabled?: boolean;
   modelIoFullRetentionEnabled?: boolean;
   onNativeSearchEnhancementsEnabledChange: (enabled: boolean) => Promise<void>;
   onTotalTokensReminderEnabledChange?: (enabled: boolean) => Promise<void>;
@@ -904,6 +948,7 @@ export function AgentBehaviorSectionContent({
   onMessageStreamShowTodosChange: (enabled: boolean) => Promise<void>;
   onZCodeInteractionBehaviorChange: (behavior: ZCodeInteractionBehavior) => Promise<void>;
   onAskUserQuestionAutoResolutionEnabledChange?: (enabled: boolean) => Promise<void>;
+  onCodingPlanLimitAutoContinueDefaultEnabledChange?: (enabled: boolean) => Promise<void>;
   onModelIoFullRetentionEnabledChange?: (enabled: boolean) => Promise<void>;
   /** 本机设置快照里的 Agent 回复语言；写入走 Main（见 ReplyLanguageSetting）。 */
   replyLanguage?: string;
@@ -1058,6 +1103,24 @@ export function AgentBehaviorSectionContent({
         {/* docs/dynamic-workflow/launch.md「The user's choice」：服务端未提供时整行不渲染。 */}
         {hasServices ? <PluginAutoRecommendationSetting /> : null}
         {hasServices ? <DynamicWorkflowModeSetting /> : null}
+        <SettingsRow
+          searchId="settings.codingPlanLimitAutoContinueDefault"
+          label={intl.formatMessage({ id: "settings.codingPlanLimitAutoContinueDefault" })}
+          description={intl.formatMessage({
+            id: "settings.codingPlanLimitAutoContinueDefaultDescription",
+          })}
+          control={
+            <Switch
+              aria-label={intl.formatMessage({
+                id: "settings.codingPlanLimitAutoContinueDefault",
+              })}
+              checked={codingPlanLimitAutoContinueDefaultEnabled}
+              onCheckedChange={(checked) => {
+                void onCodingPlanLimitAutoContinueDefaultEnabledChange(checked);
+              }}
+            />
+          }
+        />
         <SettingsRow
           searchId="settings.modelIoFullRetention"
           label={intl.formatMessage({ id: "settings.modelIoFullRetention" })}

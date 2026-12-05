@@ -12,8 +12,9 @@ export function resolveEnabledProjectMemoryRoot(
   return resolveProjectMemoryRoot({
     cliStorageRoot: memory.cliStorageRoot,
     workspaceIdentity: memory.workspaceIdentity,
-    // 受管 worktree 会话与源仓库共用项目记忆（docs/git/worktree.md §6.6.3）。
-    workspacePath: config.projectDirectory ?? workspacePath,
+    // Execution worktrees change the command cwd, but project memory stays scoped to the
+    // persisted workspace identity/path shared by sibling sessions.
+    workspacePath: config.workspacePath ?? workspacePath,
   });
 }
 

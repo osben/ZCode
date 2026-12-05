@@ -1,8 +1,8 @@
 import { renderMcpSearchMiss } from "../search/mcp-diagnostics.js";
 import { NATIVE_TOOL_SEARCH_DESCRIPTION } from "../search/description.js";
 import {
-  TOOL_SEARCH_NAME,
   LOCAL_TOOL_SEARCH_NAME,
+  TOOL_SEARCH_NAME,
   ToolSearchInputJsonSchema,
   ToolSearchInputSchema,
   ToolSearchOutputJsonSchema,
@@ -20,10 +20,12 @@ const MCP_SEARCH_WAIT_MS = 5_000;
 
 export const toolSearchToolEntry: ToolEntry = {
   capability: "Search available tools and load their definitions",
+  // Local mode exposes this handler as LocalToolSearch; the alias resolves calls to the canonical entry.
+  // Local mode exposes this handler as LocalToolSearch; the alias resolves calls to the canonical entry.
   aliases: [LOCAL_TOOL_SEARCH_NAME],
   metadata: {
     name: TOOL_SEARCH_NAME,
-    // 模型侧说明使用固定文案；schema 展开由 provider 处理，客户端仍只返回真实引用。
+    // The model-facing description is fixed copy; the provider expands the schema and the client still returns real references only.
     description: NATIVE_TOOL_SEARCH_DESCRIPTION,
     readOnly: true,
     destructive: false,

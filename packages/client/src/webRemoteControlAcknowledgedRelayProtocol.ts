@@ -148,7 +148,7 @@ class AcknowledgedRelayProtocol implements AcknowledgedWebRemoteControlRelayProt
       return;
     }
     if (this.unacknowledgedByteCount + outerBytes > this.replayBufferMaxBytes) {
-      // Bugfix：必须在首片发送前对整批 final outer bytes 做 admission，不能给对端留下半条 RPC。
+      // Bugfix: the full batch of final outer bytes must be admitted before the first frame is sent; never leave the peer with half an RPC.
       this.enterDegraded({
         reasonCode: "remote.rpcFrame.replayBufferExceeded",
         terminal: true,
@@ -361,7 +361,7 @@ class AcknowledgedRelayProtocol implements AcknowledgedWebRemoteControlRelayProt
     this.unacknowledgedByteCount = 0;
     this.saturated = false;
     this.assembler = null;
-    // 先结束旧 RPC，让调用者恢复未提交草稿，再通知恢复 owner 创建下一代 bridge。
+    // End the old RPC first so callers restore uncommitted drafts, then notify the resume owner to create the next bridge generation.
     this.lifetime.abort();
     this.degradedEmitter.fire(fault);
   }

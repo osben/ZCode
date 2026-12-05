@@ -31,6 +31,68 @@ const modelSelection = {
 const memoryRoot = "/workspace/.memory";
 
 describe("runMemoryAgentLoop", () => {
+  it("reports requests before tools and preserves usage before a later failure", async () => {
+    const settled: unknown[] = [];
+    const starts: number[] = [];
+    const order: string[] = [];
+    let time = 100;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => time);
+    let calls = 0;
+    try {
+      await expect(
+        runMemoryAgentLoop({
+          entries: [],
+          executeToolCalls: async (toolCalls) => {
+            order.push("tool");
+            time = 500;
+            return toolCalls.map((call) => executionResult(call.id, call.name, "ok"));
+          },
+          maxTurns: 3,
+          registry: noBatchNoticeRegistry,
+          renderRequest: passthroughRender([tool("Read", true, "none")]),
+          model: generateOnlyModel(async () => {
+            calls += 1;
+            time += calls === 1 ? 30 : 70;
+            if (calls === 2) throw new Error("provider failed");
+            return modelResult({ toolCalls: [{ id: "read", name: "Read", input: {} }] });
+          }),
+          onRequestStart: (index) => {
+            starts.push(index);
+          },
+          onRequestSettled: async (request) => {
+            settled.push(request);
+            order.push("usage");
+          },
+          rootDir: memoryRoot,
+          workingDirectory: "/workspace",
+          workspaceRoot: "/workspace",
+        }),
+      ).rejects.toThrow("provider failed");
+      expect(starts).toEqual([0, 1]);
+      expect(order).toEqual(["usage", "tool", "usage"]);
+      expect(settled).toMatchObject([
+        {
+          index: 0,
+          startedAt: 100,
+          completedAt: 130,
+          durationMs: 30,
+          status: "completed",
+          result: { toolCalls: [{ name: "Read" }] },
+        },
+        {
+          index: 1,
+          startedAt: 500,
+          completedAt: 570,
+          durationMs: 70,
+          status: "error",
+          error: expect.any(Error),
+        },
+      ]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("preserves the frozen provider context and real tool catalog on every model turn", async () => {
     const initialMessages = Object.freeze([
       Object.freeze({ role: "system", content: "full system" }),
@@ -106,6 +168,11 @@ describe("runMemoryAgentLoop", () => {
       }),
     ]);
     expect(result.turns).toBe(5);
+    expect(result.requests).toHaveLength(5);
+    expect(result.requests.map((request) => request.index)).toEqual([0, 1, 2, 3, 4]);
+    expect(
+      result.requests.every((request) => request.status === "completed" && request.durationMs >= 0),
+    ).toBe(true);
     expect(messagesOf(result.entries).slice(-2)).toEqual([
       expect.objectContaining({ role: "assistant", content: "last turn" }),
       expect.objectContaining({ role: "tool", toolCallId: "write-last", isError: false }),
@@ -367,7 +434,7 @@ describe("runMemoryAgentLoop", () => {
       workspaceRoot: "/workspace",
     });
 
-    // 每个 tool_use 都要有 tool_result，否则下一次请求会被 provider 拒绝。
+    // Every tool_use needs a tool_result, or the provider rejects the next request.
     expect(requests[1]?.messages.slice(-2)).toEqual([
       expect.objectContaining({ role: "tool", toolCallId: "read-1", isError: false }),
       expect.objectContaining({ role: "tool", toolCallId: "read-2", isError: true }),
@@ -414,7 +481,7 @@ describe("runMemoryAgentLoop", () => {
       workspaceRoot: "/workspace",
     });
 
-    // 被拒绝的 call 不进入调度；结果按声明顺序，批次附件排在这批 tool result 之后。
+    // Denied calls are not scheduled; results follow declared order, and batch attachments come after this batch's tool results.
     expect(executeToolCalls).toHaveBeenCalledWith(
       [expect.objectContaining({ id: "read-1" }), expect.objectContaining({ id: "read-2" })],
       expect.any(Object),
@@ -542,8 +609,39 @@ describe("evaluateMemoryAgentToolPolicy", () => {
     ["glob removal", "Bash", { command: `rm ${memoryRoot}/*.md` }],
     ["write redirect", "Bash", { command: "head /workspace/file > /workspace/copy" }],
     ["unsafe environment prefix", "Bash", { command: "PATH=/tmp head /workspace/file" }],
+    [
+      "Write into the Dream journal directory",
+      "Write",
+      { file_path: `${memoryRoot}/.fork_dream-journal/run.md`, content: "x" },
+    ],
+    [
+      "Write into the Dream journal directory in upper case",
+      "Write",
+      { file_path: `${memoryRoot}/.FORK_DREAM-JOURNAL/run.md`, content: "x" },
+    ],
+    [
+      "Edit inside the Dream journal directory",
+      "Edit",
+      { file_path: `${memoryRoot}/.fork_dream-journal/run.md`, old_string: "a", new_string: "b" },
+    ],
+    [
+      "rm inside the Dream journal directory",
+      "Bash",
+      { command: `rm ${memoryRoot}/.fork_dream-journal/run.md` },
+    ],
+    [
+      "rm inside the Dream journal directory in upper case",
+      "Bash",
+      { command: `rm ${memoryRoot}/.FORK_DREAM-JOURNAL/run.md` },
+    ],
   ])("denies %s", (_label, name, input) => {
     expect(decide(name, input, registeredTools)).toMatchObject({ allowed: false });
+  });
+
+  it("still allows removing ordinary memory Markdown", () => {
+    expect(
+      decide("Bash", { command: `rm ${memoryRoot}/release-notes.md` }, registeredTools),
+    ).toMatchObject({ allowed: true });
   });
 
   describe("by session shell", () => {
@@ -560,7 +658,7 @@ describe("evaluateMemoryAgentToolPolicy", () => {
       }
     });
 
-    // Bash AST 把 # 后面当注释，cmd.exe 却会执行 & 后面的命令。
+    // The Bash AST treats everything after # as a comment, but cmd.exe still runs the command after &.
     it.each([
       ["a command chained after #", String.raw`type # & python G:\temp\hello.py`],
       ["Memory rm with a command chained after #", `rm -f ${memoryRoot}/old.md # & python x.py`],
@@ -574,8 +672,8 @@ describe("evaluateMemoryAgentToolPolicy", () => {
       }
     });
 
-    // `DIR /b` 只有 CMD 规则放行（Bash AST 区分大小写，不认 DIR），能证明两种会经 cmd.exe 的
-    // shell 走的是 CMD 规则，而不是全部拒绝或退回 Bash AST。
+    // `DIR /b` is allowed only by the CMD rules (the Bash AST is case-sensitive and does not recognize DIR), which shows that both shells
+    // that may run through cmd.exe follow the CMD rules, rather than everything being denied or falling back to the Bash AST.
     it("allows what the foreground CMD read-only policy allows", () => {
       setCmdReadonlyHostForTest(WINDOWS_CMD_HOST);
       for (const selection of [CMD_SELECTION, LEGACY_SHELL_SELECTION]) {
@@ -587,7 +685,7 @@ describe("evaluateMemoryAgentToolPolicy", () => {
       }
     });
 
-    // POSIX 上的 legacy-shell 回落到 /bin/sh，# 同样是注释，CMD 绕过不成立；保持修复前的 Bash AST 判定。
+    // On POSIX a legacy-shell falls back to /bin/sh, where # is also a comment, so the CMD bypass does not apply; keep the pre-fix Bash AST decision.
     it.each(["darwin", "linux"])(
       "keeps read-only Bash and Memory rm allowed in a %s legacy-shell session",
       (platform) => {
@@ -643,7 +741,7 @@ function messagesOf(entries: readonly RuntimeMessageEntry[]): ModelInputMessage[
   return entries.flatMap((entry) => (isRuntimeAttachmentEntry(entry) ? [] : [entry.message]));
 }
 
-/** 循环机制测试用：entries 原样作为请求消息；与 Main 渲染器的一致性在 runtime 测试里覆盖。 */
+/** For loop-mechanics tests: entries pass through as request messages; consistency with Main's renderer is covered by runtime tests. */
 function passthroughRender(tools: readonly ModelToolContract[]) {
   return (entries: readonly RuntimeMessageEntry[]) => ({
     messages: entries.map((entry) =>

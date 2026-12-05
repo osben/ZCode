@@ -1,84 +1,59 @@
-# Windows 更新：安装目录文件保留规范
+# Windows Updates: Preserve Files in the Installation Directory
 
-## 目标
+## Goal
 
-managed 覆盖更新只清理由 ZCode 发行包声明拥有的文件，安装目录中用户或其他程序放置的无关文件必须保留。安装器不得再以 `RMDir /r $INSTDIR` 作为该更新路径的清理策略；无 manifest 的历史升级不在本规范保证范围内。
+Managed in-place updates may remove only files declared as owned by the ZCode release package. Unrelated files placed in the installation directory by users or other programs must be preserved. The installer must not use `RMDir /r $INSTDIR` to clean up this update path. This specification does not guarantee preservation for legacy upgrades without a manifest.
 
-## 所有权清单
+## Ownership Manifest
 
-- 打包阶段在 Windows 应用输出目录根部生成 `.zcode-install-manifest`，每行一个相对文件路径（反斜杠分隔、UTF-8、以换行结束）。清单只包含发行包实际携带的文件。
-- 清单文件随应用包一起安装，供下一次更新时的旧卸载器读取；清单本身也属于 ZCode 所有文件，但清理遍历跳过其自引用条目，避免删除当前打开的元数据；后续安装仍会写入新清单。
-- `customRemoveFiles` 仅按清单删除文件，不删除安装目录根目录或任意未列出的文件/目录。删除失败立即终止旧卸载器并保留未处理的文件，交由安装器报告失败。
-- 清单路径缺失或无法读取时采用迁移安全策略：当前卸载器不删除任何安装目录文件，继续安装并保留旧版本残留。注意：首次从没有清单的旧版本升级仍会先运行旧卸载器；旧卸载器可能递归删除整个目录，本规范暂不承诺该路径的无关文件保留，需后续单独实现可回滚的 legacy 迁移。
-- 清单由打包流程生成而非用户输入。实现仍拒绝绝对路径和 `..` 路径，避免恶意或损坏清单越界删除。
+- During packaging, generate `.zcode-install-manifest` at the root of the Windows app output directory. It contains one relative file path per line, uses backslashes, is UTF-8, and ends with a newline. The manifest lists only files actually included in the release package.
+- Install the manifest with the app package so the old uninstaller can read it during the next update. The manifest itself is also a ZCode-owned file, but the cleanup walk skips its self-referencing entry so the currently open metadata is not deleted; a later install still writes a new manifest.
+- `customRemoveFiles` deletes files listed in the manifest only; it must not remove the installation directory root or any unlisted files/directories. On deletion failure, immediately stop the old uninstaller and preserve remaining files for the installer to report the failure.
+- If the manifest is missing or unreadable, use a migration-safe policy: the current uninstaller deletes no files from the installation directory, continues installation, and leaves old-version files in place. Note that an initial upgrade from a version without a manifest still runs the old uninstaller first; that uninstaller may recursively delete the entire directory. This specification does not promise preservation of unrelated files on that path; a separately implemented, rollback-capable legacy migration is required.
+- The packaging process generates the manifest; it is not user input. The implementation must still reject absolute paths and paths containing `..` to prevent a malicious or corrupted manifest from deleting files outside its scope.
 
-## 版本边界
+## Version Boundaries
 
-- manifest 是 ownership cleanup 的能力标记；从首个带 manifest 的版本开始，后续版本之间的覆盖更新属于强保证范围。
-- 首次从没有 manifest 的历史版本升级时，旧卸载器可能仍执行全树清理或返回原生错误文案。本规范不为该路径增加迁移备份、恢复和回滚，用户可以通过卸载重装或手动迁移完成升级。
-- 版本持续前进时，只对新版本之间仍可复现的失败增加保护和诊断，不追求一次性兼容所有历史安装状态。
+- The manifest marks availability of ownership-based cleanup. In-place updates between versions are covered by the strong guarantee starting with the first version that includes a manifest.
+- During the first upgrade from a legacy version without a manifest, the old uninstaller may still clean up the entire tree or return a native error message. This specification adds no migration backup, recovery, or rollback for that path; users can upgrade by uninstalling and reinstalling or manually migrating files.
+- As versions advance, add protection and diagnostics only for failures that remain reproducible between new versions. Do not attempt one-time compatibility with every historical installation state.
 
-## 兼容和边界
+## Compatibility and Boundaries
 
-- 普通卸载（无 `--updated`）继续由 electron-builder 默认流程处理；本规范只改变覆盖更新的清理阶段。
-- 安装目录之外的数据目录（例如 `%USERPROFILE%\.zcode`）不在清单范围内，也不会被更新清理。
-- 清单只记录文件，不主动删除空目录，因此目录中无关文件和目录结构均保留。
+- Ordinary uninstallation (without `--updated`) continues to use electron-builder's default flow; this specification changes only the cleanup phase for in-place updates.
+- Data directories outside the installation directory (for example, `%USERPROFILE%\.zcode`) are outside the manifest and are not cleaned up during updates.
+- The manifest lists files only and does not actively delete empty directories, so unrelated files and directory structures remain intact.
 
-## 验证要求
+## Verification Requirements
 
-- NSIS 隔离夹具验证：带清单时列出的旧应用文件被删除、未列出的 `user-data.txt` 保留；新卸载器清单缺失时所有旧文件保留；删除被 Windows 文件句柄阻断时返回非零并写入 `cleanup-failed` 与数字 PID。旧卸载器的 legacy 递归清理不在本阶段覆盖范围内。
-- 夹具使用 electron-builder 对应的真实 NSIS 编译器；不写入真实安装目录、桌面、开始菜单或产品注册表。
-- 编译夹具保持正式 header 顺序：自定义 include 先加载，`common.nsh` 的卸载器常量随后才定义；引用该常量的函数延迟到 `customHeader` 展开，禁止用夹具提前定义常量掩盖打包告警。
+- An isolated NSIS fixture must verify: listed old app files are deleted when a manifest is present and unlisted `user-data.txt` is preserved; all old files are preserved when the new uninstaller cannot find a manifest; and if a Windows file handle blocks deletion, the process returns nonzero and writes `cleanup-failed` with a numeric PID. Legacy recursive cleanup by the old uninstaller is outside this phase.
+- Use the real NSIS compiler corresponding to electron-builder in the fixture. Do not write to a real installation directory, desktop, Start menu, or product registry.
+- The compile fixture keeps the production header order: the custom include loads first and the uninstaller constants of `common.nsh` are defined afterwards; functions that reference the constant are deferred until `customHeader` expands, and the fixture must not define the constant early to mask packaging warnings.
 
-## 旧卸载器清理失败的恢复
+## Recovery from an old-uninstaller cleanup failure
 
-新安装器必须在调用旧卸载器前，通过随包的原生 helper 按完整路径检查实际旧安装目录下的主程序进程，
-结束残留 Crashpad/renderer 等同映像进程并确认退出；不能仅按名称或父 PID 强杀。
-先用查询权限识别候选路径，只有匹配目标路径后才申请终止权限；终止句柄须重新核验路径，
-并继续用同一句柄结束和等待。其他目录的同名进程不应因拒绝终止权限阻断安装。
-无法读取候选进程路径、无法结束目标进程或复查发现残留时，在备份前停止并记录阶段、PID。
-该检查不依赖 PowerShell 或 Add-Type；日志写入是尽力操作，失败不改变进程检查结果，诊断保留在 stdout/stderr。
-随后按该卸载器实际 `InstallLocation` 读取旧 manifest，
-将仍存在的受管文件复制到安装目录同级的唯一备份目录。备份清单先单独保存一次；即使清单包含自身条目，遍历也不得再次排他复制它。
-备份尝试结束前不得删除旧文件。备份是可选保护，不是安装前置条件：
-备份失败只记录日志，尽力删除本次半份备份并弃用其恢复引用，继续运行旧卸载器和后续安装。
-半份备份不能用于恢复；清理半份备份失败时记录实际路径，不弹框、不退出。
-无 manifest 的历史安装继续遵守上文的 legacy 边界。
+Before calling the old uninstaller, the new installer must, through a native helper shipped with the package, check for main-program processes under the actual old installation directory by full path, terminate leftover same-image processes such as Crashpad/renderer and confirm their exit; it must not blindly kill by name or parent PID. Candidate paths are identified with query access first; terminate access is requested only after a path matches the target. The termination handle must re-verify the path, and the same handle is then used to terminate and wait. A same-named process in another directory must not block installation by refusing terminate access. When a candidate process's path cannot be read, the target process cannot be terminated, or the recheck finds a leftover, stop before the backup and record the stage and PID. The check does not depend on PowerShell or Add-Type; log writes are best-effort, a failure does not change the process-check outcome, and diagnostics stay on stdout/stderr.
 
-旧卸载器非零退出时，仅在完整备份成功的情况下恢复被删除的文件；尚存的原文件不覆盖，避免再次触碰锁定文件。
-本次没有完整备份时不尝试恢复，也不声称旧版完整，沿用旧卸载器失败的错误处理。
-恢复时按备份中仍存在的文件校验相对路径；Windows NSIS 的路径规范化可能对已删除的目标返回空值，
-不得因此跳过待恢复文件或误报恢复成功。
-恢复成功后清理备份并报告清理失败；恢复失败保留备份路径并报告，不能声称旧版已完整恢复。
-旧卸载器成功后移除本次清理备份。删除失败必须保留备份路径并记录 `cleanup-backup-delete-failed`，
-只记录日志，不弹框阻断安装，也不能声称已删除；半份备份删除失败同样记录路径，但必须弃用恢复引用。不枚举或通配删除安装目录同级的
-`ns*.tmp`，因为不能据名称证明其所有权。安装器被强杀、断电后的历史备份回收不属于本轮保证。
-该保护针对卸载清理阶段，不承诺后续解压失败或断电的完整安装事务。
+The installer then reads the old manifest from that uninstaller's actual `InstallLocation` and copies the managed files that still exist to a unique backup directory beside the install directory. The manifest is saved separately once first; even if the manifest lists itself, the walk must not copy it exclusively again. No old file may be deleted before the backup attempt ends. The backup is optional protection, not a precondition of installation: on backup failure, log it, delete this run's partial backup on a best-effort basis and discard its restore reference, then continue with the old uninstaller and the rest of the installation. A partial backup must not be used for restore; if cleaning up a partial backup fails, record the actual path without a dialog and without exiting. A legacy installation without a manifest keeps following the legacy boundary above.
+
+When the old uninstaller exits nonzero, restore the deleted files only if a complete backup succeeded; originals that still exist are not overwritten, to avoid touching locked files again. When this run has no complete backup, do not attempt a restore and do not claim the old version is intact; follow the old uninstaller's own failure handling. When restoring, verify relative paths against the files still present in the backup; Windows NSIS path normalization may return empty for a deleted target, and that must not skip a file to restore or falsely report restore success. After a successful restore the backup is cleaned up and the cleanup failure is reported; after a failed restore the backup path is kept and reported, and the installer must not claim the old version was fully restored. After the old uninstaller succeeds, this run's cleanup backup is removed. If that deletion fails, keep the backup path and record `cleanup-backup-delete-failed` — log only, no dialog blocking installation, and never claim it was deleted; a failed deletion of a partial backup likewise records the path, and its restore reference must be discarded. Do not enumerate or wildcard-delete `ns*.tmp` beside the install directory, because ownership cannot be proven from the name. Reclaiming historical backups after the installer is force-killed or after a power loss is not guaranteed this round. The protection targets the uninstall cleanup stage and promises no full install transaction for later extraction failure or power loss.
 
 ```text
-旧 InstallLocation → 进程句柄收口 + 二次枚举 → 尝试 manifest 备份 → 运行旧卸载器
-                       │                          │             ├─成功 → 尽力删除备份 → 解压新包
-                       │                          │             └─失败 → 有完整备份才恢复 → 报错
-                       │                          └─失败 → 记录日志、弃用半份备份，继续旧卸载
-                       └─失败 → 原目录未删除、未备份，报告 PID 与阶段
+old InstallLocation -> process close-out by handle + second enumeration -> try manifest backup -> run old uninstaller
+                                               |                                    |            |- success -> best-effort backup deletion -> extract new package
+                                               |                                    |            `- failure -> restore only with a complete backup -> report the error
+                                               |                                    `- failure -> log, discard the partial backup, continue with the old uninstall
+                                               `- failure -> original directory not deleted, not backed up; report PID and stage
 ```
 
-旧卸载器重试耗尽的提示必须描述清理失败和退出码，不得用“应用无法关闭”替代；
-只有真实进程检查失败才继续使用该提示。保留交互式重试/取消；提示按是否存在完整备份区分：
-有备份时承诺取消后恢复已删除文件，备份失败被弃用后取消仅退出安装，提示必须明确说明无法自动恢复，
-不得承诺不存在的恢复。静默安装默认取消。两种路径都保留安装器日志。
-重试提示与取消后的最终清理失败提示均跟随安装器语言，不能在英文安装流程末尾固定显示中文。
+The prompt for exhausted old-uninstaller retries must describe a cleanup failure and the exit code and must not be replaced by "application cannot be closed"; that prompt stays only for a real process-check failure. Interactive retry/cancel is kept; the prompt differs by whether a complete backup exists: with a backup it promises that cancel restores the deleted files; after a failed backup has been discarded, cancel only exits the installer and the prompt must state clearly that no automatic restore is possible — it must not promise a restore that does not exist. A silent install cancels by default. Both paths keep the installer log. The retry prompt and the final cleanup-failure prompt after cancel follow the installer language and must not show fixed Chinese at the end of an English installer flow.
 
-验收使用隔离安装目录：清单中先放主程序、再放可删除文件、最后放被独占打开的文件。
-运行旧卸载器后断言非零、前两项字节恢复、锁定文件不变、无关文件不变；释放句柄后重试
-能够完成清理。另测备份写入失败后释放故障句柄，旧卸载和新载荷写入仍成功；
-无完整备份且旧卸载失败时不恢复半份备份；成功清理后备份删除失败也继续写入新载荷。
-另测无 manifest、成功清理、恢复目的目录不可写及重试耗尽提示。
+Acceptance uses an isolated install directory: the manifest lists the main program first, then a deletable file, and last a file opened exclusively. After the old uninstaller runs, assert nonzero, the first two restored byte for byte, the locked file unchanged and unrelated files unchanged; after the handle is released a retry can finish the cleanup. Also test that after a backup write failure, once the faulting handle is released, the old uninstall and the new payload write still succeed; that with no complete backup and a failed old uninstall the partial backup is not restored; and that a backup-deletion failure after a successful cleanup still writes the new payload. Additionally test no manifest, successful cleanup, an unwritable restore destination and the exhausted-retry prompt.
 
-自引用清单回归须包含正常清理、备份后旧卸载器失败的恢复，以及成功清理后删除备份。
+The self-referencing manifest regression must include normal cleanup, recovery when the old uninstaller fails after the backup, and deleting the backup after a successful cleanup.
 
-### 旧卸载器的清单自引用兼容
+### Self-reference compatibility of old uninstallers
 
-旧完整包的卸载器可能未跳过正在读取的清单自身。新安装器须先保留原清单与受管文件，成功备份后为旧卸载器原子替换一份仅移除自引用项的清单；备份或替换失败则弃用本次备份并继续旧卸载，不承诺该次恢复保护。完整备份成功且清理失败时恢复原始清单字节，即使清单文件仍存在。完整包回归包含原始旧卸载器的自引用清单升级，以及失败后的原清单逐字节一致性。
+The uninstaller of an old full package may not skip the manifest it is reading. The new installer must first keep the original manifest and the managed files; after a successful backup it atomically replaces the manifest for the old uninstaller with one that has only the self-reference removed; if the backup or replacement fails, discard this run's backup and continue with the old uninstall, without promising restore protection for that run. When a complete backup succeeded and the cleanup fails, the original manifest bytes are restored even if the manifest file still exists. The full-package regression covers an upgrade with the original old uninstaller's self-referencing manifest and byte-for-byte identity of the original manifest after a failure.
 
-本轮隔离 Windows 11 x64 完整包验证：原版 3.16.2 的清单加入自引用后，旧实现升级返回 2；修复后的完整 NSIS 安装包在自动更新清理失败时恢复 1,430 个文件及原清单字节，随后原版升级成功，再次用包含自引用的新清单覆盖安装成功。受管主程序、app.asar、工具均与完整载荷哈希一致，无关文件保留，成功后临时备份清除。安装器未配置正式签名，此结果不代表正式签名信任链、断电或解压失败回滚。
+Isolated Windows 11 x64 full-package verification this round: after adding a self-reference to the manifest of the original 3.16.2, the old implementation's upgrade returned 2; with the fix, the full NSIS installer restored 1,430 files and the original manifest bytes when the auto-update cleanup failed, then the original upgrade succeeded, and a reinstall over it with the new self-referencing manifest also succeeded. The managed main program, app.asar and tools match the full payload hashes, unrelated files are kept, and the temporary backup is cleared on success. The installer is not configured with the official signature, so this result says nothing about the official signing trust chain, power loss or extraction-failure rollback.

@@ -81,11 +81,11 @@ async function readAllUnchecked(credentialsFile: string): Promise<Record<string,
   try {
     return parseRecord(raw);
   } catch (error) {
-    // 把损坏 JSON/schema 当成空 store 后继续 save 会清空其他 OAuth 与登录凭据。
-    // 保留损坏文件证据并向上传递错误，禁止自动覆盖。
+    // Treating corrupted JSON/schema as an empty store and continuing to save would erase other OAuth and login credentials.
+    // Preserve the corrupted-file evidence and propagate the error; do not overwrite automatically.
     const backupPath = await backupCorruptFile(credentialsFile).catch(() => undefined);
-    // 服务层日志必须统一经过分级 logger，确保生产环境的损坏凭据告警
-    // 进入相同的落盘/采集策略，同时不记录凭据内容。
+    // Service-layer logs must go through the leveled logger so corrupted-credential warnings follow
+    // the same production persistence/collection policy without recording credential contents.
     logger.warn(undefined, "read failed; refusing to overwrite corrupt credential store", {
       backupPath,
       credentialsFile,
@@ -95,15 +95,15 @@ async function readAllUnchecked(credentialsFile: string): Promise<Record<string,
 }
 
 async function writeAll(credentialsFile: string, data: Record<string, string>): Promise<void> {
-  // 凭据路径之前在模块加载时就绑定到 homedir()，
-  // Windows 测试里即使切换 HOME 也会继续写真实用户目录，导致隔离失效。
-  // 与 CLI 共用写入入口：新产生的 os 密文要求来源仍固定为 os（防止过期密钥缓存在自动重置后混写）。
+  // The credential path was previously bound to homedir() at module load,
+  // so Windows tests continued writing to the real user directory after changing HOME, breaking isolation.
+  // Shares the write entry point with the CLI: newly produced os ciphertext must still come from os (prevents a stale key cache from mixing writes after an automatic reset).
   await writeCredentialRecordLocked(credentialsFile, data);
 }
 
 interface CredentialServiceDependencies {
   cipherProvider?: CredentialCipherProvider;
-  /** Host 私有的持久化成功通知；不进入 Renderer/RPC 凭据接口。 */
+  /** Host-private notification that persistence succeeded; not exposed through the Renderer/RPC credential interface. */
   onDidMutate?: (event: {
     operation: "save" | "delete" | "batch" | "recover";
     keys: readonly string[];
@@ -388,16 +388,16 @@ export function createCredentialService(
     async save(key: string, value: string, assertCurrent?: () => void): Promise<void> {
       const credentialsFile = getCredentialsFile();
       const validatedKey = credentialKeySchema.parse(key);
-      // 加密前领取代次，通知在作用域外，原因见 deleteUnreadable。
+      // Claim the generation before encrypting; notifications stay outside the scope, see deleteUnreadable for the reason.
       await withCredentialGeneration(credentialsFile, async () => {
         const cipherProvider = cipherForFile(credentialsFile);
         const validatedValue = credentialValueSchema.parse(value);
         const encryptedValue = await cipherProvider.encrypt(validatedValue);
-        // desktop host 与 CLI adapter 是独立进程，进程内排队不能阻止 whole-file
-        // read-modify-write 丢更新；共享目录锁必须覆盖读取、变更和原子替换全过程。
+        // The desktop host and CLI adapter are separate processes, so an in-process queue cannot prevent lost updates during whole-file
+        // read-modify-write. The shared directory lock must cover the full read, update, and atomic-replace operation.
         await withCredentialFileMutation(credentialsFile, async () => {
           const creds = await readCurrentLocked(credentialsFile);
-          // 请求可能在等待文件锁时失效，不能只依赖调用方进入 IO 前的代次检查。
+          // The request may become stale while waiting for the file lock, so do not rely only on the generation check the caller made before entering IO.
           assertCurrent?.();
           creds[validatedKey] = encryptedValue;
           await writeAll(credentialsFile, creds);

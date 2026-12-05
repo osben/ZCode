@@ -7,7 +7,7 @@ import { createServiceLogger, type ServiceLogger } from "#src/logger/serviceLogg
 import type { IFileWatcherService } from "./fileWatcher.js";
 import { registerMemoryDiagnosticsProvider } from "#src/memoryDiagnostics.js";
 
-/** 防抖时间（ms）——批量文件变更（如 git checkout）时避免频繁刷新 */
+/** Debounce interval (ms) to avoid frequent refreshes during batch file changes (such as git checkout). */
 const DEBOUNCE_MS = 150;
 const MAX_WAIT_MS = 1_000;
 
@@ -21,18 +21,18 @@ interface WatcherInstance {
   path: string;
   watcher: FSWatcher;
   changeEmitter: Emitter<FileWatchEvent>;
-  /** 防抖定时器 */
+  /** Debounce timer. */
   debounceTimer: ReturnType<typeof setTimeout> | null;
-  /** 同一防抖窗口只含一个明确路径时才透传，避免过滤掉同批次里的目标文件事件 */
+  /** Pass through only when the same debounce window contains one explicit path, so target file events in the same batch are not filtered out. */
   pendingChangedPaths: Set<string>;
   hasUnknownChangedPath: boolean;
-  /** 连续写入时保证最终可见性的最长等待定时器 */
+  /** Max-wait timer guaranteeing eventual visibility during continuous writes */
   maxWaitTimer: ReturnType<typeof setTimeout> | null;
-  /** 本次收口窗口内出现过 rename 事件；身份校验推迟到收口时只做一次 */
+  /** A rename event occurred in this settle window; identity validation is deferred and done once at settle time */
   sawRename: boolean;
   flushing: boolean;
   flushRequested: boolean;
-  /** 创建时的目录身份。stat 语义（跟随符号链接）与 fs.watch 绑定的解析目标一致 */
+  /** Directory identity at creation. stat semantics (following symlinks) match the resolved target fs.watch bound to */
   targetIdentity: { dev: number; ino: number; isDirectory: boolean };
 }
 
@@ -61,8 +61,7 @@ export function createFileWatcherService(options?: {
   const maxWaitMs = options?.maxWaitMs ?? MAX_WAIT_MS;
   const watchers = new Map<string, WatcherInstance>();
   let nextId = 0;
-  // 内存诊断计数器：客户端断连不回收 watcher 时
-  // 这里会只增不减。
+  // Memory diagnostic counter: this only increases if a client disconnects without disposing its watcher.
   const memoryDiagnostics = registerMemoryDiagnosticsProvider("fileWatcher", () => ({
     open: watchers.size,
   }));
@@ -117,8 +116,9 @@ export function createFileWatcherService(options?: {
     }
     instance.debounceTimer = setTimeout(() => void flushChange(id, instance), debounceMs);
     if (!instance.maxWaitTimer) {
-      // Bugfix: 只有 trailing debounce 时，低于 debounce 间隔的持续写入会永远推迟刷新。
-      // 独立 max-wait 不随事件重置，确保长时间写入期间仍能周期性通知订阅者。
+      // Bugfix: with trailing debounce alone, continuous writes spaced below the debounce
+      // interval would postpone the flush forever. The independent max-wait is not reset by
+      // events, ensuring subscribers still get periodic notifications during long writes.
       instance.maxWaitTimer = setTimeout(() => void flushChange(id, instance), maxWaitMs);
     }
   }
@@ -133,11 +133,11 @@ export function createFileWatcherService(options?: {
     instance.flushing = true;
     const change = takePendingChange(instance);
     if (change.sawRename) {
-      // 同一批 rename 只校验一次；等待期间的新事件进入下一批，不被旧检查清理。
+      // Validate the rename batch once; new events arriving during the wait enter the next batch and are not cleared by this check.
       let identityValid: boolean;
       try {
         const current = await statPath(instance.path);
-        // fs.watch 绑定解析后的目标，stat 必须跟随符号链接并比对创建时的目录身份。
+        // fs.watch binds the resolved target, so stat must follow symlinks and compare against the directory identity from creation.
         identityValid =
           current.dev === instance.targetIdentity.dev &&
           current.ino === instance.targetIdentity.ino &&
@@ -147,8 +147,9 @@ export function createFileWatcherService(options?: {
       }
       if (watchers.get(id) !== instance) return;
       if (!identityValid) {
-        // Bug 原因：fs.watch 仍绑定已移走的 inode；失效时合并检查期间的事件，
-        // 发出一次最终刷新并关闭 watcher，不能继续把旧目录事件冒充原路径事件。
+        // Bug cause: fs.watch stays bound to the moved-away inode; on invalidation, merge the
+        // events seen during the check, emit one final flush and close the watcher — old-directory
+        // events must not keep masquerading as events for the original path.
         log.warn(undefined, "监视目录身份变化，发送最终事件并关闭 watcher", {
           path: instance.path,
         });
@@ -180,7 +181,7 @@ export function createFileWatcherService(options?: {
       let fsWatcher: FSWatcher;
       try {
         const targetStat = await statPath(params.path);
-        // 默认非递归监视单个目录；Git 状态这类工作区级信号会显式打开 recursive。
+        // Watch a single directory non-recursively by default; workspace-wide signals such as Git status explicitly enable recursive mode.
         fsWatcher = watchFactory(params.path, { recursive }, (eventType, fileName) => {
           const instance = watchers.get(id);
           if (!instance) return;
@@ -193,8 +194,9 @@ export function createFileWatcherService(options?: {
           }
 
           if (eventType === "rename") {
-            // SG-01：rename 只置标记，身份校验推迟到收口时做一次；立即进入防抖调度，
-            // 避免校验延迟期间先发出一个丢失 changedPath 的空事件。
+            // SG-01: rename only sets the flag; identity validation happens once at settle time.
+            // Enter debounce scheduling immediately so the validation delay does not first emit
+            // an empty event that lost its changedPath.
             instance.sawRename = true;
           }
           scheduleChange(id, instance);
@@ -223,7 +225,7 @@ export function createFileWatcherService(options?: {
         throw new Error(`无法监视目录 '${params.path}': ${message}`);
       }
 
-      // 监视目录被删除/重命名时，发送最终事件并清理
+      // Send a final event and clean up when the watched directory is deleted or renamed.
       fsWatcher.on("error", (error) => {
         const instance = watchers.get(id);
         if (instance) {
@@ -255,9 +257,9 @@ export function createFileWatcherService(options?: {
     onDynamicChange(id: string): RpcEvent<FileWatchEvent> {
       const watcher = watchers.get(id);
       if (!watcher) {
-        // watch() 成功返回后，renderer 订阅 onDynamicChange 前，底层 fs.watch
-        // 仍可能因目录删除/重命名/平台 watcher 错误触发 cleanup。stale watcher id
-        // 是可恢复状态，不能 throw 到 RPC 事件订阅链路导致 host 进程退出。
+        // After watch() returns successfully but before the renderer subscribes to onDynamicChange, the underlying fs.watch
+        // may still trigger cleanup due to directory deletion/rename or a platform watcher error. A stale watcher ID
+        // is recoverable state and must not be thrown into the RPC event subscription path, which could terminate the host process.
         log.warn(undefined, "忽略已失效的文件监听订阅", { id });
         return Event.None;
       }

@@ -28,7 +28,7 @@ export function formatBashModelContent(output: unknown): ModelMessageContent {
     return result.structuredContent as ModelMessageContent;
   }
 
-  // Bash 失败以结果对象返回；模型可见的错误结果应保持为纯文本。
+  // Bash failures are returned as result objects; model-visible error results should remain plain text.
   if (isBashOutputProviderError(result)) {
     return formatProviderErrorContent(result);
   }
@@ -39,7 +39,7 @@ export function formatBashModelContent(output: unknown): ModelMessageContent {
   return formatTextContentForModel(result);
 }
 
-/** formatBashModelContent 走失败分支时为 true：正文已按字符保留头尾，有确定上限。 */
+/** True when formatBashModelContent takes the failure branch: the body keeps head/tail by characters with a deterministic cap. */
 export function isBashModelContentBounded(output: unknown): boolean {
   const parsed = BashOutputSchema.safeParse(output);
   return (
@@ -58,8 +58,8 @@ export function formatPersistedBashModelContent(input: {
   originalBytes: number;
 }): ModelMessageContent | undefined {
   if (!BashOutputSchema.safeParse(input.output).success) return undefined;
-  // serializer 已经把完整 Bash provider-visible content 写入 artifact；
-  // 这里必须只预览该 content，不能重进普通 formatter 后把 stderr/provider-error 文本完整追加回模型上下文。
+  // The serializer has already written the complete Bash provider-visible content to the artifact.
+  // Preview only that content here; do not run the regular formatter again and append full stderr/provider-error text to model context.
   return formatCompactPersistedOutputContent({
     content: input.content,
     originalBytes: input.originalBytes,
@@ -67,10 +67,10 @@ export function formatPersistedBashModelContent(input: {
   });
 }
 
-// 失败命令的输出不落盘：用内联采集的前 30000 字节，超长时保留这段的头尾；超出 30000 字节的部分看不到。
-// 修复原因：超过 30000 字节就落盘、只给 2KB 开头时，模型看不到这段后部的错误原因。
-// 硬超时也走这里：超时行（stderr）排在输出之前，不加中断标记。
-// 输出保留开头的空行（空行可能是输出的一部分），只去掉末尾空白；成功结果仍去掉开头的空行。
+// A failed command's output is not written to disk: use the first 30000 bytes captured inline, keeping this segment's head/tail when overlong; anything past 30000 bytes is invisible.
+// Fix rationale: when output over 30000 bytes was written to disk with only a 2KB head shown, the model could not see the error reason later in the output.
+// A hard timeout also goes through here: the timeout line (stderr) comes before the output, with no interrupt marker.
+// Output keeps leading blank lines (a blank line may be part of the output) and only trailing whitespace is stripped; successful results still drop leading blank lines.
 function formatProviderErrorContent(result: BashOutput): string {
   const stdout = result.stdout.trimEnd();
   const stderr = result.stderr.trim();
@@ -165,8 +165,8 @@ function formatBackgroundStartForModel(result: BashOutput): string {
 }
 
 function formatBackgroundOutputPaths(result: BashOutput): string {
-  // Bash 的 stdout/stderr 已直接写入单一输出文件，继续追加 stdout/stderr legacy path
-  // 会让模型看到与单一输出文件不一致的双路径信息。
+  // Bash stdout/stderr are already written directly to a single output file. Appending the legacy stdout/stderr paths
+  // would expose two paths that disagree with the single output file.
   const outputPath =
     result.rawOutputPath ??
     result.persistedOutputPath ??

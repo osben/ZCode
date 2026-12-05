@@ -7,7 +7,7 @@ import type {
   RemoteProjectDirectory,
 } from "@/project-sidebar/contract.js";
 import { readProjectSidebarTree } from "@/project-sidebar/project-tree-reader.js";
-import { stabilizeProjectTree, applyProjectTaskActivities } from "@/project-sidebar/view.js";
+import { stabilizeProjectTree, applyProjectTaskOverlays } from "@/project-sidebar/view.js";
 import { useBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { useTabStore } from "@/store/TabStoreProvider.js";
 import { isWorkspaceTab } from "@/store/tabStore.js";
@@ -15,11 +15,21 @@ import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 import { onTaskNavigationCommitted } from "@/store/zcodeSessionStoreNavigation.js";
 import { useWorkspaceSessionsIndexItems } from "@/v4/useWorkspaceSessionsIndexItems.js";
 import { getTaskListRowActivity } from "@/v4/taskListRowActivity.js";
-import { getWindowControllerTaskListRegistry } from "@/v4/windowControllerTaskListRegistry.js";
+import {
+  getWindowControllerTaskListRegistry,
+  pickTaskChildSessionFacts,
+} from "@/v4/windowControllerTaskListRegistry.js";
 import { buildRemoteHostWorkspaceIdentity } from "@/project-sidebar/contract.js";
 import { logger } from "@/logger.js";
 import { useProjectUnreadSignals } from "@/project-sidebar/useProjectUnreadSignals.js";
 import { areStabilizedValuesEquivalent } from "@/v4/taskListItemStabilization.js";
+import {
+  EMPTY_DELETED_TASK_FACTS,
+  isKnownDeletedTask,
+  reconcileDeletedTaskFacts,
+  type DeletedTaskFacts,
+} from "@/project-sidebar/deletedTaskFacts.js";
+import type { TaskIdentityRef } from "@/lib/taskNavigationHistory.js";
 
 const subscribeToNothing = () => () => {};
 const sameReadErrors = (left: ReadonlyMap<string, string>, right: ReadonlyMap<string, string>) =>
@@ -83,6 +93,11 @@ export function useProjectTree(isDesktop = false) {
     }>(),
   );
   const removeTaskState = useZCodeSessionStore((state) => state.removeTaskState);
+  const deletedTaskFacts = useRef<DeletedTaskFacts>(EMPTY_DELETED_TASK_FACTS);
+  const isTaskKnownDeleted = useCallback(
+    (task: TaskIdentityRef) => isKnownDeletedTask(deletedTaskFacts.current, task),
+    [],
+  );
   const accepted = useRef<{
     service: typeof service;
     remote: typeof remoteService;
@@ -121,7 +136,7 @@ export function useProjectTree(isDesktop = false) {
             }
           }
         }
-        // 读取由事件触发，失败可能持续；只在错误变化时记录，避免同一故障反复刷日志。
+        // Reads are triggered by events and failures may persist; log only when the error changes, to avoid repeated logs for one fault.
         for (const [hostId, message] of result.errors)
           if (previous?.errors.get(hostId) !== message)
             logger.warn("[project-sidebar] 读取远端项目失败", { hostId, error: message });
@@ -131,6 +146,13 @@ export function useProjectTree(isDesktop = false) {
           tree: result.tree,
           errors: result.errors,
         };
+        // Deletion facts are owned here and retained per host: a failed or offline host keeps its last-known tombstones,
+        // and a host leaves the facts only when it leaves directory membership. A different service starts from empty facts.
+        deletedTaskFacts.current = reconcileDeletedTaskFacts({
+          previous:
+            previous?.service === service ? deletedTaskFacts.current : EMPTY_DELETED_TASK_FACTS,
+          read: result,
+        });
         // Bugfix: 自动归档只改 Host archived，未执行手动归档的 UI 清理，导致列表消失而详情残留。
         // 只处理已接受快照中的明确状态转换；首次已归档、离线缺行与迟到响应都不是归档事件。
         if (previous?.service === service && previous.remote === remoteService) {
@@ -224,14 +246,14 @@ export function useProjectTree(isDesktop = false) {
         for (const pending of pendingCommits.current) pending.finish(cause);
         logger.error("[project-sidebar] 读取项目树失败", cause);
       }
-      // Bug 原因：读取先等远端入口目录；它在冷启动时持续失败（如 Source Directory 初始化失败），
-      // 侧栏没有任何快照，本地项目也一起为空。没有成功快照时只补读本地树；已有快照时
-      // 保持上一次完整树，避免远程项目一轮消失后取消进行中的远程导航、编辑和首发提交。
+      // Bug cause: the read waits for the remote entry directory first; during cold start it keeps failing (e.g. Source Directory init failure),
+      // leaving the sidebar with no snapshot and local projects empty too. Without a successful snapshot only the local tree is re-read; with a snapshot
+      // keep the previous complete tree, so remote projects do not vanish for a round and cancel in-flight remote navigation, edits and first-send commits.
       if (service && request === serial.current && accepted.current?.service !== service) {
         const local = await readProjectSidebarTree({ projectService: service }).catch(() => null);
         if (local && request === serial.current) {
-          // Bug 原因：只读本地树每次返回新的 availability/directory 对象；目录持续失败时每次刷新
-          // 都会重新广播整个侧栏。与成功路径用同一等价判断，内容不变就保留原引用。
+          // Bug cause: the local-only tree read returns new availability/directory objects every time; while the directory keeps failing every refresh
+          // re-broadcasts the whole sidebar. It uses the same equivalence check as the success path; the reference is kept when the content is unchanged.
           setTree((previous) => stabilizeProjectTree(previous, local.tree));
           setAvailability((previous) =>
             sameAvailability(previous, local.availability) ? previous : local.availability,
@@ -399,11 +421,12 @@ export function useProjectTree(isDesktop = false) {
   const activity = useWorkspaceSessionsIndexItems(registry ? [] : scopes);
   const lastDisplay = useRef<ProjectTree>(EMPTY);
   const displayedTree = useMemo(() => {
-    const activities = registry
-      ? registry.readActivities()
+    const overlays = registry
+      ? registry.readTaskOverlays()
       : activity.items.flatMap((task) => {
           const live = getTaskListRowActivity(task);
-          return live
+          const childFacts = pickTaskChildSessionFacts(task);
+          return live || childFacts
             ? [
                 {
                   address: {
@@ -411,12 +434,13 @@ export function useProjectTree(isDesktop = false) {
                     workspacePath: task.workspacePath,
                     workspaceIdentity: task.workspaceIdentity,
                   },
-                  activity: live,
+                  ...(live ? { activity: live } : {}),
+                  ...(childFacts ? { childFacts } : {}),
                 },
               ]
             : [];
         });
-    const next = applyProjectTaskActivities(tree, activities);
+    const next = applyProjectTaskOverlays(tree, overlays);
     lastDisplay.current = stabilizeProjectTree(lastDisplay.current, next);
     return lastDisplay.current;
   }, [tree, activity.items, registry, revision]);
@@ -432,6 +456,7 @@ export function useProjectTree(isDesktop = false) {
       remoteService,
       refresh: refreshDirectory,
       commitCreatedTask,
+      isTaskKnownDeleted,
       error,
       loading,
     }),
@@ -446,6 +471,7 @@ export function useProjectTree(isDesktop = false) {
       remoteService,
       refreshDirectory,
       commitCreatedTask,
+      isTaskKnownDeleted,
       error,
       loading,
     ],

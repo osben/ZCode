@@ -1,8 +1,11 @@
 import { sortByCompleteIndex, type ToolPart } from "@zcode/contracts";
 
-export function selectToolPartsForHistory(parts: ToolPart[]): ToolPart[] {
-  // 提前执行失败或断流恢复会另建 part；同一声明只恢复最后新建的记录，旧 part 迟到更新不影响选择。
-  // 保留所选记录的物理顺序，原始 parts 仍供 UI 和文件读取状态恢复使用。
+export function selectToolPartsForHistory(allParts: ToolPart[]): ToolPart[] {
+  // ACP tool rows of an external agent turn are record-only (external-agent-tool-rows.ts): their
+  // names are not tools the provider declares, so a later regular model never sees them.
+  const parts = allParts.filter((part) => part.metadata?.externalAgent !== true);
+  // Early execution failures or stream recovery create another part; restore only the latest record for a declaration so late updates to old parts do not affect selection.
+  // Preserve the physical order of selected records; original parts remain available for UI and file read-state recovery.
   const latestByCallId = new Map(parts.map((part) => [part.callID, part]));
   const latestParts = parts.filter((part) => latestByCallId.get(part.callID) === part);
   // 只读工具可能先落盘；provider calls/results 共用同一份排序，不改 UI 的原始 parts。

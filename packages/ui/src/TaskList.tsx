@@ -11,6 +11,7 @@ import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 import { NewTaskButtonGroup } from "@/NewTaskButtonGroup.js";
 import { useTabStore } from "@/store/TabStoreProvider.js";
 import { MemoTaskItem, TaskListItemContextMenuContent } from "@/TaskListItem.js";
+import type { ChildSessionSelectHandler } from "@/components/TaskChildSessionRows.js";
 import { TaskListLoadingHint } from "@/TaskListLoadingHint.js";
 import { TaskRenameDialog } from "@/TaskRenameDialog.js";
 import { buildTaskWorkspaceKey } from "@/lib/taskQueryCache.js";
@@ -53,6 +54,8 @@ export const TaskList = memo(function TaskList({
   readOnlyReason,
   onOpenFileTree,
   organizationActions,
+  onDeleteTask,
+  onSelectChildSession,
   renameOnDoubleClick = true,
 }: {
   organizationActions?: React.ReactNode;
@@ -81,6 +84,10 @@ export const TaskList = memo(function TaskList({
   mobileActiveTaskKey?: string | null;
   readOnlyReason?: string;
   onOpenFileTree?: () => void | Promise<void>;
+  /** Sidebar Delete; the caller owns the confirmation dialog. */
+  onDeleteTask?: (taskId: string) => void;
+  /** Child-session navigation; rows render the child marker/list only when provided. */
+  onSelectChildSession?: ChildSessionSelectHandler;
   renameOnDoubleClick?: boolean;
 }) {
   const { intl } = useZCodeIntl();
@@ -231,7 +238,8 @@ export const TaskList = memo(function TaskList({
       }
 
       const normalizedTitle = renameDraft.trim();
-      if (normalizedTitle === task.title.trim()) {
+      // An empty rename is a no-op (specs/session-title-polish.md 2.3), same as the grouped view.
+      if (normalizedTitle.length === 0 || normalizedTitle === task.title.trim()) {
         logger.info("[TaskList] rename submit unchanged", {
           taskId,
           workspacePath,
@@ -379,6 +387,7 @@ export const TaskList = memo(function TaskList({
         isPinned={isPinned}
         isArchived={isArchived}
         isActive={isWorkspaceActive && task.taskId === activeTaskId}
+        isContextMenuTarget={task.taskId === contextMenuTaskId}
         isMobileActive={
           mobileActiveTaskKey ===
           `${buildTaskWorkspaceKey(workspacePath, workspaceIdentity)}:${task.taskId}`
@@ -393,6 +402,7 @@ export const TaskList = memo(function TaskList({
         onMarkTaskAsUnread={handleMarkTaskAsUnread}
         onOpenTaskContextMenu={handleOpenTaskContextMenu}
         onOpenFileTree={onOpenFileTree}
+        onSelectChildSession={onSelectChildSession}
         actionsDisabled={Boolean(readOnlyReason)}
         actionsDisabledReason={readOnlyReason}
         renameOnDoubleClick={renameOnDoubleClick}
@@ -486,6 +496,9 @@ export const TaskList = memo(function TaskList({
                   onMarkTaskAsUnread={handleMarkTaskAsUnread}
                   disableTaskActions={Boolean(readOnlyReason)}
                   disabledReason={readOnlyReason}
+                  onDeleteTask={
+                    onDeleteTask ? () => onDeleteTask(contextMenuTask.taskId) : undefined
+                  }
                 />
               ) : null}
             </ContextMenu>

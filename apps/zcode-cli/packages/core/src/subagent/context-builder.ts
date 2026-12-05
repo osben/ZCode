@@ -1,4 +1,5 @@
 import type { Model, ModelInputMessage } from "@zcode/contracts";
+import { DEFAULT_CONFIRMATION_PARAGRAPH, type IncognitoProfile } from "@zcode/shared";
 import { ContextBuilder, buildMetaUserAttachments } from "../context/builder.js";
 import {
   type ContextBuilderConfig,
@@ -7,19 +8,29 @@ import {
   type EnvInfo,
 } from "../context/index.js";
 import { buildCliPrefixSection } from "../context/sections/cli-prefix.js";
+import { resolveIncognitoPromptToggles } from "../context/sections/prompt-toggles.js";
 import { buildCurrentDateSection } from "../context/sections/current-date.js";
 import { buildEnvironmentSections } from "../context/sections/env-info.js";
 import { buildRequestUserContextSection } from "../context/sections/request-user-context.js";
+import type { ExecutionWorktreeEnvFact } from "../context/sections/env-info.js";
 import { TOTAL_TOKENS_SYSTEM_LINE } from "../context/total-tokens.js";
 import { estimateTokens } from "../context/utils.js";
-import { SUBAGENT_LAUNCHER_MESSAGES_NOTE, buildSubagentCommonNotes } from "./system-prompt.js";
+import {
+  SUBAGENT_LAUNCHER_MESSAGES_NOTE,
+  buildSubagentCommonNotes,
+  buildSubagentExecutionWorktreeContext,
+} from "./system-prompt.js";
 
 export interface SubagentContextBuilderConfig {
   agentPrompt: string;
   currentDate?: string;
   envInfo: EnvInfo;
   model?: Model;
+  /** Worktree isolation notice projected from the parent runtime config; absent for plain sessions. */
+  executionWorktree?: ExecutionWorktreeEnvFact;
   userInstructions?: ContextBuilderConfig["userInstructions"];
+  /** Frozen incognito profile inherited from the parent; absent for a normal session. */
+  incognito?: IncognitoProfile;
   totalTokensReminder?: boolean;
 }
 
@@ -49,7 +60,7 @@ export class SubagentContextBuilder extends ContextBuilder {
     const systemSections = orderedSections.filter(
       (section) => section.injectionTarget === "system",
     );
-    // 逐段标记会耗尽缓存断点额度，导致对话末尾标记被丢弃；正文合并时保留各段自带的换行。
+    // Marking each segment separately exhausts the cache-breakpoint budget and drops the marker at the end of the conversation; preserve each segment's newlines when joining the text.
     const systemMessages = [
       systemSections.filter((section) => section.source === "cli_prefix"),
       systemSections.filter((section) => section.source !== "cli_prefix"),
@@ -80,8 +91,11 @@ export function createSubagentContextBuilder(
 }
 
 function buildSubagentContextSections(config: SubagentContextBuilderConfig): ContextSection[] {
-  const sections: ContextSection[] = [buildCliPrefixSection()];
-  // agent 正文首尾都 trim；左边界换行仍由下方按 ZCode 设计补上。
+  const { identityOff, harnessOff, environmentOff } = resolveIncognitoPromptToggles(
+    config.incognito,
+  );
+  const sections: ContextSection[] = identityOff ? [] : [buildCliPrefixSection()];
+  // Trim the agent body at both ends; the leading-boundary newline is still added below by ZCode design.
   const agentPrompt = config.agentPrompt.trim();
   if (agentPrompt) {
     sections.push(
@@ -89,21 +103,25 @@ function buildSubagentContextSections(config: SubagentContextBuilderConfig): Con
         name: "Subagent Agent Prompt",
         source: "subagent_agent_prompt",
         cacheHint: "stable",
-        // 空 prompt 不是语义段，不能让左边界单独成为 system block。
-        // ZCode by design：Subagent agent prompt 自带相对 CLI prefix 的单换行左边界。
+        // An empty prompt is not a semantic section; do not let its leading boundary become a system block by itself.
+        // By design, the subagent agent prompt carries a single-newline boundary relative to the CLI prefix.
         content: `\n${agentPrompt}`,
       }),
     );
   }
 
+  // harness off: the notes are behavior text; the confirmation paragraph stays as the safety floor.
   sections.push(
     createSubagentSection({
       name: "Subagent Notes",
       source: "subagent_notes",
       cacheHint: "stable",
-      // ZCode by design：后续 Subagent system block 统一自带双换行左边界。
-      // 启动方消息段排在 Notes 之前。
-      content: `\n\n${SUBAGENT_LAUNCHER_MESSAGES_NOTE}\n\n${buildSubagentCommonNotes()}`,
+      // By design, each subsequent subagent system block carries a double-newline leading boundary.
+      // The launcher-messages paragraph comes before the Notes. It is an authorization boundary, so it
+      // stays with the confirmation safety floor when the harness toggle is off.
+      content: harnessOff
+        ? `\n\n${SUBAGENT_LAUNCHER_MESSAGES_NOTE}\n\n${DEFAULT_CONFIRMATION_PARAGRAPH}`
+        : `\n\n${SUBAGENT_LAUNCHER_MESSAGES_NOTE}\n\n${buildSubagentCommonNotes()}`,
     }),
     // 固定的 token 预算行紧跟 Notes，是子 agent system 的最后一段；开关关闭时不产出。
     ...(config.totalTokensReminder === true
@@ -116,8 +134,22 @@ function buildSubagentContextSections(config: SubagentContextBuilderConfig): Con
           }),
         ]
       : []),
-    ...buildEnvironmentSections(config.envInfo, config.model),
   );
+  // Environment and model are runtime announcements; the incognito `environment` toggle drops them.
+  if (!environmentOff) {
+    sections.push(...buildEnvironmentSections(config.envInfo, config.model));
+  }
+  const executionWorktreeContext = buildSubagentExecutionWorktreeContext(config.executionWorktree);
+  if (executionWorktreeContext) {
+    sections.push(
+      createSubagentSection({
+        name: "Subagent Execution Worktree",
+        source: "execution_worktree",
+        cacheHint: "dynamic",
+        content: `\n\n${executionWorktreeContext}`,
+      }),
+    );
+  }
 
   const requestUserContextSection = buildRequestUserContextSection({
     userInstructions: config.userInstructions,

@@ -72,9 +72,9 @@ export async function listMcpServers(
   const explicitRuntimeMcp = protocolMcpServersToRuntimeMcpConfig(params.mcpServers);
   const configuredMcpServers = {
     ...pluginOutcome.mcpServers,
-    // 设置页的本地 MCP 列表由 desktop main 解析 `.zcode` / `.agents` fallback，
-    // session runtime 也使用这批 params.mcpServers。mcp/list 不能再只靠 agent createConfig，
-    // 否则 `.agents` fallback 行会缺少 status snapshot 并被 UI 误标红。
+    // Desktop main resolves the local MCP list in Settings, including `.zcode` / `.agents` fallbacks;
+    // the session runtime uses the same params.mcpServers. mcp/list cannot rely only on the agent's
+    // createConfig, or `.agents` fallback entries will lack status snapshots and appear in red in the UI.
     ...(explicitMcpServersProvided
       ? (explicitRuntimeMcp?.servers ?? {})
       : configResult.config.mcp.servers),
@@ -128,7 +128,7 @@ export async function listMcpServers(
     return statuses;
   };
   if (params.mode === "status") {
-    // 只读轮询曾接管共享 lease，取消其他工作区的 OAuth；仅显式连接允许切换 owner。
+    // Read-only polling used to take over the shared lease and cancel other workspaces' OAuth; only an explicit connect may switch the owner.
     const cached = context.deps.mcpPort && settingsPorts.get(context.deps.mcpPort);
     const current = cached?.workspaceKey === params.workspace.workspaceKey ? cached : undefined;
     await current?.ready;
@@ -137,7 +137,7 @@ export async function listMcpServers(
       configuredMcpServers,
       untrustedProjectMcpServers,
     );
-    // 读取期间被显式切换时，丢弃共享 lease 的迟到快照，避免串入新 owner 的状态。
+    // If an explicit switch happened during the read, drop the shared lease's late snapshot so it cannot leak into the new owner's state.
     if (current?.controller.signal.aborted) {
       statuses = await listMcpServerStatuses(
         undefined,
@@ -152,11 +152,12 @@ export async function listMcpServers(
     ? await settingsPort(context.deps.mcpPort, params.workspace.workspaceKey, authority)
     : undefined;
   if (mcpPort) {
-    // OAuth 轮询已由 mode=status 隔离；默认/connect 必须继续执行 replace 收敛，
-    // 否则任一 server 待授权时，配置新增/删除和 stale MCP 清理都会被跳过。
-    // 默认/connect 模式服务的是设置页刷新这类"重新探测"诉求，而 mcpPort 是进程级
-    // `protocol-settings` lease；不带 revalidate 时连接池会直接复用旧 entry 并返回陈旧快照，
-    // 停掉的 HTTP MCP 会永远显示已连接（由 adapter 统一校验与恢复）。
+    // OAuth polling is isolated by mode=status; default/connect must continue to reconcile with
+    // replace semantics, or configuration additions/removals and stale MCP cleanup are skipped while
+    // any server is awaiting authorization. Default/connect serves "probe again" requests such as a
+    // Settings refresh. mcpPort is a process-level `protocol-settings` lease; without revalidate the
+    // connection pool reuses old entries and returns stale snapshots, leaving stopped HTTP MCPs
+    // shown as connected indefinitely (the adapter now handles validation and recovery uniformly).
     const connectPromise = mcpPort.connectConfiguredServers(
       omitMcpServers(
         configuredMcpServers,
@@ -263,11 +264,11 @@ async function settingsPort(
     await previous.ready;
     return previous.port;
   }
-  // 旧 OAuth 可在切换后才完成；先使旧 gate 失效，禁止它继续向共享 lease 写入连接。
+  // Old OAuth can finish only after the switch; invalidate the old gate first so it cannot keep writing connections into the shared lease.
   previous?.controller.abort();
   const controller = new AbortController();
   const port = authority.guard(raw, controller.signal);
-  // 清理只串行等待前次清理，不等待 OAuth；并发切换不能迟到断开新 workspace 的连接。
+  // Cleanup serially waits only for the previous cleanup, not for OAuth; a concurrent switch must not late-disconnect the new workspace's connection.
   const ready = (previous?.ready ?? Promise.resolve())
     .catch(() => undefined)
     .then(async () => {
@@ -280,7 +281,7 @@ async function settingsPort(
   try {
     await ready;
   } catch (error) {
-    // 清理失败不缓存永久 rejected 的 gate；只撤销自己，不能删除已接管的新目标。
+    // A failed cleanup must not cache a permanently rejected gate; abort only itself, never delete the new target that has taken over.
     controller.abort();
     if (settingsPorts.get(raw)?.port === port) settingsPorts.delete(raw);
     throw error;
@@ -299,7 +300,7 @@ export async function setWorkspaceMcpTrust(
       workspaceIdentity: params.workspace.workspaceIdentity,
       env: context.deps.env,
     }).decide(params.serverName, params.declarationDigest, params.trusted);
-    // 与 Hooks 一样按 workspace 通知活跃会话；不能把已落盘的决定误报为授权失败。
+    // Like Hooks, notify active sessions per workspace; a decision already persisted must not be misreported as an authorization failure.
     const refreshes = await Promise.allSettled(
       [...context.sessions.values()]
         .filter((record) => record.workspace.workspaceKey === params.workspace.workspaceKey)

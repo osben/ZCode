@@ -116,6 +116,30 @@ export const SORT_SAFE_FLAGS = {
   "--zero-terminated": "none",
 } as const satisfies Readonly<Record<string, SafeFlagValue>>;
 
+export const UNIQ_SAFE_FLAGS = {
+  "-D": "none",
+  "-c": "none",
+  "-d": "none",
+  "-f": "number",
+  "-i": "none",
+  "-s": "number",
+  "-u": "none",
+  "-w": "number",
+  "-z": "none",
+  "--all-repeated": "optionalString",
+  "--check-chars": "number",
+  "--count": "none",
+  "--group": "optionalString",
+  "--help": "none",
+  "--ignore-case": "none",
+  "--repeated": "none",
+  "--skip-chars": "number",
+  "--skip-fields": "number",
+  "--unique": "none",
+  "--version": "none",
+  "--zero-terminated": "none",
+} as const satisfies Readonly<Record<string, SafeFlagValue>>;
+
 export const BASE64_SAFE_FLAGS = {
   "-D": "none",
   "-b": "number",

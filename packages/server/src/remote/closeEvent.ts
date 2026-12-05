@@ -12,9 +12,9 @@ export function createCloseEventController(): CloseEventController {
   let closeCode = 0;
 
   const event: Event<number> = (listener) => {
-    // 远端命令可能在调用方订阅 onClose 之前就瞬间退出。
-    // 如果事件只做“在线分发”不做补发，waitForClose 会永远等不到，表现为连接卡住。
-    // 这里对晚订阅者补发最后一次 close code，避免竞态丢事件。
+    // A remote command may exit immediately before the caller subscribes to onClose.
+    // If the event is only delivered live with no replay, waitForClose can wait forever and the connection appears stuck.
+    // Replay the last close code to late subscribers to avoid losing the event in this race.
     if (closed) {
       queueMicrotask(() => {
         listener(closeCode);
@@ -38,15 +38,16 @@ export function createCloseEventController(): CloseEventController {
   return { event, fire };
 }
 
-/** 没有可用退出码时的失败值，与 OpenSSH 客户端收不到 exit-status 时的退出码一致。 */
+/** Failure value when no exit code is available; matches the OpenSSH client's exit code when it receives no exit-status. */
 const UNKNOWN_REMOTE_EXIT_CODE = 255;
 
 /**
- * 把 child_process / ssh2 的 exit 参数归一成一个退出码。
+ * Normalize child_process / ssh2 exit arguments into a single exit code.
  *
- * Bug 原因：三个 Backend 都写成 `code ?? 0`。进程被信号杀死时 code 是 null，
- * ssh2 的通道在没有 exit-status 时 close 也不带 code，于是被 kill -9 的下载、解包、
- * update 都被当成成功。这里按 shell 惯例返回 128 + 信号值；完全没有退出信息时返回 255。
+ * Bug cause: all three Backends wrote `code ?? 0`. When a process is killed by a signal, code is
+ * null, and an ssh2 channel close without exit-status also carries no code — so downloads,
+ * unpacks, and updates killed with kill -9 were all treated as successful. Per shell convention
+ * this returns 128 + signal; with no exit information at all it returns 255.
  */
 export function resolveRemoteExitCode(
   code: number | null | undefined,

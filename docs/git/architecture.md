@@ -1,54 +1,47 @@
-# Git 架构设计
+# Git Architecture Design
 
-## 相关文档
+## Related Documentation
 
-- [Git 分支切换与创建底层能力设计](./branch-switching-service-design.md)
+- [Git Branch Switching and Creation Underlying Capability Design](./branch-switching-service-design.md)
 
-## 背景
+## Background
 
-当前项目已经具备一套比较清晰的分层和跨端通信骨架：
+The project already has a layered architecture and a cross-terminal communication framework:
 
-- UI 通过 hooks 消费服务，不直接访问底层实现
-- Desktop / Web / Remote 都通过 `IServiceAccessor` + RPC 服务链路访问业务能力
-- `IPlatformService` 只承载必须经过宿主环境的动作，不承载常规业务逻辑
+- UI consumes services through hooks and never touches underlying implementations.
+- Desktop / Web / Remote reach business capabilities through `IServiceAccessor` + the RPC service chain.
+- `IPlatformService` carries only actions that must cross the host boundary, not regular business logic.
 
-Git 功能如果要长期可维护，应该复用现有服务架构，而不是走新的直连路径。
+Git reuses this service architecture instead of taking a new direct-connection path.
 
-## 设计目标
+## Design Goals
 
-- Git 能力在本地、远程、Web 三种运行方式下保持统一抽象
-- Git 相关逻辑严格落在 `Types -> Config -> Repo -> Service -> Runtime -> UI` 依赖方向内
-- Git 能读取用户环境里的真实 Git 配置，而不是维护一套项目自己的伪 Git 配置
-- UI 能复用现有右侧 side pane、diff 渲染、文件树组件，避免再造一套壳
+- One Git abstraction across local, remote and Web execution.
+- Git logic follows the `Types -> Config -> Repo -> Service -> Runtime -> UI` dependency direction.
+- Git reads the real user environment Git configuration; there is no pseudo Git configuration.
+- UI reuses the existing side pane, diff rendering and file tree components instead of building another shell.
 
-## 非目标
+## Non-Goals
 
-- v1 不做完整 Git 客户端
-- v1 不做 rebase / cherry-pick / stash / submodule 管理
-- v1 不接管用户的全局 Git 安装、SSH、GPG 或 credential helper 生命周期
-- 会话级回滚与基于 Git 的撤销能力不在本文讨论范围内
+- v1 is not a complete Git client.
+- v1 has no rebase / cherry-pick / stash / submodule management.
+- v1 does not take over the user's global Git installation, SSH, GPG or credential helper lifecycle.
+- Session-level rollback and Git-based undo are out of scope here.
 
-## 核心判断
+## Core Judgment
 
-### 1. Git 应该是标准业务服务，不应放进 `IPlatformService`
+### 1. Git is a standard business service, not part of `IPlatformService`
 
-推荐新增 `IGitService`，走现有 RPC 服务链路。
+Add `IGitService` on the existing RPC service chain.
 
-原因：
+- Git is regular business capability, not a host action that only Electron main can do.
+- In remote mode Git must run in the remote workspace environment, so it cannot be bound to the host platform layer.
+- Web mode also gets Git through the server workspace, which belongs in the service layer.
+- This matches the `IPlatformService` boundary: only native dialogs, window control, external open and other actions that must cross the host boundary.
 
-- Git 不是只在 Electron main 才能做的宿主动作，而是常规业务能力
-- Remote 模式下 Git 必须在远端工作区所在环境执行，不能绑定到本机平台层
-- Web 模式本质上也是通过服务端工作区提供 Git 能力，仍然适合放在 service 层
+## Solution
 
-这也符合当前 `IPlatformService` 的职责边界：它只放 native dialog、窗口控制、外链打开之类“必须穿越宿主边界”的操作。
-
-## 推荐方案
-
-### 方案 A：新增独立 `GitService`，本地 / 远程都走同一服务协议
-
-这是推荐方案。
-
-#### 高层结构
+Independent `GitService`; local and remote go through the same service protocol.
 
 ```mermaid
 flowchart LR
@@ -60,346 +53,152 @@ flowchart LR
   Provider --> Git["System Git CLI"]
 ```
 
-#### 为什么推荐
+- Fits the service-oriented architecture.
+- Local and remote differ only in service implementation source; UI is not tied to a platform.
+- Git commands, parsing, fault tolerance and logging close inside the service layer.
+- Later staged/unstaged, branch, commit and discard capabilities do not scatter into UI.
 
-- 完全贴合现有项目的服务化架构
-- 本地与远程只是在服务实现来源上不同，不会把 UI 设计绑死在某个平台
-- Git 命令、解析、容错、日志都能在服务层统一收口
-- 后续要扩展 staged/unstaged、branch、commit、discard 等能力时不会散到 UI
-
-## 分层设计
+## Layered Design
 
 ### Types
 
-建议新增 Git 领域 DTO，放到 `packages/shared/src/git.ts`，并在 `packages/shared/src/index.ts` 导出。
+Git domain DTOs live in `packages/shared/src/git.ts`, exported from `packages/shared/src/index.ts`. At least:
 
-建议至少包含：
-
-- `GitRepositorySummary`
-  - `workspacePath`
-  - `repoRoot`
-  - `workspaceInRepoPath`
-  - `branchName`
-  - `headRefType`
-  - `ahead`
-  - `behind`
-  - `isDirty`
-  - `isGitAvailable`
-  - `isRepository`
-- `GitFileChange`
-  - `path`
-  - `repoRelativePath`
-  - `workspaceRelativePath`
-  - `x`
-  - `y`
-  - `kind`
-  - `isStaged`
-  - `isUntracked`
-  - `isConflicted`
-- `GitDiffRequest`
-- `GitDiffResult`
-- `GitIdentity`
-  - `userName`
-  - `userEmail`
-  - `nameSource`
-  - `emailSource`
+- `GitRepositorySummary`: `workspacePath`, `repoRoot`, `workspaceInRepoPath`, `branchName`, `headRefType`, `ahead`, `behind`, `isDirty`, `isGitAvailable`, `isRepository`
+- `GitFileChange`: `path`, `repoRelativePath`, `workspaceRelativePath`, `x`, `y`, `kind`, `isStaged`, `isUntracked`, `isConflicted`
+- `GitDiffRequest`, `GitDiffResult`
+- `GitIdentity`: `userName`, `userEmail`, `nameSource`, `emailSource`
 
 ### Config
 
-建议新增 Git 领域配置层，负责：
-
-- Git binary 解析策略
-- 命令默认参数
-- 超时、输出大小、日志脱敏规则
-- repo root 与 workspace 子路径关系的判定策略
-
-建议文件：
-
-- `packages/services/src/git/config.ts`
+`packages/services/src/git/config.ts` owns: Git binary parsing strategy, default command parameters, timeout / output size / log desensitization rules, and the strategy for judging the repo root vs workspace subpath relationship.
 
 ### Providers
 
-为了符合项目里“横切关注点通过 Providers 进入”的原则，Git 域内部建议显式引入 Provider 层。
+Horizontal concerns enter through Providers. Two providers:
 
-建议至少拆成两个 provider：
+- `GitCommandProvider`: executes `git` commands uniformly (cwd, env, timeout, stderr, exit code, log).
+- `GitEnvironmentProvider`: discovers the Git binary, supplements safe environment variables, adapts platform differences.
 
-- `GitCommandProvider`
-  - 负责统一执行 `git` 命令
-  - 负责 cwd、env、timeout、stderr、exit code、日志
-- `GitEnvironmentProvider`
-  - 负责发现 Git binary
-  - 负责补齐安全环境变量
-  - 负责平台差异适配
-
-Provider 层只做“如何执行”和“如何适配环境”，不做 Git 业务语义。
+Providers decide how to execute and how to adapt the environment; they carry no Git business semantics.
 
 ### Repo
 
-Repo 层是对 Git CLI 的薄封装，不承载 UI 语义。
-
-建议文件：
-
-- `packages/services/src/git/repo/gitCliRepo.ts`
-
-建议职责：
-
-- `resolveRepository(workspacePath)`
-- `getStatus(workspacePath)`
-- `getDiff(workspacePath, path, staged)`
-- `stage(workspacePath, paths)`
-- `unstage(workspacePath, paths)`
-- `discard(workspacePath, paths, stagedScope)`
-- `commit(workspacePath, message)`
-- `getIdentity(workspacePath)`
+`packages/services/src/git/repo/gitCliRepo.ts` is a thin Git CLI wrapper with no UI semantics:
+`resolveRepository(workspacePath)`, `getStatus(workspacePath)`, `getDiff(workspacePath, path, staged)`, `stage(workspacePath, paths)`, `unstage(workspacePath, paths)`, `discard(workspacePath, paths, stagedScope)`, `commit(workspacePath, message)`, `getIdentity(workspacePath)`.
 
 ### Service
 
-Service 层对 UI 暴露稳定语义，并隐藏 Git CLI 细节。
-
-建议文件：
-
-- `packages/services/src/git/git.ts`
-- `packages/services/src/git/gitService.ts`
-
-建议对外接口：
-
-- `getRepositorySummary`
-- `getChanges`
-- `getDiff`
-- `getBranchComparison`
-- `stagePaths`
-- `unstagePaths`
-- `discardPaths`
-- `commit`
-- `getIdentity`
-- `refresh`
-
-如果后续需要订阅式刷新，再补动态事件：
-
-- `onDynamicRepositoryEvent(workspacePath)`
+`packages/services/src/git/git.ts` and `packages/services/src/git/gitService.ts` expose stable semantics to UI and hide CLI details:
+`getRepositorySummary`, `getChanges`, `getDiff`, `getBranchComparison`, `stagePaths`, `unstagePaths`, `discardPaths`, `commit`, `getIdentity`, `refresh`. Subscription-based refresh would add `onDynamicRepositoryEvent(workspacePath)`.
 
 ### Runtime / UI
 
-UI 层只通过 hooks 消费 `IGitService`。
+UI consumes `IGitService` only through hooks: `packages/ui/src/hooks/useGitRepository.ts`, `useGitActions.ts`, `useGitAutoRefresh.ts`.
 
-当前 hooks：
+UI components: `GitPane`, `GitRepositoryHeader`, `GitChangeSourceSelect`, `GitChangesTree`, `GitDiffPanel`, `GitCommitPanel`.
 
-- `packages/ui/src/hooks/useGitRepository.ts`
-- `packages/ui/src/hooks/useGitActions.ts`
-- `packages/ui/src/hooks/useGitAutoRefresh.ts`
+### Git pane data-source switching
 
-UI 组件建议：
+The Git pane is a unified change review panel. A change-source dropdown on the left switches four modes:
 
-- `GitPane`
-- `GitRepositoryHeader`
-- `GitChangeSourceSelect`
-- `GitChangesTree`
-- `GitDiffPanel`
-- `GitCommitPanel`
+- `Not staged`: worktree vs index changes. Interfaces: `getChanges` / `getDiff`.
+- `Staged`: index vs `HEAD` changes. Interfaces: `getChanges` / `getDiff`.
+- `All branch changes`: current branch vs remote tracking branch. Interface: `getBranchComparison`.
+- `Previous round changes`: file-change snapshot of the active task's most recent round. Reuses the existing task / per-turn changes data; it is not forced into `IGitService`.
 
-### Git pane 内部的数据来源切换
+The first three belong to the Git domain and go through `IGitService`. `Previous round changes` is session-level change review: the pane only shares the tree and diff display shell with it, read-only. This keeps the Git service boundary clear, avoids disguising session data as Git data, and lets the change tree, diff panel and review experience reuse one set of components.
 
-Git pane 左侧建议有一个变更来源下拉，不同模式切换不同的数据来源。
+## Local, Remote, Web Execution Positions
 
-建议支持四种模式：
+- Local Desktop: `createLocalServices()` registers the local `GitService`; commands run in the local workspace.
+- Remote Desktop: Git comes from the remote service like `file/system/terminal`; it cannot run on the host in place of the remote workspace. The remote window keeps only local settings / credentials / broadcast, and Git belongs to the remote service collection.
+- Web: no separate Git implementation; Git capability comes from the backend service over websocket.
 
-- `未暂存`
-  - 数据来源：Git worktree 相对 index 的改动
-  - 主要接口：`getChanges` / `getDiff`
-- `已暂存`
-  - 数据来源：Git index 相对 `HEAD` 的改动
-  - 主要接口：`getChanges` / `getDiff`
-- `全部分支更改`
-  - 数据来源：当前分支相对远端跟踪分支的差异
-  - 主要接口：`getBranchComparison`
-- `上一轮更改`
-  - 数据来源：当前 active task 最近一轮的文件变更快照
-  - 主要接口：优先复用现有 task/per-turn 变更数据，不强行塞进 `IGitService`
+Git execution position must match the workspace's real location; Git service affiliation aligns with `file/system/terminal`, not with `setting`.
 
-这里建议把“Git pane”理解为“统一的改动审阅面板”，而不是把每一种视图都硬塞成 Git service 的职责。
+## Command Strategy
 
-其中：
+Use the system Git CLI, not a JS Git implementation. It reuses the user's Git installation and configuration, is compatible with `includeIf`, platform default paths and Git for Windows, and keeps SSH, credential helper and line-ending behavior close to user expectations.
 
-- 前三种模式属于 Git 领域，走 `IGitService`
-- `上一轮更改` 属于会话级改动审阅，只在 Git pane 里共用一套树和 diff 展示壳，保持只读
+- Repository detection: `git rev-parse --show-toplevel`
+- Status: `git status --porcelain=v2 --branch -z`
+- Identity: `git config --get user.name`, `git config --get user.email`; when the source is needed, `git config --list --show-origin --null`
+- diff: `git diff --no-ext-diff --no-textconv -- <path>`, `git diff --cached --no-ext-diff --no-textconv -- <path>`
+- Branch comparison: `git diff --no-ext-diff --no-textconv @{upstream}...HEAD --`
+- stage: `git add -- <path...>`
+- unstage: `git restore --staged -- <path...>`
+- Discard workspace changes: `git restore --worktree -- <path...>`
+- Commit: `git commit -m <message>`
 
-这样做的好处是：
+### Git child process safe invocation convention
 
-- 保持 Git service 的边界清晰
-- `上一轮更改` 不需要为了 UI 入口位置而伪装成 Git 数据
-- 变更树、diff 面板、右侧审阅体验仍然可以复用一套组件
+Git child processes built by the product must go through `GitCommandProvider.run` (`packages/services/src/git/providers/gitCommandProvider.ts`).
+Callers pass only the subcommand and its arguments and no longer assemble safety arguments themselves; the entry applies the following hardening in one place (`buildProductGitArgs`):
 
-## 本地、远程、Web 的执行位置
+1. A fixed prefix `-c core.fsmonitor=`: automatic queries do not run the fsmonitor script configured in the repository. Opening a workspace is not authorization to run that script.
+2. For the subcommands `diff`, `show` and `log`, `--no-ext-diff --no-textconv` is added right after the subcommand.
+   - `--no-ext-diff` only forbids the external diff driver (`diff.external` and `diff.<driver>.command`); it does not forbid `diff.<driver>.textconv`.
+   - textconv runs when a patch is printed: `diff -p`, `--binary`, `--no-index`, `show`, `log -p`.
+     `--numstat`, `--stat`, `--name-only` and `show <ref>:<path>` do not run it, so the added arguments have no side effect on them.
+   - Both arguments must be present together, because `--binary` does not turn textconv off.
+3. Filter drivers (4.1.2 parity, `specs/git-filter-drivers-no-exec.md`): before `status`, `diff`, `diff-files`, `diff-index`, `diff-tree`, `show` and `log`,
+   the entry lists `filter.<name>.clean|smudge|process|required` with `git config --includes --null --name-only --get-regexp` (coalesced per cwd) and blanks every
+   configured driver for that call (`clean`, `process`, `smudge` empty, `required=false`). Git 2.31+ gets `GIT_CONFIG_COUNT` entries appended after existing ones; older git gets `-c`
+   arguments, and a driver name containing `=` is refused. A failed probe fails the command. `commit`, `add`, `checkout` and the like are not guarded.
+4. Callers do not repeat these arguments, so none is missed. `GitCommandExecutionResult.args` keeps the caller's original arguments; only the argv actually spawned carries the prefix.
 
-### 本地 Desktop
+Preview and statistics use the raw content, and a worktree patch must apply to the original file; converted display text is not accepted.
+This constraint covers only commands built by the product and does not rewrite terminal/Bash commands the user runs explicitly.
 
-- `createLocalServices()` 注册本地 `GitService`
-- Git 命令在本机工作区执行
+Out of scope:
 
-### Remote Desktop
+- The CLI workflow (`workflow-git-world-read.ts` in `apps/zcode-cli`) is a separate process and declares the same two arguments in its own argv-building module.
+  The CLI automatic git snapshot (`git-snapshot.ts`) uses its own fixed environment and `-c` overrides and does not go through this entry.
 
-- Git 必须像 `file/system/terminal` 一样，来自远端服务
-- 不能在本机 host 里替远端 workspace 执行 Git
-- 远端窗口只保留本地的 setting / credential / broadcast；Git 应归入远端服务集合
+Regression acceptance: `pnpm test:git-invocation`. In a temporary directory, create a repository that has `diff.external`, `diff.<driver>.textconv` and a `core.fsmonitor`
+script; each script only writes an invocation marker and prints distinguishable text. First confirm with native git that the markers appear without the guard, then call
+`diff`, `show`, `log -p`, `--no-index` and `status` through the provider, even when the caller passes `--no-ext-diff` itself, and assert that no marker appears and the patch comes from the original text.
 
-### Web
+## Repository Root and Workspace Path
 
-- Web 端不单独做 Git 实现
-- 仍通过 websocket 后端服务提供 Git 能力
+`workspacePath` is not necessarily `repoRoot` (the user may open a monorepo root or a package subdirectory). Git domain keeps `workspacePath`, `repoRoot` and `workspaceInRepoPath`.
 
-结论：
+- The service layer always runs Git from `repoRoot`.
+- UI shows files inside the current workspace scope by default; a "display entire repository" switch may be added later. This avoids confusion from seeing changes in unrelated areas when the workspace is a subdirectory.
 
-- Git 的执行位置必须和 workspace 的真实落点一致
-- Git 服务的归属应该和 `file/system/terminal` 对齐，而不是和 `setting` 对齐
+## Log and Observability
 
-## 命令策略
+- UI uses `packages/ui/src/logger.ts`.
+- `GitCommandProvider` does not log every Git command by default; Git probes and status queries are high-frequency internals. Add bounded logs at upper layers for one-time lifecycle events, failure branches or special debugging entries.
+- Never record complete environment variables, sensitive tokens or credential helper output.
 
-推荐坚持使用系统 Git CLI，而不是引入 JS Git 实现。
+## Integration with the Side Pane
 
-原因：
+The right shared pane already carries `browser` and `code-viewer`; add `git` there rather than a new navigation region in the left `WorkspaceSidebar`, which already carries workspace / task navigation. Git is workspace operation context, and the right side reuses adjustable width, pane switching and close logic.
 
-- 能自然复用用户现有的 Git 安装与配置
-- 兼容 `includeIf`、平台默认路径、Git for Windows 等真实环境
-- 后续遇到 SSH、credential helper、换行符策略时更不容易偏离用户认知
+## Implementation Sequence
 
-建议命令：
+- Phase 1: `IGitService`; local / remote chain; repository detection, status, diff, stage / unstage / discard, commit; right-side Git pane.
+- Phase 2: hunk operations; finer repo / workspace scope switching; dynamic refresh via file-change subscription.
 
-- 仓库检测
-  - `git rev-parse --show-toplevel`
-- 状态
-  - `git status --porcelain=v2 --branch -z`
-- 读取身份
-  - `git config --get user.name`
-  - `git config --get user.email`
-  - 需要来源时再用 `git config --list --show-origin --null`
-- diff
-  - `git diff --no-ext-diff --no-textconv -- <path>`
-  - `git diff --cached --no-ext-diff --no-textconv -- <path>`
-- 分支比较
-  - `git diff --no-ext-diff --no-textconv @{upstream}...HEAD --`
-- stage
-  - `git add -- <path...>`
-- unstage
-  - `git restore --staged -- <path...>`
-- 丢弃工作树改动
-  - `git restore --worktree -- <path...>`
-- 提交
-  - `git commit -m <message>`
+## Risks and Pending Items
 
-### Git 子进程安全调用约定
-
-产品构造的 git 子进程必须经过 `GitCommandProvider.run`（`packages/services/src/git/providers/gitCommandProvider.ts`）。
-调用方只传子命令与参数，不再自行拼接安全参数；入口统一做以下加固（`buildProductGitArgs`）：
-
-1. 固定前缀 `-c core.fsmonitor=`：自动查询不执行仓库配置的 fsmonitor 脚本。打开工作区不等于授权运行该脚本。
-2. 子命令为 `diff`、`show`、`log` 时，紧跟子命令追加 `--no-ext-diff --no-textconv`。
-   - `--no-ext-diff` 只禁止 external diff driver（`diff.external` 与 `diff.<driver>.command`），不禁止 `diff.<driver>.textconv`。
-   - textconv 在输出 patch 时执行：`diff -p`、`--binary`、`--no-index`、`show`、`log -p`。
-     `--numstat`、`--stat`、`--name-only`、`show <ref>:<path>` 不执行，追加参数对它们无副作用。
-   - 两个参数必须同时带上，`--binary` 不会关闭 textconv。
-3. 调用方不重复声明上述参数，避免漏加。`GitCommandExecutionResult.args` 保留调用方原始参数，只有实际 spawn 的 argv 带前缀。
-
-预览与统计使用原始内容，worktree 补丁必须可应用到原始文件，不接受转换后的展示文本。
-此约束只针对产品构造的命令，不改写用户显式执行的终端/Bash 命令。
-
-范围外：
-
-- CLI 工作流（`apps/zcode-cli` 的 `workflow-git-world-read.ts`）是独立进程，argv 在其构造模块内声明同样两个参数。
-  CLI 自动 git 快照（`git-snapshot.ts`）使用自己的固定环境与 `-c` 覆盖，不经过本入口。
-
-回归验收：`pnpm test:git-invocation`，在临时目录创建同时带 `diff.external`、`diff.<driver>.textconv`、`core.fsmonitor`
-脚本的仓库；脚本只写调用标记并输出可区分的文本。先用原生 git 确认未加防护时标记会出现，再经 provider 调用
-`diff`、`show`、`log -p`、`--no-index`、`status`，即使调用方自带 `--no-ext-diff`，断言无标记、patch 来自原文。
-
-## 仓库根目录与 workspace 路径
-
-`workspacePath` 不一定等于 `repoRoot`。
-
-例如：
-
-- 用户打开的是 monorepo 根目录
-- 用户打开的是 monorepo 下某个 package 子目录
-
-因此 Git 域必须同时保留三类路径：
-
-- `workspacePath`
-- `repoRoot`
-- `workspaceInRepoPath`
-
-推荐行为：
-
-- 服务层始终基于 `repoRoot` 执行 Git
-- UI 默认展示“当前 workspace 作用域内”的文件
-- 后续如果需要，再增加“显示整个仓库”开关
-
-这样能避免 workspace 打开的是子目录时，直接看到整仓库其它区域变更而产生困惑。
-
-## 日志与可观测性
-
-根据项目约束，涉及交互和复杂状态切换的能力需要补日志。
-
-建议：
-
-- UI 层统一使用 `packages/ui/src/logger.ts`
-- `GitCommandProvider` 不默认打印每条 Git 命令；Git 探测和状态查询属于高频内部细节，
-  需要排查时优先在上层一次性生命周期、失败分支或专门调试入口补充有边界的日志。
-
-不要记录：
-
-- 完整环境变量
-- 敏感 token
-- credential helper 的敏感输出
-
-## 与现有 side pane 的结合
-
-当前右侧共享 pane 已经统一承载 `browser` 和 `code-viewer`。
-
-推荐扩展为：
-
-- `browser`
-- `code-viewer`
-- `git`
-
-而不是在左侧 `WorkspaceSidebar` 再新增一个与 task 并列的大导航区。
-
-原因：
-
-- 当前左侧栏已经明确承担 workspace / task 导航
-- Git 更像“当前工作区的操作上下文”，适合在右侧展开
-- 可以直接复用现有可调宽度、面板切换、关闭逻辑
-
-## 实施顺序建议
-
-### Phase 1
-
-- 新增 `IGitService`
-- 本地 / 远程链路打通
-- 仓库检测、状态、diff、stage/unstage、discard、commit
-- UI 右侧 Git pane
-
-### Phase 2
-
-- 支持按 hunk 操作
-- 支持更精细的 repo/workspace 范围切换
-- 支持动态刷新与文件变化订阅
-
-## 风险与待讨论项
-
-- workspace 打开子目录时，Git 默认展示范围是“当前子树”还是“整个仓库”
-- remote 模式下 Git 用户身份是展示远端有效配置，还是同时展示本地与远端来源
-- Web 端是否需要完整提交能力，还是先只读
-- v1 是否允许直接提交，还是先只做查看和暂存
+- When the workspace is a subdirectory, whether Git shows the current sub-tree or the entire repository by default.
+- In remote mode, whether Git user identity shows the remote effective configuration only or both local and remote sources.
+- Whether the Web end gets complete commit capability or stays read-only.
+- Whether v1 allows direct commit or only view and stage.
 
 ## TODO
 
-- 会话级回滚能力的边界与交互，后续单独设计
-- 是否需要“基于 Git 的撤销”能力，后续单独评估
-- 如果未来引入 Git checkpoint，再补独立设计文档
-- Git pane 中 `上一轮更改` 的数据复用方式，后续结合现有 task store 再细化
+- Session-level rollback capability boundary and interaction: separate design later.
+- Whether to offer Git-based undo: assess separately.
+- If a Git checkpoint is introduced: supplement an independent design document.
+- How `Previous round changes` reuses data: refine against the existing task store.
 
-## 当前推荐结论
+## Conclusion
 
-- 架构上新增独立 `GitService`
-- 执行位置跟随 workspace 所在环境
-- Git UI 优先挂在右侧共享 pane
-- 先做 Git pane 的仓库级基础能力，再逐步扩展更细粒度 Git 功能
+- Add an independent `GitService`.
+- Execution position follows the workspace's environment.
+- Git UI hangs on the right shared pane.
+- First the repository-level foundation in the Git pane, then finer-grained Git features.

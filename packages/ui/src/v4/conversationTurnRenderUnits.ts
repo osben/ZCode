@@ -29,6 +29,7 @@ import {
   buildConversationTurnWorkSegments,
   resolveConversationTurnWorkDurationMs,
   resolveConversationTurnWorkStatus,
+  withTurnOutputTokens,
 } from "@/v4/conversationTurnWorkSegments.js";
 import { markHighspeedOutputFooterUnits } from "@/highspeed/highspeedOutputFooter.js";
 
@@ -69,8 +70,8 @@ function isHookInvocationRow(row: ConversationRow): row is HookInvocationRow {
 }
 
 function isVisibleAssistantWorkRow(row: AssistantWorkRow): boolean {
-  // 包装参数未完整时没有权威目标身份，通用卡片会绕过 Todo 等隐藏规则。
-  // 仅隐藏参数生成期；目标身份到达后复用原 renderer，失败和停止仍保留反馈。
+  // While wrapper arguments are incomplete there is no authoritative target identity, so the generic card would bypass hidden rules such as Todo.
+  // Hide only the argument-generation phase; once the target identity arrives the original renderer is reused, and failure or stop still shows feedback.
   if (
     row.kind === "toolCall" &&
     row.toolName === "DeferredToolCall" &&
@@ -79,13 +80,13 @@ function isVisibleAssistantWorkRow(row: AssistantWorkRow): boolean {
     return false;
   }
   if (row.kind === "reasoning" && row.text.trim().length === 0) {
-    // reasoning_start/reasoning_end 可能形成空的终态 block；只在共享
-    // render-unit 边界裁掉它，避免 completed 状态绕过 streaming renderer 的空行过滤。
+    // reasoning_start/reasoning_end can form an empty terminal block; trim it only at the shared
+    // render-unit boundary so that completed state does not bypass the streaming renderer's empty-line filter.
     return false;
   }
-  // EnterPlanMode 只是内部模式切换边界，把它当普通工具放进“已工作”，
-  // 会显示一条没有用户价值的“工具调用已执行”。只在 render unit 过滤，不改写协议投影，
-  // 以保留 desktop continuous / web remote replayable 共用的运行态与恢复语义。
+  // EnterPlanMode is only an internal mode-switch boundary; treating it as an ordinary tool in "Worked"
+  // would show a "Tool call executed" row with no user value. Filter it only in the render unit and do not rewrite the protocol projection,
+  // preserving the runtime and recovery semantics shared by desktop continuous and web remote replayable.
   return row.kind !== "toolCall" || row.toolName !== "EnterPlanMode";
 }
 
@@ -96,21 +97,21 @@ function isVisibleConversationRow(row: ConversationRow): boolean {
   return isVisibleAssistantWorkRow(row);
 }
 
-// 落位语义（lane）由 CLI 投影裁决下发（UI 不得按 marker type 自行推断）。
-// lane 缺省（不应发生）按 assistantWork 兜底——降级进折叠组，不丢行。
+// Placement (lane) is decided by the CLI projection and sent down; the UI must not infer it from the marker type.
+// If lane is missing (should not happen), fall back to assistantWork: the row drops into the collapsed group and is not lost.
 function isTurnEndingTimelineMarkerRow(row: AssistantWorkRow): row is TimelineMarkerRow {
   return row.kind === "timelineMarker" && row.lane === "turnTailBoundary";
 }
 
 /**
- * artifact 行是分享投影追加到轮尾的产出物（insertDiscoveredArtifacts 插在该
- * productTurn 最后一行之后），但它同样属于 AssistantWorkRow，会成为 flow 的最后一行。
- * 于是折叠锚点的兜底条件「最后一行是 assistantText」失效——公开投影禁止 actions，
- * 分享页只有这条兜底——最终答复被卷进「已工作」并整轮默认展开。
+ * Artifact rows are outputs that the sharing projection appends to the turn tail (insertDiscoveredArtifacts places them after the last row of that
+ * productTurn), but they are also AssistantWorkRow and become the last row of the flow.
+ * That breaks the fallback condition of the collapse anchor, "the last row is assistantText": public projections forbid actions,
+ * and the share page relies only on this fallback, so the final answer gets folded into "Worked" and the whole turn expands by default.
  *
- * 它是追加的产出物、不属于对话流，按轮尾处理即可；与 browserTurnEndRows 摘轮尾截图同理。
- * 注意不能改成「取 flow 里最后一条 assistantText」：那会把 CUA 响应中途的正文
- * 提升成最终答复，拆散同一个 assistantResponseId 的分组。
+ * They are appended outputs and not part of the conversation stream, so handling them as turn-tail content is enough; this is the same as browserTurnEndRows pulling turn-tail screenshots.
+ * Do not change this to "take the last assistantText in the flow": that would promote body text from the middle of a CUA response
+ * to the final answer and split the group that shares one assistantResponseId.
  */
 function isTurnTrailingArtifactRow(row: AssistantWorkRow): boolean {
   return row.kind === "artifact";
@@ -135,8 +136,8 @@ function splitTurnTailRows(rows: readonly AssistantWorkRow[]): {
 }
 
 function isBrowserTurnEndRow(row: AssistantWorkRow): boolean {
-  // 自动截图以完成态 tool row 持久化在最终正文之后，旧分组只把
-  // timeline boundary 识别为轮尾，导致截图被搬进上方“已工作”折叠区而不可见。
+  // Automatic screenshots are persisted as completed tool rows after the final body; the old grouping only treated
+  // the timeline boundary as turn tail, which moved screenshots into the "Worked" collapsed area above where they were invisible.
   return (
     row.kind === "toolCall" &&
     row.display?.kind === "node_repl_images" &&
@@ -175,8 +176,8 @@ function resolveTurnRunning(
 ): boolean {
   if (draft.header) {
     if (draft.header.executionKind === "controlOnly") return false;
-    // turnHeader 是 projection 的权威轮次边界；已终态主轮不能被
-    // 同轮仍在运行的 background tool/subagent 行重新推成 running。
+    // turnHeader is the projection's authoritative turn boundary; a main turn in a terminal state must not be
+    // pushed back to running by background tool/subagent rows of the same turn that are still running.
     return draft.header.state === "running";
   }
   if (
@@ -184,11 +185,11 @@ function resolveTurnRunning(
     options.sessionPhase === "completedInterrupted" ||
     options.sessionPhase === "error"
   ) {
-    // cold snapshot 只保留尾窗时可能裁掉 turnHeader；旧 fallback 会把
-    // 孤立的 inputStreaming/running tool row 重新推成 thinking，终态 control 必须优先。
+    // A cold snapshot that keeps only the tail window may cut off turnHeader; the old fallback would turn
+    // an isolated inputStreaming/running tool row back into thinking, so the terminal control state must take priority.
     return false;
   }
-  // 仅兼容缺少 turnHeader 的旧投影；background-only work 不阻塞主轮完成。
+  // Compatibility only for old projections without turnHeader; background-only work does not block main-turn completion.
   return draft.assistantWorkRows.some(isCompletionBlockingWorkRowRunning);
 }
 
@@ -209,7 +210,7 @@ function materializeDraftUnit(
   options: BuildConversationTurnRenderUnitsOptions,
 ): ConversationTurnRenderUnit {
   const workflowLaunch = resolveWorkflowLaunchMeta(draft.header, draft.userInputs);
-  // 启动轮的用户行由 run 卡代言，不进可见输入也不进流。
+  // The user row of a launch turn is represented by its run card; it enters neither the visible input nor the stream.
   const renderedRows =
     workflowLaunch === undefined
       ? draft.orderedRows
@@ -222,7 +223,7 @@ function materializeDraftUnit(
     visibleAssistantWorkRows.length > 0 &&
     visibleAssistantWorkRows.every(isTimelineMarkerRow);
 
-  // modelChange 是轮顶轻边界，渲染在 user 输入之前，不进工作流。
+  // modelChange is a light boundary at the top of the turn, rendered before the user input and not part of the work flow.
   const leadingBoundaryRows = timelineOnly
     ? []
     : visibleAssistantWorkRows.filter(isLightBoundaryMarkerRow);
@@ -230,8 +231,8 @@ function materializeDraftUnit(
   const bodyRows = timelineOnly
     ? visibleAssistantWorkRows
     : visibleAssistantWorkRows.filter((row) => !isLightBoundaryMarkerRow(row));
-  // Browser 自动截图要越过 file diff 摘要成为最后内容块，因此先单独抽取；
-  // 其余 row 仍按 CLI 全序处理，只有连续的真实轮尾 marker 后缀可从 flow 拆出。
+  // Browser automatic screenshots must come after the file-diff summary as the last content block, so extract them first;
+  // the other rows are still processed in CLI order, and only a contiguous suffix of real turn-tail markers may be split out of the flow.
   const browserTurnEndRows: AssistantWorkRow[] = [];
   const nonBrowserRows: AssistantWorkRow[] = [];
   if (!timelineOnly) {
@@ -243,8 +244,8 @@ function materializeDraftUnit(
       }
     }
   }
-  // 不能用 filter 抽取所有 turnTailBoundary，并把 ExitPlanMode 也强行归入 tail，
-  // 会把计划和中间 marker 从原 tool row 搬到轮底。其余 row 必须留在 flow 中。
+  // Do not use filter to pull out every turnTailBoundary or force ExitPlanMode into the tail,
+  // because that would move the plan and intermediate markers from their tool rows to the bottom of the turn. All other rows must stay in the flow.
   const { flowRows, tailRows: assistantTailRows } = timelineOnly
     ? { flowRows: [], tailRows: [] }
     : splitTurnTailRows(nonBrowserRows);
@@ -254,12 +255,12 @@ function materializeDraftUnit(
   const isInterrupted = draft.header
     ? draft.header.state === "completedInterrupted"
     : options.sessionPhase === "completedInterrupted";
-  // 旧展开规则只看 running 和最终正文，异常终态一旦保留 partial assistant text
-  // 就会被当作正常完成而收起，隐藏中断/失败上下文。终态必须以 header 为权威；冷恢复
-  // 尾窗缺 header 时才回退 session phase，desktop continuous 与 mobile replayable 共用此边界。
+  // The old expansion rule only checked running and the final body; once an abnormal terminal state keeps partial assistant text,
+  // it is treated as a normal completion and collapsed, hiding the interruption/failure context. The terminal state must be authoritative from the header; cold recovery
+  // falls back to the session phase only when the tail window lacks a header; desktop continuous and mobile replayable share this boundary.
   const forceOpenHistory = shouldForceOpenAbnormalHistory(draft.header, options.sessionPhase);
 
-  // product turn 的最终正文仍是唯一 action target；视觉工作段只改变折叠边界。
+  // The final body of a product turn is still the only action target; visual work segments only change the collapse boundaries.
   const assistantTextRows = flowRows.filter(isAssistantTextRow);
   const actionAssistantTextRow = assistantTextRows.find(
     (row) => row.actions?.canFork === true || row.actions?.canRetry === true,
@@ -269,17 +270,20 @@ function materializeDraftUnit(
     actionAssistantTextRow ??
     (!isRunning && lastFlowRow && isAssistantTextRow(lastFlowRow) ? lastFlowRow : undefined);
   const workDurationMs = resolveConversationTurnWorkDurationMs(draft.header, options, isRunning);
-  const workStatus = resolveConversationTurnWorkStatus(
+  const workStatus = withTurnOutputTokens(
+    resolveConversationTurnWorkStatus(
+      draft.header,
+      bodyRows,
+      isRunning,
+      workDurationMs,
+      isInterrupted,
+    ),
     draft.header,
-    bodyRows,
-    isRunning,
-    workDurationMs,
-    isInterrupted,
   );
   const browserTurnEndRowIds = new Set(browserTurnEndRows.map((row) => row.rowId));
   const orderedBodyRows = visibleOrderedRows.filter(
-    // main 的 workSegments 会从 orderedRows 重建 flow；如果这里只从
-    // bodyRows 抽取截图，它仍会被塞回正文流并在轮尾再次渲染，造成重复和顺序错乱。
+    // The main workSegments are rebuilt from orderedRows; if screenshots were extracted only from
+    // bodyRows, they would be put back into the body flow and rendered again at the turn tail, causing duplicates and wrong order.
     (row) => !leadingBoundaryRowIds.has(row.rowId) && !browserTurnEndRowIds.has(row.rowId),
   );
   const workSegments = buildConversationTurnWorkSegments({
@@ -307,7 +311,7 @@ function materializeDraftUnit(
     turnId: draft.turnId,
     ...(draft.header ? { header: draft.header } : {}),
     visibleUserInputs,
-    // 轻边界已经由 leadingBoundaryRows 独立承载，不能再算作 assistant work。
+    // Light boundaries are already carried independently by leadingBoundaryRows and must not count as assistant work again.
     assistantWorkRows: bodyRows,
     assistantHistoryRows: orderedAssistantHistoryRows,
     assistantFollowingRows,
@@ -319,7 +323,7 @@ function materializeDraftUnit(
     ...(latestAssistantTextRow ? { latestAssistantTextRow } : {}),
     flowItems,
     workSegments,
-    // renderRows 是查找/诊断用的平面视图，也必须服从 CLI row 全序。
+    // renderRows is a flat view for lookup and diagnostics and must also follow the CLI row order.
     renderRows: visibleOrderedRows,
     isLastTurn,
     isRunning,
@@ -333,9 +337,9 @@ function materializeDraftUnit(
 
 function createDraftUnit(turnId: string): DraftTurnRenderUnit {
   return {
-    // cold snapshot 可能从同一 turn 的 assistant/tool 行中间截断，补到
-    // turnHeader 后首个可见 rowId 会变化。虚拟列表 key 必须只依赖协议稳定的 turnId，
-    // 否则补页会把原 turn 当成新节点重挂，丢失测高缓存和视口锚点。
+    // A cold snapshot may cut in the middle of the assistant/tool rows of one turn; after the missing
+    // turnHeader arrives, the first visible rowId changes. The virtual-list key must depend only on the protocol-stable turnId,
+    // otherwise paging would remount the existing turn as a new node and lose the height-measurement cache and viewport anchor.
     key: turnId,
     turnId,
     userInputs: [],
@@ -346,14 +350,14 @@ function createDraftUnit(turnId: string): DraftTurnRenderUnit {
 }
 
 function shouldKeepRenderUnit(unit: ConversationTurnRenderUnit): boolean {
-  // 隐形行清零后（投影不再产不可渲染 marker），任何工作行都可渲染；
-  // 「哪些 marker 可渲染」不再是 UI 的判断。
+  // Once invisible rows are removed (the projection no longer emits unrenderable markers), every work row is renderable;
+  // the UI no longer decides which markers can render.
   return (
     unit.visibleUserInputs.length > 0 ||
     unit.assistantWorkRows.length > 0 ||
     unit.hookInvocations.some((row) => row.executions.some((execution) => execution.didExecute)) ||
     unit.leadingBoundaryRows.length > 0 ||
-    // 直接启动轮：用户行不可见、无助手内容，轮由 run 卡呈现——它当然要留下。
+    // A direct-launch turn has an invisible user row and no assistant content, and is shown by its run card, so it must stay.
     unit.workflowLaunch !== undefined ||
     unit.isRunning
   );
@@ -395,7 +399,7 @@ function normalizeRenderUnitPosition(
   ) {
     return unit;
   }
-  // 旧实现在判定未变化之前就复制所有轮的 segment；长历史每帧会产生大量随后丢弃的对象。
+  // The old implementation copied every turn's segments before deciding nothing changed; with long history that created many objects every frame and discarded them right after.
   const workSegments = unit.workSegments?.map((segment) =>
     segment === lastSegment && segment.assistantHistoryDefaultOpen !== lastSegmentDefaultOpen
       ? { ...segment, assistantHistoryDefaultOpen: lastSegmentDefaultOpen === true }
@@ -416,10 +420,10 @@ export function buildConversationTurnRenderUnits(
   return buildRenderUnits(rows, options, materializeDraftUnit);
 }
 
-// Bug 根因：selector 的复用判定原先用 zustand shallow。它比较数组或对象时会为两侧各建一个 Map，
-// 而判定每帧对每个历史轮都跑一遍。长会话流式输出时这成了 renderer 主线程的头号热点
-// （约 8000 行时每帧约 1.75ms；宽屏问题目录补齐完整历史后，成本随历史长度增长）。
-// 复用只需要逐项引用比较，因此改为不分配对象的比较。
+// Root cause of the bug: the selector's reuse check used zustand shallow. Comparing arrays or objects builds a Map for each side,
+// and that check runs for every history turn on every frame. During long-session streaming this became the top renderer main-thread hotspot
+// (about 1.75ms per frame at roughly 8000 rows; after the wide-screen issue catalog filled in full history, the cost grew with history length).
+// Reuse only needs item-by-item reference comparison, so it was changed to a comparison that allocates no objects.
 export function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
   if (a === b) return true;
   if (a.length !== b.length) return false;
@@ -429,7 +433,7 @@ export function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
   return true;
 }
 
-/** 与 shallow 的对象语义一致：自有字段集合相同且逐字段 Object.is；可忽略一个字段。 */
+/** Same object semantics as shallow: the same set of own fields, each compared with Object.is; one field may be ignored. */
 function sameFields(a: object | undefined, b: object | undefined, ignoredKey?: string): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
@@ -502,24 +506,24 @@ function hasHighspeedCard(unit: ConversationTurnRenderUnit): boolean {
   return unit.visibleUserInputs.some((row) => row.highspeed !== undefined);
 }
 
-/** 与 rows 分区对应的 render unit（spec：docs/ui/chat-virtual-scroll.md「每帧派生成本」）。 */
+/** Render units corresponding to the rows partition (spec: docs/ui/chat-virtual-scroll.md, "per-frame derivation cost"). */
 export interface ConversationTurnRenderUnitsPartition {
-  /** 历史段的 unit；只在历史派生结果变化时更换引用。 */
+  /** Units of the history segment; the reference changes only when the history-derived result changes. */
   readonly history: readonly ConversationTurnRenderUnit[];
-  /** 尾轮的 unit（通常 0–1 个）。 */
+  /** Units of the tail turn (usually 0 to 1). */
   readonly tail: readonly ConversationTurnRenderUnit[];
 }
 
 /**
- * 输出与对 history ++ tail 全量构建逐项相等，但每帧只 materialize 尾轮。
+ * The output is item-for-item equal to a full build over history ++ tail, but only the tail turn is materialized each frame.
  *
- * Bug 根因：原选择器每帧都要对全部 rows 分组，并对每个历史轮逐行确认“没变”，
- * 成本随历史长度线性增长；宽屏问题目录补齐完整历史后，长会话流式输出明显卡顿。
- * 现在历史段结果按 history 数组引用缓存。只有历史中存在无 header 的轮次（读 phase）、
- * 仍在运行的轮次（读时钟）或可固定的插件卡片（读固定裁决）时，缓存键才额外带上对应输入。
- * 跨轮规则在合并时处理：尾轮 unit 被过滤掉时，历史末项按最后一轮重新归一化；
- * highspeed footer 只在含卡片的 unit 上收口，不含卡片的 unit 既不影响也不会得到 footer，
- * 所以在“含卡片历史 unit + 尾轮 unit”子序列上收口，结果与全量收口相同。
+ * Root cause of the bug: the old selector grouped all rows every frame and confirmed row by row that each history turn was unchanged,
+ * so the cost grew linearly with history length; after the wide-screen issue catalog filled in full history, long-session streaming visibly stuttered.
+ * Now the history-segment result is cached by the history array reference. The cache key adds an input only when history contains turns without a header (it reads the phase),
+ * turns still running (it reads the clock), or pinnable plugin cards (it reads the pin resolution).
+ * Cross-turn rules are handled when merging: when the tail unit is filtered out, the last history item is re-normalized as the last turn;
+ * the highspeed footer is closed only on units that contain cards; units without cards neither affect nor receive the footer,
+ * so closing on the subsequence of "history units with cards + tail unit" gives the same result as a full close.
  */
 export function createConversationTurnRenderUnitsSelector() {
   type Entry = {
@@ -540,20 +544,20 @@ export function createConversationTurnRenderUnitsSelector() {
     clock: number;
     pinDependent: boolean;
     resolver: BuildConversationTurnRenderUnitsOptions["pluginUiPinResolver"];
-    // 已过滤并按“后面还有尾轮”归一化，尚未收口 footer。
+    // Filtered and normalized as if a tail unit follows; the footer is not closed yet.
     units: ConversationTurnRenderUnit[];
     cardIndexes: number[];
     /**
-     * 尾轮 unit 全部被过滤时，历史末项按最后一轮重新归一化后的历史数组。
-     * Bug 根因：原先每次调用都新建这个数组，history 引用每次都变，下游按 history 缓存的派生全部失效。
-     * 归一化只读 unit 与 session phase，所以按 phase 缓存即可。
+     * When every tail unit is filtered out, the history array with its last item re-normalized as the last turn.
+     * Root cause of the bug: this array used to be rebuilt on every call, so the history reference changed each time and every downstream derivation cached by history was invalidated.
+     * Normalization reads only the unit and the session phase, so caching by phase is enough.
      */
     tailDropped?: { phase: SessionPhase | undefined; units: readonly ConversationTurnRenderUnit[] };
   };
-  // materialize 复用表按 turn key 分历史段与尾段；轮次在两段之间迁移时两边都查。
+  // The materialize reuse tables are split by turn key into the history segment and the tail segment; when a turn moves between the two, both are checked.
   let historyEntries = new Map<string, Entry>();
   let tailEntries = new Map<string, Entry>();
-  // 最终 unit（footer 收口后）的复用表。
+  // Reuse tables for the final units (after the footer is closed).
   let historyFinalByKey: UnitMap = new Map();
   let tailFinalByKey: UnitMap = new Map();
   let history: HistoryCache | null = null;
@@ -574,7 +578,7 @@ export function createConversationTurnRenderUnitsSelector() {
     const isLast = index === total - 1;
     const phase = draft.header ? undefined : options.sessionPhase;
     const clock = resolveTurnRunning(draft, options) ? options.nowMs : undefined;
-    // resolver 随插件派生重建，但普通消息不会改变插件的实际折叠裁决。
+    // The resolver is rebuilt along with plugin derivation, but ordinary messages do not change the plugin's actual collapse decision.
     const pinnedRows = draft.orderedRows.filter((row) =>
       isPluginUiPinnedToolRow(row, options.pluginUiPinResolver),
     );
@@ -598,7 +602,7 @@ export function createConversationTurnRenderUnitsSelector() {
     return entry;
   };
 
-  // 卡级 footer 每次重新收口；仅当数值与其他派生字段都未变时复用上一份最终 unit。
+  // The card-level footer is closed again each time; the previous final unit is reused only when its values and other derived fields are unchanged.
   const reuseFinal = (
     unit: ConversationTurnRenderUnit,
     lookup: (key: string) => ConversationTurnRenderUnit | undefined,
@@ -638,7 +642,7 @@ export function createConversationTurnRenderUnitsSelector() {
 
     if (!isHistoryReusable(history, partition.history, currentOptions)) {
       const drafts = groupDraftUnits(partition.history);
-      // 尾轮非空时历史 draft 都不是最后一个；窗口为空时两段都为空。
+      // When the tail is non-empty, no history draft is the last one; when the window is empty, both segments are empty.
       const total = drafts.length + tailDrafts.length;
       const next = new Map<string, Entry>();
       let clockDependent = false;
@@ -656,7 +660,7 @@ export function createConversationTurnRenderUnitsSelector() {
       });
       historyEntries = next;
       const kept = materialized.filter(shouldKeepRenderUnit);
-      // 先按“后面还有一个尾轮 unit”归一化；尾轮被过滤掉的情况在下面合并时处理。
+      // Normalize first as if one tail unit follows; the case where the tail is filtered out is handled in the merge below.
       const units = kept.map((unit, index) =>
         normalizeRenderUnitPosition(unit, index, kept.length + 1, currentOptions),
       );
@@ -667,7 +671,7 @@ export function createConversationTurnRenderUnitsSelector() {
         phase: currentOptions.sessionPhase,
         clockDependent,
         clock: currentOptions.nowMs,
-        // 不传 resolver 时，isPluginUiPinnedToolRow 恰好判定“该行是否受固定裁决影响”。
+        // Without a resolver, isPluginUiPinnedToolRow decides exactly whether the row is affected by the pin resolution.
         pinDependent: drafts.some((draft) =>
           draft.orderedRows.some((row) => isPluginUiPinnedToolRow(row)),
         ),
@@ -707,7 +711,7 @@ export function createConversationTurnRenderUnitsSelector() {
     const lastIndex = historyCount - 1;
     if (tailUnits.length === 0 && lastIndex >= 0) {
       if (!history.tailDropped || history.tailDropped.phase !== currentOptions.sessionPhase) {
-        // 归一化只改 isLastTurn 与默认展开，且只读其他字段，所以对已归一化的 unit 再做一次即可。
+        // Normalization changes only isLastTurn and the default expansion and reads only the other fields, so doing it once more on an already normalized unit is enough.
         const last = normalizeRenderUnitPosition(
           history.units[lastIndex]!,
           lastIndex,

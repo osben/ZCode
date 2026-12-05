@@ -22,8 +22,8 @@ export interface HookCallbackContext {
 }
 
 /**
- * 配置 Hook 的执行器可以附带 stderr 等诊断；这些信息只进入生命周期事件，
- * 不参与 Hook 决策，也不会作为 Hook JSON 输出暴露给模型。
+ * A configured Hook executor may attach diagnostics such as stderr; these details appear only in lifecycle events,
+ * do not participate in Hook decisions, and are not exposed to the model as Hook JSON output.
  */
 export interface HookCallbackDiagnostics {
   errorMessage?: string;
@@ -64,7 +64,7 @@ export interface HookRegistration {
   descriptor?: HookExecutionDescriptor | ((input: HookInput) => HookExecutionDescriptor);
   event: HookEventName;
   matcher?: string;
-  /** hook 自身出错时的处置（contracts 的 HookOnError）；缺席 = allow。 */
+  /** Disposition when the hook itself errors (contracts' HookOnError); absent = allow. */
   onError?: HookOnError;
   source?: string;
   sourceKind?: HookSourceKind;

@@ -91,8 +91,8 @@ export function CodingPlanUpgradeAction({
           "button-gradient dark:bg-[#484A58] text-white hover:bg-transparent hover:opacity-90 dark:hover:bg-[#484A58] pr-[5px] rounded-full",
       )}
       onClick={() => {
-        // 购买/升级入口必须先打开面板，OAuth 失效恢复由面板在用户选择
-        // plan/周期后处理，避免点击 Upgrade 直接跳登录导致用户看不到购买流程。
+        // The purchase/upgrade entry must open the panel first. The panel handles expired OAuth after the user selects
+        // a plan/cycle, so clicking Upgrade does not jump straight to login and hide the purchase flow.
         onUpgradePlansVisibleChange(!upgradePlansVisible);
       }}
       disabled={loginLoading}

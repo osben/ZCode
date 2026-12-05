@@ -3,9 +3,10 @@ import type { PluginSandboxHandle } from "@zcode/shared/mcp-apps";
 import type { SandboxPagePlacement } from "../contract.js";
 
 /**
- * 非主 frame 导航是否指向沙箱文档（插件 frame 自身重载）。webview 的 did-start-navigation 不带 frame 层级；
- * 插件文档内部的子 frame（srcdoc / about:blank 预览、声明的 frameDomains）不是重载，层级判定由 Main 负责。
- * 缺少 URL 时按重载处理。
+ * Whether a non-main-frame navigation targets the sandbox document (the plugin frame reloading
+ * itself). The webview's did-start-navigation carries no frame hierarchy; child frames inside the
+ * plugin document (srcdoc / about:blank previews, declared frameDomains) are not reloads — the
+ * hierarchy decision belongs to Main. Missing URL counts as a reload.
  */
 export function isSandboxDocumentNavigation(url: string | undefined): boolean {
   return !url || url.startsWith("zcode-sandbox:");
@@ -21,7 +22,7 @@ function parkingRoot(): HTMLElement {
   return root;
 }
 
-/** 实例与锚点分离；普通内联与正文在同一滚动树内，不用屏幕坐标追赶滚动。 */
+/** Instances are decoupled from anchors; plain inline pages share the scroll tree with the body, so screen coordinates are not needed to chase scrolling. */
 export function createPluginUiPagePlane(events: {
   onVisibility(visible: boolean): void;
   onCrash(): void;
@@ -53,7 +54,7 @@ export function createPluginUiPagePlane(events: {
     if (root.parentElement === parent) return;
     if (!frame) parent.append(root);
     else {
-      // appendChild 会触发 Electron guest 的断开重建。preload 为沙箱注册移动回调后才允许迁移。
+      // appendChild triggers a disconnect-rebuild of the Electron guest. Migration is allowed only after preload registers the move callback for the sandbox.
       if (
         typeof parent.moveBefore !== "function" ||
         typeof (frame as HTMLElement & { connectedMoveCallback?: unknown })
@@ -64,7 +65,7 @@ export function createPluginUiPagePlane(events: {
     }
   };
   const resetStyle = () => {
-    // webview 释放后容器仍可能覆盖错误态按钮；容器只负责定位，点击由 webview 显式接收。
+    // After the webview is released the container may still cover the error-state button; the container only positions, clicks are received explicitly by the webview.
     root.style.cssText =
       "display:flow-root;position:relative;width:100%;height:100%;margin:0;border:0;padding:0;overflow:hidden;pointer-events:none";
   };
@@ -91,7 +92,7 @@ export function createPluginUiPagePlane(events: {
     preview = null;
   };
   const track = (node: HTMLElement, update: () => void) => {
-    // 承载层尺寸完全由锚点决定；反向观察承载层会在 popover 切换时形成 ResizeObserver 回环。
+    // The carrier's size is fully determined by the anchor; observing the carrier back would form a ResizeObserver loop on popover switches.
     const stop = autoUpdate(node, root, update, { elementResize: false });
     const resize = new ResizeObserver(update);
     resize.observe(node);
@@ -111,7 +112,7 @@ export function createPluginUiPagePlane(events: {
   };
   const layout = () => {
     if (disposed) return;
-    // forceMount 的隐藏 tab 仍连接 DOM，但尺寸为零；不能让它夺走后台初始化的承载表面。
+    // A forceMount hidden tab is still in the DOM but has zero size; it must not steal the hosting surface from background initialization.
     const candidates = [...anchors].filter(([, a]) => {
       return (
         allowedDisplayModes.includes(a.placement.kind === "sidebar" ? "fullscreen" : "inline") &&
@@ -134,7 +135,7 @@ export function createPluginUiPagePlane(events: {
       root.style.display = "none";
       root.inert = true;
       if (executionActive) {
-        // display:none 会停止编辑器依赖的 rAF；保留的 MCP 页面始终需要可执行且不接收输入的表面。
+        // display:none stops the rAF the editor depends on; a retained MCP page always needs an executable, input-blocking surface.
         Object.assign(root.style, {
           display: "block",
           position: "fixed",
@@ -200,7 +201,7 @@ export function createPluginUiPagePlane(events: {
   };
   return {
     hasVisibleAnchor() {
-      // 回收或隐藏后，恢复意图仍以展示锚点为准，不能从旧 guest 的可见状态反推。
+      // After recycling or hiding, the restore intent still follows the presentation anchor; do not infer it from the old guest's visibility.
       return [...anchors.values()].some(
         ({ placement, visible }) => visible && hasVisibleBounds(placement.node),
       );
@@ -223,7 +224,7 @@ export function createPluginUiPagePlane(events: {
         anchors.delete(token);
         if (![...anchors.values()].some((a) => a.placement.node === placement.node))
           intersection.unobserve(placement.node);
-        // 必须同步迁移，再让 React 删除锚点；不能放到 RAF / passive effect。
+        // Must migrate synchronously before React removes the anchor; this cannot be deferred to RAF / passive effects.
         layout();
       };
     },

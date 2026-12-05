@@ -1,4 +1,4 @@
-/* eslint-disable max-lines -- 设置同步流程聚合了发现、选择与导入状态机，集中维护更利于问题定位 */
+/* eslint-disable max-lines -- The settings-sync flow aggregates discovery, selection, and import state machines; keeping it together aids troubleshooting. */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   SettingsSyncCategory,
@@ -15,7 +15,7 @@ import type { SettingsSyncUiState, SettingsSyncUiTask } from "@/settings-sync/ty
 const IMPORTING_TASK_DELAY_MS = 320;
 const FORCE_SHOW_ONBOARDING_ON_EVERY_REFRESH = false;
 
-/** 首启自动检测与设置页手动重开对“空 discovery”的处理不同。 */
+/** First-start detection and manual reopening from Settings handle an empty discovery differently. */
 type LoadDiscoveryIntent = "firstRun" | "manual";
 
 function createInitialState(): SettingsSyncUiState {
@@ -38,7 +38,7 @@ function getSelectionKey(agent: string, category: string): string {
 }
 
 /**
- * 首启 Onboarding 代理设置：仅模型供应商（providers），不展示、不迁移技能与插件。
+ * First-start onboarding for provider settings: model providers only; do not show or migrate skills and plugins.
  */
 function visibleCategoriesForOnboarding(): SettingsSyncCategory[] {
   return ["providers"];
@@ -126,14 +126,17 @@ function buildTasksFromSelections(selections: SettingsSyncSelection[]): Settings
   }));
 }
 
-/** 导入目标或来源是项目的选择：没有打开的项目时无处读写。 */
+/** Selections whose import target or source is a project: with no project open there is nowhere
+ *  to read or write. */
 function selectionRequiresWorkspace(selection: SettingsSyncSelection): boolean {
   return selection.targetScope === "project" || selection.sourceScope === "project";
 }
 
 /**
- * 按 selections 原顺序合并结果：需要项目的项记为失败，其余依次取导入服务的结果。
- * applyTaskResults 按 agent:category 的出现顺序对齐任务，所以顺序必须与 selections 一致。
+ * Merge results in the selections' original order: workspace-required items are recorded as
+ * failed, the rest take the import service's results in sequence.
+ * applyTaskResults aligns tasks by agent:category occurrence order, so the order must match
+ * the selections.
  */
 function mergeWorkspaceRequiredResults(
   selections: SettingsSyncSelection[],
@@ -216,8 +219,9 @@ export function useSettingsSync(params: { workspacePath?: string; workspaceIdent
         return;
       }
 
-      // 首启回包曾覆盖手动窗口；关闭和工作区切换后的回包也会复活旧 UI。
-      // 每次检测只提交到自己的请求代次，连排队中的 React updater 也要复核。
+      // A first-run response used to overwrite a manual window; responses arriving after close
+      // or a workspace switch also revived stale UI. Each detection commits only to its own
+      // request generation — even queued React updaters must re-check.
       const isCurrent = () => discoveryRequestRef.current === requestId;
       const updateState = (update: (current: SettingsSyncUiState) => SettingsSyncUiState) =>
         setState((current) => (isCurrent() ? update(current) : current));
@@ -232,8 +236,11 @@ export function useSettingsSync(params: { workspacePath?: string; workspaceIdent
         const discovery = normalizeDiscovery(rawDiscovery);
         if (discovery.agents.length === 0) {
           if (intent === "manual") {
-            // 数据同步页点「迁移」会 reopen 并补跑 detect；空结果沿用首启逻辑会把 open 重置为 false，
-            // 用户会看到弹窗一闪即关。手动打开应保留向导第一步「会话」，让用户仍可走会话迁移等流程。
+            // Clicking "Migrate" on the data-sync page reopens the wizard and re-runs detect;
+            // reusing the first-run logic on an empty result would reset open to false and the
+            // user would see the dialog flash shut. A manual open should keep the wizard's
+            // first step, "Sessions", so the user can still run session migration and similar
+            // flows.
             updateState((current) => ({
               ...current,
               open: true,
@@ -250,8 +257,8 @@ export function useSettingsSync(params: { workspacePath?: string; workspaceIdent
             });
             return;
           }
-          // 去掉三方 agent 迁移后，首启检测会返回空结果。
-          // 空结果不应打开一个没有可操作项的 onboarding 弹窗，应直接标记为已处理。
+          // After third-party agent migration was removed, first-start detection returns an empty result.
+          // Do not open an onboarding dialog with nothing to do; mark it handled directly.
           await settingsSyncService.markFirstRunPromptHandled();
           if (!isCurrent()) return;
           updateState(createInitialState);
@@ -300,7 +307,7 @@ export function useSettingsSync(params: { workspacePath?: string; workspaceIdent
     const cancel = () => {
       discoveryRequestRef.current += 1;
     };
-    // 新工作区不能沿用上一工作区的检测结果或加载状态。
+    // A new workspace must not reuse the previous workspace's detection results or loading state.
     setState(createInitialState());
     if (!params.workspacePath) {
       return cancel;
@@ -313,9 +320,9 @@ export function useSettingsSync(params: { workspacePath?: string; workspaceIdent
 
     void (async () => {
       try {
-        // onboarding 弹窗是“首启提示”，不是普通刷新提示。
-        // 之前调试阶段直接每次进入 workspace 都弹，用户一旦跳过仍会被重复打断。
-        // 这里先读取 handled 状态，只在第一次尚未消费时才继续做检测和展示。
+        // The onboarding dialog is a first-start prompt, not a regular refresh notice.
+        // During debugging it appeared every time a workspace opened, repeatedly interrupting users who had skipped it.
+        // Read handled state first and detect/show only if the prompt has not been consumed yet.
         const promptState = await settingsSyncService.getFirstRunPromptState();
         if (discoveryRequestRef.current !== requestId) {
           return;
@@ -363,8 +370,8 @@ export function useSettingsSync(params: { workspacePath?: string; workspaceIdent
     if (FORCE_SHOW_ONBOARDING_ON_EVERY_REFRESH) {
       return;
     }
-    // “关闭 onboarding”本身就表示用户已经处理过这次首启提示，
-    // 无论是直接开始还是跳过迁移，都应该立刻落库，避免下次启动再次重复弹出。
+    // Closing onboarding itself means the user handled this first-start prompt. Whether they started or skipped migration,
+    // persist it immediately so it does not reappear on the next launch.
     void settingsSyncService.markFirstRunPromptHandled().catch((error) => {
       logger.error("[settings-sync] mark first run prompt handled failed", {
         workspacePath: params.workspacePath,
@@ -376,7 +383,8 @@ export function useSettingsSync(params: { workspacePath?: string; workspaceIdent
   const reopen = useCallback(() => {
     const requestId = ++discoveryRequestRef.current;
     setState((current) => ({ ...current, open: true, loading: false }));
-    // 手动打开接管首启检测，不能被旧 loading 阻止，也不能在 updater 内发起副作用。
+    // A manual open takes over from the first-run detection: it must not be blocked by stale
+    // loading state, and side effects must not be started inside an updater.
     if (!state.discovery && params.workspacePath) {
       void loadDiscovery("manual", requestId);
     }
@@ -455,7 +463,7 @@ export function useSettingsSync(params: { workspacePath?: string; workspaceIdent
       options: { includeCurrentSelections?: boolean } = {},
     ) => {
       const includeCurrentSelections = options.includeCurrentSelections ?? true;
-      // 数据迁移向导可临时隐藏代理设置步骤；隐藏时不能把默认选中的 providers 暗中导入。
+      // The data migration wizard may temporarily hide provider settings; do not silently import the default-selected providers while hidden.
       const stateSelections =
         includeCurrentSelections && state.discovery ? buildStateSelections(state.selectedKeys) : [];
       const selections: SettingsSyncSelection[] = [...stateSelections, ...additionalSelections];
@@ -463,9 +471,11 @@ export function useSettingsSync(params: { workspacePath?: string; workspaceIdent
         return;
       }
       discoveryRequestRef.current += 1;
-      // 修复（决定 24）：原来没有 workspacePath 时直接 return，从数据同步页「迁移」进入时
-      // 技能 / MCP / 命令导入被整体静默跳过，结果页仍显示完成。导入服务支持没有项目：
-      // 用户级的项照常导入；需要项目的项不导入，记为失败并计数，由完成页写明原因。
+      // Fix (decision 24): the old code returned early when workspacePath was missing, so skill /
+      // MCP / command imports entered from the data-sync page's "Migrate" were silently skipped
+      // wholesale while the result page still showed completion. The import service supports
+      // having no project: user-level items import as usual; project-required items are not
+      // imported, counted as failed, and the completion page states the reason.
       const workspaceRequired = new Set(
         params.workspacePath ? [] : selections.filter(selectionRequiresWorkspace),
       );

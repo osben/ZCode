@@ -1,5 +1,8 @@
 /* eslint-disable max-lines -- Upstream E2E 初始化包含设置页、provider store、模型选择三段探针，集中维护方便失败诊断 */
-import { selectCombinedComposerThoughtLevel } from "./composer-model-picker.js";
+import {
+  closeComposerModelPanel,
+  selectCombinedComposerThoughtLevel,
+} from "./composer-model-picker.js";
 import { ZCODE_AGENT_PROVIDER, encodeCustomModelValue } from "@zcode/shared";
 import {
   TID_CHAT_MODEL_SELECT_GROUP,
@@ -31,6 +34,7 @@ import {
   waitForWorkspaceApp,
   type E2EModelProviderSnapshot,
 } from "./desktop-app.js";
+import { closeCloudContentDialogIfPresent } from "./occupation-onboarding.js";
 import { sel } from "./selectors.js";
 import { createAndConfigurePersonalProvider } from "./personal-provider-settings.js";
 import { saveProviderModelMetadataDialog } from "./provider-model-metadata-dialog.js";
@@ -615,7 +619,14 @@ export async function selectRegistryProviderModelById(
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const trigger = $(sel(TID_CHAT_MODEL_SELECT_TRIGGER));
-    await trigger.waitForClickable({ timeout: 30000 });
+    // The marketing popup is fetched after start and can open over the composer at any point in setup.
+    await browser.waitUntil(
+      async () => {
+        await closeCloudContentDialogIfPresent();
+        return trigger.isClickable();
+      },
+      { timeout: 30000, timeoutMsg: "the model selector stayed covered" },
+    );
     if (
       !(await isUpstreamModelSelected(modelId, {
         includePlainModelFallback,
@@ -689,7 +700,7 @@ export async function selectRegistryProviderModelById(
         (await trigger.getAttribute("data-composer-combined-model")) === "true" &&
         (await trigger.getAttribute("aria-expanded")) === "true"
       )
-        await browser.keys("Escape");
+        await closeComposerModelPanel();
     }
 
     await waitForModelSwitchIdle(`${providerName} 模型 ${modelId} 切换持久化没有完成`);

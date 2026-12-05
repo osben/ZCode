@@ -1,6 +1,7 @@
 import {
   PLUGIN_DISCOVERY_INPUT,
   beginLocalTurnPreparation,
+  externalAgentTurnDriverOf,
   type LocalTtftDetail,
 } from "@zcode/contracts";
 import { runtimeInputMetadata } from "../../agent/runtime-input-presentation.js";
@@ -25,6 +26,7 @@ import {
   createChildTraceContext,
   createQueryId,
   createModelUsageSummaryFromEvents,
+  latestProviderRateLimitReadingFromEvents,
   createMessageId,
   createTurnId,
   runWithContextAsync,
@@ -44,10 +46,12 @@ import type {
 } from "../deps.js";
 import {
   parseCompactCommand,
+  parseDreamCommand,
   parseRewindCommand,
   createTurnAbortScope,
   throwIfTurnAborted,
   createTurnFailureError,
+  hasPreserveQueueAutoDrainCancelIntent,
   isExternalTurnFault,
   isTurnCancellationError,
   appendTurnOutcomeEvent,
@@ -67,6 +71,12 @@ import { enqueueCancellableRuntimeCommand } from "./runtime-command-submit.js";
 import { buildReferencedSessionContextReminderBody } from "../../session-context/references.js";
 import { runRegularTurnLoop } from "./turn-loop.js";
 import { appendInterruptMarker } from "./interrupt-marker.js";
+import {
+  buildExternalAgentPrompt,
+  externalAgentTurnRefusal,
+  externalAgentUsageSummary,
+  runExternalAgentTurn,
+} from "./external-agent-turn.js";
 import {
   maybeStartDeferredSessionTitleGeneration,
   maybeStartSessionTitleGeneration,
@@ -172,6 +182,7 @@ export async function executeTurnCommand(
     : undefined;
   const admittedOutputStyle = this.config.outputStyle;
   const compactInstructions = parseCompactCommand(input);
+  const dreamCommand = parseDreamCommand(input);
   const rewindCommand = parseRewindCommand(input);
   const turnId = startReservation?.turnId ?? createTurnId();
   const queryId = options?.queryId ?? (options?.inputId as QueryId | undefined) ?? createQueryId();
@@ -278,6 +289,8 @@ export async function executeTurnCommand(
       let creationFailure: { error: unknown } | undefined;
       // 创建期退回声明命中但所有候选都无法创建：TurnError 归因要带上该事实，Renderer 才能作废匹配卡。
       let creationFallbackUnavailable = false;
+      // Non-chat turn on an external-agent model: refused as a creation failure after the input is recorded.
+      let externalAgentRefusal: ReturnType<typeof externalAgentTurnRefusal>;
       try {
         admittedModel =
           rewindCommand === null
@@ -406,6 +419,22 @@ export async function executeTurnCommand(
           }
         }
       }
+      // Turns on an external-agent model (specs/acp-agent-runtime.md "Chat delegation") skip the regular
+      // loop, title sidecar and memory work below. Non-chat turns are refused here.
+      const externalAgentDriver = admittedModel ? externalAgentTurnDriverOf(admittedModel) : undefined;
+      if (externalAgentDriver) {
+        externalAgentRefusal = externalAgentTurnRefusal(externalAgentDriver.agentId, {
+          automationId: options?.automationId,
+          offPeakTaskId: options?.offPeakTaskId,
+          offPeakExecutionId: options?.offPeakExecutionId,
+          botGroupSource: options?.intent?.botGroupSource,
+          backgroundSource: options?.backgroundSource,
+          inputVisibility: options?.inputVisibility,
+          command:
+            compactInstructions !== null ? "compact" : dreamCommand !== null ? "dream" : undefined,
+        });
+        if (externalAgentRefusal) creationFailure ??= { error: externalAgentRefusal };
+      }
       let phaseStartedAt: number;
       // Bug 根因：创建错误确定后仍执行 Context/SessionStart，会在 TurnStarted 前被二次 I/O 错误覆盖，
       // 并提前消费一次性 SessionStart。失败轮跳过它们，只复用后续输入持久化与终态主链。
@@ -434,6 +463,27 @@ export async function executeTurnCommand(
         stageSessionStartContext(this, sessionStartHookResult.additionalContexts);
       }
 
+      if (externalAgentRefusal && (compactInstructions !== null || dreamCommand !== null)) {
+        // /compact and /dream never create a user message, so the refusal ends the turn here.
+        turnFailureHandled = true;
+        const coreError = createTurnFailureError(
+          externalAgentRefusal,
+          turnAbortSignal,
+          TURN_EXECUTION_FAILED_MESSAGE,
+        );
+        await appendTurnOutcomeEvent(this, {
+          coreError,
+          events,
+          durationMs: Date.now() - turnStartedAtMs,
+          turnPhase: "external_agent_refusal",
+          inputId: options?.inputId,
+          traceContext: turnTraceContext,
+          fallbackMessage: TURN_EXECUTION_FAILED_MESSAGE,
+          logEvent: "turn.failed",
+          logLabel: "Turn",
+        });
+        throw coreError;
+      }
       if (compactInstructions !== null) {
         const compactModel = await applySubmissionExecutionState(
           this,
@@ -450,6 +500,19 @@ export async function executeTurnCommand(
           turnAbortSignal,
           options?.inputId,
           compactModel,
+        );
+      }
+      if (dreamCommand !== null) {
+        return this.executeManualDream(
+          input,
+          dreamCommand,
+          turnId,
+          turnTraceContext,
+          turnAbortSignal,
+          options?.inputId,
+          // Same admission freeze as compact: the Memory agent must run on the model selected
+          // before any await, not on whatever the session switched to during initialization.
+          admittedModel,
         );
       }
       if (rewindCommand !== null) {
@@ -755,9 +818,9 @@ export async function executeTurnCommand(
               },
             ).map((entry) => {
               const metadata = runtimeInputMetadata(options?.inputPresentation);
-              // 合并而不是替换：输入 entry 上还挂着页面状态（genUiState）。
-              // 修复原因：整体替换会删掉它，抢占运行中轮次的立即发送在热态请求里丢失页面状态，
-              // 冷恢复按合并恢复又带上，前后请求不一致。写法与冷恢复相同。
+              // Merge instead of replace: the input entry also carries page state (genUiState).
+              // Fix reason: a full replace dropped it, so a send-now preempting a running turn lost page state in the
+              // warm request while cold resume merged it back, leaving requests inconsistent. Same approach as cold resume.
               return entry.kind !== "attachment" && metadata
                 ? { ...entry, metadata: { ...entry.metadata, ...metadata } }
                 : entry;
@@ -781,7 +844,7 @@ export async function executeTurnCommand(
                 : { epilogueStart: options.epilogueStart }),
             },
           );
-          // 提示读取跟随真实新输入，不随模型续步重复；首输入复用 MCP 初始化的读取。
+          // Prompt reads follow real new input and do not repeat on model continuation steps; the first input reuses the read from MCP initialization.
           if (
             this.mcpTrustAdmissionRead &&
             (options?.inputSource === undefined || options.inputSource === "workflow_launch") &&
@@ -817,7 +880,11 @@ export async function executeTurnCommand(
           traceContext: turnTraceContext,
         });
         throwIfTurnAborted(turnAbortSignal);
-        if (options?.skipInputRecord !== true && options?.inputVisibility !== "model-only") {
+        if (
+          options?.skipInputRecord !== true &&
+          options?.inputVisibility !== "model-only" &&
+          externalAgentDriver === undefined
+        ) {
           // 修复原因：标题生成以前等主 turn 成功后才启动，用户 stop/cancel 首轮请求时
           // generated title 永远没有机会发起。首条 query 持久化后即可异步生成，避免被主链路取消拖死。
           const titleGenerationStarted = maybeStartSessionTitleGeneration.call(
@@ -838,7 +905,8 @@ export async function executeTurnCommand(
         if (!loopModel) {
           throw new Error("Turn model was not created before execution");
         }
-        startProjectMemoryRecallPrefetch(
+        if (externalAgentDriver === undefined)
+          startProjectMemoryRecallPrefetch(
           this,
           {
             model: loopModel,
@@ -918,7 +986,16 @@ export async function executeTurnCommand(
         openGoalStateChangeReminderDeferral(activeTurn);
         phaseStartedAt = startTurnPhase("regular_turn_loop");
         try {
-          await runRegularTurnLoop.call(this, loopState);
+          if (externalAgentDriver) {
+            await runExternalAgentTurn.call(
+              this,
+              loopState,
+              externalAgentDriver,
+              buildExternalAgentPrompt(input, resolvedAttachments),
+            );
+          } else {
+            await runRegularTurnLoop.call(this, loopState);
+          }
           completeTurnPhase("regular_turn_loop", phaseStartedAt);
         } finally {
           finishOutputTokenRecovery(loopState.turnRequestState);
@@ -926,7 +1003,10 @@ export async function executeTurnCommand(
         }
         turnMachine = loopState.turnMachine;
 
-        const turnUsage = createModelUsageSummaryFromEvents(events);
+        // External-agent turns have no ModelComplete events; their reported usage is the turn summary.
+        const turnUsage =
+          createModelUsageSummaryFromEvents(events) ??
+          externalAgentUsageSummary(loopState.externalAgentUsage);
         // goal usage/active-run 先结算，再固定 exact goal/verifier boundary；只有两者都
         // 已持久化，TurnComplete 才能让 projection/UI 开放最终 assistant fork。
         await this.accountTargetTurnCompletion({
@@ -951,12 +1031,22 @@ export async function executeTurnCommand(
             loopState.stableBoundaryAssistantMessageId,
           );
         }
+        // ChatGPT plan (SIWC) usage windows ride the completion usage so the host can record the
+        // latest per-account snapshot without extra network calls; absent for every other provider.
+        const providerRateLimitReading = latestProviderRateLimitReadingFromEvents(events);
+        const turnUsagePayload = providerRateLimitReading
+          ? {
+              ...(turnUsage ?? {}),
+              providerRateLimits: providerRateLimitReading.usage,
+              providerRateLimitProviderId: providerRateLimitReading.providerId,
+            }
+          : turnUsage;
         const completeEvent = this.createEvent(
           SessionEventType.TurnComplete,
           {
             response: loopState.modelResponse,
             tokenCount: loopState.tokenCount,
-            usage: turnUsage,
+            usage: turnUsagePayload,
             toolCallCount: loopState.toolCallCount,
             historyRoundCount: loopState.historyRoundCount,
             duration: Date.now() - turnMachine.state.startedAt.getTime(),
@@ -1004,7 +1094,10 @@ export async function executeTurnCommand(
           toolCallCount: loopState.toolCallCount,
         });
         // 单轮执行策略只抑制本次成功 Turn 的后台提取，不修改 Session Memory 配置。
-        if (options?.modelExecution?.memoryExtraction !== "skip") {
+        if (
+          options?.modelExecution?.memoryExtraction !== "skip" &&
+          externalAgentDriver === undefined
+        ) {
           scheduleProjectMemoryExtraction(this, {
             model: loopState.model,
             traceContext: turnTraceContext,
@@ -1038,17 +1131,23 @@ export async function executeTurnCommand(
             status: "failed",
           });
         }
-        const fallbackMessage = reportedCreationFailure
-          ? MODEL_CREATION_FAILED_MESSAGE
-          : TURN_EXECUTION_FAILED_MESSAGE;
+        // An external-agent refusal is a ModelError the user must read as-is; the fallback
+        // wording applies only to genuine model creation failures.
+        const fallbackMessage =
+          reportedCreationFailure && reportedCreationFailure.error !== externalAgentRefusal
+            ? MODEL_CREATION_FAILED_MESSAGE
+            : TURN_EXECUTION_FAILED_MESSAGE;
         const coreError = createTurnFailureError(
           reportedCreationFailure ? reportedCreationFailure.error : error,
           turnAbortSignal,
           fallbackMessage,
         );
+        // Two carriers of the steer intent: the runtime foreground token (stopActiveForegroundExecution), and the
+        // abort reason of a caller controller that had no runtime token yet (ISSUE-039). A plain Stop carries neither.
         const preserveQueueAutoDrainOnCancel =
           coreError.type === CoreErrorType.TurnCancelled &&
-          this.activeForegroundExecution?.preserveQueueAutoDrainOnCancel === true;
+          (this.activeForegroundExecution?.preserveQueueAutoDrainOnCancel === true ||
+            hasPreserveQueueAutoDrainCancelIntent(turnAbortSignal.reason));
         const finishedTarget = await this.finishTargetTurnAccounting({
           endedAtMs: Date.now(),
           inputID: targetRunInputID,
@@ -1059,9 +1158,9 @@ export async function executeTurnCommand(
         if (finishedTarget?.targetID === startedTarget?.targetID) {
           startedTarget = finishedTarget;
         }
-        // 停止的轮次给模型留中断标记；send-now 抢占是为了交付下一条输入，不加标记。
-        // 修复原因：宿主外部故障中止本轮时，被取消的工具结果已写成停止文字，却没有标记；
-        // 它同样是中止，与用户停止一样留标记。
+        // A stopped turn leaves an interrupt marker for the model; a send-now preemption delivers the next input and adds none.
+        // Fix reason: when an external host fault aborted the turn, cancelled tool results were already written as stop
+        // text but no marker was added; it is an abort too, so it leaves a marker just like a user stop.
         const abortedTurn =
           coreError.type === CoreErrorType.TurnCancelled ||
           isExternalTurnFault(turnAbortSignal?.reason);

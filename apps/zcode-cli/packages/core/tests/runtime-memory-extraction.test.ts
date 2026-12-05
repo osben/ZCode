@@ -19,6 +19,8 @@ import {
   type ToolArtifactStorePort,
 } from "@zcode/contracts";
 
+import type { SystemPromptOverrides } from "@zcode/shared";
+
 import { createTestAgentRuntime } from "./test-agent-runtime.js";
 import { createTestModelSelection } from "./test-model-selection.js";
 import { resolveProjectMemoryRoot } from "../src/memory/project-root.js";
@@ -61,6 +63,33 @@ describe("AgentRuntime background Memory extraction", () => {
     await runtime.executeTurn("remember this later durable preference");
     await runtime.drainMemoryExtractions();
     expect(extractionRequestCount).toBe(1);
+  });
+
+  it("records each Extraction model request as a project_memory_extract usage fact", async () => {
+    const facts: Record<string, unknown>[] = [];
+    const sessionStore = Object.assign(createMemorySessionStore(), {
+      recordModelUsage: async (fact: Record<string, unknown>) => {
+        facts.push(fact);
+      },
+      upsertTurnUsage: async () => {},
+      upsertToolUsage: async () => {},
+    });
+    const runtime = createExtractionRuntime({
+      async generateText(request) {
+        return textResult(
+          request,
+          isExtractionRequest(request) ? "Nothing to save." : "main answer",
+        );
+      },
+      sessionStore,
+    });
+
+    await runtime.executeTurn("remember this durable project preference");
+    await runtime.drainMemoryExtractions();
+
+    expect(facts.filter((fact) => fact.querySource === "project_memory_extract")).toMatchObject([
+      { status: "completed", inputTokens: 1, outputTokens: 1, finishReason: "stop" },
+    ]);
   });
 
   it("reuses the completed Turn Active Model instead of resolving Session Selection again", async () => {
@@ -134,6 +163,28 @@ describe("AgentRuntime background Memory extraction", () => {
     expect(providerMessagesToText(extractionRequests[0]!.messages)).toContain(
       "does not support video input",
     );
+  });
+
+  it("sends the memory-extraction override instead of the default instructions", async () => {
+    const extractionRequests: ModelRequest[] = [];
+    const runtime = createExtractionRuntime({
+      async generateText(request) {
+        if (!isExtractionRequest(request)) return textResult(request, "main answer");
+        extractionRequests.push(request);
+        return textResult(request, "Nothing to save.");
+      },
+      systemPromptOverrides: {
+        "memory-extraction": `Custom ${EXTRACTION_PROMPT_MARKER}: review {{messageCount}} messages.{{existingMemories}}`,
+      },
+    });
+
+    await runtime.executeTurn("remember this durable project preference");
+    await runtime.drainMemoryExtractions();
+
+    const requestText = providerMessagesToText(extractionRequests[0]!.messages);
+    expect(requestText).toMatch(/Custom memory extraction subagent: review \d+ messages\./);
+    expect(requestText).not.toContain("{{messageCount}}");
+    expect(requestText).not.toContain("Do not waste any turns attempting to investigate");
   });
 
   it("starts after a successful Main turn without blocking it and keeps the frozen Main context and tools", async () => {
@@ -616,7 +667,7 @@ describe("AgentRuntime background Memory extraction", () => {
     expect(fileSystemPort.files[memoryPath]).toBe("new fact");
   });
 
-  // Memory Agent 与 Main 共用单步内核：同一批工具结果的批次提示、同一个渲染器、同一套调度。
+  // The Memory Agent shares the single-step kernel with Main: same batch hints for a tool-result batch, same renderer, same scheduling.
   it.each([
     { label: "MCS", midConversationSystem: true, noticeRole: "system" },
     { label: "non-MCS", midConversationSystem: false, noticeRole: "user" },
@@ -718,7 +769,7 @@ describe("AgentRuntime background Memory extraction", () => {
     await runtime.executeTurn("persist this durable project preference");
     await runtime.drainMemoryExtractions();
 
-    // Edit 不是 concurrentSafe：与 Main 一样按顺序执行，第二个 Edit 看到第一个的结果。
+    // Edit is not concurrentSafe: like Main it runs sequentially, and the second Edit sees the first one's result.
     expect(followupRequestText).not.toContain("String to replace not found");
     expect(fileSystemPort.files[memoryPath]).toBe("third");
   });
@@ -840,8 +891,9 @@ describe("AgentRuntime background Memory extraction", () => {
 
     expect(extractionRequests).toHaveLength(3);
     const finalRequestText = providerMessagesToText(extractionRequests.at(-1)?.messages ?? []);
-    // 只数当前路径上的对话消息（两轮各一问一答）；首次与 rewind 后补发的持久化公告
-    // （environment、model、agent 目录、date）不计入。
+    // Count only conversation messages on the current path (two rounds, one question and one
+    // answer each); persisted announcements re-sent on first run and after rewind
+    // (environment, model, agent directories, date) are excluded.
     expect(finalRequestText).toContain("most recent ~4 messages");
   });
 
@@ -916,6 +968,7 @@ function createExtractionRuntime(input: {
   modelFactory?: RuntimeModelFactory;
   onRuntimeHeaderRefresh?: () => void;
   sessionStore?: SessionStorePort;
+  systemPromptOverrides?: SystemPromptOverrides;
   taskType?: SessionTaskType;
   toolRegistry?: ToolRegistry;
 }): AgentRuntime {
@@ -932,6 +985,7 @@ function createExtractionRuntime(input: {
         ...input.memory,
       },
       mode: "yolo",
+      systemPromptOverrides: input.systemPromptOverrides,
       taskType: input.taskType,
       titleGeneration: { enabled: false },
       workingDirectory: WORKSPACE_PATH,
@@ -985,7 +1039,7 @@ function createMemorySessionStore(): SessionStorePort {
     async getSession() {
       return session;
     },
-    // 终态结果由 CLI 存储维护；夹具也须更新同一条会话记录。
+    // Final-state results are maintained by the CLI store; fixtures must update the same session record too.
     async updateSession(input) {
       if (!session || session.id !== input.id) throw new Error("Session not found");
       session = { ...session, ...input, time: { ...session.time, ...input.time } };

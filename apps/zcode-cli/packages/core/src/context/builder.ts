@@ -13,9 +13,14 @@ import type {
 import type { ToolRegistry } from "../tool/registry.js";
 import { estimateTokens } from "./utils.js";
 import { buildCliPrefixSection } from "./sections/cli-prefix.js";
+import { resolveIncognitoPromptToggles } from "./sections/prompt-toggles.js";
 import { buildIdentitySection } from "./sections/identity.js";
 import { buildWorkflowActorIdentitySection } from "./sections/workflow-actor.js";
-import { buildEnvironmentSections, buildGitSystemContextSection } from "./sections/env-info.js";
+import {
+  buildEnvironmentSections,
+  buildExecutionWorktreeSection,
+  buildGitSystemContextSection,
+} from "./sections/env-info.js";
 import { buildRequestUserContextSection } from "./sections/request-user-context.js";
 import { buildCurrentDateSection } from "./sections/current-date.js";
 import { buildMemorySection } from "./sections/memory.js";
@@ -45,7 +50,7 @@ export class ContextBuilder {
   }
 
   /**
-   * 保留兼容入口。工具说明由 model request 的 tools 字段承载，不再镜像进 system prompt。
+   * Retained for compatibility. Tool descriptions are carried by the model request's tools field and are no longer mirrored into the system prompt.
    */
   setToolRegistry(_registry: ToolRegistry): this {
     return this;
@@ -60,7 +65,7 @@ export class ContextBuilder {
   }
 
   /**
-   * 添加自定义 section（用于后续扩展）
+   * Add a custom section (for later extension).
    */
   addSection(
     section: Omit<ContextSection, "chars" | "tokens" | "injectionTarget" | "cacheHint"> &
@@ -77,19 +82,19 @@ export class ContextBuilder {
   }
 
   /**
-   * 构建 context，返回结构化结果
+   * Build context and return a structured result.
    */
   build(): ContextBuildResult {
     const sections: ContextSection[] = [];
     const activeOutputStyle = this.config.outputStyle?.prompt.trim()
       ? this.config.outputStyle
       : undefined;
-    // 自定义 system prompt 原样发送，不 trim；只有全空白时视为未设置。
+    // The custom system prompt is sent verbatim without trimming; only an all-whitespace value counts as unset.
     const customSystemPrompt = this.config.customSystemPrompt;
     const hasCustomSystemPrompt = Boolean(customSystemPrompt?.trim());
-    // 工作流子代理身份：第三条路径。与
-    // customSystemPrompt 互斥——两者同在只可能是接线错误（persona 该经 workflowActor 进来，
-    // 不该再塞 systemPrompt），大声失败而不是默默二选一。
+    // Workflow subagent identity: the third path. Mutually exclusive with
+    // customSystemPrompt—if both are present, wiring is wrong (the persona should arrive through workflowActor,
+    // not systemPrompt). Fail loudly instead of silently choosing one.
     const workflowActor = this.config.workflowActor;
     if (workflowActor !== undefined && hasCustomSystemPrompt) {
       throw new Error(
@@ -97,12 +102,16 @@ export class ContextBuilder {
       );
     }
     const isWorkflowActor = workflowActor !== undefined;
+    const promptOverrides = isWorkflowActor ? undefined : this.config.systemPromptOverrides;
+    // Incognito toggles for prompt text (specs/incognito-session.md, "Prompt toggles"). Absent profile = all included.
+    const incognito = this.config.incognito;
+    const { identityOff, harnessOff, environmentOff } = resolveIncognitoPromptToggles(incognito);
     const midConversationSystem = this.config.midConversationSystem !== false;
 
-    // 1. CLI / 产品前缀。工作流子代理只向脚本返回结果，
-    // 不使用面向用户交互的身份前缀，直接以工作流身份开头。
-    if (!isWorkflowActor) {
-      sections.push(buildCliPrefixSection());
+    // 1. CLI / product prefix. Workflow subagents return results only to a script, so they do not use
+    // the user-facing identity prefix and start directly with the workflow identity.
+    if (!isWorkflowActor && !identityOff) {
+      sections.push(buildCliPrefixSection(promptOverrides?.["cli-prefix"]));
     }
 
     // 2. Stable agent behavior or custom prompt body
@@ -117,41 +126,64 @@ export class ContextBuilder {
         }),
       );
     } else if (workflowActor !== undefined) {
-      sections.push(buildWorkflowActorIdentitySection(workflowActor, midConversationSystem));
+      sections.push(
+        buildWorkflowActorIdentitySection(workflowActor, {
+          includeHarness: !harnessOff,
+          midConversationSystem,
+        }),
+      );
     } else {
-      sections.push(buildIdentitySection(activeOutputStyle, midConversationSystem));
+      sections.push(
+        buildIdentitySection(
+          activeOutputStyle,
+          {
+            "identity-intro": promptOverrides?.["identity-intro"],
+            harness: promptOverrides?.harness,
+          },
+          { includeIntro: !identityOff, includeHarness: !harnessOff },
+          midConversationSystem,
+        ),
+      );
     }
 
-    // 环境与模型是运行时公告（meta_user），不进 system；使用自定义 prompt 时也照常发送。
-    const environmentSections = buildEnvironmentSections(
-      this.config.envInfo,
-      this.config.model,
-      this.config.additionalDirectories,
-    );
+    // Environment and model are runtime announcements (meta_user), not system text; they are sent
+    // even with a custom prompt. The incognito `environment` toggle drops them (the presence of the
+    // `env_info` section is what turns the runtime announcement on). The execution-worktree notice
+    // is isolation context, not environment text, so it survives that toggle as its own section.
+    const environmentSections = environmentOff
+      ? []
+      : buildEnvironmentSections(
+          this.config.envInfo,
+          this.config.model,
+          this.config.additionalDirectories,
+        );
+    const executionWorktreeSection = buildExecutionWorktreeSection(this.config.executionWorktree);
+    if (executionWorktreeSection) environmentSections.push(executionWorktreeSection);
 
     // 3. Dynamic system context
-    // custom prompt 不是只替换 stable body，而是跳过默认 system prompt 的动态段；否则用户
-    // 提供 custom prompt 后仍会混入 Session Guidance 等动态 system 段。
-    // 工作流子代理跳过其中面向「与用户对话」的三段（desktop、Dynamic Behavior、session
-    // guidance——契约里已把 Report outcomes faithfully 搬过去），也跳过 Finishing work 与
-    // memory notes 两段；保留 memory、Context management 与 token 预算行。
+    // A custom prompt does not replace only the stable body; it skips the default system prompt's dynamic sections.
+    // Otherwise, dynamic system sections such as Session Guidance would still be included after the user provides a custom prompt.
+    // Workflow subagents skip the three sections aimed at "talking with the user" (desktop, Dynamic Behavior, and session
+    // guidance; the contract already carries Report outcomes faithfully), and also skip the Finishing work and
+    // memory notes sections; they keep memory, Context management and the token budget line.
     if (!hasCustomSystemPrompt) {
-      if (!isWorkflowActor && this.config.presentationSurface === "zcode_desktop") {
+      if (!isWorkflowActor && !harnessOff && this.config.presentationSurface === "zcode_desktop") {
         sections.push(buildDesktopContextSection(Boolean(this.config.genUiOutputDirectory)));
       }
 
       // behaviour part right after stable sp...
-      if (!isWorkflowActor) {
-        sections.push(buildDynamicBehaviorSection());
+      if (!isWorkflowActor && !harnessOff) {
+        sections.push(buildDynamicBehaviorSection(promptOverrides?.communication));
       }
 
       // Session-specific guidance
-      const sessionGuidanceSection = isWorkflowActor
-        ? null
-        : buildSessionGuidanceSection(
-            this.config.guidanceToolNames ?? [],
-            (this.config.skills?.skills.length ?? 0) > 0,
-          );
+      const sessionGuidanceSection =
+        isWorkflowActor || harnessOff
+          ? null
+          : buildSessionGuidanceSection(
+              this.config.guidanceToolNames ?? [],
+              (this.config.skills?.skills.length ?? 0) > 0,
+            );
       if (sessionGuidanceSection) {
         sections.push(sessionGuidanceSection);
       }
@@ -161,6 +193,7 @@ export class ContextBuilder {
         const memorySection = buildMemorySection(
           this.config.memoryRoot,
           ACTIVE_PROJECT_MEMORY_RETRIEVAL_BRANCH,
+          promptOverrides?.["memory-guidance"],
         );
         if (memorySection) {
           sections.push(memorySection);
@@ -169,8 +202,8 @@ export class ContextBuilder {
       sections.push(...environmentSections);
 
       // Context Management
-      sections.push(buildContextManagementSection());
-      // 工作流子代理有自己的收尾契约，不收主会话的这两段。
+      sections.push(buildContextManagementSection(promptOverrides?.["context-management"]));
+      // Workflow subagents have their own finishing contract and do not take these two main-session sections.
       if (!isWorkflowActor) {
         sections.push(buildFinishingWorkSection(), buildMemoryNotesSection());
       }
@@ -179,7 +212,9 @@ export class ContextBuilder {
         sections.push(totalTokensSection);
       }
 
-      const gitSystemContextSection = buildGitSystemContextSection(this.config.envInfo);
+      const gitSystemContextSection = environmentOff
+        ? null
+        : buildGitSystemContextSection(this.config.envInfo);
       if (gitSystemContextSection) {
         sections.push(gitSystemContextSection);
       }
@@ -187,15 +222,16 @@ export class ContextBuilder {
       sections.push(...environmentSections);
     }
 
-    // 4. Skill 列表不在这里渲染：由 runtime 的 skills_listing 收集器按实时目录追加增量
-    //（根目录 docs/skills-live-catalog.md）。这里曾按会话开始时的目录再渲染一份完整列表，
-    // 改为增量后没有读取方，删除。
+    // 4. The skill list is not rendered here: the runtime's skills_listing collector appends increments
+    // from the live catalog (docs/skills-live-catalog.md at the repo root). This used to render a full list
+    // again from the catalog at session start; with increments nothing reads it, so it was removed.
 
-    // 5. Meta user context（workspace instructions / project memory）；日期是其后的独立公告。
+    // 5. Meta user context (workspace instructions / project memory); the date is a separate announcement after it.
     const requestUserContextSection = buildRequestUserContextSection({
       userInstructions: this.config.userInstructions,
       memoryIndexContent: this.config.memoryIndexContent,
       memoryRoot: this.config.memoryRoot,
+      memoryIndexAsContext: this.config.memoryIndexAsContext,
     });
     if (requestUserContextSection) {
       sections.push(requestUserContextSection);
@@ -211,7 +247,7 @@ export class ContextBuilder {
 
     const orderedSections = orderSectionsForInjection(sections);
 
-    // 计算总计
+    // Calculate totals.
     const totalChars = orderedSections.reduce((sum, s) => sum + s.chars, 0);
     const totalTokens = orderedSections.reduce((sum, s) => sum + s.tokens, 0);
 
@@ -266,7 +302,7 @@ export class ContextBuilder {
     if (dynamicSystemContent) {
       messages.push({
         role: "system",
-        // ZCode by design：Main Agent 的 dynamic system block 自带左边界，所有 provider 保持一致。
+        // ZCode by design: the Main Agent's dynamic system block includes its own left boundary, consistently across providers.
         content: `\n\n${dynamicSystemContent}`,
         cacheControl: EPHEMERAL_CACHE_CONTROL,
       });
@@ -276,7 +312,8 @@ export class ContextBuilder {
   }
 }
 
-// 环境（含 Desktop 段）、模型、日期由运行时按当前事实宣告；builder 只保留 section 作开关与用量统计。
+// The runtime announces environment, model, and date from current facts; the builder keeps these
+// sections only as switches and for usage accounting.
 const RUNTIME_ANNOUNCED_SOURCES: ReadonlySet<ContextSection["source"]> = new Set([
   "env_info",
   "desktop_context",
@@ -285,7 +322,7 @@ const RUNTIME_ANNOUNCED_SOURCES: ReadonlySet<ContextSection["source"]> = new Set
 ]);
 
 export function buildMetaUserAttachments(sections: ContextSection[]): ContextMetaUserAttachment[] {
-  // 来源明确分流；不再把日期、环境和 Git 折进指令 carrier。
+  // Route each source explicitly; date, environment, and Git are no longer folded into the instructions carrier.
   const sourceMap: Partial<Record<ContextSection["source"], ContextMetaUserAttachment["source"]>> =
     {
       request_user_context: "context_prefix",

@@ -17,6 +17,9 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu.js";
 import { WINDOWS_CAPTION_CONTROL_CLASS } from "@/windowCaptionControls.js";
@@ -150,8 +153,9 @@ export function WindowsCaptionMenuButton({
     void (async () => {
       await platform.executeDesktopCommand(command);
       if (command === DesktopCommandIds.CheckForUpdates) {
-        // Bugfix: 这个 Windows 合并菜单才是截图里的入口。
-        // 点击后菜单会关闭，重新打开前主动拉取 main 中的 updater 状态，避免一直显示静态“检查更新”。
+        // Bugfix: this Windows merged menu is the entry shown in the screenshot. The menu closes on
+        // click, so pull the updater state from main before it reopens, instead of showing a static
+        // "Check for updates" forever.
         await syncUpdateState();
       }
     })();
@@ -195,8 +199,9 @@ export function WindowsCaptionMenuButton({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
-        // Bugfix: Windows titleBarOverlay 的原生窗口按钮宽度会受 DPI / 系统主题 / Electron 取整影响，
-        // 菜单右对齐到 45px 自绘入口时，浮层边缘可能压到最小化按钮下方；轻微左移只影响这颗 caption 菜单。
+        // Bugfix: the native window button width of Windows titleBarOverlay varies with DPI / system
+        // theme / Electron rounding, so right-aligning the menu to the 45px custom entry can push the
+        // popover edge under the minimize button; a slight left shift affects only this caption menu.
         alignOffset={WINDOWS_CAPTION_MENU_ALIGN_OFFSET}
         side="bottom"
         sideOffset={8}
@@ -232,19 +237,6 @@ export function WindowsCaptionMenuButton({
 
         <DropdownMenuSeparator />
 
-        {/* <DropdownMenuItem onSelect={onToggleTerminal}>
-          {intl.formatMessage({ id: "terminal.toggle" })}
-          <DropdownMenuShortcut>{formatCommandShortcutLabel("J")}</DropdownMenuShortcut>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onToggleBrowser}>
-          {intl.formatMessage({ id: "browser.toggle" })}
-        </DropdownMenuItem>
-
-        <DropdownMenuSeparator /> */}
-
-        <DropdownMenuItem onSelect={() => handleExecuteDesktopCommand(DesktopCommandIds.ShowAbout)}>
-          {intl.formatMessage({ id: "titleBar.menu.help.about" })}
-        </DropdownMenuItem>
         {showDesktopUpdateEntry ? (
           <DropdownMenuItem
             disabled={updateState?.enabled === false}
@@ -256,48 +248,66 @@ export function WindowsCaptionMenuButton({
             )}
           </DropdownMenuItem>
         ) : null}
-        <DropdownMenuItem
-          onSelect={() => handleExecuteDesktopCommand(DesktopCommandIds.OpenResourceManager)}
-        >
-          {intl.formatMessage({ id: "titleBar.menu.help.resourceManager" })}
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={helpMenuActions.openIssueReport}>
-          {intl.formatMessage({ id: "titleBar.menu.help.feedback" })}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={openFeatureRequest}>
-          {intl.formatMessage({ id: "workspaceHeader.help.productRequest" })}
-        </DropdownMenuItem>
-        {showCommunityMenuItem ? (
-          <DropdownMenuItem
-            onSelect={() => handleExecuteDesktopCommand(DesktopCommandIds.OpenCommunity)}
-          >
-            {intl.formatMessage({ id: "sidebar.menu.community" })}
-          </DropdownMenuItem>
-        ) : null}
-        <DropdownMenuItem onSelect={helpMenuActions.openProductDocs}>
-          {intl.formatMessage({ id: "workspaceHeader.help.docs" })}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={helpMenuActions.exportLogs}>
-          {intl.formatMessage({ id: "titleBar.menu.help.exportLogs" })}
-        </DropdownMenuItem>
-        {stdioTapDevState.visible ? (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuCheckboxItem
-              checked={stdioTapDevState.enabled}
-              onCheckedChange={handleToggleStdioTapDevProxy}
-            >
-              {intl.formatMessage({ id: "titleBar.menu.help.toggleZCodeStdioTap" })}
-            </DropdownMenuCheckboxItem>
-            <DropdownMenuItem
-              onSelect={() => handleExecuteDesktopCommand(DesktopCommandIds.ToggleDevTools)}
-            >
-              {intl.formatMessage({ id: "titleBar.menu.help.toggleDevTools" })}
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            {intl.formatMessage({ id: "titleBar.menu.help" })}
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="w-64 border border-popover-border bg-menu p-2">
+            <DropdownMenuItem onSelect={helpMenuActions.openProductDocs}>
+              {intl.formatMessage({ id: "workspaceHeader.help.docs" })}
             </DropdownMenuItem>
-          </>
+            {showCommunityMenuItem ? (
+              <DropdownMenuItem
+                onSelect={() => handleExecuteDesktopCommand(DesktopCommandIds.OpenCommunity)}
+              >
+                {intl.formatMessage({ id: "sidebar.menu.community" })}
+              </DropdownMenuItem>
+            ) : null}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={helpMenuActions.openIssueReport}>
+              {intl.formatMessage({ id: "titleBar.menu.help.feedback" })}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={openFeatureRequest}>
+              {intl.formatMessage({ id: "workspaceHeader.help.productRequest" })}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onSelect={() => handleExecuteDesktopCommand(DesktopCommandIds.OpenResourceManager)}
+            >
+              {intl.formatMessage({ id: "titleBar.menu.help.resourceManager" })}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={helpMenuActions.exportLogs}>
+              {intl.formatMessage({ id: "titleBar.menu.help.exportLogs" })}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onSelect={() => handleExecuteDesktopCommand(DesktopCommandIds.ShowAbout)}
+            >
+              {intl.formatMessage({ id: "titleBar.menu.help.about" })}
+            </DropdownMenuItem>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        {stdioTapDevState.visible ? (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              {intl.formatMessage({ id: "titleBar.menu.developer" })}
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="w-64 border border-popover-border bg-menu p-2">
+              <DropdownMenuCheckboxItem
+                checked={stdioTapDevState.enabled}
+                onCheckedChange={handleToggleStdioTapDevProxy}
+              >
+                {intl.formatMessage({ id: "titleBar.menu.help.toggleZCodeStdioTap" })}
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuItem
+                onSelect={() => handleExecuteDesktopCommand(DesktopCommandIds.ToggleDevTools)}
+              >
+                {intl.formatMessage({ id: "titleBar.menu.help.toggleDevTools" })}
+              </DropdownMenuItem>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
         ) : null}
-        {/* Bugfix: 批量会话压测下线后，Windows 自绘标题栏菜单不能再暴露旧开关。 */}
+        {/* Bugfix: after bulk session load testing was retired, the Windows custom title bar menu must no longer expose the old toggle. */}
 
         <DropdownMenuSeparator />
 

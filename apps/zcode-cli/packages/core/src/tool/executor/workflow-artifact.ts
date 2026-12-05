@@ -1,12 +1,14 @@
 /**
- * workflow run 产物的序列化规则，被 core 内的两处共用：完成通知的 `<result>`（background-tasks.ts）
- * 与 runtime task 条目上的 `resultText`（background-task-registry.ts，TaskOutput 的唯一来源）。
+ * Serialization rules for workflow-run artifacts, shared by two places in core:
+ * `<result>` in completion notifications (background-tasks.ts) and `resultText` on
+ * runtime task entries (background-task-registry.ts, the sole source for TaskOutput).
  *
- * 实现**搬到了 `@zcode/contracts`**（`interfaces/dynamic-workflow-run.port.ts`，与
- * `boundDynamicWorkflowRunEventPayload` 同一个接缝），因为它多了第三个消费者：bootstrap 的 v4
- * 投影要用同一条规则算 `workflowRuns.reports[].preview`（详情页 Results 区）。bootstrap 不能
- * import core 的内部模块，而复制一份序列化规则就是「同一个值在通知里和面板上长得不一样」的
- * 来源。这里保留一个再导出，好让 core 侧的两个 import 站点不动。
+ * The implementation **moved to `@zcode/contracts`** (`interfaces/dynamic-workflow-run.port.ts`,
+ * alongside `boundDynamicWorkflowRunEventPayload`) because it gained a third consumer:
+ * the bootstrap v4 projection uses the same rule for `workflowRuns.reports[].preview`
+ * in the detail page's Results section. Bootstrap cannot import core internals, and
+ * duplicating serialization would make the same value look different in notifications
+ * and the panel. Keep this re-export so the two core import sites do not change.
  */
 import {
   serializeWorkflowArtifact,
@@ -29,34 +31,36 @@ import {
 export { serializeWorkflowArtifact };
 
 /**
- * 完成通知里 `<reports>` 那一节的预算：整节最多这么多字符。
+ * Character budget for the `<reports>` section in completion notifications.
  *
- * 通知端本来就有 120k 的总截断，但那是**最后一道**闸：它先斩到的是排在后面的字段。快照带来的
- * 渐进产物可以有 256 条（`DYNAMIC_WORKFLOW_SNAPSHOT_MAX_REPORTS`），任由它铺开会把 `<result>` 与
- * `<error>` 挤出通知——而那两个才是模型首先要看的。所以这一节自己带预算。
+ * Notifications already have a 120k overall truncation limit, but that is the **last** gate and truncates later fields first. Snapshots can contain
+ * up to 256 progressive artifacts (`DYNAMIC_WORKFLOW_SNAPSHOT_MAX_REPORTS`); expanding them without a local limit could push `<result>` and
+ * `<error>` out of the notification, even though those are what the model needs first. So this section has its own budget.
  */
 const WORKFLOW_REPORTS_PREVIEW_MAX_CHARS = 8_000;
-/** 单条的界。一条 32KB 的产物不该吃掉整节预算，让后面十条一条也进不来。 */
+/** Per-item limit: a 32 KB artifact should not consume the whole section budget and keep the next ten entries out. */
 const WORKFLOW_REPORT_ITEM_MAX_CHARS = 2_000;
 
 interface WorkflowReportsNotificationSection {
-  /** **真实总条数**（不是预览里的条数）。 */
+  /** **Actual total count** (not the number of previewed entries). */
   count: number;
-  /** 预览里实际给出的条数；小于 count 即预览是局部的。 */
+  /** Number of entries actually included in the preview; less than count means the preview is partial. */
   shown: number;
   preview: string;
 }
 
 /**
- * journal 里的 report 条目 → 完成通知的 `<reports>` 一节（completed / failed / cancelled 通用）。
+ * Convert report entries from the journal into a `<reports>` section in completion
+ * notifications (shared by completed / failed / cancelled states).
  *
- * 截断与计数**两者都重要**：计数才是让主 agent 知道「预览是局部的、全量可经 run id 取回」的
- * 那个信号。只给预览会让模型以为它看到了全部；只给计数则等于什么产物都没回。
+ * Both truncation and count matter: count tells the main agent that the preview is
+ * partial and the full set can be retrieved by run id. A preview alone could make the
+ * model think it saw everything; a count alone would return no artifact content.
  *
- * `total` 是 run 的真实总条数（快照的 `reportCount`）；`items` 只是它的前若干条（快照截在
- * 256 条处）。缺席时退回 `items.length`——老快照没有这个字段，而那时 `items` 就是全部。
+ * `total` is the run's actual item count (snapshot `reportCount`); `items` contains only the first portion (snapshots are capped
+ * at 256 items). Fall back to `items.length` when absent—older snapshots lack this field, and their `items` contain everything.
  *
- * 零条时返回 `undefined`，调用方据此让整节缺席——不发一节空的 `<reports>`。
+ * Return `undefined` for zero entries so the caller omits the entire section instead of emitting an empty `<reports>`.
  */
 export function buildWorkflowReportsNotificationSection(
   items: readonly unknown[] | undefined,
@@ -69,7 +73,7 @@ export function buildWorkflowReportsNotificationSection(
   for (const [index, item] of items.entries()) {
     const text = clip(serializeWorkflowArtifact(item) ?? "", WORKFLOW_REPORT_ITEM_MAX_CHARS);
     const line = `[${index + 1}] ${text}`;
-    // 至少给一条：一条超长产物也比"报过 11 条但一条都看不到"有用。
+    // Include at least one entry: one oversized artifact is more useful than reporting eleven entries with none visible.
     if (lines.length > 0 && used + line.length + 1 > WORKFLOW_REPORTS_PREVIEW_MAX_CHARS) break;
     lines.push(line);
     used += line.length + 1;
@@ -83,16 +87,21 @@ export function buildWorkflowReportsNotificationSection(
 }
 
 /**
- * manifest 载荷（`WorkflowNotificationMeta.reports`）的 `<reports>` 一节。与上面那个
- * **通知文本**用的一节同源同逐条序列化（`serializeWorkflowArtifact`），只是产出 **string[]**
- * 而非拼接好的一段文本——manifest 由 GUI 逐条渲染成编号预览，拼接会让它再拆一次。
+ * Build the `<reports>` section in the manifest payload (`WorkflowNotificationMeta.reports`).
+ * Like the **notification text** section above, it uses the same per-entry serializer
+ * (`serializeWorkflowArtifact`), but returns **string[]** instead of joined text. The
+ * GUI renders each manifest entry as a numbered preview; joining would force it to split
+ * the text again.
  *
- * 界与通知文本那一节刻意不同：这里逐条 ≤500、最多 8 条（同步于 shared 的 `workflowNotificationMetaSchema`——超界会让 turnHeader row 落库时 zod 拒收）。
- * `count` 恒是**真实总条数**：`count ≠ shown` 就是「预览是局部的、全量经 run id 可取」的信号。
+ * This has a deliberately different limit from the notification-text section: at most
+ * 500 characters per entry and 8 entries (matching shared's
+ * `workflowNotificationMetaSchema`; exceeding it makes zod reject the turnHeader row
+ * when persisted). `count` is always the **actual total**: `count ≠ shown` signals that
+ * the preview is partial and the full set is available by run id.
  *
- * `total` 与通知那一节同义（快照的 `reportCount`，缺席退回 `items.length`）。
+ * `total` has the same meaning as in the notification section (snapshot `reportCount`, falling back to `items.length` when absent).
  *
- * 零条时返回 `undefined`，调用方据此让整字段缺席。
+ * Return `undefined` for zero entries so the caller omits the field entirely.
  */
 export function buildWorkflowReportsManifestSection(
   items: readonly unknown[] | undefined,
@@ -110,22 +119,23 @@ export function buildWorkflowReportsManifestSection(
   return { count: Math.max(total ?? 0, items.length), shown: preview.length, preview };
 }
 
-/** manifest 载荷里逐条产物预览的界（shared schema：≤500 字符）。 */
+/** Per-entry artifact preview limit in the manifest payload (shared schema: ≤500 characters). */
 const WORKFLOW_NOTIFICATION_REPORT_ITEM_MAX_CHARS = 500;
-/** manifest 载荷里预览最多几条（shared schema：≤8 条）。 */
+/** Maximum number of entries previewed in the manifest payload (shared schema: ≤8). */
 const WORKFLOW_NOTIFICATION_REPORTS_MAX_ITEMS = 8;
 
 function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 }
 
-// 通知载荷与展示摘要由同一模块生成；tracker 只负责观察和持久化生命周期事件。
+// Notification payloads and display summaries come from the same module; the tracker only observes and persists lifecycle events.
 export type BackgroundTaskSnapshot =
   | NonNullable<Awaited<ReturnType<NonNullable<ExecutionPort["getBackgroundTask"]>>>>
   | SubagentTaskSnapshot
   | WorkflowTaskSnapshot
-  // workflow run 的快照沿用 WorkflowTaskSnapshot 的形状但把 output 放宽成 unknown（产物由脚本
-  // 的顶层返回值决定），所以它不是 WorkflowTaskSnapshot 的子类型，必须单列一支。
+  // A workflow run snapshot keeps WorkflowTaskSnapshot's shape but widens output to unknown (the
+  // artifact is whatever the script's top-level returns), so it is not a subtype of
+  // WorkflowTaskSnapshot and must stand as its own branch.
   | DynamicWorkflowRunSnapshot;
 
 export function buildWorkflowTaskSummary(input: {
@@ -137,8 +147,9 @@ export function buildWorkflowTaskSummary(input: {
 }): string {
   const prefix = `Workflow "${input.subject}"`;
   if (input.lost) return `${prefix} failed because its in-process state was lost.`;
-  // 一句话就要把「怎么结束的」说清：模型读 summary 比读 XML 字段更早。dwf 的三终态词优先；
-  // legacy `Workflow` 不带 runStatus，落回追踪器的通用词。
+  // One sentence must say how it ended: the model reads the summary before any XML field. dwf's
+  // three terminal words take precedence; legacy `Workflow` carries no runStatus and falls back to
+  // the tracker's generic words.
   if (input.runStatus === "errored") return `${prefix} errored: the script failed.`;
   if (input.runStatus === "stopped" || input.status === "killed") {
     switch (input.stopReason) {
@@ -162,10 +173,10 @@ export function buildWorkflowTaskSummary(input: {
 type WorkflowTerminalRunStatus = "completed" | "errored" | "stopped";
 
 /**
- * dwf 快照上的三终态事实。只有 dwf 那支快照带
- * `runStatus` / `stopReason` / `failure`（端口契约 `DynamicWorkflowRunSnapshot`）；老端口或
- * stub 不发它们时按追踪器的通用词折算：`failed` → errored、`cancelled` → stopped（reason 缺席，
- * 由调用方拿 registry 兜底）。非终态回 undefined。
+ * The three-terminal facts on a dwf snapshot. Only the dwf snapshot branch carries
+ * `runStatus` / `stopReason` / `failure` (port contract `DynamicWorkflowRunSnapshot`); when an old
+ * port or stub omits them, fold to the tracker's generic words: `failed` → errored, `cancelled` →
+ * stopped (reason absent — the caller falls back to the registry). Non-terminal returns undefined.
  */
 export function workflowSnapshotTerminal(
   status: string,
@@ -232,17 +243,21 @@ export function runtimeString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-/** manifest 载荷（`WorkflowNotificationMeta`）里各字段的界。发射侧就地截断——载荷随 turnHeader
- *  row 走协议 + snapshot，shared 的 `workflowNotificationMetaSchema` 用同一组 `.max()` 把关，
- *  超界会让整行落库时 zod 拒收。所以截断是**构造前**的纪律，不是可有可无的收尾。 */
+/** Bounds for each field of the manifest payload (`WorkflowNotificationMeta`). The emitting side
+ *  truncates in place — the payload travels via the turnHeader row over protocol + snapshot, shared's
+ *  `workflowNotificationMetaSchema` enforces the same `.max()` set, and an over-bound value makes zod
+ *  reject the whole row at persistence. Truncation is therefore a **pre-construction** discipline,
+ *  not an optional afterthought. */
 const WORKFLOW_NOTIFICATION_SUMMARY_MAX_CHARS = 500;
 const WORKFLOW_NOTIFICATION_RESULT_MAX_CHARS = 4_000;
 const WORKFLOW_NOTIFICATION_ERROR_MAX_CHARS = 2_000;
 
 /**
- * workflow run 终态通知的 workflow originMeta（含 manifest 载荷）。CreateWorkflow / ResumeWorkflowRun
- * 两个入口同构，都经这里铸造：title 与 summary 同源（`workflowTaskSubject`），载荷只在**终态且
- * 快照在场**时携带（非终态 / lost 无快照 → 整字段缺席，GUI 退回裸标题行）。
+ * Workflow originMeta (with the manifest payload) for a workflow run's terminal notification. The
+ * two entries, CreateWorkflow / ResumeWorkflowRun, are isomorphic and both mint through here: title
+ * and summary share one source (`workflowTaskSubject`), and the payload is attached only at a
+ * **terminal state with a snapshot present** (non-terminal / lost without a snapshot → the whole
+ * field is absent and the GUI falls back to the bare title row).
  */
 export function buildWorkflowNotificationOriginMeta(
   toolCall: ExecutableToolCall,
@@ -262,11 +277,13 @@ export function buildWorkflowNotificationOriginMeta(
 }
 
 /**
- * 快照级事实 → terminal 判别分支的 manifest 载荷。
+ * Snapshot-level facts → the manifest payload for the terminal discriminated branch.
  *
- * 只在三个终态（completed / failed / cancelled）且快照在场时铸造。`lost`（快照缺失）与非终态
- * 一律回 `undefined`——载荷缺席即 GUI 退回现状标题行，而不是谎报一个空壳。**usage/tokens 发射
- * 时不可知**（只在内存态投影里），所以只带 durationMs，tokens 留给 GUI 渲染期按 runId 联查。
+ * Minted only at the three terminal states (completed / failed / cancelled) with a snapshot
+ * present. `lost` (missing snapshot) and non-terminal always return `undefined` — an absent payload
+ * means the GUI falls back to the existing title row rather than lying with an empty shell.
+ * **usage/tokens are unknowable at emit time** (they live only in the in-memory projection), so
+ * only durationMs is carried; tokens are left for the GUI to look up by runId at render time.
  */
 function buildWorkflowTerminalNotification(
   status: string,
@@ -284,9 +301,10 @@ function buildWorkflowTerminalNotification(
     summary: summary.slice(0, WORKFLOW_NOTIFICATION_SUMMARY_MAX_CHARS),
   };
 
-  // 产物：脚本的任意顶层返回值，统一序列化。截断诚实——`resultTruncated` 在场即预览是局部的，
-  // 全量经 run id / GetWorkflowRun 可取。resultForm 与 serializeWorkflowArtifact 的分叉对齐：
-  // string 原样（prose），其余 JSON.stringify（json）。
+  // Artifact: the script's arbitrary top-level return value, serialized uniformly. Truncation is
+  // honest — a present `resultTruncated` means the preview is partial, and the full value is
+  // available via run id / GetWorkflowRun. resultForm mirrors serializeWorkflowArtifact's split:
+  // string verbatim (prose), everything else JSON.stringify (json).
   const outputValue = snapshot && "output" in snapshot ? snapshot.output : undefined;
   const serialized = serializeWorkflowArtifact(outputValue);
   if (serialized !== undefined) {
@@ -302,16 +320,17 @@ function buildWorkflowTerminalNotification(
   const error = snapshot && "error" in snapshot ? runtimeString(snapshot.error) : undefined;
   if (error !== undefined) meta.error = error.slice(0, WORKFLOW_NOTIFICATION_ERROR_MAX_CHARS);
 
-  // 渐进产物三个终态一律携带：一个死在第 12 个 ask 上的 run 仍做完了 11 个 ask 的活。
+  // Progressive reports are always attached at all three terminal states: a run that dies on its 12th ask still did the work of 11.
   const reports = buildWorkflowReportsManifestSection(
     workflowSnapshotReports(snapshot),
     workflowSnapshotReportCount(snapshot),
   );
   if (reports !== undefined) meta.reports = reports;
 
-  // 用户面产物的 chips 载荷。这是通知行 chips 的
-  // **唯一**数据源：hydration 冷恢复把它按 shared 的 zod 原样读回，缺一个键就等于 chips 永久
-  // 消失。三个终态一律携带，理由同 reports。
+  // The chips payload for user-facing artifacts. This is the **sole** data source of the
+  // notification row's chips: cold-resume hydration reads it back verbatim through shared's zod,
+  // and one missing key means the chips are gone for good. Always attached at all three terminal
+  // states, for the same reason as reports.
   const artifactsSection = buildWorkflowArtifactsManifestSection(
     workflowSnapshotArtifacts(snapshot),
   );
@@ -327,8 +346,9 @@ function buildWorkflowTerminalNotification(
 }
 
 /**
- * 追踪器终态 status → manifest 的三个终态字面（`failed` → errored、`cancelled` → stopped）；非终态（running / lost 等）回 undefined（不携带
- * 载荷）。快照自带 `runStatus` 时以它为准（见 workflowSnapshotTerminal）。
+ * Tracker terminal status → the manifest's three terminal literals (`failed` → errored,
+ * `cancelled` → stopped); non-terminal (running / lost etc.) returns undefined (no payload).
+ * A snapshot carrying its own `runStatus` wins (see workflowSnapshotTerminal).
  */
 function workflowTerminalNotificationStatus(
   status: string,
@@ -346,20 +366,22 @@ function workflowTerminalNotificationStatus(
 }
 
 /**
- * 通知里的墙钟时长（完成卡的「时间」格，见
- * docs/dynamic-workflow/transcript-and-notifications.md「How long it took」）。
+ * The wall-clock duration in the notification (the completion card's "time" cell, see
+ * docs/dynamic-workflow/transcript-and-notifications.md "How long it took").
  *
- * 两个来源，取**大**者：
- *   - 本世：`completedAt - startedAt`，结算它的这个进程自己看到的那一段；
- *   - 整条 lineage 的活动时长：`activeDurationMs`，由端口从 journal 求和（resume 的每一世 +
- *     沿 `resumedFrom` 的每个前驱），缺席即读不出。
+ * Two sources, take the **larger**:
+ *   - This incarnation: `completedAt - startedAt`, the stretch the settling process itself saw;
+ *   - The whole lineage's active duration: `activeDurationMs`, summed by the port from the journal
+ *     (every incarnation of a resume + each predecessor along `resumedFrom`); absent means unreadable.
  *
- * 缺陷原因（2026-09-21）：只报本世会把「跑了四小时、修订过一次」的 run 报成 12 秒——修订与
- * resume 各自重开一次进程内时钟，而那一世大半是缓存重放。取大而不是直接取 lineage，是为了守住
- * 「永不少报本进程亲眼所见」：老 run 的事件早于本记账、journal 读面不在场时 `activeDurationMs`
- * 缺席，退回本世；而 lineage 值正常总比本世大（它含本世）。
+ * Defect cause (2026-09-21): reporting only this incarnation turned a "ran four hours, one
+ * revision" run into 12 seconds — a revision and a resume each restart the in-process clock, and
+ * that incarnation is mostly cache replay. Taking the max instead of just the lineage guards the
+ * rule "never under-report what this process itself witnessed": when the old run's events predate
+ * this bookkeeping or the journal read side is absent, `activeDurationMs` is missing and we fall
+ * back to this incarnation; normally the lineage value is never smaller (it includes this one).
  *
- * 两个来源都读不出时整字段缺席（卡上写 `—`），不写 0。
+ * If both sources are unreadable, the whole field is absent (the card shows `—`), never 0.
  */
 function workflowNotificationDurationMs(snapshot: BackgroundTaskSnapshot): number | undefined {
   const startedAt =
@@ -380,20 +402,22 @@ function workflowNotificationDurationMs(snapshot: BackgroundTaskSnapshot): numbe
   return lineageMs === undefined ? ownLifeMs : Math.max(ownLifeMs, lineageMs);
 }
 
-/** 非负有限数才算一个时长；其余（NaN / Infinity / 负数 / 非数）一律读作「说不出」。 */
+/** Only a non-negative finite number counts as a duration; anything else (NaN / Infinity / negative / non-number) reads as "unknowable". */
 function nonNegativeFinite(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
 /**
- * 快照上的 dwf 渐进产物。`BackgroundTaskSnapshot` 是个联合类型（bash / subagent / legacy
- * workflow / dwf 各一支），只有 dwf 那支有 `reports`，所以按 `in` 收窄而不是断言。
- * 形状照样防御性检查：这条路径的输入来自端口实现，而快照是跨包契约。
+ * The dwf progressive reports on a snapshot. `BackgroundTaskSnapshot` is a union (one branch each
+ * for bash / subagent / legacy workflow / dwf), only the dwf branch has `reports`, so narrow by
+ * `in` rather than asserting. The shape is still defensively checked: input on this path comes
+ * from a port implementation, and the snapshot is a cross-package contract.
  */
 /**
- * 快照上的 dwf 脚本文件（绝对路径）。收窄方式与 {@link workflowSnapshotReports} 同款
- * （`in` 而不是断言：`BackgroundTaskSnapshot` 是四支联合，只有 dwf 那支有这个键），形状再过
- * 一遍 typeof——快照是跨包契约，老端口 / stub 完全可能不带它。
+ * The dwf script file on a snapshot (absolute path). Narrowing matches {@link workflowSnapshotReports}
+ * (`in` rather than an assertion: `BackgroundTaskSnapshot` is a four-way union and only the dwf
+ * branch has this key), then the shape goes through typeof once more — the snapshot is a
+ * cross-package contract, and an old port / stub may well omit it.
  */
 export function workflowSnapshotScriptPath(
   snapshot: BackgroundTaskSnapshot | undefined,
@@ -411,7 +435,7 @@ export function workflowSnapshotReports(
   return Array.isArray(snapshot.reports) ? snapshot.reports : undefined;
 }
 
-/** 快照上的 report 真实总数（`reports` 只带前 256 条）；缺席即老快照，读侧退回条目数。 */
+/** The real report count on a snapshot (`reports` carries only the first 256); absent means an old snapshot and the read side falls back to the entry count. */
 export function workflowSnapshotReportCount(
   snapshot: BackgroundTaskSnapshot | undefined,
 ): number | undefined {
@@ -420,9 +444,10 @@ export function workflowSnapshotReportCount(
 }
 
 /**
- * 快照上的 dwf **用户面产物**（`artifact.*` 发布的产出，不是 `output` 那个返回值）。收窄方式
- * 与 {@link workflowSnapshotReports} 同款（`in` 而不是断言：`BackgroundTaskSnapshot` 是四支
- * 联合，只有 dwf 那支有这个键），形状再过一遍防御性解析——快照是跨包契约。
+ * The dwf **user-facing artifacts** on a snapshot (published via `artifact.*`, not the `output`
+ * return value). Narrowing matches {@link workflowSnapshotReports} (`in` rather than an assertion:
+ * `BackgroundTaskSnapshot` is a four-way union and only the dwf branch has this key), with the
+ * shape going through defensive parsing once more — the snapshot is a cross-package contract.
  */
 export function workflowSnapshotArtifacts(
   snapshot: BackgroundTaskSnapshot | undefined,

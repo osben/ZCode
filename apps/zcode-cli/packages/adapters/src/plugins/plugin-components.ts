@@ -26,16 +26,17 @@ import {
   readMarkdownFrontmatters,
 } from "./markdown-frontmatter.js";
 import { loadPluginMcpServerDefinitions } from "./mcp.js";
+import { formatLspExtensions, loadPluginLspServerDefinitions } from "./lsp.js";
 import { scanSkillFilesUnderRoot } from "../skills/scan.js";
 import type { LoadedPlugin } from "./types.js";
 
-// 组件分组类型定义已上移到 @zcode/contracts（PluginMetadata 需要引用），这里再导出保持对外契约稳定。
+// Component group types moved to @zcode/contracts (referenced by PluginMetadata); re-export them here to keep the public contract stable.
 export type { PluginComponentGroup, PluginComponentItem, PluginComponentKind };
 
 /**
- * 在已解析的插件根目录上枚举各类组件的名称与描述。纯文件读取，跨平台只用 node:path/fs。
- * manifest 由调用方读取后传入（可为 null）；缺失目录或无 frontmatter 时跳过或省略描述，
- * 不因单个组件异常阻断整体枚举。
+ * Enumerate names and descriptions for component types under resolved plugin roots. This is file-reading only and
+ * uses node:path/fs for cross-platform behavior. The caller reads and passes the manifest (or null); skip missing
+ * directories and omit descriptions without frontmatter. One malformed component must not block enumeration.
  */
 export async function enumeratePluginComponents(
   rootPath: string,
@@ -74,6 +75,9 @@ export async function enumeratePluginComponents(
   const mcpItems = await collectMcpComponents(manifest, options);
   if (mcpItems.length > 0) groups.push({ kind: "mcp", items: mcpItems });
 
+  const lspItems = collectLspComponents(options);
+  if (lspItems.length > 0) groups.push({ kind: "lsp", items: lspItems });
+
   return groups;
 }
 
@@ -87,7 +91,7 @@ async function collectMarkdownComponents(
   const items: PluginComponentItem[] = [];
   const seen = new Set<string>();
 
-  // object 形式声明（{ name: { source|content, description } }）直接取声明的描述。
+  // For object-form declarations ({ name: { source|content, description } }), use the declared description directly.
   if (isRecord(manifestField)) {
     for (const [rawName, rawMeta] of Object.entries(manifestField)) {
       const name = rawName.trim();
@@ -134,8 +138,9 @@ async function collectMarkdownComponents(
 }
 
 /**
- * skill：有声明时只使用声明路径，否则使用默认 skills 目录。
- * 单技能入口不额外扫描子目录；按文件路径和最终 name 去重。
+ * Skills: enumerate skills in the default skills directory and manifest-declared paths, reading SKILL.md frontmatter.
+ * A root containing SKILL.md is itself a skill. Deduplicate by file path and final name to avoid double-counting
+ * declared and default roots, and to prevent same-name skills at different paths from making display results unstable.
  */
 async function collectSkillComponents(
   rootPath: string,
@@ -211,6 +216,22 @@ async function collectMcpComponents(
     .map((name) => name.trim())
     .filter((name) => name.length > 0)
     .map((name) => ({ name }));
+}
+
+/** LSP: list declared server names (valid entries only) with their extensions as the description. Needs the loaded plugin, because the manifest alone cannot show `.lsp.json`. */
+function collectLspComponents(options: {
+  diagnostics?: PluginDiagnostic[];
+  loaded?: LoadedPlugin;
+}): PluginComponentItem[] {
+  if (!options.loaded) return [];
+  const definitions = loadPluginLspServerDefinitions({
+    diagnostics: options.diagnostics ?? [],
+    loaded: options.loaded,
+  });
+  return Object.entries(definitions).map(([name, config]) => {
+    const description = formatLspExtensions(config);
+    return description ? { name, description } : { name };
+  });
 }
 
 function collectInlineHookEvents(value: unknown): string[] {

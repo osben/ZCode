@@ -317,6 +317,15 @@ is hardened the same way:
   `submodule.recurse=false`, `log.showSignature=false`, `format.pretty=medium`, `gc.auto=0`,
   `maintenance.auto=false` and `hook.<name>.enabled=false` for each git hook name. The same
   pairs are repeated as `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_<n>` / `GIT_CONFIG_VALUE_<n>`.
+- The `status` call is guarded against repository filter drivers (4.1.2 parity, see
+  `specs/git-filter-drivers-no-exec.md`). First `git config --includes --null --name-only
+  --get-regexp '^filter\..*\.(clean|smudge|process|required)$'` lists the driver names (exit 1
+  means none). `status` then runs with `filter.<name>.clean=`, `.process=`, `.smudge=` and
+  `.required=false` for each name, as extra `GIT_CONFIG_*` entries appended after the fixed ones
+  (and as `-c` arguments for names without `=`). If the probe fails or its output cannot be
+  parsed, the status is empty instead of running unguarded. A driver name containing `=` needs
+  git 2.31 or newer, otherwise the status is empty. The other snapshot commands do not run
+  filters and are not guarded.
 - The environment is the process environment without the inherited repository and config
   selectors (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE`,
   `GIT_CEILING_DIRECTORIES`, `GIT_DISCOVERY_ACROSS_FILESYSTEM`, `GIT_OBJECT_DIRECTORY`,

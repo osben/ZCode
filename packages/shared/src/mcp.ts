@@ -6,13 +6,13 @@
 import type { SettingsDirectoryLocation } from "./settings-source.js";
 import type { McpServerFailureKind, WorkspaceMcpTrustReview } from "./zcode-protocol/index.js";
 
-// CUA official plugin 身份常量（port 自 feat；UI 设置面板 + bootstrap 复用以避免字面量漂移）。
+// CUA official plugin identity constants (ported from feat; shared by the UI Settings panel and bootstrap to prevent literal drift).
 export const ZCODE_CUA_OFFICIAL_PLUGIN_ID = "computer-use@zcode-plugins-official";
-// CUA server 身份串（port 自 feat mcp.ts）：server key = 模型可见工具前缀段（刻意不带 zcode-）；
-// namespace name = official plugin 运行时命名空间 plugin:<pluginId>:<serverKey>。
+// CUA server identity strings (ported from feat mcp.ts): the server key is the model-visible tool-prefix segment (intentionally omitting zcode-);
+// the namespace name is the official plugin runtime namespace, plugin:<pluginId>:<serverKey>.
 export const ZCODE_CUA_OFFICIAL_MCP_NAMESPACE_NAME = "plugin:computer-use:computer-use";
-// 插件身份 env key：resolver（adapters/src/plugins/mcp.ts）权威写入 loaded.id，manifest/user env 不可覆盖。
-// bootstrap + cli/plugin-host-command.ts 复用此常量识别 official zcode-cua plugin server，避免字面量漂移。
+// Plugin identity env key: the resolver (adapters/src/plugins/mcp.ts) writes loaded.id as the authority; manifest/user env cannot override it.
+// bootstrap and cli/plugin-host-command.ts share this constant to identify the official zcode-cua plugin server and prevent literal drift.
 export const ZCODE_PLUGIN_ID_ENV_KEY = "ZCODE_PLUGIN_ID";
 
 export type McpSource =
@@ -33,10 +33,10 @@ export interface McpServerConfig {
   command?: string; // stdio server command
   args?: string[]; // stdio server arguments
   env?: Record<string, string>; // stdio server environment variables
-  environment?: Record<string, string>; // 兼容导入配置；执行时统一为 env
+  environment?: Record<string, string>; // Import-config compatibility; unified into env at execution
   headers?: Record<string, string>; // HTTP/SSE server request headers
-  http_headers?: Record<string, string>; // 兼容旧配置字段，历史 BigModel MCP 配置会把鉴权头写在这里
-  oauth?: McpOAuthConfig; // HTTP/SSE OAuth 机器凭据配置
+  http_headers?: Record<string, string>; // Legacy compatibility field; older BigModel MCP configs put authentication headers here.
+  oauth?: McpOAuthConfig; // HTTP/SSE OAuth machine credential configuration
   // Linear specific fields
   apiKey?: string;
   projectId?: string;
@@ -108,11 +108,11 @@ export interface MigrateLegacyCommonMcpRequest {
 export interface MigrateLegacyCommonMcpResult {
   servers: Record<string, McpServerConfig>;
   sourcePath?: string;
-  /** 旧数据中发现的 MCP 配置总数 */
+  /** Total MCP configurations found in legacy data. */
   totalCount: number;
-  /** 成功导入的数量 */
+  /** Number imported successfully. */
   importedCount: number;
-  /** 因已存在而跳过的数量 */
+  /** Number skipped because they already exist. */
   skippedCount: number;
 }
 
@@ -231,12 +231,13 @@ export function getMcpServerRequestHeaders(
   return config.headers ?? config.http_headers;
 }
 
-// zcode-cua MCP server 识别的单一事实源。desktop 产品 broker resolver（@zcode/services 的
-// mcpBrokerInjection）与 CLI bootstrap（apps/zcode-cli 的 mcp-config）两条注入入口必须用
-// 完全一致的判定；否则同一 MCP 配置在不同入口行为不同，可能漏注入 product broker，让
-// Python/uvx 自己持有 macOS TCC 权限（违反 fail-closed 边界）。改这里即同时改两条链路。
+// Single source of truth for identifying the zcode-cua MCP server. The Desktop product broker resolver
+// (mcpBrokerInjection in @zcode/services) and CLI bootstrap (mcp-config in apps/zcode-cli) must use the
+// exact same check. Otherwise the same MCP configuration could behave differently at each entry point,
+// skip product-broker injection, and let Python/uvx own macOS TCC permissions (violating the fail-closed boundary).
+// Changing this check updates both paths.
 function zcodeCuaArgLeaf(value: string): string {
-  // 先去掉结尾的路径分隔符再取叶子：`.../zcode-cua/` 直接 split 会得到空串叶子 → 漏判 → fail-open。
+  // Remove trailing path separators before taking the basename: splitting `.../zcode-cua/` directly gives an empty basename and can cause a false negative (fail-open).
   return (
     value
       .replace(/[\\/]+$/, "")
@@ -245,10 +246,11 @@ function zcodeCuaArgLeaf(value: string): string {
   );
 }
 
-// 单个候选串是否为 zcode-cua 的包规格。PyPI 视 `_`/`-` 等价，故先把下划线归一成短横（zcode_cua →
-// zcode-cua）；覆盖 uv/npm 的 `@version`、pip 的 `==version`、extras `[...]`、git 的 `.git`/`.git@`，
-// 以及 `python -m zcode_cua.server` 这种点号子模块（`zcode-cua.<submodule>`）。fail-closed 边界宁可
-// 过判也不漏判；仍不会误判 `zcode-cua-proxy`（短横续接，不以 `.`/`@`/`[`/`==` 边界续接）。
+// Whether a candidate string is a zcode-cua package spec. PyPI treats `_` and `-` as equivalent, so normalize
+// underscores to hyphens first (zcode_cua → zcode-cua). Supports uv/npm `@version`, pip `==version`, extras `[...]`,
+// git `.git`/`.git@`, and dotted submodules such as `python -m zcode_cua.server` (`zcode-cua.<submodule>`).
+// At this fail-closed boundary, false positives are preferable to false negatives; `zcode-cua-proxy` is still
+// excluded because a hyphen continuation is not one of the `.`, `@`, `[`, or `==` boundaries.
 function matchesZCodeCuaSpec(candidate: string): boolean {
   const c = candidate.replace(/_/g, "-");
   return (
@@ -256,30 +258,31 @@ function matchesZCodeCuaSpec(candidate: string): boolean {
     c.startsWith("zcode-cua[") ||
     c.startsWith("zcode-cua@") ||
     c.startsWith("zcode-cua==") ||
-    // `.` 分支同时覆盖 `zcode-cua.git` / `zcode-cua.git@v1` 与 `zcode-cua.server` 等 python 子模块。
+    // The `.` branch covers `zcode-cua.git` / `zcode-cua.git@v1` and Python submodules such as `zcode-cua.server`.
     c.startsWith("zcode-cua.")
   );
 }
 
 /**
- * MCP server 的 command 是否指向 zcode-cua。用与 args 相同的包规格判定（并比对路径叶子），
- * 覆盖 `command: "zcode-cua"`、`/opt/bin/zcode-cua`，以及把包规格直接当 command 的写法
- * （`zcode-cua@1.2.3` 等）。对 fail-closed 边界宁可过判也不漏判。
+ * Whether an MCP server command points to zcode-cua. Uses the same package-spec check as args (and compares
+ * the path basename), covering `command: "zcode-cua"`, `/opt/bin/zcode-cua`, and package specs used directly
+ * as commands (such as `zcode-cua@1.2.3`). At this fail-closed boundary, false positives are preferable to false negatives.
  */
 export function isZCodeCuaMcpCommand(command: string): boolean {
   return matchesZCodeCuaSpec(command) || matchesZCodeCuaSpec(zcodeCuaArgLeaf(command));
 }
 
 /**
- * 单个 arg 是否为 zcode-cua 的包规格。覆盖 `zcode-cua`、`zcode-cua[macos]`、`zcode-cua@1.2.3`、
- * `zcode-cua==1.2.3`、`zcode_cua`，以及 git / 本地路径形态（`.../zcode-cua`、`zcode-cua.git`、
- * `git+https://.../zcode-cua.git@v1`）。同时比对原始值与路径叶子，覆盖 `--from <path>`、`--from <git-url>`。
+ * Whether one arg is a zcode-cua package spec. Covers `zcode-cua`, `zcode-cua[macos]`, `zcode-cua@1.2.3`,
+ * `zcode-cua==1.2.3`, `zcode_cua`, and git/local path forms (`.../zcode-cua`, `zcode-cua.git`,
+ * `git+https://.../zcode-cua.git@v1`). Checks both the raw value and path basename to cover `--from <path>` and `--from <git-url>`.
  */
 export function isZCodeCuaMcpPackageArg(value: string): boolean {
   return matchesZCodeCuaSpec(value) || matchesZCodeCuaSpec(zcodeCuaArgLeaf(value));
 }
 
-/** 审核摘要与 Host DTO 共用 Windows 命令归一化，避免批准 cmd /c 后执行 npx 被误拒绝。 */
+/** Review summaries and the Host DTO share Windows command normalization, so approving
+ *  cmd /c and then running npx is not wrongly rejected. */
 export function normalizeMcpStdioCommand(command: string, args: string[] = []) {
   const isWin32 =
     (typeof process !== "undefined" && process.platform === "win32") ||
@@ -310,11 +313,12 @@ export function convertToZCodeAgentMcpServer(
 
   const isStdio = inferredType === "stdio";
   if (isStdio && config.command) {
-    // Windows 上 agent 通常用 shell: true 启动子进程，
-    // "cmd /c npx ..." 会被双重包裹成 "cmd.exe /c cmd /c npx ..." 导致连接失败。
-    // 这里把 cmd /c 包衣拆掉，直接使用内部命令。
+    // On Windows, the agent usually starts subprocesses with shell: true.
+    // "cmd /c npx ..." then gets wrapped twice as "cmd.exe /c cmd /c npx ...", causing connection failures.
+    // Remove the cmd /c wrapper here and use the inner command directly.
     const { command, args } = normalizeMcpStdioCommand(config.command, config.args);
-    // 文件解析支持 environment；DTO 不能漏掉它，否则审核与实际 env 不同。
+    // File parsing supports environment; the DTO must not drop it, or review and the actual env
+    // would differ.
     const env = config.env ?? config.environment;
     return {
       name,
@@ -328,10 +332,12 @@ export function convertToZCodeAgentMcpServer(
             value,
           }))
         : [],
-      // 修复原因：DTO 逐字段重建曾丢失 alwaysLoad；仅透传布尔值，保留显式 false。
+      // Fix rationale: the DTO's field-by-field rebuild once dropped alwaysLoad; pass the
+      // boolean through only, preserving an explicit false.
       ...(typeof config.alwaysLoad === "boolean" ? { alwaysLoad: config.alwaysLoad } : {}),
-      // MCP 设置页会把 timeoutMs 写入 config；session/create 走协议 DTO 时
-      // 只能透传正整数，否则 strict protocol schema 会把存量非法配置从“忽略”变成“创建失败”。
+      // The MCP settings page writes timeoutMs into the config; session/create over the
+      // protocol DTO may pass through positive integers only, or the strict protocol schema
+      // would turn existing invalid config from "ignored" into "creation failed".
       ...(isValidMcpTimeoutMs(config.timeoutMs) ? { timeoutMs: config.timeoutMs } : {}),
       ...(isMcpIsolation(config.isolation) ? { isolation: config.isolation } : {}),
       ...(isMcpProtocolVersion(config.protocolVersion)
@@ -353,9 +359,11 @@ export function convertToZCodeAgentMcpServer(
           }))
         : [],
       ...(isValidMcpOAuthConfig(config.oauth) ? { oauth: config.oauth } : {}),
-      // HTTP/SSE 与 stdio 使用相同规则，避免配置在进入 Agent 前丢失。
+      // HTTP/SSE follows the same rules as stdio so config is not lost before reaching the
+      // Agent.
       ...(typeof config.alwaysLoad === "boolean" ? { alwaysLoad: config.alwaysLoad } : {}),
-      // HTTP/SSE MCP 与 stdio 一样需要保留超时配置，避免 UI 保存后真实 session 丢字段。
+      // HTTP/SSE MCP needs to keep the timeout config just like stdio, so the real session
+      // does not lose the field after the UI saves.
       ...(isValidMcpTimeoutMs(config.timeoutMs) ? { timeoutMs: config.timeoutMs } : {}),
       ...(isMcpIsolation(config.isolation) ? { isolation: config.isolation } : {}),
       ...(isMcpProtocolVersion(config.protocolVersion)

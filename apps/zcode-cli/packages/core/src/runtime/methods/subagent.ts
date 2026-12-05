@@ -1,4 +1,5 @@
-/* eslint-disable max-lines -- subagent runtime wiring 集中衔接 child runtime、tool pool、权限、MCP 与 activity watchdog，拆分需单独迁移。 */
+import { isExternalAgentModel } from "@zcode/contracts";
+/* eslint-disable max-lines -- Subagent runtime wiring centrally joins the child runtime, tool pool, permissions, MCP, and the activity watchdog; splitting it requires a dedicated migration. */
 import {
   RESPOND_TO_COORDINATOR_TOOL_NAME,
   SESSION_ENTRY_MODEL_SELECTION,
@@ -53,6 +54,7 @@ import { deriveChildClientPorts } from "../helpers/child-client-ports.js";
 import { createCoordinatorResponsePort } from "../../subagent/coordinator-response.js";
 import { isStaleBranchRuntimeTaskEvent } from "./runtime-command-generation.js";
 import { loadPersistentAgentMemory } from "../../subagent/persistent-memory.js";
+import { filterSkillsByGrants, resolveSubagentSkillGrants } from "./subagent-skill-grants.js";
 import {
   createOfficialCuaPolicy,
   SUBAGENT_COMPUTER_USE_UNAVAILABLE_CODE,
@@ -148,7 +150,7 @@ export function createDefaultSubagentPort(
         });
         const modelOverride = options?.modelOverride;
         const inheritedModel = !modelOverride && !hasConcreteModel ? options?.model : undefined;
-        // Core Server override 优先于持久化 profile 与父模型继承，但仍只是标准 Selection。
+        // Core Server override takes precedence over the persisted profile and parent model inheritance, but is still a plain Selection.
         const childSelection = inheritedModel
           ? modelSelectionFromActiveModel(inheritedModel)
           : profileChildSelection;
@@ -179,8 +181,9 @@ export function createDefaultSubagentPort(
           traceContext: request.traceContext,
           workspaceRoot: request.workspaceRoot,
         });
-        // 空 agent prompt 不是一个语义段；先硬拼 `\n\n` 会把缺失段的边界
-        // 泄漏到 persistent Memory 开头。这里只组合非空正文，block 左边界由 builder 统一添加。
+        // An empty agent prompt is not a semantic segment; naively joining with `\n\n` first would
+        // leak the missing segment's boundary into the start of persistent Memory. Compose only
+        // non-empty bodies here; the builder adds the block's left boundary uniformly.
         const agentPrompt = [baseAgentPrompt, persistentMemory?.prompt]
           .filter((part): part is string => typeof part === "string" && part.length > 0)
           .join("\n\n");
@@ -189,8 +192,10 @@ export function createDefaultSubagentPort(
         );
         const childRuntimeEnvInfo = {
           ...childEnvInfo,
-          // 父会话切目录后，起始快照的仓库属性已过期；只继承同一 cwd 的最近已接受环境。
-          // 附加目录属于父运行配置，child 不继承，不能随快照混入 envInfo。
+          // After the parent switches directories, the startup snapshot's repository attributes are
+          // stale; inherit only the latest accepted environment from the same cwd. Additional
+          // directories belong to the parent's run configuration and are not inherited by the child,
+          // so they must not seep into envInfo with the snapshot.
           ...(announcedEnvironment?.cwd === request.workingDirectory
             ? {
                 platform: announcedEnvironment.platform,
@@ -211,7 +216,13 @@ export function createDefaultSubagentPort(
           [],
           this.config.pluginReferenceCatalog,
         );
-        await validateSubagentComputerUseConfiguration(request, preflightCuaPolicy, this.skillPort);
+        // One discovery feeds both the CUA checks and the frozen skill grants (specs/subagent-skill-identity.md).
+        const profileSkillDiscovery = await discoverProfileSkills.call(this, request);
+        await validateSubagentComputerUseConfiguration(
+          request,
+          preflightCuaPolicy,
+          profileSkillDiscovery,
+        );
         const childMcpAccess = await resolveSubagentMcpAccess.call(
           this,
           request,
@@ -228,7 +239,7 @@ export function createDefaultSubagentPort(
           request.permissionMode,
           request.profile.permissionModeRestrictOnly === true,
         );
-        // 旧 plan 枚举不包含基础权限；拆分后继承父会话的基础模式。新建与恢复子会话共用这一份状态。
+        // The old plan enum lacks base permissions; after the split, inherit the parent session's base mode. Creating and resuming the child share this one state.
         const childExecutionState = resolveExecutionState({
           mode: childMode === "plan" ? this.config.mode : childMode,
           planEnabled: childMode === "plan",
@@ -238,10 +249,15 @@ export function createDefaultSubagentPort(
           childMcpAccess.parentSnapshot?.tools ?? childMcpAccess.snapshot?.tools ?? [],
           this.config.pluginReferenceCatalog,
         );
-        await validateSubagentComputerUseConfiguration(request, childCuaPolicy, this.skillPort);
-        const childSkillPort = resolveSubagentSkillPort(
-          this.skillPort,
-          request.profile.skills,
+        await validateSubagentComputerUseConfiguration(
+          request,
+          childCuaPolicy,
+          profileSkillDiscovery,
+        );
+        const childSkillPort = await resolveSubagentSkillPort.call(
+          this,
+          request,
+          profileSkillDiscovery,
           childCuaPolicy,
         );
         const baseChildModelFactory = modelOverride
@@ -256,16 +272,30 @@ export function createDefaultSubagentPort(
             { recoverable: true },
           );
         }
-        const childModel = baseChildModelFactory({ selection: childSelection });
+        // External-agent (ACP) models run only foreground chat turns. An inherited selection can
+        // carry the parent's ACP model into a child, so every child model is checked here.
+        const requireSubagentModel: NonNullable<AgentRuntimeDeps["modelFactory"]> = (target) => {
+          const model = baseChildModelFactory(target);
+          if (isExternalAgentModel(model)) {
+            throw createCoreError(
+              CoreErrorType.ConfigurationError,
+              `Subagents cannot run the external agent model ${String(model.providerId)}/${String(model.modelId)}; choose a ZCode model for this subagent.`,
+              { recoverable: true },
+            );
+          }
+          return model;
+        };
+        const childModel = requireSubagentModel({ selection: childSelection });
         const childModelFactory: NonNullable<AgentRuntimeDeps["modelFactory"]> = (target) =>
           target.selection.providerId === childSelection.providerId &&
           target.selection.modelId === childSelection.modelId &&
           target.selection.options?.reasoningLevel === childSelection.options?.reasoningLevel
             ? childModel
-            : baseChildModelFactory(target);
+            : requireSubagentModel(target);
         const parentToolCallId = traceStringAttribute(request.traceContext, "parentToolCallId");
-        // 对外交互端口（permission broker + provider runtime headers）：与 dwf actor、legacy
-        // workflow child 共用同一条派生，路由身份统一落到本 runtime 的会话。
+        // Outbound interaction ports (permission broker + provider runtime headers): shared
+        // derivation with dwf actors and legacy workflow children; routing identity uniformly
+        // resolves to this runtime's session.
         const childClientPorts = deriveChildClientPorts(
           {
             permissionBroker: this.permissionBroker,
@@ -285,9 +315,11 @@ export function createDefaultSubagentPort(
               : { parentTurnId: request.traceContext.turnId }),
           },
         );
-        // Browser Use：子代理与当前对话共用 tab（tabOwner: "parent"），用户能在面板里看到它开的 tab，
-        // 它也能看到对话里已有的 tab；workspace / clientMode 经 forChildSession 登记回父会话解析。
-        // 子代理结束只撤销登记，不关 tab。端口没有 forChildSession（CLI headless）时退回子会话自己的 scope。
+        // Browser Use: the subagent shares tabs with the current conversation (tabOwner: "parent") —
+        // the user sees its tabs in the panel and it sees the conversation's existing tabs; workspace /
+        // clientMode are registered back to the parent session via forChildSession. When the subagent
+        // ends, only the registration is revoked, not the tabs. Without forChildSession on the port
+        // (CLI headless), fall back to the child session's own scope.
         const childBrowserControlPort =
           this.browserControlPort?.forChildSession?.({
             childSessionId: request.sessionId,
@@ -310,32 +342,40 @@ export function createDefaultSubagentPort(
           request.sessionId,
           {
             ...childExecutionState,
-            // 模型选择的影响不只在最终 request.model：MCS、内建搜索与 token/media 预算会在
-            // child runtime 内按 default model 预先塑形。同步 child 因此必须把整套执行
-            // 配置都指向父 turn 快照；runner 禁止它转后台，provider registry 则由父 turn
-            // finally 清理，快照不会成为可恢复的 session 配置。
+            // Model selection affects more than the final request.model: MCS, built-in search, and
+            // token/media budgets are pre-shaped inside the child runtime by the default model. A
+            // synchronous child must therefore point its whole execution config at the parent-turn
+            // snapshot; the runner forbids it from going to background, and the parent turn's finally
+            // cleans up the provider registry, so the snapshot can never become a resumable session
+            // config.
             modelSelection: cloneModelSelection(childSelection),
             modelContextBudgetStrategy: this.config.modelContextBudgetStrategy,
             workingDirectory: request.workingDirectory,
-            // Bash cd 只改变执行 cwd；若丢失绑定身份，child 会落到另一个 workspace，重启后无法打开。
+            // Bash cd only changes the execution cwd; without the bound identity the child would land in another workspace and could not be reopened after restart.
             workspacePath: this.config.workspacePath ?? request.workspaceRoot,
             workspaceIdentity:
               this.config.workspaceIdentity ??
               (this.config.memory?.workspaceIdentity?.trim() as WorkspaceId | undefined),
+            // The child runs in the same (possibly linked-worktree) cwd as the parent; carrying the
+            // fact lets the subagent env block render the same isolation notice as the main agent.
+            executionWorktree: this.config.executionWorktree,
+            incognito: this.config.incognito,
             workspaceKey: this.config.workspaceKey,
-            // 执行模型只由 child Active Model 投影进 Context；envInfo 不保存第二份模型事实。
+            // The execution model is projected into Context only by the child Active Model; envInfo keeps no second copy of model facts.
             envInfo: childRuntimeEnvInfo,
-            // Explore 子运行时之前没有继承主会话的流式配置，Protocol 桌面端虽已默认
-            // 开启 modelStreaming，子请求仍会退回 generateText。部分 OpenAI-compatible 端点在
-            // 非流式请求里也返回 SSE `data:` 帧，generateText 会按普通 JSON 解析并报
-            // Invalid JSON response；继承父配置可让子 agent 与主链路走同一 streamText 语义。
+            // Explore child runtimes previously did not inherit the main session's streaming config,
+            // so even with modelStreaming on by default on the Protocol desktop, child requests fell
+            // back to generateText. Some OpenAI-compatible endpoints return SSE `data:` frames even
+            // for non-streaming requests, and generateText parses them as plain JSON and fails with
+            // Invalid JSON response; inheriting the parent config lets the child agent use the same
+            // streamText semantics as the main chain.
             modelStreaming: this.config.modelStreaming,
             bashTimeoutPolicy: this.config.bashTimeoutPolicy,
             midConversationSystem: this.config.midConversationSystem,
             toolSearch: this.config.toolSearch,
             totalTokensReminder: this.config.totalTokensReminder,
             bashShellSelection,
-            // child 只复用父 runtime 已解析的 instructions snapshot；Project Context 仍不继承。
+            // The child only reuses the parent runtime's already-resolved instructions snapshot; Project Context is still not inherited.
             currentDate: this.contextSourceSnapshot?.currentDate ?? this.config.currentDate,
             subagentContext: {
               agentPrompt: agentPrompt ?? "",
@@ -345,19 +385,22 @@ export function createDefaultSubagentPort(
             maxTurns: request.maxTurns ?? this.config.subagents?.maxTurns ?? 4,
             parentSessionId: this.sessionId,
             taskType: "subagent_child",
-            // 动态工作流灰度门必须结构性继承：
-            // 父会话关着而子代理开着，等于 Agent 工具变成绕过灰度的后门。默认路径（child 继承
-            // 父 registry 可见的工具名）本来就够，但**自定义 agent profile 显式写
-            // `allowedTools: ["CreateWorkflow"]` 时会跳过那次交集**，只剩这一道能挡住。
+            // The dynamic-workflow rollout gate must be inherited structurally: parent off while a
+            // subagent is on would make the Agent tool a backdoor around the rollout. The default
+            // path (child inheriting the tool names visible in the parent registry) already covers
+            // it, but a custom agent profile that explicitly writes `allowedTools: ["CreateWorkflow"]`
+            // skips that intersection — this flag is the only remaining barrier.
             dynamicWorkflowEnabled: this.config.dynamicWorkflowEnabled,
-            // launch.md「On demand: activation」Children 段：子代理继承父会话**此刻**的工具面——
-            // 父未激活则子也按需（子会话里没有 `/workflow` 入口，实际等于没有工作流工具）；
-            // 父已激活则子出生即注册。
+            // launch.md "On demand: activation", Children: a subagent inherits the parent session's
+            // tool surface **as of now** — if the parent has not activated, the child is also
+            // on-demand (the child session has no `/workflow` entry, so effectively no workflow
+            // tools); if the parent has activated, the child is registered at birth.
             dynamicWorkflowToolsOnDemand:
               this.config.dynamicWorkflowToolsOnDemand === true &&
               !this.dynamicWorkflowToolsActivated,
-            // 修复原因：默认 subagent 已从 Explore 调整为 general-purpose。
-            // toolset 不能再依赖 DEFAULT_SUBAGENT_TYPE，否则默认通用 agent 会被误降级为只读搜索工具面。
+            // Fix reason: the default subagent changed from Explore to general-purpose. The toolset
+            // can no longer depend on DEFAULT_SUBAGENT_TYPE, or the default general-purpose agent
+            // gets wrongly demoted to the read-only search tool surface.
             toolset: builtInExplore ? "explore" : "main",
             toolAllowlist: childToolAllowlist,
             toolDisallowlist: this.config.toolDisallowlist,
@@ -377,27 +420,31 @@ export function createDefaultSubagentPort(
           {
             agentTelemetry: this.agentTelemetry.port,
             agentTelemetryCausation: this.agentTelemetry.captureCausation(),
-            // 前台 child 的生命周期被父 Agent Tool await，使用真实父子 Span；后台 child
-            // 可能晚于父 Tool/Turn 结束，只能作为独立 Trace 用 Link 保留因果关系。
+            // A foreground child's lifetime is awaited by the parent Agent Tool, so it uses a real
+            // parent-child Span; a background child may outlive the parent Tool/Turn and can only
+            // keep causality as an independent Trace with a Link.
             agentTelemetryCausationMode: request.background ? "linked_root" : "child",
             eventStore: this.eventStore,
-            // 日期公告取运行时时钟；child 继承父时钟，父子只有一个日期来源。
+            // Date announcements read the runtime clock; the child inherits the parent clock, so parent and child share one date source.
             now: this.now,
             sessionStore: deps.sessionStore,
-            // 共享宿主环境读取端口，只用于 child 内 cd 之后的环境探测；初始快照和指令都取父级传下的配置。
+            // Shared host-environment read port, used only for environment detection after a cd inside the child; the initial snapshot and instructions both come from the parent's config.
             contextSourcePort: this.contextSourcePort,
-            // 子 runtime 的模型请求准入：装配方给了 subagent 工厂就用它（受闸门约束，同一父会话的
-            // subagent 共用一条队列）；没给则沿用父的端口。
-            // 修复原因：subagent 曾直接继承父的 observer（不排队、不看 Retry-After），一轮并行多个
-            // Agent 调用会放大成 1302 风暴（docs/dynamic-workflow/concurrency.md「Where the port is bound」）。
+            // Child runtime model-request admission: use the subagent factory when the assembler
+            // provides one (gated; subagents of the same parent session share one queue); otherwise
+            // keep the parent's port.
+            // Fix reason: subagents used to inherit the parent's observer directly (no queueing, no
+            // Retry-After), and several parallel Agent calls in one turn amplified into a 1302 storm
+            // (docs/dynamic-workflow/concurrency.md "Where the port is bound").
             modelRequestAdmission:
               deps.subagentModelRequestAdmission?.(this.sessionId) ?? this.modelRequestAdmission,
             modelFactory: childModelFactory,
             resolveEffectiveModelSelection: deps.resolveEffectiveModelSelection,
-            // 子 runtime 自己仍使用 request.sessionId 做事件持久化和 trace 归档；对外阻塞交互
-            // （permission / AskUserQuestion / provider runtime headers）一律路由回父 session——
-            // 桌面 UI 只认识父 task 的 sessionId。派生收敛在 deriveChildClientPorts 一处，
-            // dwf actor 与 legacy workflow child 走同一条。
+            // The child runtime still persists events and archives traces under request.sessionId;
+            // every blocking outbound interaction (permission / AskUserQuestion / provider runtime
+            // headers) routes back to the parent session — the desktop UI only knows the parent
+            // task's sessionId. The derivation is centralized in deriveChildClientPorts, shared by
+            // dwf actors and legacy workflow children.
             ...childClientPorts,
             ...(childBrowserControlPort === undefined
               ? {}
@@ -409,14 +456,14 @@ export function createDefaultSubagentPort(
               parentToolCallId,
               enqueue: (input) => this.enqueueSubagentMessage(input),
             }),
-            // 修复原因：Explore 曾新建默认配置的权限服务，父会话的 allowedTools、disallowedTools 和
-            // 会话内授权都不生效。所有子会话（含 Explore）都继承父会话的权限服务。
+            // Fix reason: subagent permission service used to be built from a default config for Explore, so the parent's allowedTools, disallowedTools, and in-session grants did not apply. All child sessions (including Explore) now inherit the parent's permission service.
             permissionService: this.permissionService,
             toolScheduler: deps.toolScheduler ?? defaultScheduler,
             executionPort: deps.executionPort,
             fileSystemPort: deps.fileSystemPort,
-            // Explore 子运行时会暴露 WebFetch，但之前没有继承主 runtime 的
-            // HTTP client port，导致工具在真正发请求前抛出配置错误，而不是网络请求失败。
+            // Explore child runtimes expose WebFetch but previously did not inherit the main
+            // runtime's HTTP client port, so the tool threw a config error before any real request
+            // instead of failing as a network request.
             httpClientPort: deps.httpClientPort,
             imageProcessorPort: deps.imageProcessorPort,
             pdfDocumentPort: deps.pdfDocumentPort,
@@ -458,8 +505,8 @@ export function createDefaultSubagentPort(
                 });
                 if (!mirroredEvent) return;
 
-                // parent mirror 保留原语义：父会话只看到 subagent 摘要/工具活动，raw child
-                // 正文不会污染父 timeline。
+                // The parent mirror keeps its original semantics: the parent session sees only
+                // subagent summaries/tool activity; raw child bodies never pollute the parent timeline.
                 await this.notifyEventSinks(mirroredEvent, {
                   ...request.traceContext,
                   sessionId: this.sessionId,
@@ -471,7 +518,7 @@ export function createDefaultSubagentPort(
           },
         );
 
-        // 已完成的 child 仍可能拥有后台 Bash、title/MCP 等工作；父 session 关闭时仍需找到它。
+        // A finished child may still own background Bash, title/MCP work; the parent session close must still be able to find it.
         ownedRuntimes.add(childRuntime);
         try {
           const resumesExistingChild = request.resumeFromStore === true;
@@ -485,7 +532,7 @@ export function createDefaultSubagentPort(
             const persistedMessages = await this.sessionStore?.messages({
               sessionID: request.sessionId,
             });
-            // terminal resume 只恢复已有历史；模型初始化前失败不能变成一次空 session 创建。
+            // Terminal resume only restores existing history; a failure before model initialization must not become an empty session creation.
             if (!persistedMessages?.length) {
               throw createCoreError(
                 CoreErrorType.SessionNotFound,
@@ -499,20 +546,20 @@ export function createDefaultSubagentPort(
             });
             previousSelection = parseModelSelectionValue(entries?.at(-1)?.data);
             await childRuntime.resumeFromStore({
-              // 修复原因：恢复曾沿用子会话落盘时的模式，父会话改模式或升级后（Explore 曾固定 yolo）
-              // 恢复的子会话仍按旧模式运行；这里用本次按父会话当前状态算出的模式覆盖。
+              // Fix reason: resume used to reuse the mode persisted with the child, so after the parent changed mode or was upgraded (Explore was once pinned to yolo) a resumed child kept running in the old mode; the mode computed here from the parent's current state overrides it.
               executionStateOverride: childExecutionState,
               persistedMessages,
               traceContext: request.traceContext,
             });
-            // 恢复只导入历史；本轮 profile 选出的模型仍是执行权威，并更新冷恢复所用的选择记录。
+            // Resume only imports history; this run's profile-selected model stays the execution authority and updates the selection record used by cold resume.
             await persistRuntimeModelSelection(
               childRuntime as unknown as AgentRuntimeInternal,
               childSelection,
             );
           } else {
-            // 父会话过去先发布 SubagentSpawned，child 的首轮 executeTurn 才落库。
-            // 并发派生时目录查询会在两者之间读到少一个 child。这里把持久化提升为发布前闸门。
+            // The parent used to publish SubagentSpawned first and only the child's first
+            // executeTurn persisted it. Under concurrent spawns, a directory query between the two
+            // read one child short. Persistence is now promoted to a pre-publish gate.
             await childRuntime.ensureSessionPersistedForExternalActivity(request.prompt, {
               traceContext: request.traceContext,
             });
@@ -522,7 +569,7 @@ export function createDefaultSubagentPort(
             !resumesExistingChild ||
             (previousSelection && !sameModelSelection(previousSelection, childSelection))
           ) {
-            // 同模型恢复不重复插入分隔线；配置变化复用现有事件和 transcript 记录。
+            // Resuming the same model does not insert a duplicate divider; a config change reuses the existing event and transcript record.
             childRuntime.recordPendingModelChange({
               ...(previousSelection
                 ? {
@@ -552,8 +599,9 @@ export function createDefaultSubagentPort(
                 }
               : { offPeakTaskId: undefined }),
             abortSignal: options?.signal,
-            // 子 Runtime 的首轮输入来自父 Agent，而不是真实用户直接输入；保留源事实，避免
-            // Subagent Turn 在 Trace 和成功率报表里被误归类为 user。
+            // The child runtime's first input comes from the parent Agent, not a real user; keep the
+            // source fact so Subagent Turns are not misclassified as user in traces and success-rate
+            // reports.
             inputSource: "subagent",
             inputPresentation: "coordinator_input",
             traceContext: request.traceContext,
@@ -564,7 +612,7 @@ export function createDefaultSubagentPort(
             reason: cancelled ? "subagent_cancelled" : "subagent_terminal",
             traceContext: request.traceContext,
           });
-          // 执行结果与资源释放分开；失败保留句柄，最终 owner close 依据当时释放结果判断。
+          // Execution outcome and resource release are separate; on failure the handle is kept, and the final owner close judges by the release result at that time.
           const released = cancelled ? childRuntime.close() : childRuntime.retire();
           const release = released.then(
             () => {
@@ -605,8 +653,9 @@ export function createInheritedSubagentModelFactory(
       target.selection.modelId === inheritedSelection.modelId &&
       target.selection.options?.reasoningLevel === inheritedSelection.options?.reasoningLevel
     ) {
-      // Selection 保持显式意图的稀疏形态；不能拿它和 Active Model 的完整 effective
-      // options 比较，否则默认值必然导致复用失败并让 child 重新解释可变 Registry。
+      // Selection keeps its sparse explicit-intent form; it must not be compared against the Active
+      // Model's full effective options, or default values would inevitably fail the reuse check and
+      // force the child to reinterpret a mutable Registry.
       return inheritedModel;
     }
     return fallbackFactory(target);
@@ -641,9 +690,8 @@ function resolveSubagentPermissionMode(
   permissionMode: ExploreSubagentRuntimeRequest["permissionMode"],
   restrictOnly: boolean,
 ): AgentRuntimeInternal["config"]["mode"] {
-  // 修复原因：插件 profile 按用户级解析，声明 bypassPermissions 时父会话 build 的子会话
-  // 也会变成 yolo，模型生成的命令全部免审批。插件声明只能收紧：取父会话与声明中更严格的一个。
-  // 父会话未设置模式时按 build 比较，与 getMode 的默认值一致。
+  // Fix reason: plugin profiles are resolved at user level; when a plugin declared bypassPermissions, a child of a build parent also became yolo, so every model-generated command ran without approval. Plugin declarations may only tighten: take the stricter of the parent mode and the declared mode.
+  // When the parent has no mode set, compare against build, matching the getMode default.
   const applyDeclared = (mode: CollaborationMode): CollaborationMode =>
     restrictOnly ? restrictPermissionMode(parentMode ?? "build", mode) : mode;
   switch (permissionMode) {
@@ -658,9 +706,7 @@ function resolveSubagentPermissionMode(
       return applyDeclared("plan");
     case "default":
     case undefined:
-      // 修复原因：内置 Explore 曾在这里固定为 yolo，只靠 prompt 约束只读；提示注入后模型可经
-      // Agent(Explore) 在 build 或 Plan 父会话下免审批执行任意 Bash。现在与其他 profile 一样继承
-      // 父会话模式与 Plan 状态，Bash 是否只读交给 shell AST 判定。
+      // Fix reason: the built-in Explore used to be pinned to yolo here and relied only on its prompt for read-only behavior; after a prompt injection the model could run arbitrary Bash without approval via Agent(Explore) under a build or Plan parent. It now inherits the parent mode and Plan state like other profiles, and the shell AST decides whether Bash is read-only.
       return parentMode;
     default:
       return parentMode;
@@ -685,8 +731,8 @@ function resolveSubagentToolAllowlist(
     );
     const availableToolNames = [
       ...this.getTools()
-        // child MCP 必须与 parent 启动 snapshot 使用同一批 descriptor，
-        // 不能从另一份 registry 视图重新推导。
+        // Child MCP must use the same descriptor batch as the parent startup snapshot;
+        // it must not be re-derived from another registry view.
         .filter((tool) => tool.permission?.permission !== "mcp")
         .map((tool) => tool.name),
       ...parentAllowedMcpToolNames,
@@ -723,7 +769,7 @@ function appendCoordinatorResponseTool(toolNames: readonly string[]): readonly s
     return toolNames;
   }
 
-  // child 控制通道不受 profile 工具列表约束；全局 toolDisallowlist 仍在 runtime 注册边界生效。
+  // The child control channel is not constrained by the profile's tool list; the global toolDisallowlist still applies at the runtime registration boundary.
   return [...toolNames, RESPOND_TO_COORDINATOR_TOOL_NAME];
 }
 
@@ -764,9 +810,10 @@ async function resolveSubagentMcpAccess(
     };
   }
 
-  // 启动任务只负责等待；新 child 的范围必须来自当前目录，否则 list_changed 永久不可继承。
-  // 等待集合 = mcpServers ∪ tools 引用的 server：修复前只等 mcpServers，只在 tools 里写
-  // MCP 工具的子 agent 在启动窗口内会被下面的校验判为工具缺失。继承全部工具时不校验，也不等。
+  // The startup task only waits; the new child's scope must come from the current directory, otherwise list_changed can never be inherited.
+  // Wait set = mcpServers ∪ servers referenced by tools: before the fix only mcpServers were awaited, so a subagent that lists
+  // MCP tools only in tools was judged to have missing tools by the check below during the startup window. When all tools are inherited
+  // there is no check and no wait.
   const inheritsAvailableTools =
     request.allowedTools.length === 0 || request.allowedTools.includes("*");
   const referencedServerNames = inheritsAvailableTools
@@ -899,25 +946,72 @@ function createSubagentMcpUnavailableError(
   );
 }
 
-function resolveSubagentSkillPort(
-  parentSkillPort: SkillPort | undefined,
-  skillNames: readonly string[] | undefined,
-  cuaPolicy: OfficialCuaPolicy,
-): SkillPort | undefined {
-  if (!parentSkillPort) {
-    return parentSkillPort;
+/**
+ * Discovery result shared by the CUA checks and the frozen skill grants for one child start.
+ * `skipped` means the profile declares no skills (or there is no skill port); `failed` fails closed.
+ */
+type ProfileSkillDiscovery =
+  | { readonly status: "skipped" }
+  | { readonly status: "failed" }
+  | { readonly status: "ok"; readonly outcome: SkillLoadOutcome };
+
+async function discoverProfileSkills(
+  this: AgentRuntimeInternal,
+  request: ExploreSubagentRuntimeRequest,
+): Promise<ProfileSkillDiscovery> {
+  if (!this.skillPort || !request.profile.skills?.length) return { status: "skipped" };
+  try {
+    // Same request shape as the child's own listing (discoverSkillsForContext), so grants are
+    // resolved against the roots the child will list from.
+    const outcome = await this.skillPort.discoverSkills({
+      workingDirectory: request.workingDirectory,
+      trace: request.traceContext,
+    });
+    return { status: "ok", outcome };
+  } catch (error) {
+    this.logger?.warn("Subagent skill discovery failed; starting without granted skills", {
+      agentType: request.agentType,
+      error: error instanceof Error ? error.message : String(error),
+      event: "subagent.skill_grants.discovery_failed",
+    });
+    return { status: "failed" };
   }
-  return new FilteredSkillPort(
-    parentSkillPort,
-    skillNames && skillNames.length > 0 ? new Set(skillNames) : undefined,
-    cuaPolicy,
-  );
+}
+
+async function resolveSubagentSkillPort(
+  this: AgentRuntimeInternal,
+  request: ExploreSubagentRuntimeRequest,
+  discovery: ProfileSkillDiscovery,
+  cuaPolicy: OfficialCuaPolicy,
+): Promise<SkillPort | undefined> {
+  if (!this.skillPort) {
+    return this.skillPort;
+  }
+  const entries = request.profile.skills ?? [];
+  if (discovery.status === "skipped") {
+    return new FilteredSkillPort(this.skillPort, undefined, entries, cuaPolicy);
+  }
+  if (discovery.status === "failed") {
+    return new FilteredSkillPort(this.skillPort, new Set(), entries, cuaPolicy);
+  }
+  const grants = resolveSubagentSkillGrants(entries, discovery.outcome.skills);
+  if (grants.unresolvedEntries.length > 0) {
+    this.logger?.warn("Subagent skill entries matched no discovered skill", {
+      agentType: request.agentType,
+      event: "subagent.skill_grants.unresolved",
+      unresolvedSkills: [...grants.unresolvedEntries],
+    });
+  }
+  return new FilteredSkillPort(this.skillPort, grants.identities, entries, cuaPolicy);
 }
 
 class FilteredSkillPort implements SkillPort {
   constructor(
     private readonly parent: SkillPort,
-    private readonly allowedSkills: ReadonlySet<string> | undefined,
+    /** Frozen physical identities; undefined means the profile declares no skill list. */
+    private readonly grants: ReadonlySet<string> | undefined,
+    /** Profile entries, kept only for error context. */
+    private readonly declaredSkills: readonly string[],
     private readonly cuaPolicy: OfficialCuaPolicy,
   ) {}
 
@@ -926,7 +1020,10 @@ class FilteredSkillPort implements SkillPort {
     options?: SkillOperationOptions,
   ): Promise<SkillLoadOutcome> {
     const outcome = await this.parent.discoverSkills(request, options);
-    const skills = outcome.skills.filter((skill) => this.isAllowedSkill(skill));
+    const nonCuaSkills = outcome.skills.filter((skill) => !this.cuaPolicy.isOfficialSkill(skill));
+    const skills = this.grants
+      ? filterSkillsByGrants(nonCuaSkills, this.grants)
+      : nonCuaSkills;
     return {
       ...outcome,
       skills,
@@ -944,12 +1041,16 @@ class FilteredSkillPort implements SkillPort {
     ) {
       throw createSubagentComputerUseUnavailableError(request.name);
     }
-    const resolvedName = await this.resolveAllowedSkillRequestName(request, options);
-    // 修复原因：名称不在子代理能看到的目录里时原来抛不带 <tool_use_error> 的 `Skill is not allowed for subagent`，
-    // 与主会话的 `Unknown skill` 不一致。子代理看到的只有过滤后的目录，白名单之外与不存在对它是一回事；
-    // 抛 SkillNotFoundError 后由 Skill handler 统一报错，Did you mean 也只从过滤后的目录里选。
-    if (!resolvedName) throw new SkillNotFoundError(request.name);
-    return this.parent.loadSkill({ ...request, name: resolvedName }, options);
+    const resolved = await this.resolveAllowedSkill(request, options);
+    // Fix reason: when the name is not in the catalog the subagent can see, this used to throw `Skill is not allowed for subagent` without <tool_use_error>,
+    // inconsistent with the main session's `Unknown skill`. The subagent only sees the filtered catalog, so outside the allowlist and nonexistent are the same to it;
+    // after throwing SkillNotFoundError the Skill handler reports the error uniformly, and Did you mean also picks only from the filtered catalog.
+    if (!resolved) throw new SkillNotFoundError(request.name);
+    // Load the exact file that passed the filter; the parent must not re-resolve by name.
+    return this.parent.loadSkill(
+      { ...request, name: resolved.qualifiedName ?? resolved.name, path: resolved.path },
+      options,
+    );
   }
 
   private async hasUniqueOfficialSkillMatch(
@@ -968,19 +1069,10 @@ class FilteredSkillPort implements SkillPort {
     return isUniqueOfficialSkillRequest(outcome.skills, request.name, this.cuaPolicy);
   }
 
-  private isAllowedSkill(skill: SkillContent["metadata"]): boolean {
-    if (this.cuaPolicy.isOfficialSkill(skill)) return false;
-    return (
-      this.allowedSkills === undefined ||
-      this.allowedSkills.has(skill.name) ||
-      (skill.qualifiedName !== undefined && this.allowedSkills.has(skill.qualifiedName))
-    );
-  }
-
-  private async resolveAllowedSkillRequestName(
+  private async resolveAllowedSkill(
     request: Parameters<SkillPort["loadSkill"]>[0],
     options?: SkillOperationOptions,
-  ): Promise<string | undefined> {
+  ): Promise<SkillContent["metadata"] | undefined> {
     const outcome = await this.discoverSkills(
       {
         workingDirectory: request.workingDirectory,
@@ -999,7 +1091,7 @@ class FilteredSkillPort implements SkillPort {
         "Skill name is ambiguous for subagent; use the fully qualified skill name",
         {
           context: {
-            allowedSkills: this.allowedSkills ? [...this.allowedSkills] : [],
+            allowedSkills: [...this.declaredSkills],
             matchingSkills: matches.map((skill) => skill.qualifiedName ?? skill.name),
             skill: request.name,
             toolName: "Skill",
@@ -1008,16 +1100,14 @@ class FilteredSkillPort implements SkillPort {
         },
       );
     }
-    // 可见 skills 列表会把 plugin skill 展示为 qualified name，并声明 bare alias 也可加载。
-    // 子 agent 按 bare alias 调用时，先绑定回过滤后的 metadata，避免父端按全局同名 skill 误加载。
-    return matches[0]?.qualifiedName ?? matches[0]?.name;
+    return matches[0];
   }
 }
 
 async function validateSubagentComputerUseConfiguration(
   request: ExploreSubagentRuntimeRequest,
   cuaPolicy: OfficialCuaPolicy,
-  parentSkillPort: SkillPort | undefined,
+  discovery: ProfileSkillDiscovery,
 ): Promise<void> {
   const explicitServer = request.profile.mcpServers?.find((serverName) =>
     cuaPolicy.serverNames.has(serverName.trim()),
@@ -1029,18 +1119,10 @@ async function validateSubagentComputerUseConfiguration(
   let explicitSkill = request.profile.skills?.find((skillName) =>
     cuaPolicy.isOfficialSkillRequest(skillName),
   );
-  if (!explicitSkill && parentSkillPort && request.profile.skills?.length) {
-    try {
-      const outcome = await parentSkillPort.discoverSkills({
-        workingDirectory: request.workingDirectory,
-        trace: request.traceContext,
-      });
-      explicitSkill = request.profile.skills.find((skillName) =>
-        isUniqueOfficialSkillRequest(outcome.skills, skillName, cuaPolicy),
-      );
-    } catch {
-      // Skill discovery remains lazy; a later Skill load will surface its own error.
-    }
+  if (!explicitSkill && discovery.status === "ok") {
+    explicitSkill = request.profile.skills?.find((skillName) =>
+      isUniqueOfficialSkillRequest(discovery.outcome.skills, skillName, cuaPolicy),
+    );
   }
   if (!explicitServer && !explicitTool && !explicitSkill) return;
 

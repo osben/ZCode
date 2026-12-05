@@ -1,9 +1,11 @@
-// L2：v4 原生 queue 命令组（deleteQueueItem / editQueueItem / reorderQueueItem /
-// setAutoDrain / setFollowupMode / sendQueuedNow）——验证命令直驱 core app 层 API，
-// sendQueuedNow 的「reserve → stop barrier → start/promote → remove」编排语义保真。
-// fake 风格参照 tests/v4-native-commands.test.ts（fake host/app，不经旧协议代码）。
+// L2: the v4 native queue command group (deleteQueueItem / editQueueItem / reorderQueueItem /
+// setAutoDrain / setFollowupMode / sendQueuedNow) — verifies the commands drive the core app
+// layer API directly, with sendQueuedNow's "reserve → stop barrier → start/promote → remove"
+// orchestration semantics preserved faithfully.
+// Fake style follows tests/v4-native-commands.test.ts (fake host/app, bypassing legacy protocol code).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionEventType, type SessionEvent } from "@zcode/contracts";
+import { createTurnCancelReason, hasPreserveQueueAutoDrainCancelIntent } from "@zcode/core";
 import type { CommandEnvelope, QueueItem } from "@zcode/shared/zcode-protocol-v4";
 import { V4CommandExecutor } from "../src/zcode-protocol-v4/commands/executor.js";
 import {
@@ -84,8 +86,9 @@ function makeApp(overrides: Record<string, unknown> = {}) {
 }
 
 /**
- * 加速轮的协议原形：Selection 指向隐藏的加速卡内建 Provider（端点/能力来自 Provider Config），
- * 只有卡 JWT 与卡 ID 作为本次执行的动态鉴权随 modelExecution 下发。
+ * Protocol shape of a speed-up turn: the Selection points at the hidden speed-up-card built-in
+ * Provider (endpoint/capabilities from Provider Config); only the card JWT and card ID travel
+ * with modelExecution as this execution's dynamic credentials.
  */
 const ORDINARY_MODEL_SELECTION = {
   providerId: "builtin:bigmodel-coding-plan",
@@ -163,7 +166,7 @@ function makeHost(
       legacyMutations.push(reason);
     },
     waitForProjectionEventCommit: async () => {},
-    // 默认查得到完整权威 intent（sendQueuedNow 正路径）；各用例按需覆盖。
+    // By default the full authoritative intent is retrievable (sendQueuedNow happy path); cases override as needed.
     getQueueItem: vi.fn().mockReturnValue(queueItem()),
     ...hostOverrides,
     legacyMutations,
@@ -610,7 +613,7 @@ describe("v4 原生 sendQueuedNow", () => {
     const host = makeHost(record, {
       getQueueItem: vi.fn().mockReturnValue(
         queueItem({
-          // 队列持久化普通提交模型；临时 Highspeed Selection 与凭据只在 CLI 内存暂存。
+          // The queue persists the normal submission model; the temporary Highspeed Selection and credentials are staged in CLI memory only.
           modelSelection: ORDINARY_MODEL_SELECTION,
           highspeed: {
             schemaVersion: 1,
@@ -640,13 +643,13 @@ describe("v4 原生 sendQueuedNow", () => {
       }),
     );
     const sendOptions = app.sendInput.mock.calls[0]?.[1];
-    // selectionScope=execution 表达「只作用于本轮」：不再需要提升后回写/恢复会话模型。
+    // selectionScope=execution expresses "applies to this turn only": no post-promote write-back/restore of the session model is needed.
     expect(sendOptions.modelExecution.selectionScope).toBe("execution");
     await expect(
       sendOptions.modelExecution.requestDependencies.requestAuth.source.resolve(),
     ).resolves.toEqual(HIGHSPEED_MODEL_EXECUTION.requestAuth);
     expect(sendOptions.modelExecution.selectionFallback?.target).toEqual(ORDINARY_MODEL_SELECTION);
-    // 凭据已冻结进本轮，暂存副本立即销毁，避免同一张卡被后续队列项复用。
+    // Credentials are frozen into this turn; the staged copy is destroyed immediately so later queue items cannot reuse the same card.
     expect(deleteQueuedTurnExecution).toHaveBeenCalledWith("s1", "source-command-q1");
   });
 
@@ -696,7 +699,7 @@ describe("v4 原生 sendQueuedNow", () => {
         }),
       }),
     );
-    // 补供材料优先于内存暂存：这里 CLI 暂存为空，必须用命令带来的新 JWT 才不会降级。
+    // Supplied material takes priority over the in-memory staging: with the CLI staging empty here, only the new JWT carried by the command avoids downgrade.
     const sendOptions = app.sendInput.mock.calls[0]?.[1];
     await expect(
       sendOptions.modelExecution.requestDependencies.requestAuth.source.resolve(),
@@ -737,7 +740,7 @@ describe("v4 原生 sendQueuedNow", () => {
     const sendOptions = app.sendInput.mock.calls[0]?.[1];
     expect(sendOptions?.modelExecution).toBeUndefined();
     expect(sendOptions?.intent?.highspeed).toBeUndefined();
-    // 队列项是发送时快照；降级不得回看之后可能已变化的 Session 模型。
+    // A queue item is a send-time snapshot; the downgrade must not look back at the Session model, which may have changed since.
     expect(sendOptions?.intent?.modelSelection).toEqual(ORDINARY_MODEL_SELECTION);
     expect(sendOptions?.intent?.modelSelection).not.toEqual(sessionSelection);
     expect(deleteQueuedTurnExecution).toHaveBeenCalledWith("s1", "source-command-q1");
@@ -852,7 +855,7 @@ describe("v4 原生 sendQueuedNow", () => {
 
     await new V4CommandExecutor(host).execute(envelope("sendQueuedNow", { queueItemId: "q-1" }));
 
-    // Core admission 完成后就移除队列项，不等待后台 turn 结束。
+    // The queue item is removed once Core admission completes, without waiting for the background turn to end.
     expect(app.removeQueueItem).toHaveBeenCalledWith(
       "q-1",
       expect.objectContaining({ reason: "promoted", reservationId: "cmd-q1" }),
@@ -1001,7 +1004,7 @@ describe("v4 原生 sendQueuedNow", () => {
       }),
     });
     const controller = new AbortController();
-    // 模拟后台 turn 的 finally：收到 abort 后延迟 60ms（>1 个轮询间隔）才释放锁。
+    // Simulates a background turn's finally: after receiving the abort it waits 60ms (>1 polling interval) before releasing the lock.
     controller.signal.addEventListener("abort", () => {
       calls.push("abort");
       setTimeout(() => {
@@ -1013,7 +1016,7 @@ describe("v4 原生 sendQueuedNow", () => {
     await new V4CommandExecutor(makeHost(record)).execute(
       envelope("sendQueuedNow", { queueItemId: "q-1" }),
     );
-    // 关键顺序：abort → 锁释放 → 才重发（否则撞 "A prompt is already running"）。
+    // Critical order: abort → lock released → only then re-send (otherwise it hits "A prompt is already running").
     expect(calls).toEqual(["abort", "release", "resend"]);
     expect(app.sendInput).toHaveBeenCalledWith(
       expect.objectContaining({ text: "排队原文" }),
@@ -1059,7 +1062,7 @@ describe("v4 原生 sendQueuedNow", () => {
     expect(record.activeAutomationId).toBeUndefined();
   });
 
-  // 手动提升实际抢占旧执行时，被点文本同样是普通用户消息，与自动 drain 相同。
+  // When a manual promote actually preempts the old execution, the tapped text is likewise an ordinary user message, same as auto drain.
   it.each([
     { stopKind: "stopped", withAttachment: false, autoDrain: false },
     { stopKind: "idle", withAttachment: false, autoDrain: false },
@@ -1142,8 +1145,260 @@ describe("v4 原生 sendQueuedNow", () => {
     expect(calls).toEqual(["runtime-stop", "release", "resend"]);
   });
 
-  it("M06k：直接立即发送同样把内部抢占标记为保留 queue auto-drain", async () => {
-    // 前台子代理是否转后台由这个标记决定（core 据此生成输入抢占原因），两个立即发送入口必须一致。
+  // ISSUE-039 / specs/stop-queue-hold.md: Steer (sendQueuedNow) interrupts the running turn with the
+  // preserve intent and never writes the user-Stop hold, even when the queue has more items behind it.
+  // Covers the runtime-token branch (stopActiveForegroundExecution returns stopped). The runtime-idle branch
+  // is covered by the ISSUE-039 tests below.
+  it("ISSUE-039: steer preempting a running turn (runtime has a token) does not write a stop hold, and the remaining queue keeps autoDrain", async () => {
+    let record!: V4SessionRecordView;
+    const stopActiveForegroundExecution = vi.fn().mockImplementation(() => {
+      setTimeout(() => {
+        record.activeAbortController = undefined;
+      }, 20);
+      return { kind: "stopped", foregroundExecutionId: "foreground-1" };
+    });
+    const app = makeApp({ runtime: { stopActiveForegroundExecution } });
+    const controller = new AbortController();
+    record = makeRecord({ app, activeAbortController: controller });
+    const host = makeHost(record, {
+      getQueueAutoDrain: vi.fn().mockReturnValue(true),
+      getQueueLength: vi.fn().mockReturnValue(2),
+    });
+
+    await new V4CommandExecutor(host).execute(envelope("sendQueuedNow", { queueItemId: "q-1" }));
+
+    expect(stopActiveForegroundExecution).toHaveBeenCalledWith({
+      preserveQueueAutoDrainOnCancel: true,
+      reason: "v4 sendQueuedNow preempts active turn",
+    });
+    expect(app.setQueueAutoDrain).not.toHaveBeenCalled();
+  });
+
+  it("ISSUE-039: a user Stop after a steer still writes a hold (hold first, then stop)", async () => {
+    const calls: string[] = [];
+    let record!: V4SessionRecordView;
+    const stopActiveForegroundExecution = vi.fn().mockImplementation(() => {
+      calls.push("runtime-stop");
+      setTimeout(() => {
+        record.activeAbortController = undefined;
+      }, 20);
+      return { kind: "stopped", foregroundExecutionId: "foreground-1" };
+    });
+    // The steered turn ends (no foreground) before the later user Stop targets the next turn.
+    let foregroundExecutionId: string | undefined;
+    const app = makeApp({
+      runtime: {
+        stopActiveForegroundExecution,
+        getActiveForegroundExecutionId: vi.fn(() => foregroundExecutionId),
+      },
+    });
+    app.setQueueAutoDrain = vi.fn().mockImplementation(async (autoDrain: boolean) => {
+      calls.push(`autoDrain:${String(autoDrain)}`);
+    }) as typeof app.setQueueAutoDrain;
+    record = makeRecord({ app, activeAbortController: new AbortController() });
+    const host = makeHost(record, {
+      getQueueAutoDrain: vi.fn().mockReturnValue(true),
+      getQueueLength: vi.fn().mockReturnValue(1),
+    });
+
+    // Steer first: no hold is written by the steer itself.
+    await new V4CommandExecutor(host).execute(envelope("sendQueuedNow", { queueItemId: "q-1" }));
+    expect(calls.filter((call) => call.startsWith("autoDrain"))).toEqual([]);
+
+    // A later user Stop on the steered turn holds the rest of the queue before it aborts.
+    calls.length = 0;
+    foregroundExecutionId = "foreground-2";
+    record.activeAbortController = new AbortController();
+    await new V4CommandExecutor(host).execute(envelope("stop", {}));
+    expect(calls).toEqual(["autoDrain:false", "runtime-stop"]);
+  });
+
+  // ISSUE-039 A-1: the caller's controller is set but the runtime has no foreground token yet (runtime idle).
+  // The steer must still carry the preserve intent in the abort reason; a user Stop in the same state must not.
+  it("ISSUE-039: when the runtime has no foreground token yet, the steer's controller abort still carries the queue-preserving intent", async () => {
+    let record!: V4SessionRecordView;
+    const app = makeApp({
+      runtime: { stopActiveForegroundExecution: vi.fn().mockReturnValue({ kind: "idle" }) },
+    });
+    const controller = new AbortController();
+    controller.signal.addEventListener("abort", () => {
+      record.activeAbortController = undefined;
+    });
+    record = makeRecord({ app, activeAbortController: controller });
+    const host = makeHost(record, {
+      getQueueAutoDrain: vi.fn().mockReturnValue(true),
+      getQueueLength: vi.fn().mockReturnValue(2),
+    });
+
+    await new V4CommandExecutor(host).execute(envelope("sendQueuedNow", { queueItemId: "q-1" }));
+
+    expect(controller.signal.aborted).toBe(true);
+    expect(hasPreserveQueueAutoDrainCancelIntent(controller.signal.reason)).toBe(true);
+    expect(app.setQueueAutoDrain).not.toHaveBeenCalled();
+  });
+
+  it("ISSUE-039: when the runtime has no foreground token yet, a user Stop's controller abort carries no preserve intent and still holds", async () => {
+    let record!: V4SessionRecordView;
+    const app = makeApp({
+      runtime: {
+        stopActiveForegroundExecution: vi.fn().mockReturnValue({ kind: "idle" }),
+        getActiveForegroundExecutionId: vi.fn(() => undefined),
+      },
+    });
+    const controller = new AbortController();
+    controller.signal.addEventListener("abort", () => {
+      record.activeAbortController = undefined;
+    });
+    record = makeRecord({ app, activeAbortController: controller });
+    const host = makeHost(record, {
+      getQueueAutoDrain: vi.fn().mockReturnValue(true),
+      getQueueLength: vi.fn().mockReturnValue(2),
+    });
+
+    await new V4CommandExecutor(host).execute(envelope("stop", {}));
+
+    expect(controller.signal.aborted).toBe(true);
+    expect(hasPreserveQueueAutoDrainCancelIntent(controller.signal.reason)).toBe(false);
+    expect(app.setQueueAutoDrain).toHaveBeenCalledWith(false);
+  });
+
+  // ISSUE-039 D1: a Steer already aborted the target; a user Stop lands before the turn tears down. The Stop
+  // is a cancel in flight, so its hold must stay (no release). Stop always wins over an in-flight Steer.
+  it("ISSUE-039 D1: after a steer has aborted (runtime token present), a user Stop arriving before settlement keeps its own hold", async () => {
+    const calls: string[] = [];
+    const app = makeApp({
+      runtime: {
+        getActiveForegroundExecutionId: vi.fn(() => "foreground-1"),
+        // The execution exists but its controller is already aborted by the Steer: runtime returns idle.
+        stopActiveForegroundExecution: vi.fn().mockReturnValue({ kind: "idle" }),
+      },
+    });
+    app.setQueueAutoDrain = vi.fn().mockImplementation(async (autoDrain: boolean) => {
+      calls.push(`autoDrain:${String(autoDrain)}`);
+    }) as typeof app.setQueueAutoDrain;
+    const controller = new AbortController();
+    controller.abort(
+      createTurnCancelReason("v4 sendQueuedNow preempts active turn", {
+        preserveQueueAutoDrainOnCancel: true,
+      }),
+    );
+    const record = makeRecord({ app, activeAbortController: controller });
+    const host = makeHost(record, {
+      getQueueAutoDrain: vi.fn().mockReturnValue(true),
+      getQueueLength: vi.fn().mockReturnValue(2),
+    });
+
+    await new V4CommandExecutor(host).execute(envelope("stop", { expectedForegroundExecutionId: "foreground-1" }));
+
+    expect(calls).toEqual(["autoDrain:false"]);
+  });
+
+  it("ISSUE-039 D1: after a steer has aborted (no runtime token, compat controller), a user Stop keeps its own hold", async () => {
+    const calls: string[] = [];
+    const app = makeApp({
+      runtime: {
+        getActiveForegroundExecutionId: vi.fn(() => undefined),
+        stopActiveForegroundExecution: vi.fn().mockReturnValue({ kind: "idle" }),
+      },
+    });
+    app.setQueueAutoDrain = vi.fn().mockImplementation(async (autoDrain: boolean) => {
+      calls.push(`autoDrain:${String(autoDrain)}`);
+    }) as typeof app.setQueueAutoDrain;
+    const controller = new AbortController();
+    controller.abort(
+      createTurnCancelReason("v4 sendQueuedNow preempts active turn", {
+        preserveQueueAutoDrainOnCancel: true,
+      }),
+    );
+    const record = makeRecord({ app, activeAbortController: controller });
+    const host = makeHost(record, {
+      getQueueAutoDrain: vi.fn().mockReturnValue(true),
+      getQueueLength: vi.fn().mockReturnValue(2),
+    });
+
+    await new V4CommandExecutor(host).execute(envelope("stop", {}));
+
+    expect(calls).toEqual(["autoDrain:false"]);
+  });
+
+  // Core runtime semantics (runtime-command-queue.ts stopActiveForegroundExecution): an aborted active execution
+  // returns idle before the expected-id check, so idle does not prove the expected target is the aborted one.
+  function coreLikeRuntime(initial: { id: string; aborted: boolean } | undefined) {
+    let active = initial;
+    const runtime = {
+      getActiveForegroundExecutionId: vi.fn(() => active?.id),
+      stopActiveForegroundExecution: vi.fn((options: { expectedForegroundExecutionId?: string }) => {
+        if (!active || active.aborted) return { kind: "idle" as const };
+        if (
+          options.expectedForegroundExecutionId !== undefined &&
+          options.expectedForegroundExecutionId !== active.id
+        ) {
+          return { kind: "mismatch" as const, activeForegroundExecutionId: active.id };
+        }
+        active.aborted = true;
+        return { kind: "stopped" as const, foregroundExecutionId: active.id };
+      }),
+    };
+    return {
+      runtime,
+      clear: () => {
+        active = undefined;
+      },
+      swap: (next: { id: string; aborted: boolean }) => {
+        active = next;
+      },
+    };
+  }
+
+  it("ISSUE-039 D1: a stale expected id does not keep a hold because of another already-aborted execution (rule 2: noop, no hold written)", async () => {
+    const calls: string[] = [];
+    const core = coreLikeRuntime({ id: "foreground-1", aborted: false });
+    const app = makeApp({ runtime: core.runtime });
+    app.setQueueAutoDrain = vi.fn().mockImplementation(async (autoDrain: boolean) => {
+      calls.push(`autoDrain:${String(autoDrain)}`);
+      // While the hold is written, the expected execution is replaced by another, already-aborted one.
+      core.swap({ id: "foreground-2", aborted: true });
+    }) as typeof app.setQueueAutoDrain;
+    const record = makeRecord({ app, activeAbortController: new AbortController() });
+    const host = makeHost(record, {
+      getQueueAutoDrain: vi.fn().mockReturnValue(true),
+      getQueueLength: vi.fn().mockReturnValue(2),
+    });
+
+    await expect(
+      new V4CommandExecutor(host).execute(
+        envelope("stop", { expectedForegroundExecutionId: "foreground-1" }),
+      ),
+    ).rejects.toMatchObject({ reasonCode: "guard.stopTargetChanged" });
+    expect(calls).toEqual(["autoDrain:false", "autoDrain:true"]);
+  });
+
+  it("ISSUE-039 D1: after the steer-aborted execution settles during the hold write, Stop releases its own hold (rule 14)", async () => {
+    const calls: string[] = [];
+    const core = coreLikeRuntime({ id: "foreground-1", aborted: true });
+    const app = makeApp({ runtime: core.runtime });
+    app.setQueueAutoDrain = vi.fn().mockImplementation(async (autoDrain: boolean) => {
+      calls.push(`autoDrain:${String(autoDrain)}`);
+      // The steered turn tears down while the Stop's hold is being written.
+      core.clear();
+    }) as typeof app.setQueueAutoDrain;
+    const record = makeRecord({ app, activeAbortController: new AbortController() });
+    const host = makeHost(record, {
+      getQueueAutoDrain: vi.fn().mockReturnValue(true),
+      getQueueLength: vi.fn().mockReturnValue(2),
+    });
+
+    // Without an expected id the stop is pinned to the execution it saw before the hold write; that execution has
+    // torn down, so the stop cancels nothing, releases its hold, and returns the stale-target noop (rule 4).
+    await expect(new V4CommandExecutor(host).execute(envelope("stop", {}))).rejects.toMatchObject({
+      reasonCode: "guard.stopTargetChanged",
+    });
+
+    expect(calls).toEqual(["autoDrain:false", "autoDrain:true"]);
+  });
+
+  it("M06k: a direct send-now also marks the internal preemption as preserving queue auto-drain", async () => {
+    // Whether a foreground subagent moves to the background is decided by this marker (core derives the input preemption reason from it), so both send-now entry points must agree.
     let record!: V4SessionRecordView;
     const stopActiveForegroundExecution = vi.fn().mockImplementation(() => {
       setTimeout(() => {
@@ -1194,9 +1449,10 @@ describe("v4 原生 sendQueuedNow", () => {
         stopActiveForegroundExecution,
       },
       sendInput: vi.fn().mockImplementation(async (_input, options) => {
-        // Bug 原因：model-only notification turn 只登记在 Core foreground authority，
-        // Bootstrap 没有 activeAbortController。真实 input facade 在旧 foreground 未停止时
-        // 会把同一 queue item 当 steer 接收，因而不会提交 TurnStarted authority。
+        // Bug cause: a model-only notification turn is registered only in Core foreground
+        // authority, and Bootstrap has no activeAbortController. The real input facade, with the
+        // old foreground still running, receives the same queue item as a steer and therefore
+        // never commits a TurnStarted authority.
         if (activeForegroundExecutionId !== undefined) {
           calls.push("steer-old-notification");
           return {};
@@ -1309,7 +1565,7 @@ describe("v4 原生 sendQueuedNow", () => {
       },
       markQueueItemPromoting: vi.fn().mockImplementation(async () => {
         calls.push("queue-item-promoting");
-        // 复现 runtime command drain 在 stop/wait 与 startPromptTurn 之间取得调度权。
+        // Reproduces the runtime command drain gaining scheduling between stop/wait and startPromptTurn.
         queueMicrotask(() => {
           if (
             activeForegroundExecutionId === undefined &&
@@ -1373,7 +1629,7 @@ describe("v4 原生 sendQueuedNow", () => {
       runtime: { stopActiveForegroundExecution },
     });
     const controller = new AbortController();
-    // 不挂 abort 监听：模拟 turn 卡死，finally 永不释放锁。
+    // No abort listener attached: simulates a hung turn whose finally never releases the lock.
     const record = makeRecord({ app, activeAbortController: controller });
     const pending = new V4CommandExecutor(makeHost(record)).execute(
       envelope("sendQueuedNow", { queueItemId: "q-1" }),

@@ -11,7 +11,8 @@ export function compactActiveSessionMessages(
   boundaryIndex: number,
   includePreservedSegment: boolean,
 ): MessageWithParts[] {
-  // summary 之前的请求前公告与 summary 同一事务写在其之前，由 compaction part 声明后放回。
+  // Pre-request announcements before a summary were written in the same transaction before the
+  // summary; restore them when declared by the compaction part.
   const leadingIds = new Set(compactLeadingMessageIds(messages[boundaryIndex]!));
   const activeMessages = [
     ...messages.slice(0, boundaryIndex).filter((message) => leadingIds.has(message.info.id)),
@@ -37,7 +38,7 @@ export function compactActiveSessionMessages(
   ];
 }
 
-/** 读取 compaction part 声明的请求前公告；磁盘数据形状不对时视为未声明。 */
+/** Read the pre-request announcements declared by the compaction part; a malformed on-disk shape counts as undeclared. */
 function compactLeadingMessageIds(message: MessageWithParts): MessageId[] {
   for (const part of message.parts) {
     if (part.type !== "compaction" || !part.compactBoundary) continue;
@@ -63,9 +64,11 @@ export function compactPreservedSegmentMessages(
     return [];
   }
 
-  // 保留段可以落在上一次 compact 的保留段里，此时 head 在存储中位于上一次的
-  // summary 之前，区间会跨过上一次的请求前公告。这些公告在压缩后的第一组，总被下一次
-  // compact 总结，live 保留段里不会有，所以按各 summary 的声明跳过。
+  // A preserved segment can fall inside the previous compact's preserved segment, where the head
+  // sits before the previous summary in storage and the range crosses its pre-request
+  // announcements. Those announcements are in the first group after compaction and always get
+  // summarized by the next compact, so they never appear in the live preserved segment; skip them
+  // per each summary's declaration.
   const leadingIds = new Set(messages.flatMap(compactLeadingMessageIds));
   return messages
     .slice(headIndex, tailIndex + 1)
@@ -98,13 +101,13 @@ export function compactBoundaryFromMessage(
 }
 
 export function isCompactPreservableSessionMessage(message: MessageWithParts): boolean {
-  // UI timeline 也使用 assistant role，但不属于模型轮，不能让保留组的起点错位。
+  // The UI timeline also uses the assistant role but is not part of a model turn; do not let it shift the start of the retained group.
   if (message.info.semantics?.providerVisibility === "hidden") return false;
   if (message.parts.some((part) => part.type === "compaction")) {
     return false;
   }
-  // synthetic/model-only 只描述输入身份和 UI 可见性；已选中的回信、任务结果和
-  // attachment 没有进入 summary，冷恢复不能据此再次丢弃它们。
+  // synthetic/model-only describes input identity and UI visibility only; selected replies, task results, and
+  // attachments are not included in the summary, so cold recovery must not discard them again based on these flags.
   if (message.info.role === "assistant" && message.info.error) {
     return false;
   }

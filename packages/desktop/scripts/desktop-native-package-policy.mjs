@@ -1,3 +1,6 @@
+import { existsSync, readdirSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+
 import { keyringPlatformPackage } from "../../../scripts/stage-credential-keyring.mjs";
 const SUPPORTED_DESKTOP_PLATFORM_KEYS = [
   "darwin-arm64",
@@ -8,11 +11,12 @@ const SUPPORTED_DESKTOP_PLATFORM_KEYS = [
   "win32-x64",
 ];
 
-// sharp 通过 optionalDependencies 分发全平台二进制变体。electron-builder 26.17 的
-// pnpm 收集器按 lockfile 全平台图收包，会把 darwin/linux/异架构 win32 变体（Mach-O/ELF，
-// 约 110MB 未压缩）全部带进 app.asar：既撑大安装包，又会被 signApp 送进 Windows 签名
-// 触发 0x8010006a 连锁失败（2026-10-26 CI 实况，签名钩子已按 PE 魔数跳过）。
-// 每个目标平台只保留运行时实际解析的一组变体。
+// sharp ships every platform binary variant through optionalDependencies. The electron-builder 26.17
+// pnpm collector packs the variants from the full lockfile platform graph, so darwin/linux and cross-arch
+// win32 variants (Mach-O/ELF, about 110MB uncompressed) all end up in app.asar. That inflates the installer
+// and sends them through signApp on Windows signing, which triggered a chained 0x8010006a failure (CI
+// observed 2026-10-26; the signing hook now skips files by PE magic). Each target platform keeps only the
+// variant group the runtime actually resolves.
 const SHARP_VARIANT_PACKAGES = [
   "sharp-win32-x64",
   "sharp-win32-arm64",
@@ -68,19 +72,33 @@ export function createDesktopNativePackagePrunePatterns(targetPlatformKey) {
     ...keyringVariants
       .filter((name) => name !== keyringPlatformPackage(targetPlatformKey))
       .map((name) => `!node_modules/${name}/**`),
-    // PDF 预览已经由 Vite 打进 renderer，pdfjs-dist 的 Canvas optional dependency
-    // 只服务 Node 渲染；pnpm 跨平台安装的 8 套 Canvas native 不应带进桌面安装包。
+    // PDF preview is already bundled into the renderer by Vite. pdfjs-dist's optional Canvas dependency
+    // is only used for Node rendering; the eight Canvas native packages installed by pnpm for other
+    // platforms should not be included in the desktop installer.
     "!node_modules/@napi-rs/canvas/**",
     "!node_modules/@napi-rs/canvas-*/**",
-    // Linux prebuild 会在 beforePack 复制进 node-pty；源平台包本身不属于桌面运行时。
+    // beforePack copies the Linux prebuild into node-pty; the source platform package itself is not part
+    // of the desktop runtime.
     "!node_modules/@lydell/node-pty-*/**",
-    // 桌面运行时统一使用目标 prebuild，禁止把安装机现场编译物或 ABI bin 缓存带进跨平台包。
+    // The desktop runtime always uses the target prebuild. Do not include binaries compiled on the build
+    // machine or ABI bin caches in cross-platform packages.
     "!node_modules/node-pty/build/**",
     "!node_modules/node-pty/bin/**",
     ...SUPPORTED_DESKTOP_PLATFORM_KEYS.filter((key) => key !== targetPlatformKey).map(
       (key) => `!node_modules/node-pty/prebuilds/${key}/**`,
     ),
-    // 裁剪非目标平台的 @img/sharp 变体；目标平台变体由下方违规检查兜底确认。
+    // Bugfix: transcribe-cpp platform native packages are named `@transcribe-cpp/<os>-<arch>-<suffix>`
+    // (e.g. darwin-arm64-metal, linux-x64-cpu-vulkan); a single non-target platform package can reach 60MB.
+    // Keep only packages with the target platform prefix — other platform packages must not enter the installer.
+    ...SUPPORTED_DESKTOP_PLATFORM_KEYS.filter((key) => key !== targetPlatformKey).map(
+      (key) => `!node_modules/@transcribe-cpp/${key}-*/**`,
+    ),
+    // koffi 3 ships one native addon per optional @koromix/koffi-<os>-<arch> package (dashed
+    // names). Exclude all of them first, then re-allow the target platform, so a koffi upgrade
+    // adding a new platform cannot escape pruning through an enumerated package list.
+    "!node_modules/@koromix/koffi-*/**",
+    `node_modules/@koromix/koffi-${targetPlatformKey}/**`,
+    // Prune @img/sharp variants for non-target platforms; the target variant is verified by the violation check below.
     ...SHARP_VARIANT_PACKAGES.filter(
       (name) => !SHARP_VARIANTS_BY_PLATFORM[targetPlatformKey].includes(name),
     ).map((name) => `!node_modules/@img/${name}/**`),
@@ -90,6 +108,22 @@ export function createDesktopNativePackagePrunePatterns(targetPlatformKey) {
 function normalizeAsarPath(path) {
   const normalized = path.trim().replaceAll("\\", "/");
   return normalized.startsWith("/") ? normalized : `/${normalized}`;
+}
+
+// Bugfix: the @transcribe-cpp platform packages are optionalDependencies of transcribe-cpp, so closure
+// collection treats every platform package as a runtime dependency. Non-target platform packages are
+// neither injected nor allowed in app.asar (enforced by files pruning and the violation checks); both the
+// dependency closure injection and the bundle verification must filter by target platform prefix.
+export function isTargetTranscribePlatformPackage(moduleName, targetPlatformKey) {
+  if (moduleName.startsWith("@transcribe-cpp/")) {
+    return moduleName.startsWith(`@transcribe-cpp/${targetPlatformKey}-`);
+  }
+  // koffi 3 ships one native package per optional @koromix/koffi-<os>-<arch> dependency; the
+  // post-injection filter must prune non-target ones exactly like @transcribe-cpp.
+  if (moduleName.startsWith("@koromix/koffi-")) {
+    return moduleName === `@koromix/koffi-${targetPlatformKey}`;
+  }
+  return true;
 }
 
 export function parseAsarListWithPackState(output) {
@@ -129,11 +163,11 @@ export function findDesktopNativePackageViolations(entries, targetPlatformKey) {
 
     const keyringMatch = /^\/node_modules\/(@napi-rs\/keyring-[a-z0-9-]+)(?:\/|$)/.exec(path);
     if (keyringMatch && keyringMatch[1] !== keyringPlatformPackage(targetPlatformKey)) {
-      violations.push(`keyring 包含非目标平台变体: ${keyringMatch[1]}`);
+      violations.push(`keyring contains a non-target platform variant: ${keyringMatch[1]}`);
       continue;
     }
 
-    // 裁剪规则漏网或收集器行为回退时，非目标平台的 @img/sharp 变体必须在这里 fail-closed。
+    // If a pruning rule leaks or the collector regresses, non-target @img/sharp variants must fail closed here.
     const sharpVariantMatch = /^\/node_modules\/@img\/(sharp-[a-z0-9-]+)(?:\/|$)/.exec(path);
     if (
       sharpVariantMatch &&
@@ -162,10 +196,58 @@ export function findDesktopNativePackageViolations(entries, targetPlatformKey) {
       continue;
     }
 
+    // Bugfix: symmetric with the files pruning rules — verify voice transcription ships only target
+    // platform native packages and koffi binaries, preventing @transcribe-cpp (up to 60MB per platform
+    // package) or koffi all-platform binaries from re-entering the installer.
+    const transcribePlatformPackageMatch = /^\/node_modules\/@transcribe-cpp\/([^/]+)/.exec(path);
+    if (
+      transcribePlatformPackageMatch &&
+      !transcribePlatformPackageMatch[1].startsWith(`${targetPlatformKey}-`)
+    ) {
+      violations.push(`transcribe-cpp contains non-target platform native package: ${path}`);
+      continue;
+    }
+
+    const koffiPlatformPackageMatch = /^\/node_modules\/@koromix\/(koffi-[^/]+)\//.exec(path);
+    if (
+      koffiPlatformPackageMatch &&
+      koffiPlatformPackageMatch[1] !== `koffi-${targetPlatformKey}`
+    ) {
+      violations.push(`koffi contains non-target platform binaries: ${path}`);
+      continue;
+    }
+
     if (isNativeRuntimeFile(path, targetPlatformKey) && packState !== "unpack") {
       violations.push(`native 文件仍作为 packed payload 留在 app.asar: ${path}`);
     }
   }
 
   return violations;
+}
+
+// Bugfix: afterPack injects runtime dependencies by copying each source package directory wholesale,
+// which bypasses the files pruning rules and pulls every @transcribe-cpp platform package and all koffi
+// platform binaries into app.asar. After injection, prune the staging directory to the same platform
+// boundary as createDesktopNativePackagePrunePatterns.
+export function removeNonTargetPlatformNativePackages({ nodeModulesDir, targetPlatformKey }) {
+  assertSupportedTargetPlatformKey(targetPlatformKey);
+
+  const transcribeScopeDir = resolve(nodeModulesDir, "@transcribe-cpp");
+  if (existsSync(transcribeScopeDir)) {
+    for (const entry of readdirSync(transcribeScopeDir)) {
+      if (!entry.startsWith(`${targetPlatformKey}-`)) {
+        rmSync(join(transcribeScopeDir, entry), { recursive: true, force: true });
+      }
+    }
+  }
+
+  const koromixScopeDir = resolve(nodeModulesDir, "@koromix");
+  if (existsSync(koromixScopeDir)) {
+    const targetKoffiPackage = `koffi-${targetPlatformKey}`;
+    for (const entry of readdirSync(koromixScopeDir)) {
+      if (entry.startsWith("koffi-") && entry !== targetKoffiPackage) {
+        rmSync(join(koromixScopeDir, entry), { recursive: true, force: true });
+      }
+    }
+  }
 }

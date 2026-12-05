@@ -46,7 +46,7 @@ export async function attachProcessToWindowsJobObject(
       try {
         api.close(job);
       } catch {
-        // 原生句柄关闭失败也不能阻断既有 taskkill 回退。
+// Failure to close the native handle must not block the existing taskkill fallback.
       }
     }
     return undefined;
@@ -75,7 +75,9 @@ async function loadWindowsJobObjectApi(): Promise<WindowsJobObjectApi | undefine
 async function createWindowsJobObjectApi(): Promise<WindowsJobObjectApi | undefined> {
   try {
     const koffiModule = await import("koffi");
-    const koffi = ("default" in koffiModule ? koffiModule.default : koffiModule) as typeof Koffi;
+    // koffi 3's module type declares internal helpers plus DefaultObject that the runtime CJS/ESM
+    // interop shape does not carry, so the interop cast goes through unknown on purpose.
+    const koffi = ("default" in koffiModule ? koffiModule.default : koffiModule) as unknown as typeof Koffi;
     const kernel32 = koffi.load("kernel32.dll");
     const handleType = koffi.pointer("HANDLE", koffi.opaque());
     const basicLimitInformation = koffi.struct("JOBOBJECT_BASIC_LIMIT_INFORMATION", {
@@ -194,7 +196,7 @@ async function createWindowsJobObjectApi(): Promise<WindowsJobObjectApi | undefi
       },
     } satisfies WindowsJobObjectApi;
   } catch {
-    // 原生模块或 Windows API 不可用时保持既有 taskkill 回退，不影响其他平台。
+    // If the native module or Windows API is unavailable, preserve the existing taskkill fallback without affecting other platforms.
     return undefined;
   }
 }

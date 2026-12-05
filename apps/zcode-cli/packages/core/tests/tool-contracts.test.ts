@@ -34,7 +34,7 @@ const DIRECT_BRANCH_EXPECTED_PROVIDER_TOOL_ORDER = [
   "Glob",
   "Grep",
   "Read",
-  // SendMessage、ToolSearch 在排序名单内，和名单内其他工具一起按名字排序。
+  // SendMessage and ToolSearch are in the sorted roster; they sort by name with the rest of it.
   "SendMessage",
   "Skill",
   "TaskOutput",
@@ -49,24 +49,26 @@ const DIRECT_BRANCH_EXPECTED_PROVIDER_TOOL_ORDER = [
   "ReadTopicResource",
   // "ReplyToChannel",
   "CreateWorkflow",
-  // 修订入口紧随 CreateWorkflow 注册（docs/dynamic-workflow/launch.md「The `AmendWorkflow` tool」）。
+  // The revision entry registers right after CreateWorkflow (docs/dynamic-workflow/launch.md "The `AmendWorkflow` tool").
   "AmendWorkflow",
   "SaveWorkflow",
   "EvalWorkflowSnippet",
-  // run 内省与定义清单四个工具都不进 SORTED_PROVIDER_TOOL_NAMES（与 CreateWorkflow 同规），
-  // 所以按注册序排在尾部。ResumeWorkflowRun 插在 GetWorkflowRun 之后（run 工具簇相邻）。
+  // The four run-introspection and definition-listing tools are not in
+  // SORTED_PROVIDER_TOOL_NAMES (same rule as CreateWorkflow), so they sit at the tail in
+  // registration order. ResumeWorkflowRun goes right after GetWorkflowRun (run tool cluster adjacent).
   "ListWorkflowRuns",
   "GetWorkflowRun",
   "ResumeWorkflowRun",
-  // 升级问答的主代理侧（apps/zcode-cli/packages/dynamic-workflow/docs/execution-engine.md）：同为无 gate 的主会话工具，
-  // 紧随 run 工具簇——它读的正是那些 run 上停驻的问题。
+  // Main-agent side of upgrade questions (apps/zcode-cli/packages/dynamic-workflow/docs/execution-engine.md):
+  // also a gate-less main-session tool, right after the run tool cluster — it reads exactly the
+  // questions parked on those runs.
   "ResolveWorkflowQuestion",
-  // 留白补全（docs/dynamic-workflow/launch.md「The `FillWorkflowHole` tool」）：alwaysAsk 门的主会话工具，
-  // 按注册序紧随 ResolveWorkflowQuestion。
+  // Hole filling (docs/dynamic-workflow/launch.md "The `FillWorkflowHole` tool"): an alwaysAsk-gated
+  // main-session tool, right after ResolveWorkflowQuestion in registration order.
   "FillWorkflowHole",
   "ListSavedWorkflows",
-  // 模型目录（docs/dynamic-workflow/launch.md）：同样不进 SORTED_PROVIDER_TOOL_NAMES，
-  // 所以按注册序排在定义清单之后。
+  // Model directory (docs/dynamic-workflow/launch.md): also not in SORTED_PROVIDER_TOOL_NAMES,
+  // so it follows the definition listing in registration order.
   "ListModels",
 ] as const;
 
@@ -167,7 +169,7 @@ describe("tool contract declarations", () => {
   });
 
   it("sorts MCP tools by the same rule whatever the process locale is", () => {
-    // 模拟默认语言为 da-DK 的进程：不带 locale 的比较按 da-DK，丹麦语把 "aa" 排在 "z" 之后。
+    // Simulate a process whose default locale is da-DK: a locale-less comparison follows da-DK, where Danish sorts "aa" after "z".
     const localeCompare = vi.spyOn(String.prototype, "localeCompare").mockImplementation(function (
       this: string,
       other: string,
@@ -298,7 +300,7 @@ describe("tool contract declarations", () => {
     const contract = registry.toContracts().find((tool) => tool.name === "SendMessage");
 
     expect(contract?.description).toBe(SOURCE_DERIVED_SEND_MESSAGE_DESCRIPTION);
-    // 不支持跨会话消息时的 schema：summary 可选，超长截断而不是拒绝。
+    // Schema when cross-session messaging is unsupported: summary optional, overlong values truncated rather than rejected.
     expect(getSchemaPath(contract?.inputSchema, ["required"])).toEqual(["to", "message"]);
     expect(getSchemaPath(contract?.inputSchema, ["additionalProperties"])).toBe(false);
     expect(getSchemaPath(contract?.inputSchema, ["properties", "to", "description"])).toBe(
@@ -318,7 +320,7 @@ describe("tool contract declarations", () => {
     expect(
       runtimeSchema?.parse({ to: "agent_1", summary: "s".repeat(250), message: "hi" }),
     ).toEqual({ to: "agent_1", summary: `${"s".repeat(199)}…`, message: "hi" });
-    // 200 个码元以内原样保留；截断不切断代理对：第 199 个码元是高位代理时一起去掉。
+    // Kept as-is within 200 code units; truncation does not split a surrogate pair: when unit 199 is a high surrogate, it is dropped too.
     expect(
       runtimeSchema?.parse({ to: "agent_1", summary: "s".repeat(200), message: "hi" }),
     ).toMatchObject({ summary: "s".repeat(200) });
@@ -329,9 +331,10 @@ describe("tool contract declarations", () => {
     expect(getSchemaPath(contract?.inputSchema, ["properties", "message", "description"])).toBe(
       "Plain text message content",
     );
-    // 只有空白的 message 立即判为输入错误：child 只收到 message，空白正文会被拒绝，
-    // 却在待发队列里回报 queued，永远送不到。检查在 validateInput，不在 runtime schema：
-    // runtime schema 失败会先返回 InputValidationError（docs/model-tool-call-validation.md）。provider schema 不变。
+    // A whitespace-only message is an immediate input error: the child receives only message, a
+    // blank body would be rejected there yet reported queued in the outbound queue, never
+    // arriving. The check lives in validateInput, not in the runtime schema:
+    // a runtime schema failure returns InputValidationError first (docs/model-tool-call-validation.md). The provider schema is unchanged.
     const blank = { to: "agent_1", summary: "s", message: " \n\t" };
     expect(runtimeSchema?.safeParse(blank).success).toBe(true);
     expect(sendMessageToolEntry.validateInput?.(blank, {})).toEqual({
@@ -414,7 +417,7 @@ describe("tool contract declarations", () => {
       }),
     );
 
-    // 输出文件不是 JSONL transcript，不写描述 transcript 的半句。
+    // The output file is not a JSONL transcript; the half-sentence describing the transcript is not written.
     expect(asyncContent).toBe(
       [
         "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)",
@@ -458,7 +461,7 @@ describe("tool contract declarations", () => {
       }),
     );
 
-    // 报告套上 hand-back 说明并逐行缩进两格；续写提示带 summary 参数（SendMessage 的 summary 可选，提示里仍建议带上）。
+    // The report gets the hand-back frame and two-space indentation per line; the follow-up prompt carries the summary parameter (SendMessage's summary is optional, the prompt still recommends including it).
     expect(completedContent).toBe(
       [
         SUBAGENT_HANDBACK_FRAME,
@@ -486,7 +489,7 @@ describe("tool contract declarations", () => {
         totalTokens: 11,
       }),
     );
-    // 每一行都缩进，报告里伪造的顶格行不会被当成框架行。
+    // Every line is indented, so a forged flush-left line in the report is not mistaken for a frame line.
     expect(multiline.split("\n").slice(0, 5)).toEqual([
       SUBAGENT_HANDBACK_FRAME,
       "  Line one",
@@ -665,7 +668,7 @@ describe("tool contract declarations", () => {
     expect(notification).toContain("<tool-use-id>toolu_123</tool-use-id>");
     expect(notification).toContain("<output-file>/tmp/agent_done/output.txt</output-file>");
     expect(notification).toContain("<status>completed</status>");
-    // 只转义 & < >，引号原样；summary 后固定跟一行 <note>。
+    // Only & < > are escaped, quotes stay as-is; a <note> line always follows summary.
     expect(notification).toContain(
       '<summary>Agent code-reviewer task "review diff" completed.</summary>\n<note>A task-notification fires each time this agent stops',
     );
@@ -857,13 +860,14 @@ describe("tool contract declarations", () => {
 
   it("keeps built-in tool input JSON schemas provider-compatible", () => {
     for (const entry of builtInTools) {
-      // Provider 只接收输入声明；输出 union 由本地 executor 校验，不能套用输入限制。
+      // The provider receives only the input declaration; the output union is validated by the local executor — input restrictions do not apply.
       const schemaIssues = findProviderSchemaIssues(
         entry.inputSchema,
         `${entry.metadata.name}.inputSchema`,
       );
 
-      expect(schemaIssues, entry.metadata.name).toEqual([]);
+      // Soft so one non-compliant tool does not hide issues in the tools after it.
+      expect.soft(schemaIssues, entry.metadata.name).toEqual([]);
     }
   });
 
@@ -1063,8 +1067,9 @@ describe("tool contract declarations", () => {
       subagent_type: "Explore",
     });
 
-    // 修复原因：历史会话可能诱导模型继续生成旧字段；字段可以留在 transcript，
-    // 但进入本次工具执行时必须被丢弃，不能覆盖当前 Agent profile。
+    // Fix reason: historical conversations may induce the model to keep generating old fields;
+    // the fields may stay in the transcript, but they must be dropped when entering this tool
+    // execution and must not override the current Agent profile.
     expect(parsed).toEqual({
       description: "Inspect runtime",
       prompt: "Find the model selection path.",

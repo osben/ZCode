@@ -17,10 +17,10 @@ import {
 } from "../../system-reminder/source.js";
 
 const INCOMING_MESSAGE_SOURCE = "incoming_message";
-// 空闲整批相邻两条通知块之间的分隔。
+// Separator between adjacent notification blocks in an idle full batch.
 const TASK_NOTIFICATION_BLOCK_SEPARATOR = "\n";
 
-/** 仅单次请求拥有的投影映射；不写入 canonical history 或 provider payload。 */
+/** Projection map owned only by a single request; not written to canonical history or provider payload. */
 export class ProviderEntryOrigins {
   private readonly origins = new WeakMap<RuntimeMessageEntry, readonly RuntimeMessageEntry[]>();
 
@@ -36,9 +36,10 @@ export class ProviderEntryOrigins {
   }
 
   /**
-   * 承载原始顺序中最后一条真实用户输入的投影条目位置；没有时为 -1。
-   * 修复原因：MCS 下 guide 并入 run 末尾的 system，可能排到之后的真实 prompt 后面；按投影位置
-   * 取最后一个带真实用户来源的条目会选中这条 system，prompt 里的图片失去媒体预算保护。
+   * Position of the projected entry carrying the last real user input in original order; -1 when absent.
+   * Bug cause: under MCS the guide merges into the system at the run's end, which may sort after
+   * a later real prompt; taking the last projected entry with a real-user source would select
+   * that system, and images in the prompt would lose media budget protection.
    */
   latestRealUserIndex(
     projected: readonly RuntimeMessageEntry[],
@@ -77,16 +78,17 @@ export function inputRoleOf(entry: RuntimeMessageEntry): InputPresentationRole |
 }
 
 /**
- * 投影后仍是 user 消息的输入（真实 prompt、child 任务、新轮通知）。
- * 只看投影后的 entry 本身：投影成 attachment 的中途消息与 MCS 降级块都不算。
- * 不看来源映射：user_steer 的来源是 real_user，投影成 attachment 后不是 prompt。
+ * Inputs that remain user messages after projection (real prompts, child tasks, new-turn
+ * notifications). Only the projected entry itself counts: mid-turn messages projected into
+ * attachments and MCS downgrade blocks do not. The source map is not consulted: a user_steer's
+ * source is real_user, but once projected into an attachment it is not a prompt.
  */
 export function isUserInputMessage(entry: RuntimeMessageEntry): boolean {
   if (isRuntimeAttachmentEntry(entry) || entry.message.role !== "user") return false;
-  // 带媒体的中途消息只能保留 user 消息形态，合并规则仍同 attachment。
+  // A mid-turn message with media can only keep its user message shape; merging rules stay the same as attachments.
   if (entry.metadata?.source === INCOMING_MESSAGE_SOURCE) return false;
-  // compact summary 是普通 user 消息，前一条 user 文本同样以换行结尾。
-  // 按 compactBoundary 判断，不按来源：summary 与旧的后台通知都用 legacy_synthetic。
+  // A compact summary is an ordinary user message; the previous user text likewise ends with a newline.
+  // Judge by compactBoundary, not by source: both the summary and old background notifications use legacy_synthetic.
   if (entry.metadata?.compactBoundary) return true;
   if (entry.metadata?.source === INTERRUPT_MARKER_SOURCE) return true;
   return isCanonicalRealUser(entry) || isPresentedInput(entry);
@@ -102,9 +104,10 @@ export function isRealUserPrompt(entry: RuntimeMessageEntry): boolean {
 }
 
 /**
- * 开启用户轮次的输入：历史里作为普通 user 消息的输入（真实 prompt、child 任务、新轮通知、
- * 中断标记、compact summary）。中途消息是附件，不算。
- * 提醒节奏计数与中途消息的冒泡边界都按它划分。
+ * Inputs that open a user turn: entries in history that are ordinary user messages (real
+ * prompts, child tasks, new-turn notifications, interruption markers, compact summaries).
+ * Mid-turn messages are attachments and do not count. Reminder cadence counting and the
+ * bubbling boundary for mid-turn messages are both divided by this.
  */
 export function isUserTurnInput(entry: RuntimeMessageEntry): boolean {
   return isUserInputMessage(entry) && !isMidTurnInput(entry);
@@ -125,10 +128,13 @@ export function projectIncomingMessageEntries(
       typeof content === "string"
         ? [content]
         : content.flatMap((block) => (block.type === "text" ? [block.text] : []));
-    // 新轮通知不经过 Attachment 包装；在同一投影边界补齐标签与转义，保持 user 身份和原始历史。
-    // 修复原因：空闲整批原来在这里按 <task-notification> 开头把连接字符串拆回各条，workflow 运行中
-    // 通知不以它开头，会被并进前一条的包装。现在整批每条通知存为一个文本块，这里逐块包装，
-    // 除最后一块外末尾一个 "\n"：与逐条 user 消息相邻合并后的 content 块相同，live 与冷恢复一致。
+    // New-turn notifications do not pass through Attachment wrapping; add labels and escaping at the same projection boundary while preserving user identity and original history.
+    // Bug cause: the idle full batch used to be split back into individual notifications here by
+    // the <task-notification> prefix; during a workflow run a notification does not start with it
+    // and would be merged into the previous entry's wrapping. The full batch now stores each
+    // notification as one text block, wrapped block by block here, with a trailing "\n" on all
+    // but the last — identical to the content blocks after adjacent per-notification user
+    // messages merge, matching live and cold restore.
     if (presentation === "task_notification" && media.length === 0 && textBlocks.length > 1) {
       const projected: RuntimeMessageEntry = {
         ...entry,
@@ -147,7 +153,7 @@ export function projectIncomingMessageEntries(
       return projected;
     }
     const body = textBlocks.join("\n");
-    // 单条通知与旧版本存成一个连接字符串的整批都只包装一次，与已发布版本相同。
+    // A single notification and old-version batches stored as one joined string are wrapped once, same as released versions.
     const text =
       presentation === "task_notification"
         ? wrapSystemReminderForSource(
@@ -158,13 +164,14 @@ export function projectIncomingMessageEntries(
             inHumanTurn:
               presentation === "task_notification_steer" && isInHumanTurn(entries, index),
           });
-    // 中途消息（含人类 guide）都走 attachment，MCS 下并入 run 的 system。
-    // 修复原因：人类 guide 曾在 MCS 下单独投影为 user 文本并移到 run 末尾，与其他中途消息、
-    // MCS 关和已发布版本都不同；guide 是轮内提示，按同一规则投影。
+    // Mid-turn messages (including human guides) all go through attachments and merge into the run's system under MCS.
+    // Bug cause: the human guide was once projected separately as user text under MCS and moved to the run's end,
+    // unlike every other mid-turn message, unlike MCS off, and unlike released versions; a guide
+    // is an in-turn hint and is projected by the same rule.
     const asAttachment = isMidTurnInputPresentation(presentation);
-    // 带图中途消息同样需要前缀与说明，否则模型会把它当作新的用户轮次。
-    // 文本块换行连接后只包装一次放在首块，媒体按原顺序在后。
-    // attachment 只能是字符串，这里保留 user 消息形态并在本处补齐包装。
+    // Mid-turn messages with images likewise need the prefix and explanation, or the model would read them as a new user turn.
+    // Text blocks are newline-joined, wrapped once and placed in the first block; media follow in original order.
+    // An attachment can only be a string, so keep the user message shape and add the wrapping here.
     const projected: RuntimeMessageEntry =
       media.length > 0
         ? {
@@ -196,8 +203,9 @@ export function projectIncomingMessageEntries(
   });
 }
 
-// 从通知往前找，跳过 attachment、system、提醒与其他中途消息；先遇到真实 prompt 即同一轮。
-// 遇到 assistant、tool result 或其他 user 消息（新轮通知、child 任务、compact 摘要等）即不是。
+// Search backwards from the notification, skipping attachments, system entries, reminders and
+// other mid-turn messages; the first real prompt found means the same turn. An assistant, tool
+// result, or other user message (new-turn notification, child task, compact summary) means not.
 function isInHumanTurn(entries: readonly RuntimeMessageEntry[], index: number): boolean {
   for (let cursor = index - 1; cursor >= 0; cursor--) {
     const entry = entries[cursor]!;

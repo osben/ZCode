@@ -3,6 +3,7 @@ import { platform as currentPlatform } from "node:process";
 import type { ExecutionResult } from "@zcode/contracts";
 import {
   getToolPathApi,
+  isPathOutsideParent,
   normalizeToolPathForComparison,
   type ToolPathApi,
   type ToolPathPlatform,
@@ -40,9 +41,10 @@ export function decideBashCwdPolicy(input: BashCwdPolicyInput): BashCwdPolicyDec
   if ((input.runtimeScope ?? "main") !== "main") return {};
 
   const boundary = normalizeCwdBoundaryInput(input);
-  // 修复原因：写回规范化后的物理路径时，symlink root、/private 别名或盘符大小写让同一目录
-  // 换了写法，环境公告按字符串比较，报出假的目录变化并多跑一次仓库检查。
-  // 规范化只用于判断边界；写回一律用 workspace root 的写法（加相对路径）。
+  // Root cause: writing back the normalized physical path let a symlink root, /private alias, or
+  // drive-letter case change how the same directory is spelled; the environment announcement
+  // compares strings, so it reported a phantom directory change and re-ran the repo check.
+  // Normalization is used for boundary detection only; writes always use the workspace root's spelling (plus the relative path).
   const containing = findContainingPair(boundary);
   if (containing) {
     const relativePath = boundary.pathApi.relative(
@@ -63,6 +65,38 @@ export function decideBashCwdPolicy(input: BashCwdPolicyInput): BashCwdPolicyDec
   };
 }
 
+export const BASH_CONCURRENT_CWD_CHANGE_SUFFIX =
+  "Shell cwd was not persisted because another command changed it concurrently";
+
+/**
+ * Compare-and-set guard for the cwd write-back. Scheduling admits calls into a parallel group from
+ * the model's input, but a PreToolUse hook may rewrite one of them into a directory change; if a
+ * sibling that started from the old cwd finished last, its write-back would undo that change.
+ * Only write back while the session cwd still equals the cwd this command started from.
+ */
+export function guardBashCwdWriteBack(
+  decision: BashCwdPolicyDecision,
+  input: {
+    startWorkingDirectory: string;
+    currentWorkingDirectory: string | undefined;
+    platform?: ToolPathPlatform;
+  },
+): BashCwdPolicyDecision {
+  if (!decision.nextWorkingDirectory || input.currentWorkingDirectory === undefined) {
+    return decision;
+  }
+  if (input.currentWorkingDirectory === input.startWorkingDirectory) return decision;
+  const isWindows = (input.platform ?? currentPlatform) === "win32";
+  const changedOwnCwd =
+    comparableCwd(decision.nextWorkingDirectory, isWindows) !==
+    comparableCwd(input.startWorkingDirectory, isWindows);
+  return changedOwnCwd ? { stderrSuffix: BASH_CONCURRENT_CWD_CHANGE_SUFFIX } : {};
+}
+
+function comparableCwd(value: string, isWindows: boolean): string {
+  return realpathCwdBoundary(value, isWindows) ?? normalizeCwdBoundary(value, isWindows);
+}
+
 export function appendBashCwdStderrSuffix(stderr: string, suffix: string | undefined): string {
   if (!suffix) return stderr;
   const stderrWithoutTrailingNewlines = stderr.replace(/[\r\n]+$/, "");
@@ -77,8 +111,8 @@ function normalizeCwdBoundaryInput(input: BashCwdPolicyInput): NormalizedCwdBoun
   const resolvedCwd = normalizeCwdBoundary(input.resolvedCwd ?? "", isWindows);
   const workspaceRoot = normalizeCwdBoundary(input.workspaceRoot, isWindows);
   const equivalentPairs = [{ resolvedCwd, workspaceRoot }];
-  // cwd 捕获使用 pwd -P/realpath 得到物理路径；session root 可能是 symlink。
-  // 统一收集等价边界后再判断，避免把项目内物理路径误判成离开项目。
+  // CWD capture uses pwd -P/realpath to get the physical path; the session root may be a symlink.
+  // Collect equivalent boundaries before checking so a physical path inside the project is not mistaken for an outside path.
   const realResolvedCwd = realpathCwdBoundary(input.resolvedCwd ?? "", isWindows);
   const realWorkspaceRoot = realpathCwdBoundary(input.workspaceRoot, isWindows);
 
@@ -103,13 +137,6 @@ function isInsideOrSamePath(child: string, parent: string, pathApi: ToolPathApi)
   return relativePath === "" || !isPathOutsideParent(relativePath, pathApi);
 }
 
-function isPathOutsideParent(relativePath: string, pathApi: ToolPathApi): boolean {
-  return (
-    relativePath === ".." ||
-    relativePath.startsWith(`..${pathApi.sep}`) ||
-    pathApi.isAbsolute(relativePath)
-  );
-}
 
 function normalizeCwdBoundary(value: string, isWindows: boolean): string {
   let normalized = normalizeToolPathForComparison(value, isWindows ? "win32" : "linux");

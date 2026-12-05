@@ -8,7 +8,9 @@ import {
   goForward,
   isAutomationsNavEntry,
   isPluginStoreNavEntry,
+  isTaskNavEntry,
   type AutomationsNavigationTab,
+  type WorkspaceNavEntry,
 } from "@/lib/taskNavigationHistory.js";
 import { shouldBlockTaskSelectionDuringModelRestart } from "@/lib/taskSwitchGuard.js";
 import { logger } from "@/logger.js";
@@ -22,6 +24,7 @@ import {
   setTaskQueryCacheUnreadOverlay,
   useTaskQueryCacheStore,
 } from "@/store/taskQueryCacheStore.js";
+import { useOptionalProjectDirectory } from "@/project-sidebar/index.js";
 import { getRemoteWorkspaceSession } from "@/store/remoteWorkspaceSessionStore.js";
 import { useTabStoreApi } from "@/store/TabStoreProvider.js";
 import { isWorkspaceTab } from "@/store/tabStore.js";
@@ -32,6 +35,10 @@ import {
 } from "@/store/zcodeSessionStoreNavigation.js";
 import { ensureTaskNavigationWorkspace } from "@/app-shell/taskNavigationWorkspace.js";
 import { selectWorkbenchSession } from "@/v4/workbenchSessionPlacement.js";
+
+// Replay purges a task entry only when the project directory owner reports it as deleted.
+// A query-cache or visible-list miss is not deletion: such a task stays navigable and handleSelectTask opens it.
+const NO_KNOWN_DELETED_TASKS = (): boolean => false;
 
 export interface AutomationsNavigationTarget {
   workspacePath: string;
@@ -59,15 +66,17 @@ export function useWorkspaceTaskNavigation({
   onNavigateToAutomations?: (target: AutomationsNavigationTarget) => void;
   onNavigateToPluginStore?: (target: Omit<AutomationsNavigationTarget, "automationId">) => void;
 }) {
-  // 跨 workspace 选择会先同步切换 tab，但本次 React render 捕获的 ambient
-  // services 仍可能属于旧 remote attachment。local 目标必须固定从 window base attachment
-  // 发起，再由 Host Controller 路由，不能把本地路径送进旧 remote scope。
+  // Cross-workspace selection switches tabs synchronously, but ambient services captured by this React render may still belong to the old remote attachment.
+  // A local target must start from the window's base attachment and be routed by the Host Controller; do not send a local path into the old remote scope.
   const baseServices = useBaseWorkspaceServices();
   const tabStoreApi = useTabStoreApi();
   const setActiveTaskId = useZCodeSessionStore((s) => s.setActiveTaskId);
   const taskNavHistory = useZCodeSessionStore((s) => s.taskNavHistory);
   const taskNavPushAutomations = useZCodeSessionStore((s) => s.taskNavPushAutomations);
   const taskNavPushPluginStore = useZCodeSessionStore((s) => s.taskNavPushPluginStore);
+  // Read at command time through the owner; no tombstone copy lives in the session store.
+  const isTaskKnownDeleted =
+    useOptionalProjectDirectory()?.isTaskKnownDeleted ?? NO_KNOWN_DELETED_TASKS;
   const navigationVersion = useRef(0);
   useEffect(() => {
     const subscription = onTaskNavigationCommitted(() => {
@@ -95,9 +104,9 @@ export function useWorkspaceTaskNavigation({
           targetWorkspaceState.modelSwitchStage,
         )
       ) {
-        // 模型供应商切换触发 runtime 重建时，当前 provider-workspace 的 task handle 会被短暂回收。
-        // 若此时切到其他 task，会并发触发 resumeTask 与重建流程，容易把切换失败误判成任务恢复失败。
-        // 这里在 task 切换入口统一拦截，等重建完成后再允许切换，避免 UI 进入 notReady/error 的假失败态。
+        // When switching model providers triggers runtime reconstruction, the current provider-workspace task handle is briefly reclaimed.
+        // Switching to another task at this point would start resumeTask and reconstruction concurrently, making a failed switch look like a failed task restore.
+        // Intercept task switching here and allow it again after reconstruction, preventing the UI from entering a false notReady/error state.
         logger.info(
           `[App] 模型运行时重建中，忽略 task 切换 workspace=${targetWorkspacePath} taskId=${taskId} stage=${targetWorkspaceState.modelSwitchStage}`,
         );
@@ -105,11 +114,11 @@ export function useWorkspaceTaskNavigation({
         return;
       }
 
-      // 远程 workspace 的未读清理不能再只靠 workspacePath 反查 session。
-      // 当同一窗口里存在相同路径的多个 remote tab 时，路径映射会命中旧 session，
-      // 导致“点开这个任务”却把已读状态写到另一条远端连接上。
-      // 这里先激活目标 tab，再从当前激活 tab 上读取更精确的 remoteSessionId。
-      // 全局搜索可返回尚未打开的目录；仅 activate 会失败并把用户留在原任务。
+      // Do not use workspacePath alone to look up a session when clearing unread state for a remote workspace.
+      // If multiple remote tabs in the same window share a path, the path map may select an old session,
+      // causing "open this task" to mark another remote connection as read.
+      // Activate the target tab first, then read the more precise remoteSessionId from the active tab.
+      // Global search can return a directory not yet opened; a bare activate would fail and leave the user on the original task.
       const workspaceResult = ensureTaskNavigationWorkspace({
         workspacePath: targetWorkspacePath,
         workspaceIdentity: targetWorkspaceIdentityHint,
@@ -151,10 +160,10 @@ export function useWorkspaceTaskNavigation({
       const taskEntityKey = buildTaskEntityKey(targetTask);
       const cachedTaskMeta = useTaskQueryCacheStore.getState().taskMetaByEntityKey[taskEntityKey];
       const previousUnreadAt = cachedTaskMeta?.unreadAt;
-      // 「任务」时间线由 Window Controller 直接提供行数据，不会像项目列表一样
-      // 把后台创建的 task 写入 query cache。点击事务若只查 cache，会把已显示蓝点的行误判为已读。
-      // 被点击行是本次用户实际看到的快照，优先用它的 unreadAt 做 compare-and-clear；
-      // 未传行快照的旧入口继续回退 query cache，保持兼容。
+      // The task timeline receives rows directly from Window Controller, unlike project lists that write background-created tasks to query cache.
+      // If the click transaction checks only the cache, a row with a visible unread dot may be incorrectly treated as read.
+      // Prefer unreadAt from the clicked row—the snapshot the user actually saw—for compare-and-clear;
+      // older entry points without a row snapshot continue to fall back to query cache for compatibility.
       const expectedUnreadAt =
         typeof selectedRowUnreadAt === "number" ? selectedRowUnreadAt : previousUnreadAt;
       const shouldClearUnread = typeof expectedUnreadAt === "number";
@@ -167,13 +176,12 @@ export function useWorkspaceTaskNavigation({
       );
 
       if (shouldClearUnread) {
-        // unread 之前只在 useTaskRestore 的 resumeTask 后持久化清除。
-        // 当用户再次点击当前 task 时，不会重新走 restore，磁盘里的 unreadAt 就会残留，
-        // 表现成“已经点开看过了，但重启 app 后又回到未读”。
-        // 这里把显式选择 task 也视为已读入口，保证同一条 task 重复进入时也能清掉持久化未读状态。
-        // v4 任务行已由 query cache 渲染，只更新旧 Zustand unread map
-        // 不会让蓝点重渲染。先对精确 entity key 加字段级 overlay，服务端回包
-        // 后再 reconcile；期间的旧 membership 刷新也不能把蓝点写回来。
+        // Unread state was previously cleared persistently only after resumeTask in useTaskRestore.
+        // Clicking the current task again does not run restore, leaving unreadAt on disk and making the task appear unread after app restart.
+        // Treat explicit task selection as a read entry point too, so selecting the same task repeatedly clears persisted unread state.
+        // V4 task rows are rendered from query cache, so updating only the old Zustand unread map does not rerender the dot.
+        // First add a field-level overlay for the exact entity key, then reconcile after the server response;
+        // stale membership refreshes during that time must not restore the unread dot.
         setTaskQueryCacheUnreadOverlay(targetTask, undefined);
         const targetServices = resolvedRemoteSessionId
           ? (getRemoteWorkspaceSession(resolvedRemoteSessionId)?.services ?? null)
@@ -181,8 +189,8 @@ export function useWorkspaceTaskNavigation({
             ? null
             : baseServices;
         if (!targetServices) {
-          // 远程 workspace 断开时不能按相同 workspacePath 回退到
-          // 其他 remote session 或本地 base services，否则会把另一个工作区的未读状态清掉。
+          // If a remote workspace disconnects, do not fall back by matching workspacePath to
+          // another remote session or local base services; that could clear unread state for a different workspace.
           rollbackTaskQueryCacheUnread(targetTask, previousUnreadAt);
           logger.warn(
             `[App] 选择 task 时跳过未读持久化，远程 workspace 未连接 workspace=${targetWorkspacePath} taskId=${taskId}`,
@@ -210,10 +218,10 @@ export function useWorkspaceTaskNavigation({
         }
       }
 
-      // slashCommands 是 workspace identity 级目录，不是 task projection。
-      // 选择已有 task 时先清空的话，随后却只有 conversation projection 恢复，
-      // composer 读取的 workspace 目录永远得不到回填。这里保留同一 identity 桶；
-      // 冷恢复确实为空时由 workspace catalog 水合独立补齐。
+      // slashCommands is a workspace-identity catalog, not a task projection.
+      // If cleared while selecting an existing task, only the conversation projection is restored afterward,
+      // so the workspace catalog read by Composer never gets repopulated. Keep the same identity bucket here;
+      // workspace catalog hydration fills it independently when cold recovery is truly empty.
       setActiveTaskId(targetWorkspacePath, taskId, targetWorkspaceIdentity);
       onNavigateToTask?.();
     },
@@ -223,9 +231,9 @@ export function useWorkspaceTaskNavigation({
   const handleOpenAutomations = useCallback(
     (automationId?: string, automationTab?: AutomationsNavigationTab) => {
       const normalizedAutomationId = automationId?.trim() || undefined;
-      // Automations 过去只切换 WorkspaceShellLayout 的本地视图，完全绕过
-      // 浏览器式导航历史，导致顶部前进/后退无法返回或恢复该页面。这里把它作为
-      // workspace 身份隔离的正式导航目标入栈；历史回放只消费条目，不会再次入栈。
+      // Automations previously changed only the local view in WorkspaceShellLayout, bypassing
+      // browser-style navigation history so the top back/forward controls could not revisit or restore the page. Add it as an official navigation target
+      // scoped by workspace identity; history replay consumes the entry without pushing it again.
       taskNavPushAutomations(
         workspaceAbsPath,
         workspaceIdentity,
@@ -287,6 +295,14 @@ export function useWorkspaceTaskNavigation({
             else onNavigateToPluginStore?.(entry);
             return;
           }
+          // Fork: a task the project directory reports as deleted is purged like a missing Host row.
+          if (isTaskNavEntry(entry) && isTaskKnownDeleted(entry)) {
+            history = {
+              entries: history.entries.filter((_, index) => index !== next.history.cursor),
+              cursor: history.cursor - (next.history.cursor < history.cursor ? 1 : 0),
+            };
+            continue;
+          }
           const targetTab = tabStoreApi
             .getState()
             .tabs.find(
@@ -307,8 +323,8 @@ export function useWorkspaceTaskNavigation({
               ? undefined
               : baseServices;
           if (!services) throw new Error("Navigation target is disconnected");
-          // 侧栏已迁到项目树，旧缓存未命中不代表删除；只信 Host 索引的明确空结果。
-          // 查询期间不移动真实游标，新选择、草稿或连接换代会使迟到结果失效。
+          // The sidebar moved to the project tree, so an old cache miss does not mean deletion; only trust an explicit empty result from the Host index.
+          // The real cursor does not move during the query; a new selection, draft or connection generation invalidates a late result.
           const meta = await services.zcodeTaskService.getTaskMeta({
             workspacePath: entry.workspacePath,
             workspaceIdentity: entry.workspaceIdentity,
@@ -320,7 +336,7 @@ export function useWorkspaceTaskNavigation({
           )
             return;
           if (!meta) {
-            // 只删除本次查询的精确条目，保持当前位置；批量删除重复 task 会跳过相邻目标。
+            // Remove only the exact entry from this query and keep the current position; deleting every duplicate task would skip neighboring targets.
             history = {
               entries: history.entries.filter((_, index) => index !== next.history.cursor),
               cursor: history.cursor - (next.history.cursor < history.cursor ? 1 : 0),
@@ -348,7 +364,7 @@ export function useWorkspaceTaskNavigation({
             },
           });
           if (!workspace.accepted) throw new Error("Navigation target is disconnected");
-          // 与侧栏选择共用工作台 owner，避免只改 shell activeTaskId 而分屏仍显示原会话。
+          // Share the workbench owner with sidebar selection so only the shell activeTaskId does not change while the split view still shows the old session.
           if (!isWebRemoteControl)
             selectWorkbenchSession(
               origin.activeTaskId
@@ -395,6 +411,7 @@ export function useWorkspaceTaskNavigation({
       baseServices,
       handleSelectTask,
       intl,
+      isTaskKnownDeleted,
       isWebRemoteControl,
       onNavigateToAutomations,
       onNavigateToPluginStore,

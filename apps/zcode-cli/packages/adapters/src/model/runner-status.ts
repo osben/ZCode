@@ -17,8 +17,8 @@ import {
   resolveModelApiCallObservation,
 } from "@zcode/contracts";
 import { UNBOUNDED_RETRY_MAX_ATTEMPTS } from "./retry-budget.js";
-// 请求归因 header 一族住在 runner-attribution.ts（max-lines 拆分）；公开面仍从本文件导出，
-// 既有 importer 不必改路径。
+// Request attribution headers live in runner-attribution.ts (split to satisfy max-lines);
+// this file still exports the public API so existing importers do not need to change paths.
 import { resolveModelRequestSessionType } from "./runner-attribution.js";
 import type { AiSdkModelTextRequest, ResolvedAiSdkModel } from "./runner-runtime.js";
 import type { ModelRequestObservationSource } from "./request-security.js";
@@ -44,7 +44,7 @@ export interface ModelStatusContext {
   providerId: ResolvedAiSdkModel["providerId"];
   modelId: ResolvedAiSdkModel["modelId"];
   modelRequestSessionType: ModelRequestSessionTypeValue;
-  /** 本会话已用能力标签；重试沿用同一份（与 session type 一样不随 attempt 变化）。 */
+  /** Capability flags already used by this session; retries reuse the same set (like session type, unchanged across attempts). */
   modelRequestSessionFeatures?: readonly ModelRequestSessionFeature[];
   baseURL?: string;
   providerKind?: string;
@@ -128,8 +128,8 @@ export function createAttemptStatusContext(
 
   return {
     ...statusContext,
-    // adapter retry 会发起新的物理 provider 请求；
-    // 复用首轮 requestId 会让上游日志和 retry-after 诊断串错请求。
+    // An adapter retry makes a new physical provider request. Reusing the first requestId would
+    // associate upstream logs and retry-after diagnostics with the wrong request.
     requestId: crypto.randomUUID(),
   };
 }
@@ -155,8 +155,9 @@ function initialReasoningObservation(
 }
 
 /**
- * 准入等待两端的状态事件：`admitAttempt` 的 `tryAcquire` 未命中即 `queued`，拿到票即
- * `admitted`（带排队时长）。此时还没有票据，所以不经 ticket 投递——治理器不需要这两条。
+ * Status events for both sides of admission waiting: `queued` when `admitAttempt`'s `tryAcquire`
+ * misses, then `admitted` (with queue duration) when a ticket is granted. There is no ticket yet,
+ * so these events are not sent through the ticket; the governor does not need them.
  */
 export function admissionWaitPublishers(
   statusContext: ModelStatusContext,
@@ -195,8 +196,9 @@ export async function publishModelStatus(
   event: ModelNetworkStatusEvent,
   options: {
     /**
-     * 本次尝试的准入票据：它是该尝试专属的
-     * 状态事件汇，治理器从这里读结果。与 request/telemetry sink 同一条投递纪律（失败只告警）。
+     * Admission ticket for this attempt: it collects status events specific to the attempt, and the
+     * governor reads the result from it. It follows the same delivery rule as the request/telemetry
+     * sinks (failures only warn).
      */
     admissionTicket?: ModelStatusSink;
     requestObservations?: ModelRequestObservationSource;
@@ -248,9 +250,9 @@ export async function publishModelStatus(
 }
 
 /**
- * attempt 终态前，把 signer 暂存的签名观测按 requestId 取出并只发给进程级 Telemetry Sink。
- * 必须先于终态事件投递：recorder 收到终态后会释放该 attempt 的 span writer。
- * 本地日志已在 fetch 层即时写入，这里不重复记录。
+ * Before the attempt reaches a terminal state, take the signer's buffered signature observations by requestId and send them only to the process-level Telemetry Sink.
+ * Publish them before the terminal event: the recorder releases this attempt's span writer when it receives the terminal event.
+ * Local logs were already written immediately at the fetch layer, so do not record them again here.
  */
 async function publishRequestObservations(
   event: ModelNetworkStatusEvent,
@@ -285,8 +287,8 @@ async function publishRequestObservations(
 }
 
 /**
- * Provider 流式里程碑只发给进程级 Telemetry Sink，不写 SessionEvent。
- * requestStatusSink 属于对话产品状态，不能被纯观测事件污染。
+ * Provider streaming milestones go only to the process-level Telemetry Sink, not SessionEvent.
+ * requestStatusSink represents conversation product state and must not be polluted by observational events.
  */
 export async function publishModelTelemetryMilestone(
   event: Extract<
@@ -322,7 +324,8 @@ export function modelStatusContextToLogContext(
     attempt,
     baseURL: statusContext.baseURL,
     maxAttempts: statusContext.maxAttempts,
-    // maxAttempts 为 0 表示无上限：maxRetries 同样以 0 表达，而不是 max(0, -1) 巧合得到的 0。
+    // maxAttempts = 0 means unbounded. Express maxRetries as 0 as well, rather than relying on
+    // max(0, -1) to happen to produce 0.
     maxRetries:
       statusContext.maxAttempts === UNBOUNDED_RETRY_MAX_ATTEMPTS
         ? UNBOUNDED_RETRY_MAX_ATTEMPTS
@@ -347,7 +350,7 @@ function modelStatusLogContext(event: ModelNetworkStatusEvent): Record<string, u
 }
 
 function logStatusEvent(event: ModelNetworkStatusEvent, logger?: Logger): void {
-  // 只保留每个 attempt 的边界；旧 first_content 接受空 block start，不能用于本地首有效内容。
+  // Keep only per-attempt boundaries; the old first_content accepted an empty block start and cannot be used for local first meaningful content.
   if (event.querySource === "main_turn" || event.querySource === "compact") {
     const names: Partial<Record<ModelNetworkStatusEvent["type"], string>> = {
       model_request_queued: "queued",
@@ -453,12 +456,12 @@ function logStatusEvent(event: ModelNetworkStatusEvent, logger?: Logger): void {
       return;
 
     case "model_request_observation":
-      // fetch 层已即时写入本地日志，这里只负责 telemetry 投递。
+      // The fetch layer already wrote local logs immediately; this only publishes telemetry.
       return;
   }
 }
 
-/** 本地生产诊断只保留关联和耗时，不把请求 URL、Header 或正文写进日志。 */
+/** Local production diagnostics keep only correlation and timing; request URLs, headers, and bodies never go into logs. */
 export function logLocalModelMilestone(
   logger: Logger | undefined,
   context: ModelStatusContext | ModelNetworkStatusEvent,
@@ -480,6 +483,6 @@ export function logLocalModelMilestone(
       ...fields,
     });
   } catch {
-    /* 诊断不能中断流或重试。 */
+    /* Diagnostics must not interrupt the stream or retries. */
   }
 }

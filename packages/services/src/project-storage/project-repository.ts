@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, isAbsolute, relative } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -12,6 +11,8 @@ import {
 import type {
   AutoArchiveInput,
   ProjectDirectories,
+  ReserveCreatedTaskInput,
+  ReserveCreatedTaskResult,
   ProjectRepositoryContract,
   ProjectTask,
   ProjectTaskRef,
@@ -30,8 +31,20 @@ import {
   assertRemoteProjectRoots,
   assertRemoteTaskDirectories,
 } from "#src/project-storage/remote-policy.js";
+import { claimForkedTask } from "#src/project-storage/project-repository-fork.js";
+import {
+  executionDirectoriesSchema,
+  readProjects,
+  readTask,
+  requireProject,
+  resolveDirectories,
+} from "#src/project-storage/project-repository-rows.js";
 
-const executionDirectoriesSchema = z.array(z.string().min(1)).max(256);
+// Reservation placeholder signature: reserveCreatedTask (this file) is the only writer that leaves created_at 0, cli_created_at NULL and
+// the column default meta_json '{}' together. Reads hide such rows until applyCliFacts writes facts (taskIndexRepo imports this predicate),
+// and discardCreatedTaskReservation may delete only rows that still match it, so CLI-admitted rows are never removed.
+export const RESERVATION_PLACEHOLDER_SQL =
+  "(cli_created_at IS NULL AND created_at = 0 AND meta_json = '{}')";
 
 function transaction<T>(db: DatabaseSync, body: () => T, write = true): T {
   db.exec(write ? "BEGIN IMMEDIATE" : "BEGIN");
@@ -45,41 +58,14 @@ function transaction<T>(db: DatabaseSync, body: () => T, write = true): T {
   }
 }
 
-function readProjects(db: DatabaseSync, includeDeleted = true): VirtualProject[] {
-  const roots = db
-    .prepare(
-      "SELECT project_id,root_path,position,is_primary FROM project_roots ORDER BY position,root_path",
-    )
-    .all();
-  return db
-    .prepare(
-      `SELECT * FROM projects ${includeDeleted ? "" : "WHERE deleted=0"} ORDER BY position,project_id`,
-    )
-    .all()
-    .map((row) => ({
-      id: String(row.project_id),
-      hostId: String(row.host_id),
-      name: String(row.name),
-      nameOverridden: row.name_overridden === 1,
-      position: Number(row.position),
-      pinned: row.pinned === 1,
-      deleted: row.deleted === 1,
-      createdAt: Number(row.created_at),
-      updatedAt: Number(row.updated_at),
-      roots: roots
-        .filter((root) => root.project_id === row.project_id)
-        .map((root) => ({
-          rootPath: String(root.root_path),
-          position: Number(root.position),
-          isPrimary: root.is_primary === 1,
-        })),
-    }));
-}
-
-function requireProject(db: DatabaseSync, id: string): VirtualProject {
-  const project = readProjects(db).find((entry) => entry.id === id);
-  if (!project) throw new Error("project.not-found");
-  return project;
+// searchable_text holds every task's full-text body. The tree never reads it, but SELECT * made
+// this synchronous Host query sort that body through a temp B-tree, stalling the Host event loop
+// on every navigation. Keep the remaining columns dynamic so older table shapes still load.
+function taskTreeColumns(db: DatabaseSync): string {
+  return (db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[])
+    .filter(({ name }) => name !== "searchable_text")
+    .map(({ name }) => `"${name.replaceAll('"', '""')}"`)
+    .join(",");
 }
 
 function tableExists(db: DatabaseSync, name: string): boolean {
@@ -89,8 +75,8 @@ function tableExists(db: DatabaseSync, name: string): boolean {
 }
 
 /**
- * worktree 任务的放置：workspace 是项目，cwd 位于受管 worktree 内（docs/git/worktree.md §6.6.1）。
- * 只允许本地、有项目归属、cwd 在 worktree 根内的组合；其他组合说明调用方装配错误，直接拒绝。
+ * Placement of a worktree task: the workspace is the project, and the cwd lies inside the managed worktree (docs/git/worktree.md §6.6.1).
+ * Only local tasks with a project owner and a cwd inside the worktree root are allowed; any other combination is a caller assembly error and is rejected.
  */
 function resolveWorktreePlacement(input: {
   task: { workspaceIdentity?: string };
@@ -108,67 +94,11 @@ function resolveWorktreePlacement(input: {
   return { cwd: input.cwd, worktreeRoot: input.worktreeRoot };
 }
 
-function readTask(db: DatabaseSync, task: ProjectTaskRef) {
-  return db
-    .prepare("SELECT * FROM tasks WHERE workspace_key=? AND task_id=?")
-    .get(resolveWorkspaceKey(task), task.taskId);
-}
-
-function resolveDirectories(
-  db: DatabaseSync,
-  task: ProjectTaskRef,
-  ownerHostId = "local",
-): ProjectDirectories {
-  const row = readTask(db, task);
-  // 旧远端影子行仍可能保留；行与项目一致不代表当前 Host 有权加载其目录。
-  if (row && row.host_id !== ownerHostId)
-    throw hostMismatch("owner", task, {
-      rowHostId: row.host_id,
-      ownerHostId,
-      projectId: row.project_id,
-    });
-  // root_path 是 cwd；worktree 任务的 workspace 是 workspace_path（项目主目录），两者分开返回，
-  // 导航等调用方打开的是 workspace，执行目录只给需要 cwd 的调用方（§6.6.1）。
-  const cwd = row ? String(row.root_path) : task.workspacePath;
-  const workspacePath =
-    row && typeof row.worktree_root === "string" ? String(row.workspace_path) : cwd;
-  const project = row?.project_id ? requireProject(db, String(row.project_id)) : null;
-  if (project && row?.host_id !== project.hostId)
-    throw hostMismatch("project", task, {
-      rowHostId: row?.host_id,
-      ownerHostId,
-      projectId: project.id,
-      projectHostId: project.hostId,
-    });
-  assertRemoteTaskDirectories(
-    ownerHostId,
-    project,
-    cwd,
-    typeof row?.execution_directories === "string"
-      ? executionDirectoriesSchema.parse(JSON.parse(row.execution_directories))
-      : [],
-  );
-  return {
-    workspacePath,
-    ...(workspacePath !== cwd ? { cwd } : {}),
-    ...(typeof row?.workspace_identity === "string"
-      ? { workspaceIdentity: row.workspace_identity }
-      : task.workspaceIdentity
-        ? { workspaceIdentity: task.workspaceIdentity }
-        : {}),
-    projectId: project?.id ?? null,
-    additionalDirectories:
-      typeof row?.execution_directories === "string"
-        ? executionDirectoriesSchema.parse(JSON.parse(row.execution_directories))
-        : (project?.roots.map((root) => root.rootPath).filter((path) => path !== cwd) ?? []),
-  };
-}
-
 function readTasks(db: DatabaseSync): ProjectTask[] {
-  // 迁移后的旧后端行也有 CLI 时间；沿用列表的 provider 边界，避免展示 Controller 无法操作的会话。
+  // Migrated legacy backend rows also carry CLI timestamps; keep the list's provider boundary so sessions the Controller cannot operate are not shown.
   return db
     .prepare(
-      "SELECT * FROM tasks WHERE provider=? AND deleted=0 AND coalesce(cli_deleted,0)=0 AND cli_created_at IS NOT NULL ORDER BY cli_updated_at DESC,task_id",
+      `SELECT ${taskTreeColumns(db)} FROM tasks WHERE provider=? AND deleted=0 AND coalesce(cli_deleted,0)=0 AND cli_created_at IS NOT NULL ORDER BY cli_updated_at DESC,task_id`,
     )
     .all(ZCODE_AGENT_PROVIDER)
     .map((row) => {
@@ -177,8 +107,8 @@ function readTasks(db: DatabaseSync): ProjectTask[] {
         ...meta,
         taskId: String(row.task_id),
         traceId: meta.traceId ?? generateTraceId(String(row.task_id)),
-        // workspacePath 是任务所属 workspace；worktree 任务的 cwd 另由 cwd 给出
-        // （docs/git/worktree.md §6.6.1）。普通任务两列相同，行为不变。
+        // workspacePath is the task's owning workspace; a worktree task's cwd is given separately
+        // (docs/git/worktree.md §6.6.1). For ordinary tasks both columns are equal and behaviour is unchanged.
         workspacePath: String(row.workspace_path),
         ...(typeof row.worktree_root === "string" ? { worktreeRoot: row.worktree_root } : {}),
         ...(row.root_path && row.root_path !== row.workspace_path
@@ -221,8 +151,8 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
       const active = new Set(
         input.activeTasks.map((task) => JSON.stringify([resolveWorkspaceKey(task), task.taskId])),
       );
-      // 2026-09-15 裁决：纯按 CLI 最后活动时间归档，不再看 last_outcome 与未读；
-      // 只有置顶和 syncer 观察到的运行中会话除外。旧判据把 error / 无结果的老会话永远留在列表里。
+      // 2026-09-15 decision: archive purely by last CLI activity time, no longer looking at last_outcome or unread state;
+      // only pinned tasks and running sessions observed by the syncer are excluded. The old criterion kept old error or no-result sessions in the list forever.
       const candidates = this.db
         .prepare(`SELECT workspace_key,workspace_path,workspace_identity,task_id FROM tasks
         WHERE archived=0 AND pinned=0 AND deleted=0 AND coalesce(cli_deleted,0)=0
@@ -297,17 +227,19 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
       const roots = [...new Set(input.roots ?? old?.roots.map((root) => root.rootPath) ?? [])];
       assertRemoteProjectRoots(this.ownerHostId, roots, old);
       if (input.reuseExistingRoot) {
+        // Open-directory intent is only defined for a single local root that does not target an existing project.
+        // Opening a directory used to create only a workspace, leaving the draft without a project. The lookup and the create
+        // must run in one write transaction so concurrent right-click opens from several windows cannot create duplicate projects.
+        // Reuse does not change the existing name, roots, or order.
         if (hostId !== "local" || old || roots.length !== 1)
           throw new Error("project.invalid-directory-open");
-        // 系统打开目录曾只建立 workspace，导致草稿没有项目；查找和创建必须在同一
-        // 写事务内完成，避免多窗口并发右键创建重复项目。复用不改已有名称、roots 或排序。
         const existing = this.db
-          .prepare(`
-          SELECT p.project_id FROM projects p JOIN project_roots r ON r.project_id=p.project_id
+          .prepare(
+            `SELECT p.project_id FROM projects p JOIN project_roots r ON r.project_id=p.project_id
           WHERE p.host_id=? AND p.deleted=0 AND r.root_path=?
-          ORDER BY r.is_primary DESC,p.position,p.project_id LIMIT 1
-        `)
-          .get(hostId, roots[0]!);
+          ORDER BY r.is_primary DESC,p.position,p.project_id LIMIT 1`,
+          )
+          .get(hostId, roots[0]!) as { project_id: string } | undefined;
         if (existing) return requireProject(this.db, String(existing.project_id));
       }
       if (
@@ -342,7 +274,7 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
       )
         name = `${baseName} (${suffix})`;
       const now = Date.now();
-      // 原先用 max(position)+1 导致新建项目落在末尾；同一 Host 写事务内取最小值减一，保留已有顺序。
+      // max(position)+1 used to put new projects at the end; within the same Host write transaction take the minimum minus one, keeping the existing order.
       this.db
         .prepare(`INSERT INTO projects(project_id,host_id,name,name_overridden,position,pinned,pinned_at,created_at,updated_at)
         VALUES(?,?,?,?,(SELECT coalesce(min(position),1)-1 FROM projects WHERE host_id=?),?,?,?,?)
@@ -426,7 +358,7 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
 
   purgeTasks(tasks: readonly ProjectTaskRef[]): void {
     const host = this.ownerHostId ?? "local";
-    // 分组准入表只在新版本库里存在；旧库或测试库缺表时没有可删的行。
+    // The task-group admission table exists only in newer databases; on older or test databases without it there are no rows to delete.
     const admissions = tableExists(this.db, "task_group_admissions");
     transaction(this.db, () => {
       for (const task of tasks) {
@@ -463,7 +395,8 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
     return transaction(this.db, () => {
       const project = readProjects(this.db).find((entry) => entry.id === id);
       if (!project?.deleted || project.hostId !== (this.ownerHostId ?? "local")) return false;
-      // 被保留的运行中会话、定时与闲时定义仍指向它时保持软删除：删掉会让它们指向不存在的项目。
+      // While retained running sessions and scheduled or off-peak definitions still point at it, keep the project soft-deleted:
+      // deleting it would leave them pointing at a missing project.
       const referenced = ["tasks", "automations", "off_peak_tasks"].some(
         (table) =>
           this.db.prepare(`SELECT 1 FROM ${table} WHERE project_id=? LIMIT 1`).get(id) !==
@@ -478,8 +411,8 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
 
   hasProjectWorkspace(workspace: { workspacePath: string; workspaceIdentity?: string }): boolean {
     const host = this.ownerHostId ?? "local";
-    // 默认任务迁移会清空任务归属，但保留已软删项目的 roots；只有活跃 root 能单独证明归属。
-    // 用户删除项目后保留的任务仍由下方 project_id 判定，不能被重新划进共享池。
+    // The default-task migration clears task ownership but keeps the roots of soft-deleted projects; only an active root can prove ownership on its own.
+    // Tasks kept after the user deletes a project are still decided by the project_id check below and must not be moved back into the shared pool.
     return Boolean(
       this.db
         .prepare(`SELECT 1 FROM project_roots r JOIN projects p ON p.project_id=r.project_id
@@ -497,7 +430,7 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
       if (!task) throw new Error("project.task-not-found");
       if (project.hostId !== (this.ownerHostId ?? "local") || task.host_id !== project.hostId)
         throw new Error("project.cross-host-move");
-      // worktree 任务的 cwd 在受管根目录下，移动会把 worktree 路径变成别的项目的 root（§7.1）。
+      // The cwd of a worktree task sits under the managed root; moving it would turn the worktree path into another project's root (§7.1).
       if (typeof task.worktree_root === "string")
         throw new Error("project.worktree-task-immovable");
       assertRemoteTaskDirectories(this.ownerHostId, project, String(task.root_path));
@@ -540,8 +473,8 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
   findCreationReceipts(
     input: Parameters<ProjectRepositoryContract["findCreationReceipts"]>[0],
   ): Array<{ sessionId: string; directories: ProjectDirectories }> {
-    // Bug 根因：原查询带 workspace_key，App 控制重试时按项目当前主目录查，主目录变了就查不到首次回执，
-    // 只好按新目录重新预留并发往错误的 owner。commandId 已在调用者命名空间内唯一，按命令查即可。
+    // Root cause: the original query was scoped by workspace_key, so an App-control retry looked up by the project's current main directory; once that changed, the first receipt was not found,
+    // the retry re-reserved under the new directory and was sent to the wrong owner. The commandId is already unique within the caller's namespace, so looking up by command is enough.
     return transaction(
       this.db,
       () =>
@@ -589,8 +522,8 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
       const directories = resolveDirectories(this.db, parentRef, this.ownerHostId);
       if (directories.workspacePath !== input.task.workspacePath)
         throw new Error("project.cwd-not-in-roots");
-      // ACK 先到时也必须沿用首次事实摄入的父行继承规则，否则子任务丢失 worktree 标记，
-      // 导航会误用 cwd 作为 workspace，删除占用检查也会漏掉这个子任务。
+      // When the ACK arrives first, the parent row's inheritance rule from the first fact ingestion must still apply; otherwise the child loses its worktree marker,
+      // navigation would use the cwd as the workspace, and the delete occupancy check would miss this child.
       const inherited = readInheritedWorktreePlacement(this.db, {
         workspaceKey: resolveWorkspaceKey(input.task),
         hostId: String(parent.host_id),
@@ -610,7 +543,7 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
           parentHostId: parent.host_id,
         });
       if (!existing) {
-        // fork 正文先由 CLI 提交；Host 在 ACK 对 UI 可见之前持久化父任务归属，避免立即打开时空归属。
+        // The CLI commits the fork body first; the Host persists the parent's ownership before the ACK is visible to the UI, so an immediate open never sees empty ownership.
         this.db
           .prepare(`INSERT INTO tasks(workspace_key,workspace_path,workspace_identity,task_id,created_at,updated_at,
           host_id,root_path,project_id,handoff_pending,execution_directories,forked_from_task_id,worktree_root)
@@ -633,7 +566,7 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
         existing.project_id == null &&
         (Number(existing.handoff_pending) & OWNERSHIP_DECIDED) === 0
       ) {
-        // sessions-index 可能先于 ACK 到达；只补同父链的缺失远端归属，重放不能覆盖用户移动。
+        // The sessions-index row may arrive before the ACK; only fill a missing remote owner on the same parent chain, and replays must not overwrite a user move.
         this.db
           .prepare(`UPDATE tasks SET project_id=?,handoff_pending=handoff_pending | ?
           WHERE workspace_key=? AND task_id=? AND project_id IS NULL AND (handoff_pending & ${OWNERSHIP_DECIDED})=0`)
@@ -648,15 +581,20 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
     });
   }
 
-  reserveCreatedTask(
-    input: Parameters<ProjectRepositoryContract["reserveCreatedTask"]>[0],
-  ): ProjectDirectories & { taskId: string } {
+  reserveCreatedTask<T extends ReserveCreatedTaskInput>(rawInput: T): ReserveCreatedTaskResult<T> {
+    // A const copy keeps the parentTaskId narrowing visible inside the transaction closure below.
+    const input: ReserveCreatedTaskInput = rawInput;
     if ("parentTaskId" in input)
-      return { ...this.reserveForkedTask(input), taskId: input.task.taskId };
+      return {
+        ...this.reserveForkedTask(input),
+        taskId: input.task.taskId,
+      } as ReserveCreatedTaskResult<T>;
     return transaction(this.db, () => {
       const key = resolveWorkspaceKey(input.task);
       const host = ensureHost(this.db, key, this.ownerHostId);
       if (host !== (this.ownerHostId ?? "local")) throw new Error("project.cross-host-move");
+      if (input.forkOf)
+        return claimForkedTask(this.db, this.ownerHostId, input.task, input.forkOf, key, host);
       const command = input.creationCommand;
       const receipt = command
         ? this.db
@@ -673,7 +611,7 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
         if (!readTask(this.db, { ...input.task, taskId }))
           throw new Error("project.creation-task-missing");
       } else if (taskId === undefined && command) {
-        // 3.16 的旧命令可能已落库；哈希只用于精确查旧行，绝不分配新的 session_ ID。
+        // A command from 3.16 may already be persisted; the hash is used only to look up that exact legacy row and never allocates a new session_ ID.
         const legacyId = `session_${createHash("sha256")
           .update(JSON.stringify([key, command.clientId, command.commandId]))
           .digest("hex")
@@ -682,9 +620,9 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
       }
       const task = { ...input.task, taskId: taskId ?? `sess_${randomUUID()}` };
       const placement = resolveWorktreePlacement(input);
-      // Bug 原因：App Control 分叉曾在这里按 workspace 写子任务行，之后 CLI 事实到达时行已有归属，
-      // 首次上报的继承被跳过，worktree 中分叉出的子任务 cwd 被记成项目主目录，删除闸门也放行它。
-      // 两个首次写入点共用同一个继承函数（§3.6）。
+      // Root cause: App-control fork used to write the child row here by workspace; when the CLI fact arrived later the row already had an owner,
+      // so the inheritance from the first report was skipped, the worktree fork's child cwd was recorded as the project main directory, and the delete gate let it through.
+      // Both first-write points share one inheritance function (§3.6).
       const inherited =
         !placement && input.forkedFromTaskId
           ? readInheritedWorktreePlacement(this.db, {
@@ -711,7 +649,7 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
           )
             throw new Error("project.cwd-not-in-roots");
         }
-        // 创建归属必须先于 CLI 首发；空事实不是假会话，列表只读取已有 CLI 事实的行。
+        // The creation owner must be recorded before the CLI's first dispatch. An empty-fact row is not a fake session; the list reads only rows that have CLI facts.
         this.db
           .prepare(`INSERT INTO tasks(workspace_key,workspace_path,workspace_identity,task_id,created_at,updated_at,host_id,root_path,project_id,handoff_pending,execution_directories,worktree_root)
           VALUES(?,?,?,?,0,0,?,?,?,?,?,?)`)
@@ -731,7 +669,7 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
           );
       }
       const directories = resolveDirectories(this.db, task, this.ownerHostId);
-      // 旧客户端重试发生在 CLI 去重之前；同事务记录首次分配，避免产生额外任务预留。
+      // Legacy client retries happen before CLI deduplication; record the first allocation in the same transaction so a retry does not create an extra reservation.
       if (command && !receipt) {
         this.db
           .prepare(
@@ -740,6 +678,22 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
           .run(key, command.clientId, command.commandId, task.taskId);
       }
       return { ...directories, taskId: task.taskId };
+    }) as ReserveCreatedTaskResult<T>;
+  }
+
+  /**
+   * Deletes a reservation placeholder whose create was abandoned before the CLI admitted it (prewarm discarded, create rejected by the
+   * CLI). Only the exact placeholder signature is removed; a row with CLI facts or any other writer's row is left untouched, and a
+   * missing row is a no-op. Returns whether a row was removed.
+   */
+  discardCreatedTaskReservation(input: { task: ProjectTaskRef }): boolean {
+    return transaction(this.db, () => {
+      const result = this.db
+        .prepare(
+          `DELETE FROM tasks WHERE workspace_key=? AND task_id=? AND host_id=? AND ${RESERVATION_PLACEHOLDER_SQL}`,
+        )
+        .run(resolveWorkspaceKey(input.task), input.task.taskId, this.ownerHostId ?? "local");
+      return Number(result.changes) > 0;
     });
   }
 
@@ -751,8 +705,8 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
   releaseReservedTask(
     input: Parameters<ProjectRepositoryContract["releaseReservedTask"]>[0],
   ): "released" | "absent" | "kept" {
-    // 修复原因：曾只返回"是否删除了行"，行不存在（从未预留或已撤销过）与"行已有 CLI 事实"都返回
-    // false，调用方把前者误判为会话已存在。三种结果分开返回，只有 kept 表示真实任务。
+    // Fix: this used to return only whether a row was deleted, so a missing row (never reserved or already revoked) and a row with CLI facts both returned
+    // false, and callers misjudged the former as an existing session. The three outcomes are now distinct; only kept means a real task.
     return transaction(this.db, () => {
       const key = resolveWorkspaceKey(input.task);
       const row = readTask(this.db, input.task);
@@ -762,7 +716,7 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
         this.db
           .prepare("DELETE FROM tasks WHERE workspace_key=? AND task_id=?")
           .run(key, input.task.taskId);
-      // 创建回执随预留一起撤销，避免回执指向不存在的行，让同一命令以后报 creation-task-missing。
+      // The creation receipt is revoked together with the reservation so it cannot point at a missing row and make the same command report creation-task-missing later.
       this.db
         .prepare("DELETE FROM session_creation_commands WHERE workspace_key=? AND session_id=?")
         .run(key, input.task.taskId);
@@ -773,8 +727,8 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
   listTasksByWorktree(
     input: Parameters<ProjectRepositoryContract["listTasksByWorktree"]>[0],
   ): ReturnType<ProjectRepositoryContract["listTasksByWorktree"]> {
-    // 精确匹配 worktree_root（部分索引 idx_tasks_host_worktree）；包含尚无 CLI 事实的预留行，
-    // 删除检查必须把正在创建的任务也算作"使用中"。
+    // Exact match on worktree_root (partial index idx_tasks_host_worktree); includes reservation rows without CLI facts yet,
+    // because the delete check must also count a task still being created as in use.
     return this.db
       .prepare(
         "SELECT task_id,workspace_path,workspace_identity,project_id,cli_title,title,archived FROM tasks WHERE host_id=? AND worktree_root=? AND deleted=0 AND coalesce(cli_deleted,0)=0 ORDER BY cli_updated_at DESC,task_id",
@@ -791,4 +745,16 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
         archived: Number(row.archived) === 1,
       }));
   }
+}
+
+/**
+ * Startup-only sweep of abandoned placeholders for the local owner (specs/first-submission-lifecycle.md, "Placeholder startup sweep").
+ * The caller holds the write transaction and calls this before any Host opens the index; it is a plain exact-signature DELETE scoped to
+ * host `local`, the same scope discardCreatedTaskReservation uses. Returns the number of rows removed.
+ */
+export function sweepAbandonedReservations(db: DatabaseSync, hostId = "local"): number {
+  const result = db
+    .prepare(`DELETE FROM tasks WHERE host_id=? AND ${RESERVATION_PLACEHOLDER_SQL}`)
+    .run(hostId);
+  return Number(result.changes);
 }

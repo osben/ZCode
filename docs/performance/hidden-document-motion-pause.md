@@ -1,24 +1,17 @@
-# 页面可见性与 CSS 动画
+# Page visibility and CSS animations
 
-2026-11-03：撤销页面进入后台时全局禁用 CSS 动画和过渡的策略。
+2026-11-03: the policy of globally disabling CSS animations and transitions while the page is in the background is revoked.
 
-- 删除桌面和 Web（含手机 `/remote`）入口的可见性动画监听、共享工具及导出。
-- 删除 `html[data-document-hidden]` 下对所有元素及伪元素的动画和过渡覆盖。
-- `animation: none` / `transition: none` 会取消动画，回前台后可能重建动画，
-  干扰组件生命周期。用户已反馈明显副作用，本次直接删除全局策略，不增加恢复逻辑。
-- 组件自身的可见性处理、减少动态效果偏好和浏览器后台节流保持原有行为。
+- Removed the visibility animation listener, the shared utility and its exports at the desktop and Web (including mobile `/remote`) entries.
+- Removed the animation and transition override on all elements and pseudo-elements under `html[data-document-hidden]`.
+- `animation: none` / `transition: none` cancels animations, and they may be rebuilt when the page returns to the foreground, which interferes with component lifecycles. Users reported clear side effects, so the global policy is deleted outright and no restore logic is added.
+- Component-level visibility handling, the reduced-motion preference and browser background throttling keep their existing behavior.
 
 ```text
-visible → hidden → visible
-             └─ 浏览器管理调度；组件管理动画；App 不全局覆盖动画样式
+visible -> hidden -> visible
+             `- the browser manages scheduling; components manage animation; the App does not override animation styles globally
 ```
 
-验收通过：macOS Electron 启动页、390px Web 登录页，真实隐藏与恢复，覆盖深浅主题。
-入口层 CSS 探针的元素与伪元素动画均保留原对象，无取消事件，过渡声明保留；
-旧构建同场景出现 3 次动画取消及对象重建。运行记录：
-`desktop-e2e-20261103120018850-p11234-98dc3116b27be36f`（2 项通过）。
-未覆盖完整业务界面、Windows/Linux 原生窗口、手机实机及后台内存压测。
+Acceptance passed: macOS Electron start page and the 390px Web login page, real hide and restore, in light and dark themes. The entry-level CSS probe kept the original objects for element and pseudo-element animations, with no cancel events and the transition declarations kept; the old build in the same scenario showed 3 animation cancels and object rebuilds. Run record: `desktop-e2e-20261103120018850-p11234-98dc3116b27be36f` (2 items passed). Not covered: the full business UI, Windows/Linux native windows, real mobile devices and background memory stress.
 
-原策略用于缓解后台动画持有已卸载 DOM 的问题。2026-09-29 历史压测记录中，
-隐藏时 GC 后有 235,382 个 DOM 节点，恢复可见 1 秒后降至 45,297。
-这不是当前基线的测量；撤销策略不代表该内存问题已解决，后续应按具体组件复测。
+The original policy was meant to mitigate background animations holding unmounted DOM. In the historical stress record of 2026-09-29, 235,382 DOM nodes remained after GC while hidden and dropped to 45,297 one second after becoming visible. That is not a measurement of the current baseline; revoking the policy does not mean that memory issue is solved, and later work should retest per concrete component.

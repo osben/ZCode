@@ -1,4 +1,4 @@
-/* oxlint-disable eslint(max-lines) -- WSL backend 同时承载探测、路径解析、兼容 UNC 与可取消流式上传。 */
+/* oxlint-disable eslint(max-lines) -- The WSL backend handles probing, path resolution, UNC compatibility, and cancellable streaming uploads. */
 import { spawn, execFile } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { access, copyFile, mkdir, readFile, stat } from "node:fs/promises";
@@ -51,9 +51,11 @@ export interface ResolvedWSLIdentity {
 const WSL_COMMAND = "wsl.exe";
 const WSL_EXEC_MAX_BUFFER = 8 * 1024 * 1024;
 const WSL_IDENTITY_SENTINEL = "__ZCODE_WSL_IDENTITY__";
-// Bug 原因：身份探测曾用 `bash -lc` 并按行解析；profile 里的 echo 先于身份输出，被当成
-// distro/user 写进设备 Profile，此后每次连接都报“未找到名为 … 的 WSL distro”。身份只依赖
-// WSL 注入的 $WSL_DISTRO_NAME、id 与 $HOME，不需要登录环境；哨兵隔开 wsl.exe 或 shell 的其余输出。
+// Bug cause: identity probing used to run `bash -lc` and parse by line; an echo in the profile
+// printed before the identity output and was recorded as distro/user in the device Profile, so
+// every later connection reported "WSL distro named … not found". The identity depends only on
+// WSL-injected $WSL_DISTRO_NAME, id, and $HOME — no login environment needed; the sentinel
+// separates the identity from the rest of wsl.exe or shell output.
 const WSL_IDENTITY_COMMAND_ARGS = [
   "bash",
   "--noprofile",
@@ -98,12 +100,15 @@ export function buildWslArgs(
     args.push("-u", userName);
   }
 
-  // Bug 原因：wsl.exe 不带 --exec 时会把 `--` 之后的原始命令行整段交给用户默认 shell 以 `-c` 执行，
-  // 而 Node 为含空格/引号的参数加的是双引号，外层 shell 会先展开 `"$var"`、`$(...)`，
-  // 再把剩余内容交给内层 `bash -lc`。局部变量（如 Source Server tar preflight 的 `$tar_tool`）
-  // 因此被提前展开成空串，远端输出 `tar=` 且退出码 0，被误判为「远端缺少 tar」。
-  // --exec 让 wsl.exe 按 CommandLineToArgvW 解析 argv 后直接 exec，argv 与 Node 的引号规则互逆，
-  // 命令字节原样到达 bash；登录环境仍由这里显式的 `bash -lc` 提供。
+  // Bug cause: without --exec, wsl.exe hands the raw command line after `--` to the user's
+  // default shell as `-c`, while Node quotes arguments containing spaces/quotes in double
+  // quotes, so the outer shell first expands `"$var"` and `$(...)` before passing the rest to
+  // the inner `bash -lc`. Local variables (such as `$tar_tool` in the Source Server tar
+  // preflight) were expanded to empty strings early; the remote printed `tar=` with exit code 0
+  // and was misjudged as "remote missing tar". --exec makes wsl.exe parse argv with
+  // CommandLineToArgvW and exec directly; its rules are the inverse of Node's quoting, so the
+  // command bytes reach bash verbatim. The login environment is still provided by the explicit
+  // `bash -lc` here.
   args.push("--exec", ...commandArgs);
   return args;
 }
@@ -121,7 +126,7 @@ async function accessAnyPath(paths: string[]): Promise<string | null> {
       await access(path);
       return path;
     } catch {
-      // 继续尝试下一个候选路径。
+      // Continue with the next candidate path.
     }
   }
 
@@ -135,7 +140,7 @@ async function copyFileToAnyPath(sourcePath: string, targetPaths: string[]): Pro
       await copyFile(sourcePath, targetPath);
       return true;
     } catch {
-      // WSL 1 / 某些 Windows 版本可能不支持当前 UNC 前缀，继续回退。
+      // WSL 1 and some Windows versions may not support this UNC prefix; try the next fallback.
     }
   }
 
@@ -192,14 +197,14 @@ export class WSLBackend implements IRemoteBackend {
     }
     const parsedProxyUrl = new URL(normalizedProxyUrl);
     if (!isLoopbackProxyHostname(parsedProxyUrl.hostname)) {
-      // 非 loopback 代理本来就是远端可解析地址；保留用户输入，避免无意义的 URL 规范化。
+      // A non-loopback proxy is already resolvable remotely; preserve the user's input instead of normalizing the URL unnecessarily.
       return proxyUrl;
     }
 
     await this.ensureAvailable();
     const localProbe = await this.probeProxyPort(normalizedProxyUrl);
     if (localProbe === true) {
-      // mirrored networking 或代理已监听 WSL loopback，不能替换成另一个地址。
+      // With mirrored networking or a proxy listening on WSL loopback, do not replace it with another address.
       return normalizedProxyUrl;
     }
 
@@ -214,7 +219,7 @@ export class WSLBackend implements IRemoteBackend {
       const gatewayProbe = await this.probeProxyPort(gatewayProxyUrl);
       return gatewayProbe === true ? gatewayProxyUrl : normalizedProxyUrl;
     } catch {
-      // 代理解析只是运行时增强；失败时保留用户原值，让 Agent 自己返回可诊断的网络错误。
+      // Proxy resolution is a runtime enhancement. On failure, preserve the user's value so the Agent can return a diagnosable network error.
       return normalizedProxyUrl;
     }
   }
@@ -243,9 +248,9 @@ export class WSLBackend implements IRemoteBackend {
       }
     }
 
-    // WSL 1 或默认 distro 名称解析失败时，UNC 路径可能不可用。
-    // 如果这里直接报错，remote deploy 会彻底失效；回退到 `cat > file` 的流式写入，
-    // 至少能保证 server/node/pty 仍可上传，只是速度慢一些。
+    // UNC paths may be unavailable on WSL 1 or when the default distro name cannot be resolved. Failing
+    // here would prevent remote deployment entirely; fall back to streaming through `cat > file` so
+    // server/node/pty can still be uploaded, though more slowly.
     const parentDir = posix.dirname(resolvedRemotePath);
     const command = `mkdir -p ${quotePosixShellArg(parentDir)} && cat > ${quotePosixShellArg(resolvedRemotePath)}`;
     const stream = await this.exec(command);
@@ -350,8 +355,9 @@ export class WSLBackend implements IRemoteBackend {
     this.assertNotDisposed();
     await this.ensureAvailable();
     const resolvedInfo = await this.resolveInfo();
-    // 入口门禁之后的 discovery/identity await 允许 dispose barrier 插入并完成；
-    // resolved info 命中缓存时，旧 continuation 会在 barrier 后继续 spawn。最终创建 child 前必须再校验。
+    // Awaiting discovery/identity after the entry gate allows the dispose barrier to run. If resolved
+    // info hits the cache, an old continuation could continue spawning after the barrier. Recheck before
+    // creating the child process.
     this.assertNotDisposed();
 
     return new Promise((resolve, reject) => {
@@ -385,7 +391,8 @@ export class WSLBackend implements IRemoteBackend {
           onClose.fire(code);
         };
 
-        // 被信号终止时 code 为 null，不能当作成功，见 resolveRemoteExitCode。
+        // code is null when killed by a signal and must not count as success; see
+        // resolveRemoteExitCode.
         child.on("exit", (code, signal) => {
           fireOnce(resolveRemoteExitCode(code, signal));
         });
@@ -457,8 +464,9 @@ export class WSLBackend implements IRemoteBackend {
     const graceTimeoutMs = Math.max(options?.graceTimeoutMs ?? 300, 0);
     const killWaitTimeoutMs = Math.max(options?.killWaitTimeoutMs ?? 250, 0);
     const children = Array.from(this.ownedChildren.entries());
-    // WSL 过去不记录自己 spawn 的 wsl.exe，Host 被强杀时只能寄希望于管道 EOF。
-    // 先同步关闭本 backend 子进程 stdin；宽限期后也只 kill 这些已证明归属的 child，绝不 terminate distro。
+    // WSL previously did not track its spawned wsl.exe processes, so a force-killed Host could only rely
+    // on pipe EOF. Close this backend child process's stdin synchronously first; after the grace period,
+    // kill only children known to belong to this backend and never terminate the distro.
     for (const [child] of children) {
       this.endOwnedChildInput(child);
     }
@@ -508,7 +516,7 @@ export class WSLBackend implements IRemoteBackend {
     try {
       child.stdin.end();
     } catch {
-      // stdin 已异常关闭时继续进入本 child 的 kill fallback。
+      // If stdin is already closed unexpectedly, continue to this child process's kill fallback.
     }
   }
 
@@ -559,7 +567,8 @@ export class WSLBackend implements IRemoteBackend {
       const [reportedDistroName = "", actualUserName = "", ...homeLines] = identityLines.slice(
         sentinelIndex + 1,
       );
-      // distro 以 wsl -l 列表为准；只有列表不可用时才采用 distro 内上报的名称。
+      // The wsl -l listing is authoritative for the distro; the name reported inside the
+      // distro is used only when the listing is unavailable.
       const listedDistroName = distros.find(
         (distro) =>
           distro.name.localeCompare(reportedDistroName.trim(), undefined, {
@@ -585,8 +594,9 @@ export class WSLBackend implements IRemoteBackend {
       };
     })();
     this.resolvedInfoPromise = resolving;
-    // 失败不缓存：wsl.exe 启动中、distro 暂不可用等失败要允许下一次调用重新探测，
-    // 否则长生命周期 backend 会一直复用同一个失败结果。
+    // Failures are not cached: errors such as wsl.exe still starting or a temporarily
+    // unavailable distro must let the next call probe again; otherwise a long-lived backend
+    // would keep reusing the same failed result.
     resolving.catch(() => {
       if (this.resolvedInfoPromise === resolving) {
         this.resolvedInfoPromise = null;
@@ -696,7 +706,6 @@ export class WSLBackend implements IRemoteBackend {
         (error, stdout, stderr) => {
           const stdoutBuffer = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout ?? "");
           const stderrBuffer = Buffer.isBuffer(stderr) ? stderr : Buffer.from(stderr ?? "");
-
           if (error) {
             reject(createWslExecError(error, stdoutBuffer, stderrBuffer));
             return;

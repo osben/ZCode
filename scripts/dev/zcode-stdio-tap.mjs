@@ -124,6 +124,11 @@ function createRecorder({ childPid, stream, workspaceKey }) {
         params: "<redacted>",
       };
       raw = JSON.stringify(parsed.message);
+    } else if (meta.method === "interaction/requestOfficialMcpAuthHeaders") {
+      // The request holds no secret and stays readable; its reply carries the identity headers (the JWT), so the reply
+      // is found by request id and redacted below. The forwarded bytes are untouched.
+      const replyDirection = direction === "agent-to-app" ? "app-to-agent" : "agent-to-app";
+      credentialReplies.add(`${replyDirection}:${typeof meta.id}:${meta.id}`);
     } else if (!meta.method && credentialReplies.delete(replyKey)) {
       parsed.message = { jsonrpc: message.jsonrpc, id: meta.id, result: "<redacted>" };
       raw = JSON.stringify(parsed.message);

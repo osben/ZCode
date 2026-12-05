@@ -35,6 +35,9 @@ import {
 } from "@/settings/automationConfirmDialogPresentation.js";
 import { SourceServerBoundaryDialogContent } from "@/remote/SourceServerBoundaryDialogContent.js";
 
+const CONFIRM_DIALOG_OWN_ENTER_SELECTOR =
+  'button,input,textarea,select,[role="checkbox"],[contenteditable="true"]';
+
 export function ConfirmDialogHost() {
   const { intl } = useZCodeIntl();
   const theme = useZCodeStoreWithDefault<Theme>((state) => state.theme, "system");
@@ -69,13 +72,13 @@ export function ConfirmDialogHost() {
     request: typeof displayedRequest;
     checked: boolean;
   }>({ request: undefined, checked: false });
-  // 勾选只属于本次请求，关闭后再次打开不能沿用上次的风险确认。
-  const checkboxChecked =
-    checkboxSelection.request === displayedRequest && checkboxSelection.checked;
   const open = Boolean(pendingRequest);
   const isAutomationConfirmation = displayedRequest?.presentation === "automation-confirmation";
   const isSourceServerBoundary = displayedRequest?.presentation === "source-server-boundary";
   const isYoloConfirmation = displayedRequest?.presentation === "yolo-confirmation";
+  // The checkbox state belongs to this request only; reopening the dialog later must not reuse the previous acknowledgement.
+  const checkboxChecked =
+    checkboxSelection.request === displayedRequest && checkboxSelection.checked;
   const isUpdateConfirmation = displayedRequest?.presentation === "update-confirmation";
   const confirmLabel =
     displayedRequest?.confirmLabel ?? intl.formatMessage({ id: "common.confirm" });
@@ -101,6 +104,9 @@ export function ConfirmDialogHost() {
   }, [settleConfirmation]);
 
   useEffect(() => {
+    // The YOLO presentation must not reuse the global Enter auto-confirm: Enter follows the focused button,
+    // and the confirm button stays disabled until the risk checkbox is checked (extends fork guard
+    // ui-accidental-action-guards #1 to this presentation).
     if (!open || destructive || isYoloConfirmation) {
       return;
     }
@@ -110,11 +116,11 @@ export function ConfirmDialogHost() {
         return;
       }
 
-      // 复选框及代码操作保留按钮的键盘语义，避免复制 JSON 的 Enter 同时提交信任。
+      // Checkboxes and code actions keep the keyboard semantics of their buttons, so Enter while copying JSON does not also submit the trust confirmation.
       if (
         (displayedRequest?.checkbox || displayedRequest?.codeBlock) &&
         event.target instanceof HTMLElement &&
-        event.target.closest("button,input")
+        event.target.closest(CONFIRM_DIALOG_OWN_ENTER_SELECTOR)
       )
         return;
       // 二次确认场景下如果不接 Enter，键盘用户会只能切到按钮再触发，
@@ -186,7 +192,7 @@ export function ConfirmDialogHost() {
             />
             <span>{intl.formatMessage({ id: "mode.yoloConfirmation.acknowledgement" })}</span>
           </label>
-          {/* 手机沿用切换账号弹窗的等宽触控按钮；桌面保留紧凑、按内容宽度的操作区。 */}
+          {/* Mobile reuses the equal-width touch buttons of the account-switching dialog; desktop keeps a compact, content-width action row. */}
           <AlertDialogFooter className="grid grid-cols-2 gap-3 sm:flex sm:gap-2">
             <AlertDialogCancel
               ref={cancelRef}

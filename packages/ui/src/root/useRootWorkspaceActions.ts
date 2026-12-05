@@ -50,7 +50,87 @@ import {
   persistV4ComposerDraft,
   readV4ComposerDraft,
   V4_DRAFT_SCOPE_ROOT,
+  type ComposerScope,
 } from "@/v4/composer/composerDraftStore.js";
+
+/** 目录快照只取恢复判定需要的字段，避免 Root 依赖完整侧栏投影。 */
+export interface ProjectDirectorySnapshot {
+  loading: boolean;
+  error: string | null;
+  projects: readonly { id: string }[];
+}
+
+/**
+ * 返回一个等待目录首次落定的 awaitable。
+ * 目录已加载时立即 resolve；否则等待 loading 变为 false 的那次提交，不设超时。
+ */
+export function useSettledProjectDirectory(
+  directory: ProjectDirectorySnapshot | null,
+): () => Promise<ProjectDirectorySnapshot | null> {
+  const latestRef = useRef(directory);
+  const waitersRef = useRef(new Set<(snapshot: ProjectDirectorySnapshot | null) => void>());
+  useLayoutEffect(() => {
+    latestRef.current = directory;
+    if (!directory || directory.loading) return;
+    const waiters = [...waitersRef.current];
+    waitersRef.current.clear();
+    for (const resolve of waiters) resolve(directory);
+  }, [directory]);
+  return useCallback(
+    () =>
+      new Promise<ProjectDirectorySnapshot | null>((resolve) => {
+        const current = latestRef.current;
+        if (!current || !current.loading) {
+          resolve(current);
+          return;
+        }
+        waitersRef.current.add(resolve);
+      }),
+    [],
+  );
+}
+
+/**
+ * 持久化草稿的项目意图必须对照当前目录确认。
+ * 项目已删除或不在目录中时，回退到 null scope，并把未提交正文搬到 null scope，避免正文随旧 scope 消失。
+ * 只有 null scope 尚无草稿时才搬运，已有的全局草稿不被覆盖。
+ */
+export function restoreDraftProjectScope(input: {
+  workspacePath: string;
+  workspaceIdentity?: string;
+  clientNamespace: string;
+  scope: ComposerScope;
+  projectIds: ReadonlySet<string>;
+}): ComposerScope {
+  const { workspacePath, workspaceIdentity, clientNamespace, scope, projectIds } = input;
+  if (scope.projectId === null || projectIds.has(scope.projectId)) return scope;
+  const globalScope = resolveComposerScope(null, workspaceIdentity, clientNamespace);
+  const staleDraft = readV4ComposerDraft(
+    workspacePath,
+    workspaceIdentity,
+    V4_DRAFT_SCOPE_ROOT,
+    scope,
+  );
+  if (
+    staleDraft &&
+    !readV4ComposerDraft(workspacePath, workspaceIdentity, V4_DRAFT_SCOPE_ROOT, globalScope)
+  ) {
+    persistV4ComposerDraft(
+      workspacePath,
+      workspaceIdentity,
+      V4_DRAFT_SCOPE_ROOT,
+      { ...staleDraft, projectId: null },
+      globalScope,
+    );
+  }
+  rememberComposerWorkspaceScope(workspacePath, workspaceIdentity, globalScope);
+  logger.info("[Root] 恢复草稿的项目已不在目录中，回退到未归类范围", {
+    workspacePath,
+    workspaceIdentity,
+    projectId: scope.projectId,
+  });
+  return globalScope;
+}
 
 /** 新任务落点：identity 缺省一律归一化为 null，供只读校验、focus/addTab 统一消费。 */
 export interface NewTaskTargetResolution {
@@ -117,7 +197,6 @@ export function useRootWorkspaceActions({
   activeWorkspacePath: string | null;
   activeWorkspaceIdentity: string | null;
   supportsSettings: boolean;
-  isDesktop?: boolean;
   allowOpenWorkspace: NonNullable<RootProps["allowOpenWorkspace"]>;
   preferDirectoryBrowser: boolean;
   openDirectoryBrowser?: () => void;
@@ -140,6 +219,8 @@ export function useRootWorkspaceActions({
   }) => Promise<void>;
   openMobileProjectDraft?: (request: CreateTaskOptions) => Promise<void>;
   workbenchGroupClientMode?: ZCodeTaskClientMode;
+  /** Desktop opens a folder through the project service so the draft binds to its project id. */
+  isDesktop?: boolean;
 }) {
   const navigationSequence = useRef(0);
   const [workspaceActionError, setWorkspaceActionError] = useState<string | null>(null);
@@ -348,8 +429,8 @@ export function useRootWorkspaceActions({
               )?.projectId ?? undefined)
             : (workspace.draftProjectId ?? undefined);
           if (projectId && (!hostId || hostId === "local")) {
-            // 软删除保留历史 project_id；把它直接继承给新任务会报 not-found 并停在旧页。
-            // 只继承同 Host 的有效项目，草稿也复验；读取失败仍报错，不冒充项目已删除。
+            // Soft delete keeps the historical project_id; inheriting it directly into a new task would report not-found and stay on the old page.
+            // Only inherit a valid project on the same Host, and re-verify the draft; a read failure still reports an error and is not passed off as a deleted project.
             const projects = tree?.projects ?? (await services.projectService?.readProjects());
             if (!projects) throw new Error("project.service-unavailable");
             if (
@@ -428,9 +509,9 @@ export function useRootWorkspaceActions({
         logger.error("[Root] 准备新任务失败", error);
         if (typeof request === "object" && request.onError) request.onError(error);
         else {
-          // 原因：原错误状态无人展示，目录移走后顶部新建和快捷键只会静默失败。
-          // 在仍有效的动作出口反馈；有 onError 的调用方继续负责展示，避免重复提示。
-          // 手机 bridge 返回普通错误对象，不能用 instanceof Error 丢掉 message。
+          // Reason: the original error state was shown to no one; after the folder was moved away, top-bar create and the shortcut would only fail silently.
+          // Feed back at the action exit that is still valid; callers with onError keep showing it themselves, to avoid duplicate prompts.
+          // The mobile bridge returns a plain error object; instanceof Error must not drop its message.
           const message =
             error &&
             typeof error === "object" &&
@@ -617,8 +698,8 @@ export function useRootWorkspaceActions({
         }
 
         if (!isCurrent()) return;
-        // 项目模型迁移后，单独 addTab 不再赋予项目归属。桌面目录入口必须先由
-        // Host 原子复用/创建项目，再初始化草稿，不能沿用该目录的旧草稿归属。
+        // Desktop: resolve the folder's project first. reuseExistingRoot makes this idempotent per root, so opening
+        // the same folder again reuses the project and the draft binds to the same project id.
         let projectId: string | undefined;
         if (isDesktop) {
           if (!services.projectService) throw new Error("project.service-unavailable");
@@ -627,7 +708,8 @@ export function useRootWorkspaceActions({
           ).id;
         }
         if (!isCurrent()) return;
-        // 桌面端：检查是否已有其他窗口打开了该目录，如果是则激活该窗口对应 tab
+
+        // Desktop: check whether another window already opened this folder; if so, activate that window's tab
         const result = activateOtherWindow
           ? await platform.activateOrSetWorkspace(path)
           : { activated: false };
@@ -653,11 +735,11 @@ export function useRootWorkspaceActions({
     [
       addTab,
       intl,
+      isDesktop,
       onOpenRemoteConnection,
       platform,
       requestConfirmation,
       services.projectService,
-      isDesktop,
       startDraftInWorkspace,
       tabStoreApi,
     ],

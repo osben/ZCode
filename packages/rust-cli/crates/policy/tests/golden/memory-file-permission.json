@@ -1,0 +1,1901 @@
+{
+  "generator": "scripts/rust-cli/project-memory-write-goldens.ts",
+  "bases": [
+    "build ask",
+    "project ask rule",
+    "hook ask",
+    "always ask",
+    "yolo allow",
+    "project deny rule",
+    "plan deny",
+    "auto deny"
+  ],
+  "cases": [
+    {
+      "name": "plain file",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/user-preference.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "edit tool",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/user-preference.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "read tool",
+      "tool": "Read",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/user-preference.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": false,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "notebook tool",
+      "tool": "NotebookEdit",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/user-preference.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": false,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "bash tool",
+      "tool": "Bash",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/user-preference.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": false,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "nested file",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/nested/project-context.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "deep nested file",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/a/b/c/d.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "index file",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/MEMORY.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "upper case extension",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/user-preference.MD"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "mixed case extension",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/user-preference.Md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "not markdown",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/user-preference.txt"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "no extension",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/user-preference"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "dot md only",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "md in the middle",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/a.md.txt"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "sibling directory with the root as prefix",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory-other/x.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": false,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "parent directory",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/../x.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": false,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "climbs out and back in",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/../memory/x.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "dot segments inside",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/./a/../b.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "double slashes",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory//a///b.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "the root itself",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": false,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "the root with a trailing slash",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": false,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "relative to the cwd",
+      "tool": "Write",
+      "input": {
+        "file_path": "x.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": false,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "relative into the root",
+      "tool": "Write",
+      "input": {
+        "file_path": "notes/x.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "relative climbing to the root",
+      "tool": "Write",
+      "input": {
+        "file_path": "../memory/x.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/storage/memories/projects/project-0123456789abcdef/memory/sub",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "empty path",
+      "tool": "Write",
+      "input": {
+        "file_path": ""
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": false,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "missing path",
+      "tool": "Write",
+      "input": {},
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": false,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "numeric path",
+      "tool": "Write",
+      "input": {
+        "file_path": 7
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": false,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "null input",
+      "tool": "Write",
+      "input": null,
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": false,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "string input",
+      "tool": "Write",
+      "input": "x",
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": false,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "no root",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/x.md"
+      },
+      "root": null,
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": false,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "empty root",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/x.md"
+      },
+      "root": "",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": false,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "other root",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/agent-memory/reviewer/pref.md"
+      },
+      "root": "/storage/agent-memory/reviewer",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "root with trailing slash",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/x.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory/",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "root under dot zcode",
+      "tool": "Write",
+      "input": {
+        "file_path": "/home/u/.zcode/cli/memories/projects/p-0123456789abcdef/memory/x.md"
+      },
+      "root": "/home/u/.zcode/cli/memories/projects/p-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "project agent root",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.zcode/agent-memory/reviewer/x.md"
+      },
+      "root": "/workspace/.zcode/agent-memory/reviewer",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "file named like a sensitive segment",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/config.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "file named hooks",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/hooks"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "dream journal directory",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.fork_dream-journal/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "dream journal directory upper case",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.FORK_DREAM-JOURNAL/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "dream journal as a file",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.fork_dream-journal.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "dream journal nested",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/a/.fork_dream-journal/run.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "dream journal with a dot",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.fork_dream-journal./fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "dream journal with a stream",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.fork_dream-journal:x/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "dream journal prefix only",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.fork_dream-journal-old/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "backslash separator",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/a\\.git\\x.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "backslash in a safe name",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/a\\b.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "name starting with dot dot and a backslash",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/..\\x.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": false,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "name starting with two dots",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/..x.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "git notes",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.git-notes/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "git file",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.git"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "zero width in a segment",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.g\u200cit/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "bidi mark in a segment",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.git\u202e/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "bom in a segment",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.git\ufeff/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "kelvin sign in hooks",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/hoo\u212as/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "kelvin sign in node_modules",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/node_modules/\u212a.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "dotted capital I is not a segment",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/\u0130ndex/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "trailing dot segment",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.git./fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "trailing space segment",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.git /fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "trailing dots and spaces",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.git. . /fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "stream suffix",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.git:stream/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "colon first",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/:git/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "upper case git",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.GIT/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "head",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/HEAD/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "config directory",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/config/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "objects",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/objects/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "refs",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/refs/heads/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "dot claude",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.claude/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "dot zcode",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.zcode/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "dot zcode upper case",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.ZCODE/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "skills",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/skills/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "skills upper case",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/Skills/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "commands",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/commands/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "agents",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/agents/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "cargo",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.cargo/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "devcontainer",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.devcontainer/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "yarn",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.yarn/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "mvn",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.mvn/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "husky",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.husky/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "githooks",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.githooks/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "vscode",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.vscode/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "idea",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/.idea/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "node modules",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/node_modules/fact.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "sensitive name as the last segment",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/a/skills.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "sensitive name with a markdown directory",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/skills.md/x.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "cyrillic name",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/преференция.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "spaces in the name",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/my notes.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "leading space in the path",
+      "tool": "Write",
+      "input": {
+        "file_path": " /storage/memories/projects/project-0123456789abcdef/memory/x.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": false,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "trailing space in the path",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/x.md "
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "tilde",
+      "tool": "Write",
+      "input": {
+        "file_path": "~/x.md"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": false,
+      "overridden": {
+        "build ask": false,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": false,
+        "project deny rule": false,
+        "plan deny": false,
+        "auto deny": false
+      }
+    },
+    {
+      "name": "extra fields are ignored",
+      "tool": "Write",
+      "input": {
+        "file_path": "/storage/memories/projects/project-0123456789abcdef/memory/x.md",
+        "content": "x",
+        "old_string": "a"
+      },
+      "root": "/storage/memories/projects/project-0123456789abcdef/memory",
+      "cwd": "/workspace",
+      "workspaceRoot": "/workspace",
+      "targets": true,
+      "overridden": {
+        "build ask": true,
+        "project ask rule": false,
+        "hook ask": false,
+        "always ask": false,
+        "yolo allow": true,
+        "project deny rule": false,
+        "plan deny": true,
+        "auto deny": false
+      }
+    }
+  ]
+}

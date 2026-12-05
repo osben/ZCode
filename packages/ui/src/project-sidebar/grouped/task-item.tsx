@@ -1,3 +1,4 @@
+import type { ChildSessionSelectOptions } from "@/components/TaskChildSessionRows.js";
 import type { ProjectTask as ZCodeTaskMeta } from "@/project-sidebar/contract.js";
 import { memo } from "react";
 import { useDroppable } from "@dnd-kit/core";
@@ -55,7 +56,6 @@ function GroupedTaskItemComponent({
   remoteSessionId,
   isActive,
   isMobileActive,
-  workspaceLabel,
   onSelectTask,
   onCloseTask,
   onOpenFileTree,
@@ -75,8 +75,12 @@ function GroupedTaskItemComponent({
   remoteSessionId?: string;
   isActive: boolean;
   isMobileActive: boolean;
-  workspaceLabel: string;
-  onSelectTask: (workspacePath: string, taskId: string, workspaceIdentity?: string) => void;
+  onSelectTask: (
+    workspacePath: string,
+    taskId: string,
+    workspaceIdentity?: string,
+    options?: ChildSessionSelectOptions,
+  ) => void;
   onCloseTask: (task: ZCodeTaskMeta) => void;
   onOpenFileTree?: (task: ZCodeTaskMeta) => void;
   onMoveTaskToGroup: (task: ZCodeTaskMeta, groupId: string | null) => void;
@@ -98,7 +102,6 @@ function GroupedTaskItemComponent({
         remoteSessionId={remoteSessionId}
         isActive={isActive}
         isMobileActive={isMobileActive}
-        workspaceLabel={workspaceLabel}
         onSelectTask={onSelectTask}
         onCloseTask={onCloseTask}
         onOpenFileTree={onOpenFileTree}

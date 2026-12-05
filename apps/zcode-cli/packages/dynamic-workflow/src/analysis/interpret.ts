@@ -70,10 +70,12 @@ function mintCore(
   // source order. A step inside a callback thereby belongs to the fan-out that passed the
   // callback: the helper's activation inlined only that one.
   //
-  // 修复原因：此前按词法 span 闭包算 `within`——从 fan-out 的 body 出发，沿神谕在其中每个调用点
-  // 应用过的函数一路并入 span。共享 helper 里的 `fn()` 应用过所有调用者的回调，于是别的 fan-out
-  // 乃至顶层的 ask 都被算进第一个 fan-out（图里把顶层步骤画成了它的一条 lane），而且该闭包是
-  // fan-out 数的三次方。走查本来就按调用点内联了正确的那一个回调，直接读它经过的区域即可。
+  // Fix reason: `within` used to be computed from lexical span closures — starting from the fan-out body,
+  // every function the oracle had applied at each call site inside it was folded into the span. A shared
+  // helper's `fn()` had applied all callers' callbacks, so other fan-outs and even the top-level ask were
+  // counted into the first fan-out (the graph drew the top-level step as one of its lanes), and that closure
+  // was cubic in the number of fan-outs. The walk already inlines the one correct callback per call site, so
+  // simply reading the regions it passes through is enough.
   const within = (node: ts.Node): string | undefined => {
     let best: number | undefined;
     for (const orders of iterationsBySite.get(node) ?? []) {
@@ -116,7 +118,8 @@ function mintCore(
   const checker = workflow.program.getTypeChecker();
   const fanouts: CoreFanoutSite[] = facts.promoted.map((fanout) => {
     const cand = candByOrder.get(fanout.order);
-    // 字面量基数也是铸造期的事：它要看被迭代表达式的 AST 与绑定，投影只读一个数。
+    // Literal cardinality is also construction-time work: it needs the AST and binding of the
+    // iterated expression, while projection reads only a number.
     const cardinality = cand === undefined ? undefined : literalCardinality(cand.iterated, checker);
     return {
       id: fanoutId.get(fanout.id) as string,
@@ -127,8 +130,8 @@ function mintCore(
       ...(cardinality === undefined ? {} : { cardinality }),
     };
   });
-  // 只有开放的留白是站点（docs/analysis.md「Sites」）：已补全的留白是一个阶段，不是一步。
-  // 名字 / 类型缺席的留白在 9012 处已挡下，这里的兜底只是把不变量写下来。
+  // Only open holes are sites (docs/analysis.md, “Sites”); a filled hole is a phase, not a step.
+  // Rule 9012 already rejects holes without a name or type. This fallback documents that invariant.
   const holes: CoreHoleSite[] = table.holes
     .filter((site) => site.body === undefined)
     .map((site) => ({

@@ -2,7 +2,7 @@ import type { ConfigResult } from "@zcode/adapters/config";
 import { GEN_UI_OUTPUT_ROOT_ENV } from "@zcode/shared/node";
 import { resolveInitialModelSelection, type ModelSelectionOptions } from "@zcode/provider";
 import { resolveBashTimeoutPolicy, type AgentProfile, type AgentRuntimeConfig } from "@zcode/core";
-import { type BuiltInSubagentModelSelectionOverrides } from "@zcode/shared";
+import { incognitoExcludes, type BuiltInSubagentModelSelectionOverrides } from "@zcode/shared";
 import {
   type CollaborationMode,
   type HookConfigSource,
@@ -34,6 +34,10 @@ export function resolveAppRuntimeConfig(input: {
   configResult: ConfigResult;
   options: ZCodeAppOptions;
   persistedMode?: CollaborationMode;
+  /** System-prompt section overrides loaded from disk (docs/system-prompt-overrides.md). */
+  persistedSystemPromptOverrides?: AgentRuntimeConfig["systemPromptOverrides"];
+  /** Active output style loaded from disk (docs/output-styles-settings.md); explicit session config wins. */
+  persistedOutputStyle?: AgentRuntimeConfig["outputStyle"];
   mcpConfiguration: Partial<McpConfigurationSnapshot>;
   builtInSubagentModelSelectionOverrides?: BuiltInSubagentModelSelectionOverrides;
   pluginHooks?: Partial<Record<HookEventName, HookMatcherConfig[]>>;
@@ -49,6 +53,8 @@ export function resolveAppRuntimeConfig(input: {
     configResult,
     options,
     persistedMode,
+    persistedSystemPromptOverrides,
+    persistedOutputStyle,
     pluginRuntimeFeatures,
     subagentOutputRootDir,
     subagentProfiles = [],
@@ -56,14 +62,17 @@ export function resolveAppRuntimeConfig(input: {
     workspaceIdentity,
   } = input;
   const userInstructions = options.runtimeConfig?.userInstructions ?? { workingDirectory };
+  // Incognito profile (docs/design/v2/incognito-session.md): each excluded capability wins over every config source.
+  const incognito = options.runtimeConfig?.incognito;
   const registrySelection = resolveInitialRegistrySelection(options);
-  // 恢复历史不等于开始执行：失效/缺失选择保持未绑定，不能借 configured default 补齐。
+  // Restoring history does not start execution: an invalid or missing selection remains unbound and must not be filled from the configured default.
   const initialModelSelection = options.resume
     ? registrySelection?.selection
     : (options.runtimeConfig?.modelSelection ?? registrySelection?.selection);
-  // 空白会话先创建、再应用本次 Submission 的选择；强制初始默认模型会
-  // 让未配置 default 的用户在 switch/send 前就创建失败。未绑定 Runtime 可以存在，
-  // 真正执行仍由 admission/ModelFactory 校验完整选择，不能在这里偷偷选择 Registry 首项。
+  // A blank session is created first, then this Submission's selection is applied; forcing an
+  // initial default model would make session creation fail before switch/send for users without a
+  // configured default. A Runtime without a binding may exist — real execution is still validated
+  // by admission/ModelFactory against the full selection; never silently pick the Registry's first entry here.
   const requestedTitleGeneration = options.runtimeConfig?.titleGeneration;
   const requestedTitleModelSelection = requestedTitleGeneration?.modelSelection;
   const titleGeneration =
@@ -71,20 +80,22 @@ export function resolveAppRuntimeConfig(input: {
       ? undefined
       : {
           ...requestedTitleGeneration,
-          // 标题生成 sidecar 默认 15s 在慢模型/代理链路下容易超时，
-          // 入口层统一补 60s，避免旧 core 默认值或空配置让桌面端继续回落到 15s。
+          // The title-generation sidecar's default 15s times out easily on slow models/proxy chains;
+          // the entry layer uniformly supplies 60s so old core defaults or empty config do not keep the desktop falling back to 15s.
           timeoutMs: requestedTitleGeneration.timeoutMs ?? 60_000,
-          // 空 titleGeneration 表示启用默认标题生成，模型必须跟随会话当前模型。
-          // 如果这里在草稿 session 创建时固化另一份标题模型，之后切模型只会更新主链路，
-          // 首发时的 generate title sidecar 会继续使用切换前的旧 provider/model。
+          // Empty titleGeneration means default title generation is enabled and the model must
+          // follow the session's current model.
+          // If another title model were frozen in here at draft-session creation, later model
+          // switches would only update the main chain, and the first-turn generate-title sidecar
+          // would keep using the pre-switch provider/model.
           ...(requestedTitleModelSelection
             ? {
                 modelSelection: requestedTitleModelSelection,
               }
             : {}),
         };
-  // 配置合并与磁盘 server 的来源标记都在 MCP 配置源完成；这里把 workspace 来源计入待信任集合，
-  // 并按 createConfig 的来源给没有标记的显式 server 补标。
+  // Config merging and the source marks of on-disk servers are both done in the MCP config source; here workspace-sourced servers are counted into the to-be-trusted set,
+  // and explicit servers without a mark are marked according to createConfig's source.
   const mcpServers = { ...input.mcpConfiguration.servers };
   const untrustedProjectMcpServers = new Set<string>();
   for (const [name, config] of Object.entries(mcpServers)) {
@@ -95,24 +106,38 @@ export function resolveAppRuntimeConfig(input: {
       mcpServers[name] = { ...config, source: { kind: "workspace" } };
       untrustedProjectMcpServers.add(name);
     } else if (!config.source && configResult.sources.mcp.serverSources[name] === "user") {
-      // headless 配置也保留用户来源，项目文件损坏不能把用户 MCP 当成待信任声明。
+      // headless configs keep the user source too; a corrupt project file must not turn user MCP into a to-be-trusted declaration.
       mcpServers[name] = { ...config, source: { kind: "user" } };
     }
   }
   const runtimeBuiltInModelSelectionOverrides =
     options.runtimeConfig?.subagents?.builtInModelSelectionOverrides ?? {};
+  // Attach the parent workspace reference to the execution-worktree fact so the env bullet can name
+  // it (spec: execution-worktree-model-context.md). options.runtimeConfig.workingDirectory is still
+  // the parent path here; the local workingDirectory below is the (possibly worktree) execution cwd.
+  const executionWorktreeFact = options.runtimeConfig?.executionWorktree;
+  const executionWorktreeWorkspacePath = options.runtimeConfig?.workingDirectory;
   const runtimeConfig: AgentRuntimeConfig = {
     ...options.runtimeConfig,
+    ...(executionWorktreeFact && executionWorktreeWorkspacePath
+      ? {
+          executionWorktree: {
+            ...executionWorktreeFact,
+            workspacePath: executionWorktreeWorkspacePath,
+          },
+        }
+      : {}),
     genUiOutputRoot: (options.env ?? process.env)[GEN_UI_OUTPUT_ROOT_ENV],
     bashTimeoutPolicy:
       options.runtimeConfig?.bashTimeoutPolicy ??
       resolveBashTimeoutPolicy(options.env ?? process.env),
     mode: options.runtimeConfig?.mode ?? persistedMode ?? configResult.config.permission.mode,
     modelSelection: initialModelSelection,
-    // 仅接受显式传入的会话级工具面（ZCode Protocol session/create 或 CLI
-    // --allowed-tools/--disallowed-tools）。不要从 config.permission.allowedTools
-    // 回落：那个键的既有语义是“免审批清单”，把它投影到注册面会让老配置里
-    // 只写了几个 allowedTools 的用户突然丢失其余全部工具。
+    // Accept only an explicitly passed session-level tool surface (ZCode Protocol session/create
+    // or CLI --allowed-tools/--disallowed-tools). Do not fall back to
+    // config.permission.allowedTools: that key's existing semantics are an "approval-free list",
+    // and projecting it onto the registration surface would suddenly strip every other tool from
+    // users whose legacy config lists only a few allowedTools.
     toolAllowlist: options.runtimeConfig?.toolAllowlist,
     toolDisallowlist: options.runtimeConfig?.toolDisallowlist,
     embeddedSearchBackend:
@@ -121,6 +146,12 @@ export function resolveAppRuntimeConfig(input: {
         env: options.env,
       }),
     runtimeFeatures: pluginRuntimeFeatures,
+    systemPromptOverrides: incognitoExcludes(incognito, "systemPromptOverrides")
+      ? undefined
+      : (options.runtimeConfig?.systemPromptOverrides ?? persistedSystemPromptOverrides),
+    outputStyle: incognitoExcludes(incognito, "outputStyle")
+      ? undefined
+      : (options.runtimeConfig?.outputStyle ?? persistedOutputStyle),
     titleGeneration,
     workingDirectory,
     additionalDirectories: options.additionalDirectories,
@@ -140,26 +171,37 @@ export function resolveAppRuntimeConfig(input: {
       ...options.runtimeConfig?.modelAnomalyGuard,
     },
     mcp: { ...input.mcpConfiguration, servers: mcpServers },
-    hooks: mergeRuntimeHooks(
-      options.runtimeConfig?.hooks
-        ? withHookConfigSource(options.runtimeConfig.hooks, { kind: "internal" })
-        : configResult.config.hooks,
-      input.pluginHooks,
-    ),
+    hooks: incognitoExcludes(incognito, "hooks")
+      ? undefined
+      : mergeRuntimeHooks(
+          options.runtimeConfig?.hooks
+            ? withHookConfigSource(options.runtimeConfig.hooks, { kind: "internal" })
+            : configResult.config.hooks,
+          input.pluginHooks,
+        ),
     subagents: {
       ...readSubagentStallNotifyOverride(options.env ?? process.env),
       ...options.runtimeConfig?.subagents,
       enabled: options.runtimeConfig?.subagents?.enabled ?? configResult.config.features.subagent,
       outputRootDir: options.runtimeConfig?.subagents?.outputRootDir ?? subagentOutputRootDir,
-      builtInModelSelectionOverrides: {
-        ...(input.builtInSubagentModelSelectionOverrides ?? {}),
-        ...runtimeBuiltInModelSelectionOverrides,
-      },
-      profiles: [...(options.runtimeConfig?.subagents?.profiles ?? []), ...subagentProfiles],
+      // customAgents off must drop the model overrides with the profiles: built-in agents are
+      // still available, but a user-configured Explore/general-purpose model override is a
+      // custom-agent setting and would otherwise keep reaching them (incognito = default models).
+      builtInModelSelectionOverrides: incognitoExcludes(incognito, "customAgents")
+        ? {}
+        : {
+            ...(input.builtInSubagentModelSelectionOverrides ?? {}),
+            ...runtimeBuiltInModelSelectionOverrides,
+          },
+      profiles: incognitoExcludes(incognito, "customAgents")
+        ? []
+        : [...(options.runtimeConfig?.subagents?.profiles ?? []), ...subagentProfiles],
     },
     memory: {
       cliStorageRoot,
-      enabled: options.runtimeConfig?.memory?.enabled ?? configResult.config.features.memory,
+      enabled: incognitoExcludes(incognito, "memory")
+        ? false
+        : (options.runtimeConfig?.memory?.enabled ?? configResult.config.features.memory),
       ...(options.runtimeConfig?.memory?.extractionEnabled === undefined
         ? {}
         : { extractionEnabled: options.runtimeConfig.memory.extractionEnabled }),

@@ -32,7 +32,7 @@ const SEARCH_RESULT_HIGHLIGHT_DURATION_MS = 3000;
 
 export interface UseConversationTimelineFindOptions {
   rootRef: React.RefObject<HTMLElement | null>;
-  /** 按「历史 + 尾轮」分区的 render unit；历史段引用在流式帧之间不变。 */
+  /** Render units partitioned into "history + tail turn"; the history segment's reference is stable across streaming frames. */
   renderUnits: ConversationTurnRenderUnitsPartition;
   rows: readonly ConversationRow[];
   mountedRowsKey: string;
@@ -72,10 +72,11 @@ type UnitFindCache = Map<
 >;
 
 /**
- * 把一段 unit 的命中按全局顺序追加到 matches，返回这些 unit 的 loadedRowCount 之和。
- * 修复原因：streaming delta 只会改变当前 running turn；稳定 turn 的全文索引可复用，
- * 避免每个 token 都扫描整段历史，导致长会话 renderer 主线程被持续占满。
- * 不在运行的 unit 依次在 lookups 里找上一份命中并写入 nextCache；运行中的 unit 每次重建。
+ * Append one segment's unit matches to matches in global order and return the sum of those units' loadedRowCount.
+ * Fix rationale: a streaming delta only changes the current running turn; a stable turn's full-text index is
+ * reusable, avoiding a scan of the whole history per token that kept the renderer main thread saturated in
+ * long sessions. Non-running units look up their previous matches in lookups and write them into nextCache;
+ * running units are rebuilt every time.
  */
 function appendUnitFindMatches({
   units,
@@ -101,7 +102,7 @@ function appendUnitFindMatches({
   units.forEach((unit, offset) => {
     const unitIndex = indexOffset + offset;
     const cacheKey = `${cacheKeyPrefix}:${unit.key}`;
-    // 历史修订保留 turn key，但正文已改变；缓存必须跟随不可变投影身份失效。
+    // A history revision keeps the turn key but the text changed; the cache must invalidate with the immutable projection identity.
     const cached = unit.isRunning
       ? undefined
       : lookups.map((cache) => cache.get(cacheKey)).find((entry) => entry?.unit === unit);
@@ -120,8 +121,8 @@ function appendUnitFindMatches({
     }
     loadedRowCount += unitIndexResult.loadedRowCount;
     for (const match of unitIndexResult.matches) {
-      // 新构建的命中尚未发布，直接补全位置；缓存命中只在窗口位置变化时复制。
-      // 高频短查询可产生大量结果，不能在同一轮构建后再无条件复制全部对象。
+      // Freshly built matches are unpublished, so fill in positions directly; cached matches are copied only when their window position changed.
+      // High-frequency short queries can produce huge result sets; never unconditionally copy every object again after building in the same round.
       if (!cached) {
         match.globalIndex = matches.length;
         match.unitIndex = unitIndex;
@@ -155,20 +156,21 @@ export function useConversationTimelineFind({
   isMountedLayoutMeasured,
 }: UseConversationTimelineFindOptions) {
   const buildFindIndex = useMemo(() => createConversationFindIndexBuilder(), []);
-  // 未查找时的固定空索引：依赖它的 effect 不会随每个流式帧重跑。
+  // Fixed empty index while not searching: effects depending on it do not rerun on every streaming frame.
   const emptyFindIndex = useMemo(() => buildFindIndex([], ""), [buildFindIndex]);
   const codeCommentCardsEnabled = useAssistantCodeCommentFeatureEnabled();
   const findStable = sessionPhase !== "running" && sessionPhase !== "prewarming";
   const normalizedFindQuery = conversationFindQuery.trim().toLocaleLowerCase();
-  // 历史段与尾段各自只保留当前段的 unit；两段之间迁移的 unit 由对方的表兜底命中。
+  // History and tail caches each keep only their own segment's units; a unit migrating between segments is caught by the other table as a fallback.
   const historyFindCacheRef = useRef<UnitFindCache>(new Map());
   const tailFindCacheRef = useRef<UnitFindCache>(new Map());
-  // Bug 根因：原先按全部 render unit 构建，即使未查找也要逐轮拼缓存键，流式帧成本随历史线性增长。
-  // 历史段命中按 history 引用缓存，每帧只为尾段重建；未查找时直接返回固定空索引。
+  // Bug root cause: the index used to be built over all render units, assembling cache keys every round even
+  // when not searching, so per-frame cost grew linearly with history. History matches are cached by the history
+  // reference and only the tail is rebuilt per frame; when not searching, return the fixed empty index directly.
   const historyFindIndex = useMemo(() => {
     const matches: ConversationFindMatch[] = [];
     if (!normalizedFindQuery) {
-      // 查找关闭时不再留着上一次查询的 unit 与命中（修改前每次调用都只保留当前窗口的 unit）。
+      // When find closes, drop the previous query's units and matches (before the change, each call kept only the current window's units).
       if (historyFindCacheRef.current.size > 0) historyFindCacheRef.current = new Map();
       return { matches, loadedRowCount: 0 };
     }
@@ -185,7 +187,7 @@ export function useConversationTimelineFind({
           projectAssistantCodeComments: codeCommentCardsEnabled,
         }),
     });
-    // 仅保留当前窗口，不让裁剪后的历史命中继续占用缓存。
+    // Keep only the current window; trimmed-away history matches must not keep occupying the cache.
     historyFindCacheRef.current = nextCache;
     return { matches, loadedRowCount };
   }, [
@@ -202,7 +204,7 @@ export function useConversationTimelineFind({
     }
     const matches = [...historyFindIndex.matches];
     const nextCache: UnitFindCache = new Map();
-    // 尾段通常是正在运行的最后一轮，运行中的 unit 不缓存；尾段里已结束的 unit 与历史段一样复用。
+    // The tail is usually the still-running last turn; running units are not cached; finished units in the tail reuse cache like the history segment.
     const tailRowCount = appendUnitFindMatches({
       units: renderUnits.tail,
       indexOffset: renderUnits.history.length,
@@ -329,8 +331,9 @@ export function useConversationTimelineFind({
     if (!conversationFindIndex.query || !activeFindMatch) {
       return;
     }
-    // Bug 根因：单命中回环只更新 DOM 高亮请求，离开虚拟窗口后已没有 Range 可滚动。
-    // 显式导航同样驱动虚拟窗口定位；被动命中回报仍按相同请求去重。
+    // Bug root cause: the single-match loop only updated the DOM highlight request; once the match left the
+    // virtual window there was no Range left to scroll. Explicit navigation now also drives virtual-window
+    // positioning; passive match reports are still deduplicated by the same request key.
     const scrollKey = `${conversationFindNavigationRequestId}:${conversationFindIndex.query}:${activeFindMatch.rowId}:${activeFindMatch.rowMatchIndex}:${activeFindMatch.unitIndex}`;
     if (lastFindScrollKeyRef.current === scrollKey) {
       return;
@@ -359,16 +362,19 @@ export function useConversationTimelineFind({
         activeMatch: activeFindMatch,
       });
       const highlightScrollKey = `${conversationFindNavigationRequestId}:${conversationFindIndex.query}:${activeFindMatch?.rowId ?? "none"}:${activeFindMatch?.rowMatchIndex ?? -1}:${activeFindMatch?.unitIndex ?? -1}`;
-      // 挂载不等于布局已入账；尺寸仍是估计值时居中会使用即将失效的坐标。
-      // 用本批实际布局确认交接，尺寸提交由 mountedRowsKey 唤醒，不依赖固定延时。
+      // Mounted does not mean layout is booked; while sizes are still estimates, centering would use
+      // soon-stale coordinates. Confirm the handoff with this batch's actual layout; size commits wake via
+      // mountedRowsKey, with no fixed delay.
       if (
         lastFindHighlightScrollKeyRef.current !== highlightScrollKey &&
         isMountedLayoutMeasured()
       ) {
-        // 宽度改变时暂停测高补偿，目标可能被前方行增高挤出虚拟窗口。
-        // 仅未完成的请求随测量提交重新定位；到位后用户滚走不能再次拉回。
-        // 源 Markdown 标记、链接地址可能没有 DOM Range；已挂载的目标必须结束请求，
-        // 否则用户滚走触发窗口更新后会被反复拉回。只有目标行未挂载才继续粗定位。
+        // Height-measurement compensation pauses on width changes; the target may get pushed out of the
+        // virtual window by taller rows ahead. Only unfinished requests reposition on measurement commits;
+        // once settled, the user scrolling away must not be pulled back again.
+        // Source Markdown markers and link targets may have no DOM Range; a mounted target must finish the
+        // request, otherwise window updates triggered by the user scrolling away would pull it back
+        // repeatedly. Coarse positioning continues only when the target row is not mounted.
         if (
           !activeRange &&
           activeFindMatch &&
@@ -482,7 +488,7 @@ export function useConversationTimelineFind({
       if (!isMountedLayoutMeasured()) {
         return;
       }
-      // 历史搜索结果同样区分未挂载和不可高亮，避免无 Range 请求永久抢占滚动。
+      // History search results likewise distinguish not-mounted from not-highlightable, so Range-less requests never hold the scroll forever.
       if (!range && !getMountedConversationFindRow(root, match.rowId)) {
         scrollToUnit(match.unitIndex);
         return;

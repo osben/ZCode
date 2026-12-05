@@ -7,7 +7,7 @@ const REMOVED_REFERENCE_TEXTS = new Set([
 const ANNOUNCEMENT_PREFIX = "<system-reminder>\n";
 const ANNOUNCEMENT_SUFFIX = "\n</system-reminder>";
 const TOOL_SEARCH_LOADED_TEXT = "Tool loaded.";
-// 删除公告按原因分段（断连、会话内不可用、本轮隐藏）；离线工具同时识别新旧文案，避免关闭搜索后误判历史断链。
+// Removal announcements are split by reason (disconnected, unavailable in this session, hidden this turn); the offline tool recognizes both old and new wording so turning search off does not misread historical broken links.
 const ANNOUNCEMENT_HEADINGS = [
   /^The following deferred tools are (?:now )?available via (?:Local)?ToolSearch\./u,
   /^The following deferred tools are no longer available(?: in this session| \(their MCP server disconnected\))?\./u,

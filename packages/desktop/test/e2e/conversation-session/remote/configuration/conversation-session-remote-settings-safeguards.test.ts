@@ -56,21 +56,21 @@ async function clickButton(text: string, root = "[data-settings-content-frame]")
 }
 
 async function more() {
-  await $('[data-settings-content-frame] button[aria-label="更多"]').click();
+  await $('[data-settings-content-frame] button[aria-label="More"]').click();
   await $('[role="menu"]').waitForDisplayed();
 }
 
-describe(`${CASE_MARKER}: 设置防护、连接编辑与机器标注`, () => {
+describe(`${CASE_MARKER}: settings guardrails, connection editing and device labels`, () => {
   after(async () => {
     await browser.electron.restoreAllMocks();
     await clearAppData();
   });
 
-  it("RDUX-05 真实 SSH 设置操作保持设备、连接与项目边界", async function () {
+  it("RDUX-05 real SSH settings actions keep device, connection and project boundaries", async function () {
     this.timeout(15 * 60_000);
     const config = readSSHRuntimeConfig(CASE_MARKER);
     const path = config.workspacePaths[0];
-    // SSH 入口独立运行，先固定桌面视口，确保连接向导从可见的项目侧栏打开。
+    // The SSH entry runs on its own: fix the desktop viewport first so the connection wizard opens from a visible project sidebar.
     await browser.electron.execute((electron) =>
       electron.BrowserWindow.getAllWindows()
         .find((window) => !window.isDestroyed())
@@ -81,7 +81,7 @@ describe(`${CASE_MARKER}: 设置防护、连接编辑与机器标注`, () => {
     await prepareV4ConversationE2E({ skipProvider: true });
     if (await $(`[data-testid="${TID_SETTINGS_PAGE}"]`).isDisplayed())
       await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON);
-    // 侧栏有独立的折叠状态，恢复尺寸后仍需检查连接入口是否可见。
+    // The sidebar has its own collapse state; after restoring the size, still check that the connection entry is visible.
     if (!(await $('[data-testid="project-section"]').isDisplayed())) {
       const toggles = await $$(
         'button[aria-label="切换侧边栏"], button[aria-label="Toggle sidebar"]',
@@ -101,17 +101,20 @@ describe(`${CASE_MARKER}: 设置防护、连接编辑与机器标注`, () => {
     await waitForWorkspaceApp(path, 120_000);
     const tab = await waitForRemoteTab({ caseMarker: CASE_MARKER, expectedPath: path });
     await browser.execute(() => {
-      const actions = (window as Window & { __testActions?: { setLocale(locale: "zh-CN"): void } })
-        .__testActions;
+      const actions = (
+        window as Window & {
+          __testActions?: { setLocale(locale: "en-US" | "uk-UA" | "zh-CN"): void };
+        }
+      ).__testActions;
       if (!actions) throw new Error("Missing locale actions");
-      actions.setLocale("zh-CN");
+      actions.setLocale("en-US");
     });
     await section("remoteDevices");
     await $('[data-remote-connection-status="online"]').waitForDisplayed();
-    // RDUX-13：编辑在设备行「更多」菜单里。
+    // RDUX-13: Edit lives in the device row's More menu.
     await more();
-    await clickButton("编辑", '[role="menu"]');
-    // 菜单退场期间立即发送按键曾丢失连接名前缀；先按真实操作聚焦字段，再校验完整输入。
+    await clickButton("Edit", '[role="menu"]');
+    // Keys sent while the menu was exiting once lost the connection-name prefix; focus the field with a real click first, then verify the full input.
     await $("#edit-connection-name").waitForClickable();
     await $("#edit-connection-name").click();
     await $("#edit-connection-name").setValue(connectionName);
@@ -119,15 +122,15 @@ describe(`${CASE_MARKER}: 设置防护、连接编辑与机器标注`, () => {
     await $("#edit-device-name").click();
     await $("#edit-device-name").setValue(deviceName);
     expect(await $("#edit-device-name").getValue()).toBe(deviceName);
-    expect(await $('[role="dialog"]').getText()).toContain("下次连接时生效");
-    await clickButton("保存更改", '[role="dialog"]');
+    expect(await $('[role="dialog"]').getText()).toContain("Takes effect next time you connect");
+    await clickButton("Save changes", '[role="dialog"]');
     await $('[role="dialog"]').waitForDisplayed({ reverse: true });
     await browser.waitUntil(
       async () => (await $("[data-settings-content-frame]").getText()).includes(deviceName),
       { timeout: 10_000 },
     );
     await more();
-    await clickButton("编辑", '[role="menu"]');
+    await clickButton("Edit", '[role="menu"]');
     expect(await $("#edit-connection-name").getValue()).toBe(connectionName);
     expect(await $("#edit-device-name").getValue()).toBe(deviceName);
     expect(await $('[data-testid="ssh-auth-password"]').getAttribute("aria-pressed")).toBe("true");
@@ -168,12 +171,13 @@ describe(`${CASE_MARKER}: 设置防护、连接编辑与机器标注`, () => {
         }
       }
     }
+    // The English button labels below require the en-US baseline this case uses.
     await browser.execute(() =>
       (
-        window as Window & { __testActions?: { setLocale(value: "zh-CN"): void } }
-      ).__testActions?.setLocale("zh-CN"),
+        window as Window & { __testActions?: { setLocale(value: "en-US"): void } }
+      ).__testActions?.setLocale("en-US"),
     );
-    await clickButton("取消", '[role="dialog"]');
+    await clickButton("Cancel", '[role="dialog"]');
     await browser.electron.execute((electron) =>
       electron.BrowserWindow.getAllWindows()
         .find((candidate) => !candidate.isDestroyed())
@@ -182,11 +186,9 @@ describe(`${CASE_MARKER}: 设置防护、连接编辑与机器标注`, () => {
     for (const name of ["plugin", "mcp", "skill", "hooks", "subagents"]) {
       await section(name);
       expect(await $("[data-settings-machine]").isExisting()).toBe(false);
-      expect(await $("[data-settings-content-frame]").getText()).not.toMatch(
-        /正在编辑：|Editing:/u,
-      );
+      expect(await $("[data-settings-content-frame]").getText()).not.toMatch(/Editing:/u);
       const trigger = $('[data-plugin-scope-trigger="true"]');
-      // 数据同步已统一各资源的 Scope；子智能体不再有“用户永远是本机”的旧例外。
+      // Data sync has unified each resource's scope; subagents no longer carry the old exception that the user is always "this device".
       expect(await trigger.getText()).toContain(deviceName);
       const sourceId = parseRemoteWorkspaceIdentity(tab.workspaceIdentity!)?.sourceServerId;
       expect(sourceId).toBeTruthy();
@@ -194,38 +196,41 @@ describe(`${CASE_MARKER}: 设置防护、连接编辑与机器标注`, () => {
     }
     await section("general");
     expect(await $("[data-settings-machine]").isExisting()).toBe(false);
-    expect(await $("[data-settings-content-frame]").getText()).not.toMatch(/正在编辑：|Editing:/u);
+    expect(await $("[data-settings-content-frame]").getText()).not.toMatch(/Editing:/u);
     await section("remoteDevices");
     await more();
-    await clickButton("在侧边栏中显示", '[role="menu"]');
-    // 按远程设备设置规格的「菜单和收起」合同验收工作区返回，不依赖侧栏展开、滚动或焦点。
+    await clickButton("Show in sidebar", '[role="menu"]');
+    // Verify the return to the workspace per the "menu and collapse" contract of the remote device settings spec, without depending on sidebar expansion, scrolling or focus.
     await $(`[data-testid="${TID_SETTINGS_PAGE}"]`).waitForDisplayed({ reverse: true });
     await waitForWorkspaceApp(path, 30_000);
     await section("remoteDevices");
     await more();
-    await clickButton("移除设备", '[role="menu"]');
+    await clickButton("Remove device", '[role="menu"]');
     await $('[role="dialog"]').waitForDisplayed();
     expect(await $('[role="dialog"]').getText()).toContain(path);
-    expect(await browser.execute(() => document.activeElement?.textContent)).toContain("取消");
+    expect(await browser.execute(() => document.activeElement?.textContent)).toContain("Cancel");
     await browser.keys("Enter");
     await $('[role="dialog"]').waitForDisplayed({ reverse: true });
     expect(await $("[data-settings-content-frame]").getText()).toContain(deviceName);
-    // RDUX-13：断开在「更多」菜单里，任务继续提示常驻在菜单项内，不占设备行。
-    expect(await $("[data-settings-content-frame]").getText()).not.toContain("远端任务会继续运行");
+    // RDUX-13: Disconnect lives in the More menu; the task-continues notice stays inside the menu item and does not take up the device row.
+    expect(await $("[data-settings-content-frame]").getText()).not.toContain(
+      "Remote tasks will continue running",
+    );
     await more();
     const disconnectItem = await browser.execute(() => {
       const item = [
         ...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]'),
-      ].find((candidate) => candidate.textContent?.trim().startsWith("断开"));
+      ].find((candidate) => candidate.textContent?.trim().startsWith("Disconnect"));
       const text = item?.textContent ?? null;
       item?.click();
       return text;
     });
-    expect(disconnectItem).toContain("远端任务会继续运行");
+    expect(disconnectItem).toContain("Remote tasks will continue running");
     await $('[data-remote-connection-status="offline"]').waitForDisplayed({ timeout: 20_000 });
     expect(await $('[role="dialog"]').isDisplayed()).toBe(false);
     await browser.waitUntil(
-      async () => (await $("[data-settings-content-frame]").getText()).includes("最近在线 刚刚"),
+      async () =>
+        (await $("[data-settings-content-frame]").getText()).includes("Last online just now"),
       { timeout: 10_000 },
     );
   });

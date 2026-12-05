@@ -6,6 +6,7 @@ import {
   createSessionId,
   modelMessageContentToText,
 } from "@zcode/contracts";
+import { INCOGNITO_LOCKDOWN_PROFILE, type IncognitoProfile } from "@zcode/shared";
 import { createTestAgentRuntime } from "./test-agent-runtime.js";
 import { buildPersistentAgentMemoryPrompt } from "../src/subagent/persistent-memory-prompt.js";
 import { resolvePersistentAgentMemoryRoot } from "../src/subagent/persistent-memory.js";
@@ -13,6 +14,7 @@ import { createSubagentContextBuilder } from "../src/subagent/context-builder.js
 import { MemoryFileSystem } from "./memory-test-utils.js";
 import { createTestSessionEventStore } from "./test-event-store.js";
 import { createTestModelFactory } from "./test-runtime-model.js";
+import { createTestSkillPort } from "./test-skill-port.js";
 
 function createMainModelSelection() {
   return {
@@ -247,7 +249,7 @@ describe("subagent provider-visible prompt assembly", () => {
     expectSystemMessagesCached(childRequests[0]);
     const systems = systemContents(childRequests[0]);
     expect(systems.map((content) => content.endsWith("\n"))).toEqual([false, false]);
-    expect(systems[0]).toBe("You are ZCode, an interactive agent");
+    expect(systems[0]).toBe("You are ZCode, an interactive coding agent");
     expect(systems[1]).toMatch(/^\nYou are ZCode Explore/u);
     expect(systems[1]).toContain("READ-ONLY MODE");
     expect(systems[1]).toContain("\n\nNotes:");
@@ -264,10 +266,10 @@ describe("subagent provider-visible prompt assembly", () => {
         modelMessageContentToText(message.content) ===
         "Find where the runtime injects tool results.",
     );
-    // 不支持 MCS 时，环境是任务前的 user reminder。
+    // Without MCS support, the environment is a user reminder before the task.
     expect(environmentMessage.role).toBe("user");
     expect(childMessages.indexOf(environmentMessage)).toBeLessThan(taskIndex);
-    // 只有父级解析一次 context；child 初始化不再调用。
+    // Only the parent resolves context once; child initialization does not call it again.
     expect(resolveContext).toHaveBeenCalledTimes(1);
     const childText = allMessageText(childRequests[0]);
     expect(childText).toContain(
@@ -363,7 +365,7 @@ describe("subagent provider-visible prompt assembly", () => {
     expectSystemMessagesCached(childRequests[0]);
     const systems = systemContents(childRequests[0]);
     expect(systems).toHaveLength(2);
-    expect(systems[0]).toBe("You are ZCode, an interactive agent");
+    expect(systems[0]).toBe("You are ZCode, an interactive coding agent");
     expect(systems[1]).toContain("You are an agent for ZCode CLI");
     expect(systems[1]).toContain("Complete the task fully—don't gold-plate");
     expect(systems[1]).toContain("the caller will relay this to the user");
@@ -377,7 +379,7 @@ describe("subagent provider-visible prompt assembly", () => {
     expect(allMessageText(childRequests[0])).not.toContain(
       " - Primary working directory: /repo/initial",
     );
-    // 父会话已离开起始目录，child 必须沿用当前环境事实，不能带回起始快照里的 true。
+    // The parent session already left its starting directory; the child must follow the current environment facts, not carry back the starting snapshot's true.
     expect(allMessageText(childRequests[0])).toContain(" - Is a git repository: false");
     expectInjectedAgentsMd(childRequests[0], "Research how child runtimes are created.");
   });
@@ -472,7 +474,7 @@ describe("subagent provider-visible prompt assembly", () => {
       expectSystemMessagesCached(childRequests[0]);
       const systems = systemContents(childRequests[0]);
       expect(systems).toHaveLength(2);
-      expect(systems[0]).toBe("You are ZCode, an interactive agent");
+      expect(systems[0]).toBe("You are ZCode, an interactive coding agent");
       expect(systems[1]).toMatch(
         /^\nYou are a focused code researcher\. Return concise findings\.\n\nMessages from the agent that launched you — .+\n\nNotes:/u,
       );
@@ -499,7 +501,7 @@ describe("subagent provider-visible prompt assembly", () => {
     }).build();
 
     const systems = systemContents({ messages: result.systemMessages });
-    // agent 正文两端 trim 后接启动方消息段，再接 Notes；逐字文本由 subagent-explore 锁定。
+    // The agent body (trimmed at both ends) is followed by the launcher's message section, then Notes; verbatim text is locked by subagent-explore.
     expect(systems[1]).toMatch(
       /^\nYou are a reviewer\.\n\nMessages from the agent that launched you — .+\n\nNotes:\n/u,
     );
@@ -521,7 +523,7 @@ describe("subagent provider-visible prompt assembly", () => {
     expectSystemMessagesCached({ messages: result.systemMessages });
     const systems = systemContents({ messages: result.systemMessages });
     expect(systems).toHaveLength(2);
-    expect(systems[0]).toBe("You are ZCode, an interactive agent");
+    expect(systems[0]).toBe("You are ZCode, an interactive coding agent");
     expect(systems[1]).toMatch(/^\n\nMessages from the agent that launched you — .+\n\nNotes:/u);
     expect(systems[1]).not.toContain("<env>");
     // 主会话的 Finishing work 与 memory notes 两段不进子代理。
@@ -659,7 +661,7 @@ describe("subagent provider-visible prompt assembly", () => {
         rootDir: memoryRoot,
         scope,
       });
-      // 记忆段之后先接启动方消息段，再接 Notes。
+      // After the memory section comes the launcher's message section, then Notes.
       expect(
         systemContents(childRequests[0])[1]?.split(
           "\n\nMessages from the agent that launched you",
@@ -730,7 +732,7 @@ describe("subagent provider-visible prompt assembly", () => {
       expectSystemMessagesCached(request);
       const systems = systemContents(request);
       expect(systems).toHaveLength(2);
-      expect(systems[0]).toBe("You are ZCode, an interactive agent");
+      expect(systems[0]).toBe("You are ZCode, an interactive coding agent");
       expect(systems[1]).toMatch(
         /^\nYou are a focused child agent\. Keep the result concise\.\n\nMessages from the agent that launched you — .+\n\nNotes:/u,
       );
@@ -745,4 +747,66 @@ describe("subagent provider-visible prompt assembly", () => {
       expect(allMessageText(request)).not.toContain("# ZCode Desktop Context");
     }
   });
+
+  it.each([
+    { label: "normal parent", incognito: undefined, listed: true },
+    { label: "incognito parent", incognito: INCOGNITO_LOCKDOWN_PROFILE, listed: false },
+  ] as Array<{ label: string; incognito: IncognitoProfile | undefined; listed: boolean }>)(
+    "Task-tool child of an $label inherits the skills listing decision",
+    async ({ incognito, listed }) => {
+      const childRequests: any[] = [];
+      let parentCallCount = 0;
+      const runtime = createTestAgentRuntime(
+        createSessionId("subagent-incognito-inheritance"),
+        {
+          mode: "build",
+          modelSelection: createTestModelSelection(createMainModelSelection()),
+          workingDirectory: "/repo/current",
+          ...(incognito ? { incognito } : {}),
+        },
+        {
+          contextSourcePort: createParentContextSourcePort(),
+          eventStore: createTestSessionEventStore(),
+          skillPort: createTestSkillPort("incognito-child-skill"),
+          modelFactory: createTestModelFactory({
+            async generateText(request: any) {
+              const toolNames = (request.tools ?? []).map((tool: any) => tool.name);
+              if (toolNames.includes("Agent")) {
+                parentCallCount++;
+                return parentCallCount === 1
+                  ? {
+                      finishReason: "tool-calls",
+                      text: "",
+                      toolCalls: [
+                        {
+                          id: "call_incognito_child",
+                          name: "Agent",
+                          input: { description: "Research", prompt: "Research the runtime." },
+                        },
+                      ],
+                      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+                    }
+                  : {
+                      finishReason: "stop",
+                      text: "done",
+                      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+                    };
+              }
+              childRequests.push(request);
+              return {
+                finishReason: "stop",
+                text: "child done",
+                usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+              };
+            },
+          } as never),
+        },
+      );
+
+      await runtime.executeTurn("Delegate to a general-purpose agent");
+
+      expect(childRequests).toHaveLength(1);
+      expect(allMessageText(childRequests[0]).includes("incognito-child-skill")).toBe(listed);
+    },
+  );
 });

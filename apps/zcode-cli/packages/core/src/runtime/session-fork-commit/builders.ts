@@ -148,6 +148,8 @@ export function buildForkedSessionInput(
     titleSource: "generated",
     version: parentSession.version,
     permission: placement.permission,
+    // Forks and side chats run with the parent's frozen incognito profile.
+    incognito: parentSession.incognito,
     time: {
       created: now,
       updated: now,

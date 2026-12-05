@@ -9,7 +9,7 @@ import {
 
 const WEB_REMOTE_CONTROL_BRIDGE_RECOVERY_RETRY_DELAYS_MS = [1_000, 2_000, 5_000] as const;
 
-/** 失效通知可随心跳重送；只有 raw adapter 的首次状态转换能启动恢复。 */
+/** Invalidation notifications may be re-sent with heartbeats; only the raw adapter's first state transition starts recovery. */
 export function acceptWebRemoteControlBridgeInvalidation(
   protocol: AcknowledgedWebRemoteControlRelayProtocolAdapter | undefined,
   bridgeSessionId: string | undefined,
@@ -28,8 +28,8 @@ export function resolveWebRemoteControlRecoveryTarget(
       taskHostId?: string;
     })
   | null {
-  // 冷启动曾误用硬恢复规则，导致过期导航阻止可用 workspace 加载。
-  // 只有明确恢复当前页面时才保留原目标；首次加载和整页刷新复用初始选择规则。
+  // Cold starts once misapplied the hard recovery rule, letting stale navigation block loading of a usable workspace.
+  // Keep the original target only when explicitly recovering the current page; first load and full refresh reuse the initial selection rule.
   if (!preferred?.preferredWorkspaceKey)
     return resolveWebRemoteControlInitialWorkspaceSelection(snapshot);
   const view = {
@@ -47,8 +47,8 @@ export function resolveWebRemoteControlRecoveryTarget(
     };
   }
   if (view.activeTaskId) {
-    // 手机独立打开的项目只由旧 bridge 补入候选；attachment 释放不代表任务消失。
-    // 沿既有 Host 任务导航重新验证目录与 session，不缓存旧 remoteSessionId，也不跳 default。
+    // Projects opened standalone on mobile are only added as candidates by the legacy bridge; attachment release does not mean the task is gone.
+    // Re-validate the directory and session through existing Host task navigation; do not cache the old remoteSessionId and do not jump to the default.
     return {
       workspaceKey: view.activeWorkspaceKey,
       taskId: view.activeTaskId,
@@ -63,7 +63,7 @@ export function getWebRemoteControlBridgeRecoveryRetryDelay(attempt: number): nu
   return WEB_REMOTE_CONTROL_BRIDGE_RECOVERY_RETRY_DELAYS_MS[attempt] ?? null;
 }
 
-/** 同一恢复 owner 串行重建 bridge；重连成功必须等旧离线快照收口后再核对目标并恢复。 */
+/** The same recovery owner rebuilds the bridge serially; after a successful reconnect, the target must be verified and restored only after the old offline snapshot has closed out. */
 export function createWebRemoteControlBridgeRecoveryRunner(
   recover: (reason: string) => Promise<void>,
 ) {
@@ -75,7 +75,7 @@ export function createWebRemoteControlBridgeRecoveryRunner(
     }
     if (shouldRecoverAfterCurrent && !shouldRecoverAfterCurrent()) return;
     if (!flight) {
-      // 先登记 flight 再调用 recover，避免 markDegraded 同步回调再次进入恢复。
+      // Register the flight before calling recover, so that a synchronous markDegraded callback does not re-enter recovery.
       const next = Promise.resolve()
         .then(() => recover(reason))
         .finally(() => {

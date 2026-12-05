@@ -1,42 +1,35 @@
-# Share 独立构建与 CUA 依赖边界
+# Share Standalone Build and CUA Dependency Boundary
 
-## 状态
+## Status
 
-- 状态：已实现
-- 范围：Share 静态落地页的构建依赖
-- 不改变：Share API、OAuth 协议、Desktop 导入、手机 `/remote`、完整 Web 入口
+- Status: implemented.
+- Scope: build dependencies of the Share static landing page.
+- Unchanged: Share API, OAuth protocol, Desktop import, phone `/remote`, the full Web entry.
 
-## 当前问题
+## Background
 
-历史版本的 `build:web-share` 曾通过 `packages/web/src/main.tsx` 构建完整 Web 应用。
-当前已切换为独立的 `@zcode/web-share` 入口；Share 仅复用 `@zcode/share-ui`、协议类型、
-认证/Share API 客户端和只读 presentation，不再进入完整 Web 的 CUA 依赖闭包。
+Historically `build:web-share` built the full Web app through `packages/web/src/main.tsx`. It now uses a
+standalone `@zcode/web-share` entry; Share reuses only `@zcode/share-ui`, protocol types, the auth/Share API
+clients and read-only presentation, and no longer enters the CUA dependency closure of the full Web.
 
 ```text
-历史：@zcode/web -> @zcode/client / @zcode/ui -> @zcode/services -> @zcode/zcode-cua
-当前：@zcode/web-share -> @zcode/share-ui / @zcode/shared
-      @zcode/web       -> @zcode/client / @zcode/ui -> @zcode/services -> @zcode/zcode-cua
+history: @zcode/web -> @zcode/client / @zcode/ui -> @zcode/services -> @zcode/zcode-cua
+now:     @zcode/web-share -> @zcode/share-ui / @zcode/shared
+         @zcode/web       -> @zcode/client / @zcode/ui -> @zcode/services -> @zcode/zcode-cua
 ```
 
-## 目标边界
+## Boundary
 
-- `@zcode/web-share` 只包含 Share 路由、Preview API、OAuth callback 和只读时间线。
-- Share 构建不声明、解析或下载 `@zcode/services` 与 `@zcode/zcode-cua`。
-- `@zcode/share-ui` 提供 Share 所需的只读 presentation 入口；Desktop/Remote 继续使用完整
-  `@zcode/ui`。
-- Share 与完整 Web 共用协议类型和已确认的只读展示实现，不共用运行态 service。
-- 只读时间线复用的 `message.tsx` 静态引用了文件链接菜单，会把 `@zcode/rpc` 带进闭包。Share 用 vite
-  别名直接指向 `packages/rpc/src`（Dockerfile 只复制该源码；rpc 没有三方依赖）。没有 services 时
-  不渲染该菜单，所以运行时不创建 RPC 通道。
-- `packages/shared/src/app-control` 值导入 `@zcode/session-control/contracts`。Share 用 vite 别名指向
-  `packages/session-control/src/contract.ts`，Dockerfile 复制该包的 `src` 与 `package.json`（其 `imports`
-  字段解析 `#session-control/*` 子路径）；唯一三方依赖 zod 已由 shared 安装。
-- 新增的 `@zcode/*` 值导入进入 Share 闭包时，必须同时登记 vite 别名和 Dockerfile `COPY`，并用
-  `docker build -f Dockerfile.web-share .` 验证；本地完整工作区构建会掩盖缺失。无法拉取基础镜像时，可按
-  Dockerfile 的 COPY 清单在空目录重建文件布局后执行同样的 install 与 build，效果等同。
-- Remote v4 构建从 workspace 内的 `packages/zcode-cua` 构建 CUA，不涉及私有 Git 与凭据。
+- `@zcode/web-share` contains only the Share route, Preview API, OAuth callback and the read-only timeline.
+- The Share build does not declare, resolve or download `@zcode/services` and `@zcode/zcode-cua`.
+- `@zcode/share-ui` provides the read-only presentation entry Share needs; Desktop/Remote keep using the full `@zcode/ui`.
+- Share and the full Web share protocol types and confirmed read-only presentation implementations, not runtime services.
+- The Remote v4 build builds CUA from `packages/zcode-cua` inside the workspace, with no private Git or credentials.
+- `message.tsx`, reused by the read-only timeline, statically references the file-link menu, which pulls `@zcode/rpc` into the closure. Share points a vite alias straight at `packages/rpc/src` (the Dockerfile copies only that source; rpc has no third-party dependency). Without services the menu is not rendered, so no RPC channel is created at runtime.
+- `packages/shared/src/app-control` value-imports `@zcode/session-control/contracts`. Share aliases it to `packages/session-control/src/contract.ts`, and the Dockerfile copies that package's `src` and `package.json` (its `imports` field resolves the `#session-control/*` subpaths); its only third-party dependency, zod, is already installed by shared.
+- A new `@zcode/*` value import entering the Share closure must register both a vite alias and a Dockerfile `COPY`, and be verified with `docker build -f Dockerfile.web-share .`; a local full-workspace build hides a missing one. If the base image cannot be pulled, rebuild the file layout in an empty directory from the Dockerfile's COPY list and run the same install and build, which is equivalent.
 
-## 构建链路
+## Build chain
 
 ```text
 Dockerfile.web-share
@@ -45,18 +38,15 @@ Dockerfile.web-share
   -> nginx static image
 ```
 
-Dockerfile 分三段：`sources`（`FROM scratch`，汇总全部源码 COPY）→ `builder`（只按 package.json 安装依赖，
-再 `COPY --from=sources /app ./` 一次合并源码后构建）→ `runtime`（nginx）。源码 COPY 必须留在 `sources` 阶段：
-Jenkins Pod 内 BuildKit 会退回 native snapshotter，安装后的每一层都要整盘复制 node_modules（实测每层约 80 秒），
-13 个分散 COPY 累计约 17 分钟，曾超过 20 分钟上线超时。新增 Share 源码输入时加在 `sources` 阶段，不要加在安装之后。
+`.npmrc` is `node-linker=hoisted`, so `--filter` does not trim the lockfile layout; since CUA joined the
+monorepo the lockfile has no Git sources, so the Share image needs no git, BuildKit secret or Jenkins
+credential, and no `packages/zcode-cua`.
 
-`.npmrc` 为 `node-linker=hoisted`，`--filter` 不裁剪 lockfile 平铺；CUA 并入 monorepo 后 lockfile
-中已无 Git 来源，Share 镜像无需 git、BuildKit secret 或 Jenkins 凭据，也不需要 `packages/zcode-cua`。
+The Dockerfile has three stages: `sources` (`FROM scratch`, gathering all source COPYs) -> `builder` (installs dependencies from package.json only, then merges source once with `COPY --from=sources /app ./` and builds) -> `runtime` (nginx). Source COPYs must stay in the `sources` stage: BuildKit in the Jenkins Pod falls back to the native snapshotter, so every layer after install copies the whole node_modules (about 80 seconds per layer measured), and 13 scattered COPYs added up to about 17 minutes and once exceeded the 20-minute release timeout. Add new Share source inputs to the `sources` stage, not after the install.
 
-## 验收
+## Acceptance
 
-- Share 镜像构建命令不包含 CUA secret。
-- Share 构建不访问任何 Git 仓库。
-- `/cn/share`、`/share`、callback、mock fixture 和资源路径保持可用。
-- 完整 Web 和 Remote v4 的构建依赖边界不变。
-- Share 页面不创建 Host、Agent、service 或 remote session。
+- The Share image build command contains no CUA secret and does not access any Git repository.
+- `/cn/share`, `/share`, callback, mock fixtures and asset paths stay available.
+- Build dependency boundaries of the full Web and Remote v4 are unchanged.
+- The Share page creates no Host, Agent, service or remote session.

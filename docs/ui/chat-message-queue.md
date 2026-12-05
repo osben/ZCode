@@ -1,8 +1,8 @@
-# Chat Message Queue（当前事实）
+# Chat Message Queue (current state)
 
-聊天队列的唯一事实源是每个 workspace CLI 的 runtime command queue，并通过 `ConversationSnapshot.queue` 投影给所有客户端。renderer 不维护 accepted queue，也不存在桌面 renderer queue 与手机 host queue 两套产品顺序。
+The single source of truth for the chat queue is the runtime command queue of each workspace CLI, projected to all clients through `ConversationSnapshot.queue`. The renderer keeps no accepted queue, and there are not two product orders (a desktop renderer queue and a mobile host queue).
 
-## 状态链路
+## State chain
 
 ```text
 desktop / mobile input
@@ -14,61 +14,62 @@ desktop / mobile input
   -> queue UI
 ```
 
-running 时，普通 `sendText` 与 `sendGoalCommand` 都由 CLI admission 决定是否入队。held queue 下的新输入必须带用户对现有队列的处置选择，不能由 UI 猜测清空或保留。
+While running, both an ordinary `sendText` and `sendGoalCommand` are admitted by the CLI, which decides whether to enqueue. New input under a held queue must carry the user's disposition choice for the existing queue; the UI must not guess to clear or keep it.
 
-## 操作
+## Operations
 
-| 用户动作 | V4 command         | 权威结果                         |
-| -------- | ------------------ | -------------------------------- |
-| 删除     | `deleteQueueItem`  | projection 移除 queue item       |
-| 编辑     | `lockQueueItemEdit` → `editQueueItem` / `releaseQueueItemEdit` | 编辑期间原位冻结；提交时原地替换并解锁，取消时解锁 |
-| 立即发送 | `sendQueuedNow`    | CLI 按 stop barrier/优先规则消费 |
-| 排序     | `reorderQueueItem` | projection 返回新顺序            |
-| 自动续跑 | `setAutoDrain`     | snapshot 更新 auto-drain 状态    |
+| User action | V4 command                                                      | Authoritative result                                                                                                                                         |
+| ----------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Delete      | `deleteQueueItem`                                               | projection removes the queue item                                                                                                                            |
+| Edit        | `lockQueueItemEdit` -> `editQueueItem` / `releaseQueueItemEdit` | the item stays frozen in place while editing; submit replaces it in place and unlocks, cancel unlocks                                                        |
+| Send now    | `sendQueuedNow`                                                 | CLI preempts the current turn (`preserveQueueAutoDrainOnCancel`, no queue hold written); the sent item runs first and the remaining queue continues in order |
+| Reorder     | `reorderQueueItem`                                              | projection returns the new order                                                                                                                             |
+| Auto-drain  | `setAutoDrain`                                                  | snapshot updates the auto-drain state                                                                                                                        |
 
-UI 可对点击做短暂 pending/disabled 反馈，但不能只改本地数组。刷新、切 pane、桌面与手机同时在线时，均以 snapshot/delta 为准。
+Queue item commands (send now, delete, reorder) that hit `stale / proto.staleRevision` resend once using only the ACK's `revisionAtDecision`; if still unsuccessful, send-now shows a retryable hint and the queue item keeps its original text (`specs/queue-command-stale-revision.md`, ISSUE-072).
 
-第一方桌面、Web 与手机 UI 的“编辑”复用底部 composer，编辑期间队列项留在原位并被 CLI 冻结。
-完整交互、草稿暂存、失效处理与锁释放见 [Composer 编辑态](composer-edit-mode.md)。
+The UI may give brief pending/disabled feedback on a click but must not only change a local array. On refresh, pane switch, or desktop and mobile online at the same time, the snapshot/delta is authoritative.
+
+"Edit" in the first-party desktop, Web and mobile UI reuses the bottom composer; the queue item stays in place and is frozen by the CLI while editing. Full interaction, draft stash, invalidation and lock release: [Composer edit mode](composer-edit-mode.md).
 
 ```text
-点击编辑(queueItem, sessionId, workspaceKey)
-  -> composer busy（上传中/发送中）? 是: 不发 command，提示稍后再试
-  -> lockQueueItemEdit(queueItemId, editorId)，目标行显示 pending
-       ├─ reserved / 已被锁 / noop / failed -> 不进入编辑态，提示原因
-       └─ accepted（且仍是原 session + workspaceKey）
-            -> 暂存当前草稿（stash），composer 载入原 kind + text + AttachmentRef[] + 模型/mode/Plan 配置
-                 ├─ 取消 -> releaseQueueItemEdit -> 恢复 stash
-                 ├─ 发送 -> editQueueItem(内容, 附件, 配置, editorId) 原地替换并解锁 -> 恢复 stash
-                 └─ 项被删除/被其他端解除 -> invalid，发送作为普通新消息
+click edit (queueItem, sessionId, workspaceKey)
+  -> composer busy (uploading / sending)? yes: send no command, hint to retry later
+  -> lockQueueItemEdit(queueItemId, editorId), target row shows pending
+       |- reserved / already locked / noop / failed -> do not enter edit mode, hint the reason
+       `- accepted (and still the original session + workspaceKey)
+            -> stash the current draft; composer loads the original kind + text + AttachmentRef[] + model/mode/Plan config
+                 |- cancel -> releaseQueueItemEdit -> restore the stash
+                 |- send -> editQueueItem(content, attachments, config, editorId) replaces in place and unlocks -> restore the stash
+                 `- item deleted / released by another client -> invalid, send as an ordinary new message
 ```
 
-冻结项保留 `queueItemId`、`sourceCommandId`、位置与 kind。自动续跑到冻结项时暂停，后面的项保持顺序等待；
-冻结项不能被删除、重排或立即发送，其他项不受影响。锁只在 CLI 内存中，不使用超时释放。
+A frozen item keeps `queueItemId`, `sourceCommandId`, position and kind. Auto-drain pauses when it reaches the frozen item and later items keep waiting in order; a frozen item cannot be deleted, reordered or sent now, and other items are unaffected. The lock lives only in CLI memory and is never released by timeout.
 
-`workspaceKey = workspaceIdentity?.trim() || workspacePath`。编辑态绑定点击时的 session 与 workspaceKey；
-ACK 返回前切换 task/workspace 时，不得把旧 payload 写进新 composer，并立即 `releaseQueueItemEdit`。
+`workspaceKey = workspaceIdentity?.trim() || workspacePath`. Edit mode is bound to the session and workspaceKey at click time; switching task/workspace before the ACK returns must not write the old payload into the new composer and immediately calls `releaseQueueItemEdit`.
 
-普通文本和 goal 可以编辑；goal 显示为 `/goal ...`，提交时 kind 不变。`compact` 继续没有编辑入口。附件按 queue 中的
-原顺序、完整 `AttachmentRef` 显示为 ready session-owned chip，提交时不重新 upload/adopt；编辑态可像普通发送一样
-追加附件。队列项记录的模型、reasoning、mode、Plan 载入工具栏，用户修改后随 `editQueueItem` 原地写回。
+Plain text and goal can be edited; goal shows as `/goal ...` and keeps its kind on submit. `compact` still has no edit entry. Attachments show as ready session-owned chips in their original queue order with the full `AttachmentRef`, are not uploaded/adopted again on submit, and attachments can be appended during editing as in a normal send. The model, reasoning, mode and Plan recorded on the item load into the toolbar and are written back in place with `editQueueItem` after the user changes them. An image without a local object URL shows the file name and a type icon; no thumbnail download protocol is added.
 
-队列只有一项时，点击编辑到进入编辑态的全过程，目标行保持同一 DOM：先显示加锁中的 pending，lock 接受后
-直接变为「正在下方编辑」占位，中间不得回到普通行（重新变亮或露出操作按钮），占位出现后不回退，编辑期间该行
-不被移除。lock ACK 与 `editLock` 投影不保证先后：ACK 先到时以发起端本地编辑态显示本端占位，投影随后确认；
-不使用定时器或固定等待。composer 只在 lock 接受后载入一次正文；载入后的高度变化只发生一次。短文本、多行和
-附件遵守同一顺序。对应 E2E（B09g）在单次点击前启动 DOM/逐帧采样，并验证手机发起编辑时桌面草稿不变。
-图片没有本地 object URL 时显示文件名和类型图标，不新增缩略图下载协议。
+With a single queue item, the target row keeps the same DOM from click to edit mode: first a pending "locking" state, then, once the lock is accepted, directly the "editing below" placeholder. It must not fall back to a normal row (brightening again or exposing action buttons), does not revert after the placeholder appears, and is not removed while editing. The lock ACK and the `editLock` projection are not ordered: if the ACK arrives first, the initiating side shows its own placeholder from local edit state and the projection confirms later; no timers or fixed waits. The composer loads the body once, only after the lock is accepted, and the height change after loading happens once. Short text, multi-line text and attachments follow the same order. The E2E (B09g) starts DOM/per-frame sampling before the single click and verifies that the desktop draft is unchanged when a phone starts the edit.
 
-编辑态与 stash 保持 renderer-local，不写入 conversation snapshot、relay 或 main process；其他桌面或手机端只看到
-权威 `editLock`，并可手动「解除」。
+Edit mode and the stash stay renderer-local and are not written into the conversation snapshot, relay or main process; other desktop or mobile clients see only the authoritative `editLock` and can release it manually ("Release").
 
-`compact` 队列项只显示 `/compact` 命令文本，不在文本前增加维护命令图标。它继续通过“立即执行”按钮和不可编辑行为与普通消息区分。
+A `compact` queue item shows only the `/compact` command text, with no maintenance-command icon before it; it is still distinguished from ordinary messages by the "run now" button and its non-editable behavior.
 
-`guide` 是对 active turn 的引导语义，不作为普通 queue item 提供编辑、删除或立即发送。Stop 只停止当前执行；queue 是否 held/续跑由 CLI projection 明确表达。Goal 暂停、恢复和 queue drain 也由 CLI reducer/handler 统一裁决。
+"Send now" (Steer) and user "Stop" are two different interrupt semantics (ISSUE-039, see `specs/stop-queue-hold.md`):
 
-## 当前入口
+- Stop is a user-initiated stop: it first writes `autoDrain=false` (held, `pauseReason=stopped`) and then aborts; the remaining queue stays paused and needs an explicit resume.
+- Steer only preempts the current turn to run the selected queue item: no hold is written, `TurnComplete(cancelled)` carries `preserveQueueAutoDrainOnCancel`, and the projection keeps `autoDrain=true`; after the sent item runs, the remaining queue continues FIFO by auto-drain.
+- A user Stop after Steer still writes a hold, same as a Stop alone.
+- A user Stop always holds: a Stop arriving when the target was already interrupted (Steer, goal pause, etc.) but the turn has not closed yet keeps its own hold, and the remaining queue stays paused; the UI shows the generic paused copy (`specs/stop-queue-hold.md` rule 14).
+- The preserve intent of Steer has two carriers: written on the execution when the runtime foreground token exists; written on the caller controller's abort reason when the runtime has no token yet (ISSUE-039 fix). A user Stop carries the intent in neither case.
+- Edit and retry (`editUserQuery` / `retryTurn`) also interrupt a running turn but carry no preserve intent, so they hold the queue, same as a user Stop; this is current behavior, documented and not changed.
+- The desktop continuous chain and the web/mobile remote replayable chain share the same CLI path; hold and resume are projection facts, and the snapshot after a reconnect must match the live state.
 
-- Schema：`packages/shared/src/zcode-protocol-v4/command.ts`、`snapshot.ts`
-- CLI handlers：`apps/zcode-cli/packages/bootstrap/src/zcode-protocol-v4/commands/handlers/queue.ts`
-- UI：`packages/ui/src/v4/SessionPane.tsx`
+`guide` is the guidance semantic for the active turn and is not offered as an ordinary queue item with edit, delete or send-now. Stop stops only the current execution; whether the queue is held/resumes is stated explicitly by the CLI projection. Goal pause, resume and queue drain are also decided uniformly by the CLI reducer/handler.
+
+## Current entries
+
+- Schema: `packages/shared/src/zcode-protocol-v4/command.ts`, `snapshot.ts`
+- CLI handlers: `apps/zcode-cli/packages/bootstrap/src/zcode-protocol-v4/commands/handlers/queue.ts`
+- UI: `packages/ui/src/v4/SessionPane.tsx`

@@ -52,7 +52,7 @@ export async function refreshWorkspaceTrustAdmission(
   try {
     await runtime.mcpPort?.refreshWorkspaceTrustAdmission?.();
   } catch (error) {
-    // 提示发布失败不能阻断普通聊天；执行权限仍由 MCP gate 独立检查。
+    // A publication failure must not block normal chat; execution permission is still checked independently by the MCP gate.
     runtime.logger?.warn("MCP trust admission publication failed", {
       ...traceContextToLogContext(traceContext),
       event: "mcp.trust.admission.failed",
@@ -62,8 +62,8 @@ export async function refreshWorkspaceTrustAdmission(
 }
 
 /**
- * 只有同时携带 resolver 注入的官方 plugin id 和本进程私有 authority 的 server 才能共享
- * Computer Use 项目授权。server 名、tool 名和 manifest env 都可被第三方仿造，不能单独作为信任依据。
+ * Only servers carrying both the official plugin ID injected by the resolver and this process's private authority may share
+ * Computer Use project authorization. Server names, tool names, and manifest env can all be spoofed by third parties and cannot be trusted alone.
  */
 export function computeOfficialCuaServerNames(
   servers: Record<string, McpServerConfig>,
@@ -510,8 +510,8 @@ export function createLiveToolSearchContext(
 }
 
 /**
- * server 名 → 插件稳定 id。catalog 里 disabled 插件的 mcpServerNames 为空，天然不参与；
- * 同名冲突插件的 server 名互不相同（带插件名前缀），不需要额外去重。
+ * Server name → stable plugin ID. Disabled plugins have no mcpServerNames in the catalog, so they are naturally excluded;
+ * conflicting plugins have distinct server names (prefixed with plugin name), so no additional deduplication is needed.
  */
 function buildPluginIdByServerName(
   catalog: PluginReferenceCatalog | undefined,
@@ -526,7 +526,7 @@ function buildPluginIdByServerName(
 function mcpToolsSignature(descriptors: readonly McpToolDefinition[]): string {
   return (
     descriptors
-      // 名称不变的 schema、权限注解和暴露策略变化同样必须替换定义。
+      // A change in schema, permission annotations or exposure policy with the same name must also replace the definition.
       .map((tool) => JSON.stringify(tool))
       .sort()
       .join("\n")

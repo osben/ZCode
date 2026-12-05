@@ -1,6 +1,6 @@
 export const MIN_PREVIEW_PANE_HEAVY_CONTENT_VISIBLE_INLINE_SIZE_PX = 96;
 
-/** 「打开标签页」里内置的 Sites 入口打开的官方插件（只有一个 surface）。 */
+/** Official plugin opened by the built-in Sites entry in "Open tab" (it has a single surface). */
 export const SITES_PLUGIN_ID = "zcode-site@zcode-plugins-official";
 
 export type OpenTabLauncherItemId =
@@ -10,16 +10,21 @@ export type OpenTabLauncherItemId =
   | "review"
   | "terminal"
   | "browser"
+  | "model-trajectory"
+  | "model-trajectory-v2"
   | "developer-tools";
 
 export function resolveOpenTabLauncherItemIds({
   developerToolsEnabled,
+  hasActiveTask,
   hasReviewTab,
   canOpenSelectionSideConversation = false,
   canOpenSites = false,
   supportsEmbeddedBrowser = true,
 }: {
   developerToolsEnabled: boolean;
+  /** Model trajectory is bound to the active task's side pane tab and has no draft fallback. */
+  hasActiveTask: boolean;
   hasReviewTab: boolean;
   canOpenSelectionSideConversation?: boolean;
   canOpenSites?: boolean;
@@ -37,13 +42,18 @@ export function resolveOpenTabLauncherItemIds({
     itemIds.push("review");
   }
 
-  // Sites 面板是官方插件 zcode-site 的 UI surface，产品要求作为内置入口排在辅助对话前。
+  // The Sites panel is the UI surface of the official zcode-site plugin; product requires it as a built-in entry before the side conversation.
   if (canOpenSites) {
     itemIds.push("sites");
   }
 
   if (canOpenSelectionSideConversation) {
     itemIds.push("selection-side-conversation");
+  }
+
+  if (hasActiveTask) {
+    itemIds.push("model-trajectory");
+    itemIds.push("model-trajectory-v2");
   }
 
   if (developerToolsEnabled) {
@@ -108,14 +118,15 @@ export function shouldRenderPreviewPaneHeavyContent({
   }
 
   if (isMobileOverlay) {
-    // Bugfix: 手机远控右侧栏用 transform 抽屉滑入，首次测量时可能还在视口外。
-    // transform 动画结束不会触发 ResizeObserver，不能用桌面窄条优化延迟真实预览。
+    // Bugfix: the mobile remote-control side pane slides in as a transform drawer and may still be
+    // outside the viewport at first measurement. Transform animation end does not fire ResizeObserver,
+    // so the desktop narrow-strip optimization cannot defer the real preview here.
     return true;
   }
 
   if (isResizeSettling) {
-    // 原生 video/audio 进入 HTML fullscreen 时会触发 resize；如果此时卸载
-    // 媒体节点，浏览器会因 fullscreen 元素消失而立即退出全屏。
+    // Native video/audio entering HTML fullscreen triggers a resize; if the media node is
+    // unmounted at that moment, the browser exits fullscreen immediately because the fullscreen element is gone.
     return isMediaPreview;
   }
 

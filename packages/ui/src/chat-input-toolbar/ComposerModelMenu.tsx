@@ -39,7 +39,8 @@ export interface ComposerModelOptions {
     selectedKey?: string;
     pending: boolean;
     error: string | null;
-    onSelect: (group: ComposerPlanGroup) => void;
+    /** A model row picked inside a browsed group other than the selected one, or a retry after an error. */
+    onSelectModel: (group: ComposerPlanGroup, value: string) => void;
   };
   providerLabel: string;
   modelsLabel: string;
@@ -98,6 +99,12 @@ export function ComposerThoughtIndicator({
   );
 }
 
+export interface ComposerModelItemsOptions {
+  /** Value that owns the check mark; undefined when the shown group is only browsed. */
+  selectedValue: string | undefined;
+  onSelect: (value: string) => void;
+}
+
 export function ComposerModelMenu({
   groups,
   normalizedValue,
@@ -105,37 +112,50 @@ export function ComposerModelMenu({
   renderItems,
   renderConnection,
   providerFooter,
-  isItemLocked,
   onSelectModel,
 }: {
   groups: readonly ModelSelectGroup[];
   normalizedValue: string;
   options: ComposerModelOptions;
-  renderItems: (items: ModelSelectGroup["items"]) => ReactNode;
+  renderItems: (items: ModelSelectGroup["items"], options: ComposerModelItemsOptions) => ReactNode;
   renderConnection: (group: ModelSelectGroup) => ReactNode;
   providerFooter?: ReactNode;
-  isItemLocked: (value: string) => boolean;
   onSelectModel: (value: string) => void;
 }) {
   const { intl } = useZCodeIntl();
-  // 无可用模型的分组仍可浏览配置；实际选择始终由 Composer owner 回传。
+  // Provider rows are browse-only (specs/composer-model-picker-browse-only-providers.md).
+  // Browse is UI-local; model, effort and connection change only on a model row pick.
   const [browse, setBrowse] = useState<{ key: string; selection: string } | null>(null);
+  // A model change ends the browse; dropping it keeps the old group from reappearing if the
+  // selection later returns to the value captured when browsing.
+  if (browse && browse.selection !== normalizedValue) setBrowse(null);
   const menuGroups: readonly ComposerPlanGroup[] = options.providerMenu?.groups ?? groups;
   const selected =
     menuGroups.find((group) => group.key === options.providerMenu?.selectedKey) ??
     menuGroups.find((group) => group.items.some((item) => item.value === normalizedValue));
-  const group =
-    (browse?.selection === normalizedValue
+  const browsed =
+    browse?.selection === normalizedValue
       ? menuGroups.find((item) => item.key === browse.key)
-      : undefined) ??
-    selected ??
-    menuGroups[0];
+      : undefined;
+  const group = browsed ?? selected ?? menuGroups[0];
+  // The query belongs to the shown group; showing another group starts with an empty search.
   const [search, setSearch] = useState({ groupKey: group?.key, query: "" });
   if (search.groupKey !== group?.key) setSearch({ groupKey: group?.key, query: "" });
   const query = search.groupKey === group?.key ? search.query : "";
   const filteredItems =
     group?.items.filter((item) => item.name.toLowerCase().includes(query.trim().toLowerCase())) ??
     [];
+  // Owned here so a model pick closes the provider flyout on every input path (keyboard, a
+  // hover-opened flyout, programmatic click); otherwise one Escape closes only the flyout and the
+  // panel keeps covering the toolbar.
+  const [providersOpen, setProvidersOpen] = useState(false);
+  // Picks outside the Models list (leading rows such as Recent) change the selection without
+  // going through itemsOptions.onSelect; a selection change closes the flyout as well.
+  const [openedFor, setOpenedFor] = useState(normalizedValue);
+  if (openedFor !== normalizedValue) {
+    setOpenedFor(normalizedValue);
+    if (providersOpen) setProvidersOpen(false);
+  }
   const modelListRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   // 视觉只由选中模型名称派生，避免供应商名或内部 value 含 highspeed 时误触发。
@@ -146,6 +166,26 @@ export function ComposerModelMenu({
   const { label } = getComposerThoughtDisplay(options);
   const catalogPending = groups.length === 0 && Boolean(normalizedValue);
   const showEffort = options.levels.length > 0 || catalogPending;
+  const browsingOther = Boolean(browsed) && browsed?.key !== selected?.key;
+  const providerMenu = options.providerMenu;
+  const itemsOptions: ComposerModelItemsOptions = {
+    selectedValue: browsingOther ? undefined : normalizedValue,
+    onSelect: (value) => {
+      setProvidersOpen(false);
+      if (!group) return;
+      // Team rows share model values, so a pick outside the selected group (browsed, or the
+      // display fallback when nothing is selected) must carry the group to the connection
+      // owner; a retry after a failed switch goes the same way.
+      if (providerMenu && (!currentGroupSelected || providerMenu.error)) {
+        providerMenu.onSelectModel(group as ComposerPlanGroup, value);
+        return;
+      }
+      // Re-picking the selected model would re-complete the selection and reset a valid effort;
+      // a missing effort still gets the model default.
+      if (value === normalizedValue && !browsingOther && currentIndex >= 0) return;
+      onSelectModel(value);
+    },
+  };
   const [hoveredStop, setHoveredStop] = useState<string | null>(null);
   const sliderDisabled =
     Boolean(options.providerMenu?.pending) || !currentGroupSelected || options.levels.length < 2;
@@ -177,22 +217,12 @@ export function ComposerModelMenu({
             : undefined
         }
         group={group}
+        selectedKey={selected?.key}
+        open={providersOpen}
+        onOpenChange={setProvidersOpen}
         label={options.providerLabel}
         providerFooter={providerFooter}
-        onSelect={(candidate) => {
-          setSearch({ groupKey: candidate.key, query: "" });
-          if (options.providerMenu) {
-            options.providerMenu.onSelect(candidate as ComposerPlanGroup);
-            return;
-          }
-          setBrowse({ key: candidate.key, selection: normalizedValue });
-          // 复用唯一选择链路，供应商页只负责导航，不缓存模型状态。
-          const model =
-            candidate.items.find(
-              (item) => item.value === normalizedValue && !isItemLocked(item.value),
-            ) ?? candidate.items.find((item) => !isItemLocked(item.value));
-          if (model && model.value !== normalizedValue) onSelectModel(model.value);
-        }}
+        onSelect={(candidate) => setBrowse({ key: candidate.key, selection: normalizedValue })}
       >
         <div role="separator" className="-mx-1 my-1 h-px shrink-0 bg-border/50" />
         {/* 搜索栏重复的右内边距会比模型行多缩进 8px；右侧直接复用面板内边距。 */}
@@ -255,7 +285,7 @@ export function ComposerModelMenu({
           data-composer-model-list
         >
           {filteredItems.length > 0 ? (
-            renderItems(filteredItems)
+            renderItems(filteredItems, itemsOptions)
           ) : (
             <div role="status" className="px-2 py-3 text-ui-sm text-foreground-subtle">
               {intl.formatMessage({ id: "chat.toolbar.model.empty" })}

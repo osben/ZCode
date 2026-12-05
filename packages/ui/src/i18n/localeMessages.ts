@@ -4,6 +4,7 @@ import enUS from "./locales/en-US.js";
 import jaJP from "./locales/ja-JP.js";
 import ruRU from "./locales/ru-RU.js";
 import koKR from "./locales/ko-KR.js";
+import ukUA from "./locales/uk-UA.js";
 
 /**
  * 语言 → 翻译消息映射。IntlProvider 与 ErrorBoundary 共用这一份。
@@ -16,4 +17,5 @@ export const LOCALE_MESSAGES: Record<Locale, Record<string, string>> = {
   "ja-JP": { ...enUS, ...jaJP },
   "ru-RU": { ...enUS, ...ruRU },
   "ko-KR": { ...enUS, ...koKR },
+  "uk-UA": { ...enUS, ...ukUA },
 };

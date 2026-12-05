@@ -10,7 +10,7 @@ export interface SubagentMarkdownMigrationResult {
   failures: Array<{ path: string; error: unknown }>;
 }
 
-/** 共享原子导入边界：JSON 的旧字段只在这里解释，完成落盘后 reader 只读当前字段。 */
+/** Shared atomic import boundary: legacy JSON fields are interpreted only here; after writing, readers use only the current fields. */
 export async function migrateSubagentStateFile(path: string): Promise<void> {
   try {
     await migrateFile(path, (original) => {
@@ -22,7 +22,7 @@ export async function migrateSubagentStateFile(path: string): Promise<void> {
         : JSON.stringify(next, null, 2);
     });
   } catch (error) {
-    // 损坏文件维持既有空覆盖语义，不覆盖原文；IO 错误不冒充迁移成功。
+    // Preserve the existing empty-override semantics for corrupted files without overwriting the original; IO errors must not be mistaken for a successful migration.
     if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === "ENOENT") return;
     throw error;
   }
@@ -46,7 +46,7 @@ async function migrateFile(
     try {
       await writeFile(temp, next, { flag: "wx", mode: before.mode & 0o777 });
       await chmod(temp, before.mode & 0o777);
-      // 外部编辑器不持有应用锁：写前比较原文和文件身份，不能覆盖并发修改。
+      // External editors do not hold the application lock; compare the original content and file identity before writing so concurrent changes are not overwritten.
       const current = await lstat(path);
       if (
         !current.isFile() ||
@@ -65,17 +65,17 @@ async function migrateFile(
   });
 }
 
-/** 调用方只传所属环境的用户 agents 根目录；项目/插件不得进入自动写入入口。 */
+/** Callers pass only the user agents root for their environment; project/plugin directories must not enter the automatic write path. */
 export async function migrateUserSubagentMarkdown(
   userRoot: string,
 ): Promise<SubagentMarkdownMigrationResult> {
   const result: SubagentMarkdownMigrationResult = { migrated: [], failures: [] };
   try {
-    // 不能沿用户目录内的链接写到项目/插件或其他目录。
+    // Do not write through links inside the user directory into project/plugin or other directories.
     const rootStat = await lstat(userRoot);
     if (!rootStat.isDirectory()) return result;
-    // 旧迁移会递归扫描历史 CLI 安装目录，拖慢工作区冷启动。
-    // 与自定义 Agent 加载范围一致，只检查根目录直接文件，不进入子目录。
+    // The old migration recursively scanned historical CLI install directories, slowing workspace cold start.
+    // Matches the custom Agent loading scope: only direct files of the root directory are checked; subdirectories are not entered.
     for (const entry of await readdir(userRoot, { withFileTypes: true })) {
       if (!entry.isFile() || !/\.(md|markdown)$/iu.test(entry.name)) continue;
       const path = join(userRoot, entry.name);

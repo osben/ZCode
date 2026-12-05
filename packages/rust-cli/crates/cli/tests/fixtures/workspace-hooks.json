@@ -1,0 +1,199 @@
+[
+  {
+    "name": "one project file with command and process hooks",
+    "workspacePath": "/Users/dev/repo",
+    "userHooks": null,
+    "sources": [
+      {
+        "path": "/Users/dev/repo/.zcode/config.json",
+        "discoveryOrder": 0,
+        "hooks": {
+          "enabled": true,
+          "events": {
+            "PreToolUse": [
+              {
+                "matcher": "Bash|Write",
+                "hooks": [
+                  { "type": "command", "command": "guard.sh", "timeout": 2.5, "async": true, "shell": true },
+                  { "type": "process", "command": "node", "args": ["check.js", "--strict"], "statusMessage": "Checking" },
+                  { "type": "command", "command": "off.sh", "enabled": false }
+                ]
+              }
+            ],
+            "Stop": [{ "hooks": [{ "type": "command", "command": "echo \"héllo\"\t\\ done", "shell": "/bin/zsh" }] }]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "ancestor files, user root and source switches",
+    "workspacePath": "/Users/dev/repo/app",
+    "userHooks": { "enabled": true, "timeoutMs": 30000 },
+    "sources": [
+      {
+        "path": "/Users/dev/repo/zcode.json",
+        "discoveryOrder": 0,
+        "hooks": {
+          "timeoutMs": 1500.5,
+          "maxOutputBytes": 1024,
+          "events": { "UserPromptSubmit": [{ "hooks": [{ "type": "process", "command": "audit" }] }] }
+        }
+      },
+      {
+        "path": "/Users/dev/repo/.zcode/config.json",
+        "discoveryOrder": 2,
+        "hooks": {}
+      },
+      {
+        "path": "/Users/dev/repo/app/zcode.json",
+        "discoveryOrder": 3,
+        "hooks": {
+          "enabled": false,
+          "events": {
+            "SessionStart": [{ "matcher": "startup", "hooks": [{ "type": "command", "command": "warm.sh", "timeoutMs": 999.6 }] }],
+            "PostToolUseFailure": [{ "hooks": [{ "type": "command", "command": "fail.sh" }] }]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "runtime root disabled",
+    "workspacePath": "/Users/dev/repo",
+    "userHooks": { "timeoutMs": 45000 },
+    "sources": [
+      {
+        "path": "/Users/dev/repo/zcode.json",
+        "discoveryOrder": 0,
+        "hooks": {
+          "events": {
+            "PermissionRequest": [{ "matcher": "Edit", "hooks": [{ "type": "command", "command": "ask.sh" }] }],
+            "PostToolUse": [{ "hooks": [{ "type": "process", "command": "fmt", "args": [] }] }]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "onError deny is part of the declaration digest",
+    "workspacePath": "/Users/dev/repo",
+    "userHooks": null,
+    "sources": [
+      {
+        "path": "/Users/dev/repo/.zcode/config.json",
+        "discoveryOrder": 0,
+        "hooks": {
+          "enabled": true,
+          "events": {
+            "PreToolUse": [
+              {
+                "matcher": "Bash",
+                "hooks": [
+                  { "type": "command", "command": "guard.sh", "onError": "deny" },
+                  { "type": "command", "command": "guard.sh", "onError": "allow" },
+                  { "type": "process", "command": "node", "args": ["check.js"], "onError": "deny" }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "compaction and session end events, in Node's event order",
+    "workspacePath": "/Users/dev/repo",
+    "userHooks": null,
+    "sources": [
+      {
+        "path": "/Users/dev/repo/.zcode/config.json",
+        "discoveryOrder": 0,
+        "hooks": {
+          "enabled": true,
+          "events": {
+            "SessionEnd": [
+              {
+                "hooks": [
+                  {
+                    "type": "command",
+                    "command": "bye.sh"
+                  }
+                ]
+              }
+            ],
+            "PostCompact": [
+              {
+                "matcher": "auto",
+                "hooks": [
+                  {
+                    "type": "process",
+                    "command": "node",
+                    "args": [
+                      "after.js"
+                    ]
+                  }
+                ]
+              }
+            ],
+            "PreCompact": [
+              {
+                "matcher": "manual",
+                "hooks": [
+                  {
+                    "type": "command",
+                    "command": "before.sh",
+                    "timeout": 3
+                  }
+                ]
+              }
+            ],
+            "UserPromptSubmit": [
+              {
+                "hooks": [
+                  {
+                    "type": "command",
+                    "command": "prompt.sh"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "entry scripts are part of the declaration digest",
+    "workspacePath": "/Users/dev/repo",
+    "userHooks": { "enabled": true },
+    "sources": [
+      {
+        "path": "/Users/dev/repo/.zcode/config.json",
+        "discoveryOrder": 0,
+        "hooks": {
+          "events": {
+            "PreToolUse": [
+              {
+                "matcher": "Bash",
+                "hooks": [
+                  { "type": "command", "command": "./scripts/guard.sh --fast" },
+                  { "type": "process", "command": "bash", "args": ["${ZCODE_PROJECT_DIR}/hooks/check.sh"], "onError": "deny" },
+                  { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/bin/run" },
+                  { "type": "command", "command": "guard" },
+                  { "type": "process", "command": "python3", "args": ["-m", "audit"] }
+                ]
+              }
+            ],
+            "Stop": [{ "hooks": [{ "type": "process", "command": "node", "args": ["stop.js"] }] }]
+          }
+        }
+      }
+    ],
+    "scriptStates": {
+      "workspace-hook-0-PreToolUse-0-0": { "kind": "file", "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" },
+      "workspace-hook-0-PreToolUse-0-1": { "kind": "missing" },
+      "workspace-hook-0-PreToolUse-0-2": { "kind": "unverifiable" }
+    }
+  }
+]

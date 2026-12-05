@@ -64,7 +64,11 @@ export async function settleToolResults(
       turnId: state.turnId,
     });
   }
-  // 结果已进入历史后同步打能力标签，下一次模型请求就带上（session-features 只读结果）。
+  // The results are now in provider-visible history, so history alone answers which nested AGENTS.md files the model
+  // has seen. Reservations only bridged the gap until this point (context/nested-instructions/tracker.ts).
+  this.nestedInstructionTracker.clearReservations();
+  // Tag capabilities synchronously once the results are in history so the next model request carries them
+  // (session-features only reads the results).
   recordSessionFeaturesFromToolResults.call(this, results, options.modelTraceContext);
   await emitNestedModelUsageEvents(this, {
     events: state.events,
@@ -230,10 +234,11 @@ export async function settleToolResults(
     );
   }
 
-  // 工具 Hook 的附加上下文与工具声明的批次提示（例如 Read 部分视图提示）紧跟在这批 tool result 之后
-  // （顺序见 toolBatchModelEntries）。持久化后进入历史，resume 后位置不变。
-  // 它们属于这批结果，Stop 打断 checkpoint 时也先写入再抛出：结果 → 附件 → 中断标记。
-  // 先抛出会丢附件：tool result 已在历史里，模型之后只看到被截断的正文。
+  // Additional context from tool Hooks and batch hints declared by tools (for example the Read partial-view hint) follow
+  // right after this batch of tool results (order: see toolBatchModelEntries). Once persisted they enter history and
+  // keep their position after resume. They belong to this batch, so a Stop checkpoint also writes them before throwing:
+  // results -> attachments -> interrupt marker. Throwing first would lose the attachments: the tool results are already
+  // in history and the model would afterwards see only the truncated body.
   await persistAnnouncements(
     this,
     state.turnRequestState,

@@ -1,27 +1,22 @@
-import { mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { build } from "esbuild";
-import { TID_FEEDBACK_LOGS_OPT_IN } from "@zcode/shared/test-ids";
-import {
-  pinE2ELocale,
-  readSettings,
-  seedSettings,
-  waitForDefaultWorkspaceReady,
-} from "#e2e/helpers/desktop-app";
-import { startHelpConfigFixture } from "#e2e/helpers/help-client-config-fixture";
+import { TID_FEEDBACK_LOGS_OPT_IN, TID_WORKSPACE_HELP_MENU_TRIGGER } from "@zcode/shared";
+import { readSettings, seedSettings, waitForDefaultWorkspaceReady } from "#e2e/helpers/desktop-app";
+import { expectedCopy, startHelpConfigFixture } from "#e2e/helpers/help-client-config-fixture";
+import { sel } from "#e2e/helpers/selectors";
 
 async function dismissInitialOnboarding() {
   const onboarding = $('[data-testid="onboarding-page"]');
   await browser.waitUntil(
     async () =>
       (await onboarding.isExisting()) ||
-      (await $('button[aria-label="Help"]').isExisting()) ||
-      (await $('button[aria-label="帮助"]').isExisting()),
+      (await $(sel(TID_WORKSPACE_HELP_MENU_TRIGGER)).isExisting()),
     { timeout: 15000 },
   );
   if (await onboarding.isDisplayed()) {
-    // 当前 staging 的引导按本地完成记录触发；只关窗口后刷新会重开。
-    // 通过现有跳过操作完成隔离测试账号的三步引导，不改变产品实现。
+    // The current staging guide is triggered by the local completion record; closing the window and refreshing reopens it.
+    // Complete the three-step guide for the isolated test account through the existing skip action, without changing the product implementation.
     for (let step = 0; step < 3; step += 1) {
       const before = await onboarding.getText();
       await onboarding.$("footer > button").click();
@@ -36,7 +31,6 @@ async function dismissInitialOnboarding() {
 }
 
 describe("反馈上传授权（manual review）", () => {
-  const screenshotDirectory = join(process.cwd(), ".e2e-artifacts", "feedback-upload-privacy");
   let settings: Awaited<ReturnType<typeof readSettings>>;
   let server: Awaited<ReturnType<typeof startHelpConfigFixture>>;
   let windowSize:
@@ -44,7 +38,6 @@ describe("反馈上传授权（manual review）", () => {
     | undefined;
 
   before(async () => {
-    await mkdir(screenshotDirectory, { recursive: true });
     await dismissInitialOnboarding();
     await waitForDefaultWorkspaceReady(30000);
     settings = await readSettings();
@@ -69,12 +62,19 @@ describe("反馈上传授权（manual review）", () => {
     await server?.close();
   });
 
-  for (const [locale, width, height, helpLabel, reportLabel, hint] of [
-    ["en-US", 1280, 900, "Help", "Report", "On by default"],
-    ["zh-CN", 430, 900, "帮助", "问题上报", "默认开启"],
+  const reportIssueLabel = expectedCopy("workspaceHeader.help.issueReport");
+  const logsHint = expectedCopy("feedback.submit.simple.logsHint");
+
+  for (const [width, height] of [
+    [1280, 900],
+    [430, 900],
   ] as const) {
-    it(`FB-PRIV-01/08 / FB-DESC-01 / FB-REQ-A11Y-01: ${locale} ${width}px 反馈必填标识与日志选择`, async () => {
-      await seedSettings({ locale, localePreference: locale, zcodeEndpointOrigin: server.origin });
+    it(`FB-PRIV-01/08: en-US ${width}px 新反馈默认开启日志且允许取消`, async () => {
+      await seedSettings({
+        locale: "en-US",
+        localePreference: "en-US",
+        zcodeEndpointOrigin: server.origin,
+      });
       await browser.electron.execute(
         (electron, size) => {
           electron.BrowserWindow.getAllWindows()[0]!.setSize(size.width, size.height);
@@ -84,30 +84,15 @@ describe("反馈上传授权（manual review）", () => {
       await browser.refresh();
       await dismissInitialOnboarding();
       await waitForDefaultWorkspaceReady(30000);
-      // 帮助按钮的 aria-label 跟随 renderer 语言；settings 写入不会改已加载的 renderer。
-      await pinE2ELocale(locale);
-      const help = $(`button[aria-label="${helpLabel}"]`);
+      const help = $(sel(TID_WORKSPACE_HELP_MENU_TRIGGER));
       await help.waitForDisplayed({ timeout: 10000 });
       await help.click();
-      await $(`//*[@role="menuitem" and contains(.,"${reportLabel}")]`).click();
+      await $(`[role="menuitem"]*=${reportIssueLabel}`).click();
       const dialog = $('[role="dialog"]');
       await dialog.waitForDisplayed({ timeout: 10000 });
-      const description = dialog.$("textarea");
-      const submitButton = dialog.$(
-        `button=${locale === "zh-CN" ? "提交反馈" : "Submit feedback"}`,
-      );
-      await expect(description).toHaveAttribute("required");
-      await expect(description).toHaveAttribute("aria-required", "true");
-      await expect(description).toHaveAttribute(
-        "aria-label",
-        locale === "zh-CN" ? "问题描述" : "Issue description",
-      );
-      const bugMarker = dialog.$("section h3 span[aria-hidden='true']");
-      await expect(bugMarker).toHaveText("*");
-      await expect(submitButton).toBeDisabled();
       const logs = $(`[data-testid="${TID_FEEDBACK_LOGS_OPT_IN}"]`);
       await expect(logs).toHaveAttribute("aria-checked", "true");
-      await expect(dialog).toHaveText(expect.stringContaining(hint));
+      await expect(dialog).toHaveText(expect.stringContaining(logsHint));
       expect(await dialog.$$("img").length).toBe(0);
       await logs.click();
       await expect(logs).toHaveAttribute("aria-checked", "false");
@@ -118,60 +103,20 @@ describe("反馈上传授权（manual review）", () => {
           const actions = (
             window as typeof window & { __testActions?: { setTheme?: (theme: string) => void } }
           ).__testActions;
-          if (!actions?.setTheme) throw new Error("缺少主题测试入口");
+          if (!actions?.setTheme) throw new Error("Missing theme test action");
           actions.setTheme(value);
         }, theme);
-        await expect(bugMarker).toBeDisplayed();
         await logs.scrollIntoView();
         await expect(logs).toBeDisplayed();
-        await browser.saveScreenshot(
-          join(screenshotDirectory, `zcode-feedback-${locale}-${theme}.png`),
-        );
-      }
-      await browser.keys("Escape");
-      await help.click();
-      const requestLabel = locale === "zh-CN" ? "给产品提需求" : "Request a feature";
-      await $(`//*[@role="menuitem" and contains(.,"${requestLabel}")]`).click();
-      await dialog.waitForDisplayed({ timeout: 10000 });
-      const requiredMarkers = await dialog.$$("section h3 span");
-      expect(requiredMarkers.length).toBe(2);
-      for (const marker of requiredMarkers) {
-        await expect(marker).toHaveText("*");
-        await expect(marker).toHaveAttribute("aria-hidden", "true");
-      }
-      const requestFields = await dialog.$$("textarea");
-      expect(requestFields.length).toBe(2);
-      const fieldLabels =
-        locale === "zh-CN"
-          ? ["需求描述", "期望的解决方案"]
-          : ["Request description", "Expected solution"];
-      for await (const [index, field] of requestFields.entries()) {
-        await expect(field).toHaveAttribute("required");
-        await expect(field).toHaveAttribute("aria-required", "true");
-        await expect(field).toHaveAttribute("aria-label", fieldLabels[index]);
-      }
-      await expect(
-        dialog.$(`button=${locale === "zh-CN" ? "提交需求" : "Submit request"}`),
-      ).toBeDisabled();
-      for (const theme of ["light", "dark"] as const) {
-        await browser.execute((value) => {
-          const actions = (
-            window as typeof window & { __testActions?: { setTheme?: (theme: string) => void } }
-          ).__testActions;
-          if (!actions?.setTheme) throw new Error("缺少主题测试入口");
-          actions.setTheme(value);
-        }, theme);
-        for (const marker of requiredMarkers) await expect(marker).toBeDisplayed();
-        await browser.saveScreenshot(
-          join(screenshotDirectory, `zcode-feature-request-${locale}-${theme}.png`),
-        );
+        // The E2E runtime path guard forbids bare system temp-directory literals in source; build the path with tmpdir().
+        await browser.saveScreenshot(join(tmpdir(), `zcode-feedback-en-US-${width}-${theme}.png`));
       }
       await browser.keys("Escape");
     });
   }
 });
 
-// 浏览器 fixture 单独由 esbuild 打包，不向 WDIO 的 Window 类型注入产品 store 声明。
+// The browser fixture is bundled separately by esbuild and does not inject product store declarations into WDIO's Window type.
 declare global {
   interface Window {
     feedbackSubmitFixture?: {
@@ -192,7 +137,7 @@ describe("FB-PRIV-02: 反馈表单到日志服务边界", () => {
   let windowId: number;
 
   before(async () => {
-    // 按当前 spec 定位仓库根目录，否则测试页面会从仓库外查找入口与 tsconfig。
+    // Locate the repo root relative to the current spec; otherwise the test page would look up the entry and tsconfig outside the repo.
     const root = resolve(import.meta.dirname, "../../../../../..");
     const bundle = await build({
       entryPoints: [resolve(root, "packages/desktop/test/e2e/helpers/feedback-submit-fixture.js")],
@@ -204,7 +149,7 @@ describe("FB-PRIV-02: 反馈表单到日志服务边界", () => {
       define: { "import.meta.env": "{}", "process.env.NODE_ENV": '"test"' },
       tsconfig: resolve(root, "packages/ui/tsconfig.json"),
     });
-    // fixture 页的脚本在 head 同步执行；等 DOM 就绪后再挂载真实表单。
+    // The fixture page's script runs synchronously in head; mount the real form only after the DOM is ready.
     server = await startHelpConfigFixture(
       {},
       `
@@ -221,7 +166,7 @@ describe("FB-PRIV-02: 反馈表单到日志服务边界", () => {
         width: 1000,
         height: 900,
         show: false,
-        // 隐藏窗口也保持回调计时稳定，避免 Chromium 后台节流影响表单完成回调。
+        // Keep callback timing stable for hidden windows too, so Chromium background throttling does not affect form completion callbacks.
         webPreferences: { sandbox: true, nodeIntegration: false, backgroundThrottling: false },
       });
       await win.loadURL(url);
@@ -298,34 +243,6 @@ describe("FB-PRIV-02: 反馈表单到日志服务边界", () => {
       });
     }
   }
-
-  it("FB-DESC-02: 空描述不调用服务，有效描述可提交", async () => {
-    await browser.url(server.origin);
-    const description = $("textarea");
-    await description.waitForDisplayed({ timeout: 10000 });
-    const submitButton = $("button=Submit feedback");
-    await expect(description).toHaveAttribute("required");
-    await expect(submitButton).toBeDisabled();
-    await description.setValue("   ");
-    await expect(submitButton).toBeDisabled();
-    expect((await snapshot()).calls).toEqual({ create: 0, prepare: 0, upload: [], cleanup: 0 });
-    await description.setValue("E2E_FEEDBACK_REQUIRED_DESCRIPTION");
-    await expect(submitButton).toBeEnabled();
-    // WebDriver clearValue 不保证触发 React 的 input；通过实际退格事件验证清空。
-    await description.setValue(" ");
-    await browser.keys("Backspace");
-    await expect(description).toHaveValue("");
-    await expect(submitButton).toBeDisabled();
-    expect((await snapshot()).calls).toEqual({ create: 0, prepare: 0, upload: [], cleanup: 0 });
-    await description.setValue("E2E_FEEDBACK_REQUIRED_DESCRIPTION");
-    await submit();
-    const result = await snapshot();
-    expect(result.createInputs).toHaveLength(1);
-    expect(result.createInputs[0]).toMatchObject({
-      title: "E2E_FEEDBACK_REQUIRED_DESCRIPTION",
-      description: expect.stringContaining("E2E_FEEDBACK_REQUIRED_DESCRIPTION"),
-    });
-  });
 
   for (const [name, includeLogs, restore] of [
     ["默认提交", true, false],

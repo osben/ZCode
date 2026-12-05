@@ -2,11 +2,12 @@ import { ServiceChannels } from "@zcode/shared";
 import { createServiceDescriptor } from "../descriptors.js";
 
 /**
- * 凭据管理服务
+ * Credential management service
  *
- * 提供 key-value 形式的凭据读写。
- * 实现端（host process）负责加密存储细节，
- * 消费端（renderer）只通过 RPC 调用，不指定存储位置；确认恢复后可展示备份回执。
+ * Provides key-value credential reads and writes.
+ * The implementation (host process) handles encrypted storage details;
+ * the consumer (renderer) calls it through RPC without knowing the storage location.
+ * A backup receipt can be shown after the user confirms a recovery.
  */
 export interface ICredentialService {
   /** 只读检测整份容器；不把普通 IO 错误或单字段解密失败当作损坏。 */

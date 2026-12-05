@@ -38,8 +38,9 @@ describe("session facade shutdown", () => {
   // 关闭次序（apps/zcode-cli/packages/dynamic-workflow/docs/execution-engine.md「Engine ownership」规则二）：dwf 的关闭夹在
   // beginShutdown 与资源关闭之间——前者让结算带出的终态通知被丢掉，后者让子代理还有
   // execution / MCP / store 可用、引擎还有 journal 可写自己那一笔。
-  it("closes all work owners before releasing shared resources", async () => {
+  it("closes all work owners and Dreams before releasing shared resources", async () => {
     const drainGate = deferred<void>();
+    const dreamGate = deferred<void>();
     const calls: string[] = [];
     const closeOwnedWork = vi.fn(async () => {
       calls.push("drain:start");
@@ -88,6 +89,15 @@ describe("session facade shutdown", () => {
           calls.push("browser");
         },
         closeOwnedWork,
+        drainBackgroundDreams: vi.fn(async (timeoutMs?: number) => {
+          expect(timeoutMs).toBe(60_000);
+          calls.push("dream:start");
+          await dreamGate.promise;
+          calls.push("dream");
+        }),
+        runSessionEndHooks: vi.fn(async () => {
+          calls.push("session_end");
+        }),
         getModelRef: () => ({ providerId: "builtin:zai", modelId: "GLM-5" }),
       } as unknown as AgentRuntime,
       sessionId: createSessionId("session-facade-memory-drain"),
@@ -103,18 +113,31 @@ describe("session facade shutdown", () => {
 
     const closing = facade.close?.();
     await nextTask();
-    expect(calls).toEqual(["shutdown", "drain:start", "dwf", "script"]);
+    expect(calls).toEqual([
+      "session_end",
+      "shutdown",
+      "drain:start",
+      "dream:start",
+      "dwf",
+      "script",
+    ]);
 
     drainGate.resolve();
+    await nextTask();
+    expect(calls).not.toContain("store");
+    dreamGate.resolve();
     await closing;
 
     expect(closeOwnedWork).toHaveBeenCalledTimes(1);
     expect(calls).toEqual([
+      "session_end",
       "shutdown",
       "drain:start",
+      "dream:start",
       "dwf",
       "script",
       "drain",
+      "dream",
       "shutdown",
       "browser",
       "execution",
@@ -170,6 +193,10 @@ describe("session facade shutdown", () => {
         closeOwnedWork: async () => {
           calls.push("drain");
         },
+        drainBackgroundDreams: async () => {},
+        runSessionEndHooks: vi.fn(async () => {
+          calls.push("session_end");
+        }),
       } as unknown as AgentRuntime,
       sessionId: createSessionId("session-facade-dwf-close-throws"),
       sessionStore: {
@@ -185,6 +212,7 @@ describe("session facade shutdown", () => {
     await expect(facade.close?.()).rejects.toBeInstanceOf(AggregateError);
 
     expect(calls).toEqual([
+      "session_end",
       "shutdown",
       "drain",
       "dwf",
@@ -195,6 +223,86 @@ describe("session facade shutdown", () => {
       "store",
     ]);
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  // The SessionEnd hook runs first, while every session resource is alive, but its failure must
+  // not block closing: otherwise a stuck hook would hold child processes, MCP connections and
+  // sqlite handles.
+  it("continues resource cleanup when the SessionEnd hook dispatch rejects", async () => {
+    const calls: string[] = [];
+    const warn = vi.fn();
+    const facade = createSessionFacade({
+      configResult: {
+        config: DefaultRuntimeConfig,
+        configPort: {} as never,
+        sources: {} as never,
+      },
+      configuredMcpServers: {},
+      executionPort: {
+        async close() {
+          calls.push("execution");
+        },
+      } as never,
+      logger: { warn } as never,
+      loggerFactory: {} as never,
+      mcpPort: {
+        async close() {
+          calls.push("mcp");
+        },
+      } as never,
+      modelAdapter: {} as never,
+      modelConfig: undefined,
+      ownsExecutionPort: true,
+      ownsMcpPort: true,
+      ownsSessionStore: true,
+      prepareResume: async () => {},
+      prepareUserExecutionBoundary: async () => {},
+      projectID: createProjectId("session-facade-session-end-hook-throws"),
+      resolveUiLocale: () => "en-US",
+      runtime: {
+        beginShutdown: () => {
+          calls.push("shutdown");
+        },
+        closeBrowserSession: async () => {
+          calls.push("browser");
+        },
+        closeOwnedWork: async () => {
+          calls.push("drain");
+        },
+        drainBackgroundDreams: async () => {},
+        runSessionEndHooks: vi.fn(async () => {
+          calls.push("session_end");
+          throw new Error("session end hook crashed");
+        }),
+      } as unknown as AgentRuntime,
+      sessionId: createSessionId("session-facade-session-end-hook-throws"),
+      sessionStore: {
+        close() {
+          calls.push("store");
+        },
+      } as never,
+      traceContext: {} as never,
+      untrustedProjectMcpServers: new Set(),
+      workingDirectory: "/workspace",
+    });
+
+    await facade.close?.();
+
+    expect(calls).toEqual([
+      "session_end",
+      "shutdown",
+      "drain",
+      "shutdown",
+      "browser",
+      "execution",
+      "mcp",
+      "store",
+    ]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      "SessionEnd hook dispatch failed; continuing to close",
+      expect.objectContaining({ event: "session.hooks.session_end_failed" }),
+    );
   });
 });
 
@@ -318,8 +426,10 @@ describe("session facade model selection", () => {
     expect(markContextCompositionChanged).toHaveBeenCalledTimes(2);
   });
 
-  // ZCT-2109847556412547072：App 在 deferred 会话首条消息前设置档位，entry 写入因 session 行未创建
-  // 而报 FOREIGN KEY；首次持久化会以当时选择补写，因此该时序只记 debug，已持久化会话仍须 warn。
+  // ZCT-2109847556412547072: the App sets the thought level before the first message of a deferred
+  // session, so the entry write fails with FOREIGN KEY because the session row does not exist yet;
+  // the first persistence backfills the selection at that time, so this timing only logs debug,
+  // while an already persisted session must still warn.
   it.each([
     [false, "debug", "session.model_selection.persist_deferred"],
     [true, "warn", "session.model_selection.persist_failed"],
@@ -383,7 +493,8 @@ describe("session facade model selection", () => {
       workingDirectory: "/workspace",
     });
 
-    // 选型仍在当前 runtime 生效，失败不反向伪装成切换失败。
+    // The selection still takes effect in the current runtime; a persistence failure is not
+    // disguised as a switch failure.
     await expect(facade.setThoughtLevel("low")).resolves.toMatchObject({ thoughtLevel: "low" });
     expect(modelSelection.options?.reasoningLevel).toBe("low");
     expect(saveSessionEntry).toHaveBeenCalledTimes(1);

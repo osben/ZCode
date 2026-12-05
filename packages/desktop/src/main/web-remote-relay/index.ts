@@ -1,8 +1,15 @@
 export type * from "#src/main/web-remote-relay/contract.js";
-export { createWebRemoteControlDeviceStorage } from "#src/main/web-remote-relay/webRemoteControlDeviceStorage.js";
+export {
+  createWebRemoteControlDeviceStorage,
+  deleteWebRemoteControlLegacyCredential,
+  WEB_REMOTE_CONTROL_DEVICE_KEY_DEVICE_RECORD_CREDENTIAL,
+  type WebRemoteControlDeviceRecordStore,
+} from "#src/main/web-remote-relay/webRemoteControlDeviceStorage.js";
 export {
   buildWebRemoteControlClientLanguageHeader,
   createWebRemoteControlV2Http,
+  deleteOfflineWebRemoteControlDevices,
+  webRemoteControlRelayFailureDetail,
 } from "#src/main/web-remote-relay/webRemoteControlV2Http.js";
 export {
   respondToWebRemoteControlActionRequest,
@@ -11,7 +18,22 @@ export {
 } from "#src/main/web-remote-relay/webRemoteControlActionRequests.js";
 export { runWebRemoteControlActionInRenderer } from "#src/main/web-remote-relay/webRemoteControlRendererAction.js";
 export { WebRemoteControlDeviceTransport } from "#src/main/web-remote-relay/webRemoteControlTransport.js";
-// 手机日志通道：实时落盘、拉取编排与导出。
+export {
+  createWebRemoteControlRelayBearer,
+  type WebRemoteControlRelayBearer,
+} from "#src/main/web-remote-relay/webRemoteControlRelaySession.js";
+export {
+  createWebRemoteControlDeviceKeyBearer,
+  createWebRemoteControlDeviceKeyIdentity,
+  WEB_REMOTE_CONTROL_DEVICE_KEY_CREDENTIAL,
+  WEB_REMOTE_CONTROL_DEVICE_KEY_PLACEHOLDER_JWT,
+  WEB_REMOTE_CONTROL_ENROLLMENT_SECRET_CREDENTIAL,
+  resolveWebRemoteControlRelayIdentityMode,
+  type WebRemoteControlRelayIdentityMode,
+  type WebRemoteControlDeviceKeyBearer,
+  type WebRemoteControlDeviceKeyIdentity,
+} from "#src/main/web-remote-relay/webRemoteControlDeviceKey.js";
+// Mobile log channel: real-time disk persistence, pull orchestration, and export.
 export {
   createMobileLogSink,
   MOBILE_LOG_SINK_DEFAULTS,

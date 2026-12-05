@@ -23,8 +23,15 @@ import {
   HardDrive,
   Keyboard,
   FileSearch,
+  History,
+  ScrollText,
+  MessageSquareText,
+  FileText,
+  GitBranchPlus,
+  Mic,
+  VenetianMask,
+  MessageSquarePlus,
   RefreshCw,
-  User,
 } from "lucide-react";
 import { isSettingsSectionEnabled, type SettingsSectionId } from "@/lib/settingsNavigation.js";
 import type { Theme } from "@/useTheme.js";
@@ -34,8 +41,8 @@ export const THEME_MODES: Array<{
   icon: typeof Sun;
 }> = [
   { mode: "system", icon: Monitor },
-  { mode: "zai-dark", icon: Moon },
-  { mode: "zai-light", icon: Sun },
+  { mode: "dark", icon: Moon },
+  { mode: "light", icon: Sun },
 ];
 
 export type SettingsSectionGroupId = "basics" | "agentCapabilities" | "dataAndStats";
@@ -80,12 +87,22 @@ const BASE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
     titleId: "settings.modelProviderTitle",
     groupId: "basics",
   },
-  // 个性化（用户自定义指令）是 Agent 能力组的第一项：编辑 ~/.zcode/AGENTS.md，
-  // 对所有会话生效（spec：docs/ui/settings-personalization.md）。
   {
-    id: "personalization",
-    icon: User,
-    titleId: "settings.personalization.title",
+    id: "instructions",
+    icon: ScrollText,
+    titleId: "settings.instructions.title",
+    groupId: "agentCapabilities",
+  },
+  {
+    id: "outputStyles",
+    icon: MessageSquareText,
+    titleId: "settings.outputStyles.title",
+    groupId: "agentCapabilities",
+  },
+  {
+    id: "systemPrompt",
+    icon: FileText,
+    titleId: "settings.systemPrompt.title",
     groupId: "agentCapabilities",
   },
   {
@@ -98,6 +115,19 @@ const BASE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
     id: "memory",
     icon: Brain,
     titleId: "settings.memory",
+    groupId: "agentCapabilities",
+  },
+  {
+    id: "incognito",
+    icon: VenetianMask,
+    titleId: "settings.incognito",
+    groupId: "agentCapabilities",
+  },
+  // Composer quick prompts (specs/composer-quick-prompts.md rule 20): next to Incognito, the other composer-level setting.
+  {
+    id: "quickPrompts",
+    icon: MessageSquarePlus,
+    titleId: "settings.quickPrompts.title",
     groupId: "agentCapabilities",
   },
   {
@@ -147,7 +177,7 @@ const BASE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
     id: "browser",
     icon: Globe2,
     titleId: "settings.browser.title",
-    groupId: "basics",
+    groupId: "agentCapabilities",
   },
   // 电脑控制紧跟「浏览器」：两者都是给 Agent 用的本机操控入口，
   // 放在基础设置里让用户在同一处理解「控制浏览器 / 控制整台电脑」的关系。
@@ -155,7 +185,7 @@ const BASE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
     id: "computerUse",
     icon: Monitor,
     titleId: "settings.computerUse.title",
-    groupId: "basics",
+    groupId: "agentCapabilities",
   },
   // 远程设备放在电脑控制下方，保持浏览器与电脑控制两个本机操控入口相邻。
   {
@@ -172,6 +202,18 @@ const BASE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
     titleId: "settings.shortcuts.title",
     groupId: "basics",
   },
+  {
+    id: "voiceDictation",
+    icon: Mic,
+    titleId: "settings.voiceDictation.title",
+    groupId: "basics",
+  },
+  {
+    id: "worktrees",
+    icon: GitBranchPlus,
+    titleId: "settings.worktrees.title",
+    groupId: "basics",
+  },
   // 工作区搜索范围（.zcodeignore）：面向所有用户的基础工作区行为配置，收在基础设置末尾。
   {
     id: "workspaceFileSearch",
@@ -179,7 +221,7 @@ const BASE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
     titleId: "settings.workspaceFileSearch.title",
     groupId: "basics",
   },
-  // 数据同步是「数据与统计」的第一项（docs/remote/data-sync.md），仅桌面端显示。
+  // Data sync is the first item of "Data and stats" (docs/remote/data-sync.md); shown on desktop only.
   {
     id: "dataSync",
     icon: RefreshCw,
@@ -193,11 +235,17 @@ const BASE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
     titleId: "settings.usageTitle",
     groupId: "dataAndStats",
   },
-  // 项目管理排在归档管理之前（docs/superpowers/specs/2026-10-24-project-management.md）。
+  // Project management is listed before archive management (docs/superpowers/specs/2026-10-24-project-management.md).
   {
     id: "projects",
     icon: Folders,
     titleId: "projectManagement.nav",
+    groupId: "dataAndStats",
+  },
+  {
+    id: "sessions",
+    icon: History,
+    titleId: "sessionManager.title",
     groupId: "dataAndStats",
   },
   {
@@ -224,7 +272,10 @@ const BASE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
 // 兼容既有只读消费者：默认配置代表不带桌面平台能力的 Web 视图；
 // macOS/Windows/Linux 必须继续通过 createSettingsPageConfig 动态加入 Computer Use。
 export const SETTINGS_SECTIONS = BASE_SETTINGS_SECTIONS.filter(
-  (section) => section.id !== "computerUse" && isSettingsSectionEnabled(section.id),
+  (section) =>
+    section.id !== "computerUse" &&
+    section.id !== "worktrees" &&
+    isSettingsSectionEnabled(section.id),
 );
 
 export interface SettingsPageConfigOptions {
@@ -239,8 +290,10 @@ export function createSettingsPageConfig({
   isWindowsDesktop = false,
 }: SettingsPageConfigOptions = {}) {
   const showComputerUse = isDesktop || isMacDesktop || isWindowsDesktop;
+  const showWorktrees = isDesktop || isMacDesktop || isWindowsDesktop;
   const settingsSections = BASE_SETTINGS_SECTIONS.filter((section) => {
     if (section.id === "computerUse" && !showComputerUse) return false;
+    if (section.id === "worktrees" && !showWorktrees) return false;
     return isSettingsSectionEnabled(section.id);
   });
   const settingsSectionGroups = BASE_SETTINGS_SECTION_GROUPS.map((group) => ({

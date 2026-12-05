@@ -2,7 +2,7 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { buildPluginUiSessionKey, type PluginUiSessionScope } from "@/plugin-ui/contract.js";
 import type { PluginUiModelContext } from "@/plugin-ui/domain/pluginUiModelContext.js";
 
-// 待发送上下文随 session 保存在窗口内；卸载 Composer 只撤销投递能力。
+// Pending contexts are kept in the window per session; unmounting the Composer only revokes delivery.
 const pending = new Map<string, readonly PluginUiModelContext[]>();
 const empty: readonly PluginUiModelContext[] = [];
 const listeners = new Set<() => void>();
@@ -33,7 +33,7 @@ export function registerPluginUiModelContextReceiver(
   };
 }
 
-/** 修复：window 事件只按 sessionId 过滤，会把相同 session 的上下文投给其它 workspace。 */
+/** Fix: window events filter by sessionId only, which would deliver context to other workspaces of the same session. */
 export function dispatchPluginUiModelContextAdd(
   scope: PluginUiSessionScope,
   context: PluginUiModelContext,

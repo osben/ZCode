@@ -6,6 +6,8 @@ import { createSharedZCodeCredentialStore } from "@zcode/adapters/auth";
 import { createCredentialCipherBridge } from "@zcode/shared/credential-security";
 import { credentialCipherReplySchema, zcodeProtocolMethods } from "@zcode/shared";
 import { createConfig, resolvePath } from "@zcode/adapters/config";
+import { createNodeFileSystemAdapter } from "@zcode/adapters/fs";
+import { createLanguageServerPool } from "@zcode/adapters/lsp";
 import type { McpElicitationPort, McpNotificationPort } from "@zcode/contracts";
 import { createNodeModelSelectionFacade } from "@zcode/provider-node";
 import { createNodeLoggerFactory } from "@zcode/adapters/logging";
@@ -30,9 +32,11 @@ import {
 import { createNodeSessionDataFiles, type SqliteSessionStore } from "@zcode/adapters/storage";
 import { traceContextToLogContext, createRootTraceContext } from "@zcode/contracts";
 import type { McpPort, McpToolCatalogPort, ModelSelection } from "@zcode/contracts";
-import type { PresentationSurface } from "@zcode/core";
+import { createLspDocumentSync, type PresentationSurface } from "@zcode/core";
 import type { RunZCodeProtocolAgentOptions, ZCodeAppOptions } from "./app/types.js";
 import { createZCodeApp } from "./app/create-app.js";
+import { createLspPreferencesStore } from "./app/lsp-preferences.js";
+import { createLspRuntimeHub, type LspRuntimeHub } from "./app/lsp-runtime-hub.js";
 import {
   createNodeReplBrowserBroker,
   type NodeReplBrowserBroker,
@@ -42,9 +46,12 @@ import {
   prepareProtocolStartupStorage,
 } from "./zcode-protocol/storage-startup.js";
 import { closeSessionStore, getSessionDbPath } from "./app/session-store.js";
+import { seedOfficialPluginsForForkRustAgent } from "./fork-agent-runtime/contract.js";
 import { resolveMcpNodeFallbackProvider } from "./app/mcp-node-fallback.js";
 import { getCliStorageRoot, getPluginStorageRoot, getProjectMemoryRoot } from "./app/paths.js";
 import { startProcessProviderRegistryRuntime } from "./app/process-provider-registry-runtime.js";
+import type { AcpSessionPool } from "./acp-agent/acp-session-pool.js";
+import { createAcpWorkerAgents } from "./acp-agent/acp-worker-agents.js";
 import { scheduleStartupLogRetentionCleanup } from "./log-retention.js";
 import { resolveProcessProviderEndpointRoutingPort } from "./provider-endpoint-routing.js";
 import { StartupTimer, startupNow } from "./startup-logging.js";
@@ -86,9 +93,9 @@ export function applyProtocolPresentationSurface(
 }
 
 /**
- * 进程级 Registry 已就绪后，它就是当前 Environment 的模型事实源。
+ * Once the process-level Registry is ready, it is the source of truth for models in the current Environment.
  *
- * 旧 workspace snapshot 不再参与 Provider 和 Model 执行。
+ * The old workspace snapshot no longer participates in Provider or Model execution.
  */
 export function applyProtocolProviderRegistry(
   options: Omit<ZCodeAppOptions, "providerRegistry">,
@@ -111,6 +118,13 @@ export async function runZCodeProtocolAgent(
       dbPath: getSessionDbPath(config, options.cwd),
       input: options.input ?? process.stdin,
       output: options.output ?? process.stdout,
+    });
+    // Fork patch: lay out the official plugin cache for the Rust agent, after the database so the
+    // Host's first-frame timer never waits on it (specs/fork-agent-runtime-selection.md, rule 3).
+    await seedOfficialPluginsForForkRustAgent({
+      cwd: options.cwd ?? process.cwd(),
+      env: options.env,
+      logger: createNodeLoggerFactory({ env: options.env }).createLogger("zcode"),
     });
     return;
   }
@@ -155,6 +169,7 @@ export async function runZCodeProtocolAgent(
   let nodeReplBrowserBroker: NodeReplBrowserBroker | undefined;
   let officialCommandEndpoint: OfficialCommandEndpoint | undefined;
   let mcpConnectionPool: McpConnectionPool | undefined;
+  let lspRuntimeHub: LspRuntimeHub | undefined;
   let credentialCipherBridge: ReturnType<typeof createProtocolCredentialCipher> | undefined;
   let mcpPort: McpPort | undefined;
   let mcpToolCatalogPort: McpToolCatalogPort | undefined;
@@ -167,8 +182,9 @@ export async function runZCodeProtocolAgent(
   let providerRegistryRuntime:
     | Awaited<ReturnType<typeof startProcessProviderRegistryRuntime>>
     | undefined;
+  let acpSessionPool: AcpSessionPool | undefined;
   try {
-    // 数据库准备先于账号、Registry 和遥测，不把远端材料等待混进迁移门禁。
+    // Prepare the database before accounts, Registry, and telemetry; do not mix waiting for remote materials into the migration gate.
     const configResult = createConfig({ env: options.env });
     sessionStore = await acquireProtocolStartupResource({
       signal: options.lifecycle?.signal,
@@ -209,10 +225,19 @@ export async function runZCodeProtocolAgent(
     );
     const runtimeEnv = options.env ?? process.env;
     options.lifecycle?.signal.throwIfAborted();
+    let officialMcpAuthContext: OfficialMcpAuthRequestContext | undefined;
+    // Created before the registry; it answers once the server sets officialMcpAuthContext.
+    const cipherBridge = createProtocolCredentialCipher(() => officialMcpAuthContext);
+    credentialCipherBridge = cipherBridge;
     providerRegistryRuntime = await acquireProtocolStartupResource({
       signal: options.lifecycle?.signal,
       logger,
-      create: () => startProcessProviderRegistryRuntime(runtimeEnv),
+      // Fork (specs/fork-chatgpt-live-model-catalog.md rule 21): the registry's ChatGPT derivation decrypts
+      // through the same Host cipher bridge as every other credential read of this worker.
+      create: () =>
+        startProcessProviderRegistryRuntime(runtimeEnv, {
+          credentialCipher: cipherBridge.cipher,
+        }),
       disposeLate: (runtime) => runtime.dispose(),
     });
     options.lifecycle?.signal.throwIfAborted();
@@ -247,11 +272,9 @@ export async function runZCodeProtocolAgent(
     // 官方 MCP 身份头端口（spec §7.1/§7.2）：连接池构造早于 server，故用惰性 holder 回填。
     // server 就绪前该端口返回 official_auth_unavailable；HTTP tools/call 会匿名交给服务端
     // 返回结构化权限错误，stdio 则把 reason 下发给插件。连接与工具发现都不受影响。
-    let officialMcpAuthContext: OfficialMcpAuthRequestContext | undefined;
-    credentialCipherBridge = createProtocolCredentialCipher(() => officialMcpAuthContext);
     const mcpCredentialStore = createSharedZCodeCredentialStore({
       env: options.env,
-      cipher: credentialCipherBridge.cipher,
+      cipher: cipherBridge.cipher,
     });
     const providerEndpointRoutingPort =
       options.providerEndpointRoutingPort ??
@@ -291,15 +314,16 @@ export async function runZCodeProtocolAgent(
       }),
       resolveZCodeApiOrigin,
       ...(workspaceIdentity ? { workspaceIdentity } : {}),
-      // 信任判定只看一条：目标 origin 等于当前 ZCode API origin（https）。pluginId 不参与。
-      // origin 运行时解析（跟随 production/test 与自建环境），不硬编码域名。
+      // Trust check has one criterion: target origin equals the current ZCode API origin (https). pluginId is not involved.
+      // Resolve origin at runtime for production/test and self-hosted environments; do not hardcode a domain.
       trustedOrigins: createOfficialMcpTrustedOriginRegistry({
         devTrustedOriginsRaw: (options.env ?? process.env)[OFFICIAL_MCP_DEV_TRUSTED_ORIGINS_ENV],
         resolveZCodeApiOrigin,
       }),
     };
-    // 官方插件命令进程的代理端点（技术方案 5.8）：CLI 不持有凭证，端点每个请求向 host 现取
-    // 身份头后转发给 zcode-server。和官方 MCP 用同一个 origin 表达式与网络配置。
+    // Proxy endpoint for official plugin command processes (design 5.8): the CLI holds no
+    // credentials; per request the endpoint fetches identity headers from the host and forwards to
+    // zcode-server. Uses the same origin expression and network config as official MCP.
     const endpointEnv = options.env ?? process.env;
     officialCommandEndpoint = createOfficialCommandEndpoint({
       resolveHeaders: createOfficialCommandAuthHeadersPort({
@@ -312,7 +336,7 @@ export async function runZCodeProtocolAgent(
       logger,
     });
     const activeOfficialCommandEndpoint = officialCommandEndpoint;
-    // MCP elicitation 归属到协议 server 的会话；pool 先于 server 创建，端口延迟绑定。
+    // MCP elicitation belongs to the protocol server's session; the pool is created before the server, so the port binds lazily.
     let elicitationServer: {
       requestMcpElicitation: McpElicitationPort["requestElicitation"];
       handleMcpNotification: McpNotificationPort["onNotification"];
@@ -328,7 +352,7 @@ export async function runZCodeProtocolAgent(
                   ? elicitationServer.requestMcpElicitation(request, elicitationOptions)
                   : Promise.resolve({ action: "decline" as const }),
             },
-            // server 通知同样延迟绑定到协议 server。
+            // Server notifications also bind lazily to the protocol server.
             notifications: {
               onNotification: (notification) =>
                 elicitationServer?.handleMcpNotification(notification),
@@ -350,14 +374,36 @@ export async function runZCodeProtocolAgent(
             workingDirectory: options.cwd,
           });
     mcpPort = mcpConnectionPool?.acquireLease({ leaseId: "protocol-settings" });
+    // One language server pool and one preferences owner per process, shared by all sessions.
+    lspRuntimeHub = createLspRuntimeHub({
+      port: createLanguageServerPool({ baseEnv: options.env ?? process.env, logger }),
+      documents: createLspDocumentSync({ fileSystem: createNodeFileSystemAdapter(), logger }),
+      preferences: createLspPreferencesStore({
+        cliStorageRoot: getCliStorageRoot(resolvePath(configResult.config.storage.dir)),
+        fileSystem: createNodeFileSystemAdapter(),
+        logger,
+      }),
+      resolveServers: async (workspacePath) =>
+        (await resolveZCodePlugins({ logger, workingDirectory: workspacePath })).lspServers,
+      logger,
+    });
+    const activeLspRuntimeHub = lspRuntimeHub;
     mcpToolCatalogPort = mcpConnectionPool
       ? createInMemoryMcpToolCatalog({ platform: process.platform })
       : undefined;
-    // 同一 CLI 进程内的会话共用 MCP 配置 watcher 与读盘结果；修复前每个会话各建一份。
+    // Sessions in the same CLI process share the MCP config watcher and its on-disk read result; before the fix each session built its own.
     mcpConfigSourceRegistry = createMcpConfigSourceRegistry({ logger });
-    // 同一 CLI 进程内同一 workspace 的会话共用 skill 目录 watcher 与读盘结果，规则与 MCP 配置源相同。
+    // Sessions of the same workspace in the same CLI process share the skill catalog watcher and its on-disk read result, under the same rules as the MCP config source.
     skillCatalogSourceRegistry = createSkillCatalogSourceRegistry({ logger });
     const activeProviderRegistryRuntime = providerRegistryRuntime;
+    const acpAgents = createAcpWorkerAgents({
+      records: activeProviderRegistryRuntime.acpAgentStore,
+      catalog: activeProviderRegistryRuntime.acpAgentCatalog,
+      logger,
+      sessionDbPath: getSessionDbPath(configResult),
+    });
+    acpSessionPool = acpAgents.pool;
+    const externalAgents = acpAgents.externalAgents;
     const protocolCliStorageRoot = getCliStorageRoot(resolvePath(configResult.config.storage.dir));
     const modelSelectionFacade = createNodeModelSelectionFacade(
       activeProviderRegistryRuntime.runtime.registryService,
@@ -371,7 +417,8 @@ export async function runZCodeProtocolAgent(
             activeProviderRegistryRuntime.runtime.registryService,
             activeProviderRegistryRuntime.configuredDefaultModelSelection,
           ),
-          // 只读同进程已应用快照；不为子任务另发 Host RPC，也不在 ModelFactory 偷换模型。
+          externalAgents,
+          // Read only the applied snapshot in this process; do not issue another Host RPC for a child task or switch models inside ModelFactory.
           resolveEffectiveModelSelection: (selection) => {
             const view = modelSelectionFacade.getView(undefined, undefined, { selection });
             return {
@@ -385,6 +432,7 @@ export async function runZCodeProtocolAgent(
             ...(telemetryDeviceMid ? { ZCODE_TELEMETRY_DEVICE_MID: telemetryDeviceMid } : {}),
           },
           ...(nodeReplBrowserBroker ? { nodeReplBrowserBroker } : {}),
+          lspRuntimeHub: activeLspRuntimeHub,
           ...(mcpConnectionPool
             ? {
                 mcpPortFactory: () =>
@@ -411,12 +459,16 @@ export async function runZCodeProtocolAgent(
       cwd: options.cwd,
       env: options.env,
       loggerFactory,
+      lsp: activeLspRuntimeHub.protocolHost,
+      externalAgentConfig: acpAgents.config,
       mcpPort,
       mcpTelemetry: mcpTelemetryTracker,
       sessionStore,
+      storageRoot: resolvePath(configResult.config.storage.dir),
       sessionDataFiles: createNodeSessionDataFiles({
         cliStorageRoot: protocolCliStorageRoot,
-        // 与会话运行时的记忆解析同一函数，删除的正是 CLI 读写的那个目录。
+        // Same function the session runtime uses to resolve memory, so the deleted directory is
+        // exactly the one the CLI reads and writes.
         memoryRoot: ({ workspacePath, workspaceIdentity }) =>
           getProjectMemoryRoot(protocolCliStorageRoot, workspacePath, workspaceIdentity),
       }),
@@ -458,7 +510,7 @@ export async function runZCodeProtocolAgent(
         params: samples,
       });
     mcpTelemetrySink = (event) => {
-      // 五分钟资源通知取代旧内存通知；tracker 内部孤儿事实仍保留原判据。
+      // The five-minute resource notification replaces the old memory notification; the tracker's internal orphan facts retain their existing criteria.
       if (event.kind === "memory") return;
       connection.send({
         method: zcodeProtocolNotifications.mcpTelemetry,
@@ -512,8 +564,10 @@ export async function runZCodeProtocolAgent(
       nodeReplBrowserBroker,
       mcpPort,
       mcpConnectionPool,
+      languageServerPort: lspRuntimeHub?.port,
       sessionStore,
       providerRegistryRuntime,
+      acpSessionPool,
     });
     // 会话关闭步骤有时限，未关完的会话不会释放配置 view；在清理之后强制关闭，watcher 句柄不阻止进程退出。
     mcpConfigSourceRegistry?.close();
@@ -530,7 +584,7 @@ export async function runZCodeProtocolAgent(
 function resolveProtocolRuntimeSurface(
   env: NodeJS.ProcessEnv,
 ): "desktop_local_host" | "remote_workspace_host" {
-  // Bug 根因：入口曾无条件覆盖 Host 注入值，远程 SSH/WSL/容器 Trace 被归入本地 Desktop。
+  // Bug root cause: the entry point used to unconditionally overwrite the Host-injected value, assigning remote SSH/WSL/container traces to the local Desktop.
   return env.ZCODE_TELEMETRY_RUNTIME_SURFACE?.trim() === "remote_workspace_host"
     ? "remote_workspace_host"
     : "desktop_local_host";

@@ -10,7 +10,8 @@ export interface EnvInfo {
   shell: string;
   osVersion: string;
   nodeVersion: string;
-  // 执行模型不是环境事实；只能由当前 model step 的 Model 在 Prompt 渲染时提供。
+  // The model used for execution is not an environment fact; only the current model step's
+  // Model may provide it while rendering the prompt.
   isGitRepository?: boolean;
   gitBranch?: string;
   gitMainBranch?: string;
@@ -21,8 +22,9 @@ export interface EnvInfo {
 }
 
 /**
- * 会话上下文用的 Git 事实；不含 cwd、shell 等宿主环境。
- * isGitRepository 由目录的真实路径（解析链接，与 git 一致）向上查找 `.git` 得到，总是确定的结论，不启动 git 进程。
+ * Git facts for session context; excludes host environment such as cwd and shell.
+ * isGitRepository is derived by walking up from the directory's real path (resolving links, matching git)
+ * looking for `.git`; it is always a definitive answer and never spawns a git process.
  */
 export type GitContext = Pick<
   EnvInfo,
@@ -111,13 +113,13 @@ export interface ContextSourceResolveOptions {
 }
 
 export interface ContextSourcePort {
-  // 只读当前宿主环境，不重新加载指令、Skills 或会话起始 Git 详情。
+  // Reads only the current host environment; does not reload instructions, Skills, or session-start Git details.
   resolveEnvironment(
     request: Pick<ContextSourceRequest, "workingDirectory" | "effectiveShellDisplayName" | "trace">,
     options?: ContextSourceResolveOptions,
   ): Promise<EnvInfo>;
-  // 只读当前目录的 Git 会话上下文。每个上下文窗口只决定一次：请求前历史中既没有 session_context
-  // 也没有 date 时，或 compaction 的保留段没有 session_context 时调用。
+  // Reads only the current directory's Git session context. Decided once per context window: called when
+  // the pre-request history has neither session_context nor date, or when compaction's kept tail lacks session_context.
   resolveGitContext(
     request: Pick<ContextSourceRequest, "workingDirectory" | "trace">,
     options?: ContextSourceResolveOptions,

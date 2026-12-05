@@ -1,11 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
 import { projectStorage } from "../../../../services/src/project-storage/index.js";
-import type { ProjectRepositoryContract } from "../../../../services/src/project-storage/contract.js";
+import type { ReserveCreatedTaskInput } from "../../../../services/src/project-storage/contract.js";
 
-// 独立进程共用测试库，统一放行以实际竞争 SQLite 写锁；不加载应用账号或真实用户目录。
+// Separate processes share the test database and are all admitted so they really contend for the SQLite write lock; no app account or real user directory is loaded.
 const { databasePath, input } = JSON.parse(process.argv[2]!) as {
   databasePath: string;
-  input: Parameters<ProjectRepositoryContract["reserveCreatedTask"]>[0];
+  // Only plain creates race here; the fork variant may resolve null.
+  input: Extract<ReserveCreatedTaskInput, { forkOf?: undefined }>;
 };
 const db = new DatabaseSync(databasePath);
 db.exec("PRAGMA busy_timeout=10000");

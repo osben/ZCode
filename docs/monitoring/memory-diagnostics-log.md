@@ -1,228 +1,265 @@
-# 进程内存本地诊断日志
+# Process memory local diagnostic log
 
-状态：**已确认，按本 spec 实现**
+Status: **confirmed, implemented per this spec**
 
-## CLI 分配诊断（3.18.1）
+## CLI allocation diagnostics (3.18.1)
 
-在下述 60 秒基础日志之外，CLI app-server 就绪后启用独立、有界的诊断记录。
-目的是关联内存增长与发布代码位置，不改变任务调度、恢复或模型行为。
+Besides the 60-second base log described below, the CLI enables a separate, bounded diagnostics recorder once
+app-server is ready. The goal is to correlate memory growth with release-code locations; it does not change task
+scheduling, recovery or model behaviour.
 
-- CLI adapter 是采集和文件留存的唯一 owner。Bootstrap 只提供只读计数器并随 runtime 停止采集。
-- 每 15 秒读取内存细分和只读计数，保留最近 8 个读数；只读会话数与 V4 容器大小，
-  不调用会遍历历史事件的 `eventStore.getStats()`。完整事件统计保持原有 60 秒周期，
-  不遍历消息正文、不重新序列化业务对象。
-- 使用进程内 inspector Session，不开放调试端口，不读取脚本源码，不生成/加载 source map，
-  不拍 heap snapshot，不主动 GC。分配采样间隔 1 MiB，栈深 16；每 60 秒重置采样窗口。
-- 每 15 秒取样，最多检查 4096 个 profile 节点，只输出前 32 个分配热点及每个热点最后 8 层栈。
-  profile 不是 retained-size/持有链，Buffer backing store 也未必反映在 JS profile 中，必须结合 external。
-- 只保存发布 bundle 的函数名与从 0 开始的行列号。其他脚本不保存路径、函数名或源码。保存 bundle SHA-256、
-  构建版本、Node/V8 版本、进程实例和 PID，便于在内部同版本产物上定位。
-- 每轮最多一个采集/写盘操作，忙时丢本轮，不排队。单次同步采样/投影超过 25ms 或节点数超限，
-  本进程永久降级为纯指标。采样异常同样降级；不得向任务抛错。启动和退出不等待磁盘采集。
-  Inspector adapter 在同步调用边界计时，recorder 只累计 adapter 的同步耗时与本轮指标/投影
-  耗时；`await` 后恢复前的其他业务工作不计入诊断预算。25ms 是完成后的熔断判据，不能中断
-  已在执行的 V8 操作，不声明硬实时上限。阈值、采样频率和永久降级策略保持不变。
-  降级后的记录保留最后一次有效热点及其采集时间，避免纯指标轮转覆盖已有证据。
-  当轮结果已完成有界投影但实际耗时超预算时，保存这份有效结果后熔断；不丢弃已经付出成本的
-  证据，不追加采集。节点超限或堆压力下未取得有效投影时，仍只保留此前结果。
-  sampler 可选 `degradation` 保存首次降级的 `reason`、`at`、`durationMs`；原因限定为
-  `start-budget`、`start-failed`、`profile-budget`、`profile-node-limit`、`heap-pressure`、
-  `write-backpressure`、`profile-error`。后续纯指标轮次不能覆盖这些字段。旧记录没有此字段仍可导出。
-  堆使用达到上限的 80% 后同样降级，不在临近 OOM 时物化 profile。
-  写盘在途而采样窗口到期时释放 profiler，慢磁盘不能导致采样状态无限积累。
-- 所有 CLI 进程共用 `~/.zcode/cli/memory-diagnostics`：每个实例最多 2 个完成文件，全目录最多 16 个，每个 64 KiB，
-  完成文件合计不超过 1 MiB。目录锁串行执行淘汰和写入，竞争只作短暂尝试后丢本轮。
-  先淘汰再写，原子替换；锁内清理上次崩溃留下的临时文件，因此额外最多一个 64 KiB 临时文件。
-  文件超过 7 天也淘汰。JSONL 不追加，不能随运行时长或进程重启无限增长。
-- 反馈 full/compact 和手动日志导出都携带记录。反馈将此目录放在普通日志前，
-  仅接受指定文件名和结构化数字/位置字段，不能因通用正文脱敏而整段丢弃 profile；
-  不上传环境变量、对话、工具参数、配置或脚本内容。反馈未选择附带日志时，不打包或上传此目录。
-- 远端 CLI 在远端记录；本机反馈不自动下载远端诊断。手机仍复用 Host，不增加重复采集器。
-- 本次修复不修改进程退出、重启、信号、协议关闭、stderr drain、进程树回收及 ownership。
-  不新增退出监听器、退出取样、刷盘等待、强制 GC 或 heap snapshot。stop 仅停止既有采集资源，
-  不等待在途写盘；写失败或忙时丢本轮。验证使用隔离目录，不触碰真实会话。
+- The CLI adapter is the single owner of collection and file retention. Bootstrap only exposes read-only counters
+  and stops collection with the runtime.
+- Every 15 seconds it reads the memory breakdown and read-only counters and keeps the last 8 readings: read-only
+  session counts and V4 container sizes, without calling `eventStore.getStats()`, which walks historical events.
+  Full event statistics keep the original 60-second period; message bodies are not walked and business objects are
+  not re-serialized.
+- It uses an in-process inspector Session: no debug port is opened, script sources are not read, no source map is
+  generated or loaded, no heap snapshot is taken, no forced GC. The allocation sampling interval is 1 MiB with
+  stack depth 16; the sampling window resets every 60 seconds.
+- Each 15-second sample inspects at most 4096 profile nodes and outputs only the top 32 allocation hotspots with
+  the last 8 stack frames of each. The profile is not retained size or a retention chain, and Buffer backing
+  stores do not necessarily show up in the JS profile, so it must be read together with `external`.
+- Only function names of the release bundle and zero-based line/column numbers are stored; for other scripts no
+  paths, function names or source are stored. The bundle SHA-256, build version, Node/V8 versions, process
+  instance and PID are stored, so growth can be located against the same internal build.
+- At most one collect/write operation per round; when busy the round is dropped, not queued. If one synchronous
+  sampling/projection exceeds 25 ms or the node count exceeds the limit, this process permanently degrades to
+  metrics only. A sampling exception degrades the same way and must never throw into a task. Startup and exit do
+  not wait for disk collection. The Inspector adapter times each call at the synchronous boundary; the recorder only
+  adds up the adapter's synchronous time and the round's metrics/projection time, so other business work that runs
+  between an `await` and its resumption does not count against the diagnostic budget. The 25 ms limit is a
+  trip condition checked after the work completes; it cannot interrupt a V8 operation already running and makes no
+  hard real-time promise. The threshold, sampling frequency and permanent degradation policy are unchanged.
+  After degrading, the record keeps the last valid hotspot and its collection time,
+  so metrics-only rotation does not overwrite existing evidence. When a round has finished a bounded projection
+  but took longer than the budget, that valid result is saved first and then the circuit trips; evidence that
+  already cost time is not thrown away and no further collection is added. When a node-limit or heap-pressure
+  round produced no valid projection, only the earlier result is kept. The sampler may carry an optional
+  `degradation` object holding the first degradation's `reason`, `at` and `durationMs`. The reason is one of
+  `start-budget`, `start-failed`, `profile-budget`, `profile-node-limit`, `heap-pressure`,
+  `write-backpressure`, `profile-error`. Later metrics-only rounds must not overwrite these fields. Older
+  records without the field can still be exported. Past 80% of the heap-usage limit it also
+  degrades, never materializing a profile near OOM. If a write is still in flight when the sampling window
+  expires, the profiler is released; a slow disk must not let sampling state accumulate without bound.
+- All CLI processes share `~/.zcode/cli/memory-diagnostics`: at most 2 completed files per instance, at most 16
+  in the whole directory, 64 KiB each, completed files totalling at most 1 MiB. A directory lock serializes
+  eviction and writing; contention retries only briefly and then drops the round. Evict first, then write, with
+  atomic replacement; inside the lock, temporary files left by a previous crash are cleaned up, so at most one
+  extra 64 KiB temporary file exists. Files older than 7 days are evicted too. The JSONL is not appended to, so
+  it cannot grow without bound with run length or process restarts.
+- Feedback full/compact archives and manual log export both carry the records. Feedback places this directory
+  ahead of the normal logs, accepts only the specified file names and structured numeric/location fields, and
+  must not drop a whole profile because generic body redaction matched it; environment variables, conversations,
+  tool arguments, configuration or script contents are never uploaded. When feedback is submitted without
+  attaching logs, this directory is not packaged or uploaded.
+- A remote CLI records on the remote side; local feedback does not auto-download remote diagnostics. Mobile still
+  reuses the Host and adds no duplicate collector.
+- This fix does not change process exit, restart, signals, protocol close, stderr drain, process tree recovery or
+  ownership. It adds no exit listener, exit-time sampling, flush wait, forced GC or heap snapshot. Stop only
+  stops the existing collection resources and does not wait for an in-flight write; a failed or busy write drops
+  the round. Verification uses an isolated directory and does not touch real sessions.
 
 ```text
-app-server ready → adapter 分配采样 + 15s 指标 → 有界文件（目录锁唯一写入）
-                        ↓ 60s 重置                    ↓
-                   超预算只留指标           既有反馈/日志导出 → 结构化安全投影
-runtime stop → 停表、断开 inspector；崩溃依赖此前已经写好的文件
+app-server ready -> adapter allocation sampling + 15s metrics -> bounded files (directory lock is the sole writer)
+                          | 60s window reset                 |
+                          v                                  v
+                    over budget -> metrics only     existing feedback / log export -> structured safe projection
+runtime stop -> stop timers, disconnect the inspector; a crash relies on the files already written
 ```
 
-验收：CLI 回归覆盖采样窗口重置、超预算降级、stop 后不再写入、慢写无排队、并发留存上限、
-过期/临时文件清理和禁止数据字段；真实运行时验证压缩 bundle 的分配位置与 Buffer 的 external
-增长；真实归档函数用合成记录验证 full/compact 携带、隐私过滤及总预算。执行同负载采样开关
-交替对比，记录 CPU/耗时和单次采集成本；不以“低采样频率”代替性能证据。
+Acceptance: the CLI regression covers sampling-window reset, over-budget degradation, no writes after stop, no
+queueing on slow writes, concurrent retention limits, expired/temporary-file cleanup and forbidden data fields; a
+real runtime verifies allocation locations of the minified bundle and external growth of Buffers; the real
+archive function is verified with synthetic records for full/compact carriage, privacy filtering and the total
+budget. Alternating the sampling switch under the same load records CPU/elapsed time and the per-collection
+cost; a "low sampling frequency" is not accepted in place of performance evidence.
 
-本机验证（2026-11-11，macOS，随桌面端分发的 Node 24.21.0）：压缩且没有 source map 的
-合成 bundle 成功记录分配位置和匹配的 SHA-256，单次检查耗时 13.8ms。8 次交替开关采样的
-同负载测试中，耗时中位数为关闭 441.9ms、开启 446.6ms（约 +1.1%），CPU 中位数没有增加。
-该短测试衡量分配采样成本，15 秒定时检查成本另行测量，不能外推为所有真实任务的性能保证。
-8 个进程竞争写入 400 次后保留 14 个有效文件、合计 10,164 字节，无残留锁或临时文件。
-真实反馈归档保留分配位置并剔除注入的正文与环境变量字段；Windows/Linux 运行时尚未验证。
+Local verification (2026-11-11, macOS, Node 24.21.0 shipped with the desktop): a synthetic bundle, minified
+without source maps, recorded allocation locations and a matching SHA-256, with a single inspection taking
+13.8 ms. Across 8 same-load tests alternating the sampling switch, the median elapsed time was 441.9 ms off and
+446.6 ms on (about +1.1%), with no median CPU increase. This short test measures the cost of allocation
+sampling; the cost of the 15-second periodic check is measured separately and cannot be extrapolated into a
+performance guarantee for all real tasks. After 8 processes competed to write 400 times, 14 valid files
+totalling 10,164 bytes remained, with no leftover locks or temporary files. A real feedback archive kept the
+allocation locations and removed injected body and environment-variable fields; Windows/Linux runtimes are not
+verified yet.
 
-诊断证据回归：`node packages/desktop/scripts/cli-diagnostic-evidence-smoke.mjs` 使用实际
-Inspector、文件保存和 ZIP 归档；验证忙碌调度不误停采、真实分配位置、受限堆 OOM/未捕获异常、
-大日志尾部及崩溃安全投影、正常/异常退出与诊断失败。脚本报告运行平台和原始产物，不能把
-合成故障等同用户现场复现，也不能把一个平台的结果扩展到其他平台。
+Diagnostic evidence regression: `node packages/desktop/scripts/cli-diagnostic-evidence-smoke.mjs` uses the real
+Inspector, file saving and ZIP archiving. It checks that busy scheduling does not stop collection by mistake, real
+allocation sites, limited-heap OOM and uncaught exceptions, large log tails and crash-safe projection, normal and
+abnormal exits, and diagnostic failures. The script reports the platform it ran on and the raw artifacts. A
+synthetic fault is not the same as reproducing a user's incident, and one platform's result does not extend to
+other platforms.
 
-## 问题
+## Problem
 
-用户反馈桌面端内存持续增长时，拿到日志压缩包无法回答三个问题：哪个进程在涨、涨的是
-JS heap 还是 native、哪张内存表在涨。现有 ARMS 资源遥测只有 RSS / working set 的 5 分钟聚合，
-本地日志里不落任何数值；renderer 完全没有内存维度。全仓静态审计
-（`docs/analysis/memory-leak-audit-2026-09-03.md`）列出的高危增长点分散在 main / renderer /
-host / agent CLI 四类进程，必须先有运行时证据才能决定修哪一条。
+When users report steadily growing desktop memory, a log archive could not answer three questions: which process
+grows, whether it is JS heap or native memory, and which memory table grows. Existing ARMS resource telemetry has
+only 5-minute aggregates of RSS / working set, nothing numeric lands in local logs, and the renderer has no memory
+dimension at all. The repo-wide static audit (`docs/analysis/memory-leak-audit-2026-09-03.md`) lists high-risk
+growth points spread over main / renderer / host / agent CLI, and runtime evidence is needed before deciding which
+to fix.
 
-本功能只解决**本机定位**：每个进程按门控规则往自己已有的本地日志写一行「heap 细分 +
-领域计数器」。它不上报 ARMS、不改 ZCode Protocol schema、不新增 host→main 或 renderer→main
-消息类型、不改任何业务逻辑。
+This feature solves only **local locating**: each process writes one line of "heap breakdown + domain counters" to
+its own existing local log under a gating rule. It does not report to ARMS, change the ZCode Protocol schema, add
+host→main or renderer→main message types, or change any business logic.
 
-## 产品合同
+## Product contract
 
-1. 四类进程各自采样自己的内存：main、renderer（每窗口）、utility_host（每窗口 Local Host）、
-   agent_node（每 workspace 的 `zcode-cli`）。基础日志采样周期固定 `60_000ms`；agent_node 复用既有的
-   `process/resourceSample` sampler 节拍。3.18.1 的分配诊断另用上述 15 秒定时器。
-2. 采样与写盘分离。每次采样后按以下任一条件写盘，否则丢弃：
-   - 首次采样（`reason=first`）；
-   - `heapUsedKb` 相对**上一次写盘值**变化超过 `5%`，或 `rssKb` / `externalKb` 变化超过 `10%`，或任一领域计数器
-     与上一次写盘值不同（`reason=changed`）；native / external 单独参与判定，因为真机上出现过 host RSS 从 240MB
-     冲到 1.5GB 而 heap 几乎不动的情况；
-   - 距上一次写盘已满 `300_000ms`（`reason=heartbeat`）。
-3. 最坏情况每进程每分钟一行，空闲时每 5 分钟一行。按 8 个进程估算，全天约 3.4MB，
-   占现有日志量约一成。
-4. 日志行只包含数字与低基数枚举，不包含 pid、路径、workspace / session / task id、模型名、
-   prompt 或文件内容。
-5. 采样、计数器读取、格式化、写盘任一环节失败只丢当前样本，不重试、不排队、不影响业务。
-6. 门控与格式化逻辑只有一份实现：`packages/shared/src/memoryDiagnostics.ts`，四类进程复用。
+1. Four process kinds each sample their own memory: main, renderer (per window), utility_host (per-window Local
+   Host), agent_node (the `zcode-cli` of each workspace). The base log's sampling period is fixed at `60_000ms`;
+   agent_node reuses the beat of the existing `process/resourceSample` sampler. The 3.18.1 allocation diagnostics
+   use the separate 15-second timer described above.
+2. Sampling and writing are separate. After each sample it is written on any of these conditions, otherwise
+   dropped:
+   - first sample (`reason=first`);
+   - `heapUsedKb` changed by more than `5%` relative to the **last written value**, or `rssKb` / `externalKb` by
+     more than `10%`, or any domain counter differs from the last written value (`reason=changed`); native /
+     external take part in the decision separately because real machines showed host RSS jumping from 240 MB to
+     1.5 GB with the heap hardly moving;
+   - `300_000ms` since the last write (`reason=heartbeat`).
+3. Worst case is one line per process per minute and, when idle, one line per 5 minutes. Estimated for 8
+   processes: about 3.4 MB per day, roughly a tenth of the current log volume.
+4. Log lines contain only numbers and low-cardinality enums: no pid, path, workspace / session / task id, model
+   name, prompt or file content.
+5. A failure in sampling, counter reading, formatting or writing drops only the current sample: no retry, no
+   queue, no business impact.
+6. The gating and formatting logic has a single implementation, `packages/shared/src/memoryDiagnostics.ts`, reused
+   by all four process kinds.
 
-## 数据流
+## Data flow
 
 ```text
- renderer(每窗口)                 host(每窗口)                    zcode-cli(每 workspace)
- 60s: performance.memory          60s: process.memoryUsage()      60s sampler(已存在) onSample 内
-      + ui 领域计数器                  + services 领域计数器             process.memoryUsage()
-      │ logger.logMemoryDiagnostics    │ host logger.info                + server 领域计数器
-      │ (绕过生产门控, 走 window.zcode.log) │ (既有 [host-log] 转发)          │ CLI logger.info
-      v                                v                                 v
- ~/.zcode/v2/logs/YYYY-MM-DD.log  ←── main 60s: memoryUsage + 按角色 working set + main 计数器
+ renderer (per window)            host (per window)               zcode-cli (per workspace)
+ 60s: performance.memory          60s: process.memoryUsage()      existing 60s sampler, inside onSample
+      + ui domain counters             + services domain counters       process.memoryUsage()
+      │ logger.logMemoryDiagnostics    │ host logger.info                + server domain counters
+      │ (bypasses prod gating, goes    │ (existing [host-log] forwarding) │ CLI logger.info
+      │  through window.zcode.log)      v                                 v
+      v
+ ~/.zcode/v2/logs/YYYY-MM-DD.log  ←── main 60s: memoryUsage + per-role working set + main counters
                                                                 ~/.zcode/cli/log/zcode-YYYY-MM-DD.jsonl
 ```
 
-- main / host / renderer 三类进程的行都落在 Desktop 主日志（host 经既有 `[host-log]` 转发，
-  renderer 经既有 preload `window.zcode.log` 桥）。
-- agent_node 写 CLI 自己的 JSONL 日志。远端 workspace 的 CLI 日志留在远端机器上；这是刻意的，
-  资源样本不经协议新增字段。
-- 日志导出（`exportLogs.ts`）与用户反馈压缩包（`prepareCompactLogArchive`）已覆盖上述文件，
-  无需改动。
+- Lines of main / host / renderer all land in the Desktop main log (host via the existing `[host-log]` forwarding,
+  renderer via the existing preload `window.zcode.log` bridge).
+- agent_node writes the CLI's own JSONL log. The CLI log of a remote workspace stays on the remote machine; this
+  is deliberate, as resource samples add no protocol fields.
+- Log export (`exportLogs.ts`) and the user feedback archive (`prepareCompactLogArchive`) already cover these
+  files and need no change.
 
-## 行格式
+## Line format
 
-Desktop 侧（main / host / renderer）一行 `key=value`：
+Desktop side (main / host / renderer), one `key=value` line:
 
 ```text
 [memory] role=main reason=changed rssKb=412300 heapUsedKb=91234 heapTotalKb=120000 externalKb=30211 arrayBuffersKb=2048 app.willDownloadListeners=3 app.windows=2 taskBus.leases=1 taskBus.sessionRoutes=14 taskBus.streamBatches=0 ws.chromium_other=120000 ws.gpu=88000 ws.host=380000 ws.main=412300 ws.renderer_main=910000 ...
 ```
 
-- 固定字段顺序：`role`、`reason`、`rssKb`、`heapUsedKb`、`heapTotalKb`、`externalKb`、
-  `arrayBuffersKb`，缺失的字段省略（renderer 没有 rss / external）。
-- 计数器按 `<provider>.<key>` 命名，按字典序输出，值取整。
-- 所有 KB 值取整。
+- Fixed field order: `role`, `reason`, `rssKb`, `heapUsedKb`, `heapTotalKb`, `externalKb`, `arrayBuffersKb`;
+  missing fields are omitted (the renderer has no rss / external).
+- Counters are named `<provider>.<key>`, printed in lexicographic order, values rounded.
+- All KB values are rounded.
 
-CLI 侧写结构化日志：`event=zcode_protocol.process.memory_sample`，`module=bootstrap.zcode_protocol`，
-`context` 里放 `reason`、五个内存字段和 `counters` 对象。
+The CLI side writes a structured log: `event=zcode_protocol.process.memory_sample`,
+`module=bootstrap.zcode_protocol`, with `reason`, the five memory fields and a `counters` object in `context`.
 
-## 领域计数器
+## Domain counters
 
-| role         | provider.key                                                                                                                              | 语义                                                                                                                                                                                            |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| agent_node   | `sessions`                                                                                                                                | 协议 server 常驻 session record 数                                                                                                                                                              |
-| agent_node   | `eventRows`                                                                                                                               | 全部 record 的内存 event store 行数之和                                                                                                                                                         |
-| agent_node   | `eventEvicted` / `eventTransientRetained`                                                                                                 | 按 turn 窗口策略累计淘汰的瞬态事件数 / 当前仍驻留的瞬态事件数（`apps/zcode-cli/docs/design/v2/session-event-store-retention.md`）                                                               |
-| agent_node   | `v4.publishers` / `v4.detachedLive` / `v4.detachedTerminal` / `v4.rawSeqStates`                                                           | V4 gateway 的 publisher、detached 子 session、已终态待释放的 detached 子 session、raw seq 状态表大小                                                                                            |
-| utility_host | `agent.sessionEmitters` / `agent.seqStates` / `agent.pendingPermissions` / `agent.pendingUserInputs`                                      | `zcodeAgentService` 的 per-session 镜像表                                                                                                                                                       |
-| utility_host | `task.runtimeCommands` / `task.toolMemoryTasks` / `task.taskEmitters` / `task.overlays`                                                   | `zcodeTaskServiceAdapter` 的 per-task 表                                                                                                                                                        |
-| utility_host | `terminal.open` / `fileWatcher.open`                                                                                                      | pty 与 `fs.watch` 实例数                                                                                                                                                                        |
-| utility_host | `bots.streamSubs` / `bots.runningTasks` / `bots.typingIntervals` / `bots.liveStatusProgress`                                              | bots 的 per-task 状态                                                                                                                                                                           |
-| main         | `app.windows` / `app.willDownloadListeners`                                                                                               | 窗口数、`defaultSession` 上的 `will-download` 监听数                                                                                                                                            |
-| main         | `taskBus.streamBatches` / `taskBus.leases` / `taskBus.sessionRoutes`                                                                      | `TaskRealtimeBus` 三张表                                                                                                                                                                        |
-| main         | `guest.tabs` / `guest.closedTabIds`                                                                                                       | `BrowserGuestManager`                                                                                                                                                                           |
-| main         | `broadcast.claims` / `broadcast.processes`                                                                                                | `BroadcastHub`                                                                                                                                                                                  |
-| main         | `ws.<process_role>`（`ws.main` / `ws.renderer_main` / `ws.renderer_guest` / `ws.gpu` / `ws.chromium_other` / `ws.host` / `ws.scheduler`） | `app.getAppMetrics()` 按 `process_role` 求和的 working set（KB）。角色词表与 ARMS `perf_process_window` 同源（`docs/monitoring/process-resource-telemetry.md`），只输出本 tick 有存活进程的角色 |
-| renderer     | `shiki.tokensCache` / `shiki.highlighters`                                                                                                | 代码高亮 token 缓存条数                                                                                                                                                                         |
-| renderer     | `taskSnapshotCache.entries` / `taskSnapshotCache.persisted`                                                                               | task snapshot 内存缓存与持久缓存条数                                                                                                                                                            |
-| renderer     | `sessionStore.workspaces`                                                                                                                 | `zcodeSessionStore` 的 workspace 桶数                                                                                                                                                           |
-| renderer     | `projection.stores` / `projection.rows`                                                                                                   | 存活的 V4 projection store 数与其 `rows.window` 行数之和                                                                                                                                        |
-| renderer     | `xterm.sessions`                                                                                                                          | 常驻侧栏终端实例数                                                                                                                                                                              |
-| renderer     | `taskQueryCache.queryKeys` / `taskQueryCache.taskMetas`                                                                                   | task 列表查询缓存条数                                                                                                                                                                           |
-| renderer     | `toolLayout.openState`                                                                                                                    | 工具卡片展开状态表大小                                                                                                                                                                          |
+| role         | provider.key                                                                                                                             | Meaning                                                                                                                                                                                                                                                |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| agent_node   | `sessions`                                                                                                                               | Number of resident protocol-server session records                                                                                                                                                                                                     |
+| agent_node   | `eventRows`                                                                                                                              | Sum of in-memory event-store rows over all records                                                                                                                                                                                                     |
+| agent_node   | `eventEvicted` / `eventTransientRetained`                                                                                                | Accumulated transient events evicted by the turn-window policy / transient events still resident (`apps/zcode-cli/docs/design/v2/session-event-store-retention.md`)                                                                                    |
+| agent_node   | `v4.publishers` / `v4.detachedLive` / `v4.detachedTerminal` / `v4.rawSeqStates`                                                          | V4 gateway publishers, detached child sessions, terminal detached child sessions awaiting release, size of the raw seq state table                                                                                                                     |
+| utility_host | `agent.sessionEmitters` / `agent.seqStates` / `agent.pendingPermissions` / `agent.pendingUserInputs`                                     | Per-session mirror tables of `zcodeAgentService`                                                                                                                                                                                                       |
+| utility_host | `task.runtimeCommands` / `task.toolMemoryTasks` / `task.taskEmitters` / `task.overlays`                                                  | Per-task tables of `zcodeTaskServiceAdapter`                                                                                                                                                                                                           |
+| utility_host | `terminal.open` / `fileWatcher.open`                                                                                                     | Number of pty and `fs.watch` instances                                                                                                                                                                                                                 |
+| utility_host | `bots.streamSubs` / `bots.runningTasks` / `bots.typingIntervals` / `bots.liveStatusProgress`                                             | Per-task state of bots                                                                                                                                                                                                                                 |
+| main         | `app.windows` / `app.willDownloadListeners`                                                                                              | Window count, `will-download` listeners on `defaultSession`                                                                                                                                                                                            |
+| main         | `taskBus.streamBatches` / `taskBus.leases` / `taskBus.sessionRoutes`                                                                     | The three `TaskRealtimeBus` tables                                                                                                                                                                                                                     |
+| main         | `guest.tabs` / `guest.closedTabIds`                                                                                                      | `BrowserGuestManager`                                                                                                                                                                                                                                  |
+| main         | `broadcast.claims` / `broadcast.processes`                                                                                               | `BroadcastHub`                                                                                                                                                                                                                                         |
+| main         | `ws.<process_role>` (`ws.main` / `ws.renderer_main` / `ws.renderer_guest` / `ws.gpu` / `ws.chromium_other` / `ws.host` / `ws.scheduler`) | Working set (KB) summed by `process_role` from `app.getAppMetrics()`. The role vocabulary is the same source as the ARMS `perf_process_window` (`docs/monitoring/process-resource-telemetry.md`); only roles with a live process this tick are printed |
+| renderer     | `shiki.tokensCache` / `shiki.highlighters`                                                                                               | Code-highlight token cache entries                                                                                                                                                                                                                     |
+| renderer     | `taskSnapshotCache.entries` / `taskSnapshotCache.persisted`                                                                              | Task snapshot in-memory and persisted cache entries                                                                                                                                                                                                    |
+| renderer     | `sessionStore.workspaces`                                                                                                                | Workspace buckets of `zcodeSessionStore`                                                                                                                                                                                                               |
+| renderer     | `projection.stores` / `projection.rows`                                                                                                  | Live V4 projection stores and the sum of their `rows.window` rows                                                                                                                                                                                      |
+| renderer     | `xterm.sessions`                                                                                                                         | Resident sidebar terminal instances                                                                                                                                                                                                                    |
+| renderer     | `taskQueryCache.queryKeys` / `taskQueryCache.taskMetas`                                                                                  | Task list query cache entries                                                                                                                                                                                                                          |
+| renderer     | `toolLayout.openState`                                                                                                                   | Size of the tool-card expand-state table                                                                                                                                                                                                               |
 
-新增计数器时在对应模块用 `registry.register(name, provider)` 自注册，provider 必须是纯读取
-（只读 `Map.size` / `Set.size` / 数组长度），不得改状态、不得做 IO。
+A new counter self-registers in its module with `registry.register(name, provider)`; a provider must be a pure
+read (only `Map.size` / `Set.size` / array length), must not change state and must not do IO.
 
-## 强制边界
+## Mandatory boundaries
 
-- 不改 `zcodeProcessResourceSampleSchema`；协议样本仍只发 `rssKb` / CPU 字段。
-- 不把内存样本接入 `session/event`、V4 conversation frame、task realtime bus、snapshot、
-  queue、continuous 或 replayable 恢复链路；手机 `/remote` 不参与。
-- renderer 通过 `packages/ui/src/logger.ts` 的 `logMemoryDiagnostics` 写入；它是
-  `docs/performance/renderer-production-logging.md` 中"正式监控链路"例外，生产构建仍走桥，
-  Web 端无桥时 no-op。UI 模块不得直接调用 `window.zcode.log`。
-- main 不用 `ps` / PowerShell 补采其他进程；只用 `process.memoryUsage()` 与
-  `app.getAppMetrics()`。
-- CLI 的基础日志复用资源采样定时器；分配诊断独立持有一个 `unref()` 定时器，并随 runtime 停止。
+- `zcodeProcessResourceSampleSchema` is unchanged; protocol samples still send only `rssKb` / CPU fields.
+- Memory samples are not wired into `session/event`, V4 conversation frames, the task realtime bus, snapshot,
+  queue, continuous or replayable recovery chains; mobile `/remote` does not take part.
+- The renderer writes through `logMemoryDiagnostics` in `packages/ui/src/logger.ts`; it is the "official
+  monitoring chain" exception in `docs/performance/renderer-production-logging.md`, production builds still go
+  through the bridge, and on Web with no bridge it is a no-op. UI modules must not call `window.zcode.log`
+  directly.
+- Main does not supplement other processes with `ps` / PowerShell; it uses only `process.memoryUsage()` and
+  `app.getAppMetrics()`.
+- The CLI's base log reuses the resource-sampling timer; the allocation diagnostics hold their own separate
+  `unref()` timer, which stops with the runtime.
 
-## 如何看
+## How to read
 
 ```bash
-# Desktop 主日志：按角色画 heapUsed 曲线
+# Desktop main log: heapUsed curve by role
 grep '\[memory\] role=renderer' ~/.zcode/v2/logs/2026-09-03.log \
   | sed -E 's/^\[([^]]+)\].*heapUsedKb=([0-9]+).*shiki\.tokensCache=([0-9]+).*/\1 \2 \3/'
 
-# CLI 日志
+# CLI log
 grep memory_sample ~/.zcode/cli/log/zcode-2026-09-03.jsonl | jq -c '[.time, .context.heapUsedKb, .context.counters.eventRows]'
 ```
 
-判读顺序：先看哪个 `role` 的 `heapUsedKb` 单调上升；再看同一行里哪个计数器同步上升；
-`rssKb` 涨而 `heapUsedKb` 不涨说明是 native / ArrayBuffer 侧，看 `externalKb` /
-`arrayBuffersKb`。
+Reading order: first find which `role` has a monotonically rising `heapUsedKb`; then which counter on the same line
+rises with it; if `rssKb` grows but `heapUsedKb` does not, it is native / ArrayBuffer memory, so look at
+`externalKb` / `arrayBuffersKb`.
 
-## 实现
+## Implementation
 
-> 采样源与 [全进程 CPU / 内存监控埋点](./process-resource-telemetry.md) 共用：host 与 renderer 的 60 秒定时器一次读数同时喂本地日志与 ARMS 样本，
-> main 的 heap 读取并入资源遥测的 10 秒 tick（每 6 个 tick 一次），CLI 已是共用形态。
-> 本文的门控与行格式不变；main 的 `ws.*` 计数器随资源遥测的角色分类器一起改用新的
-> `process_role` 词表（`ws.renderer` → `ws.renderer_main` / `ws.renderer_guest`，
-> `ws.utility_host` → `ws.host`，`ws.other` → `ws.chromium_other`，新增 `ws.scheduler`），
-> 避免同一份分类逻辑在两处各留一套角色名。
+The sampling source is shared with [all-process CPU / memory telemetry](./process-resource-telemetry.md): the
+60-second timers of host and renderer feed one reading to both the local log and ARMS samples; main's heap
+reading joins the resource telemetry's 10-second tick (once every 6 ticks); the CLI is already in shared form. The
+gating and line format of this document are unchanged; main's `ws.*` counters moved to the new `process_role`
+vocabulary together with the resource telemetry's role classifier (`ws.renderer` → `ws.renderer_main` /
+`ws.renderer_guest`, `ws.utility_host` → `ws.host`, `ws.other` → `ws.chromium_other`, new `ws.scheduler`), so the
+same classification logic does not keep two sets of role names.
 
-- 共用：`packages/shared/src/memoryDiagnostics.ts`（`createMemorySampleWriteGate`、
-  `formatMemorySampleLine`、`createMemoryDiagnosticsRegistry`、`memoryUsageToSampleFields`）
-- CLI：`apps/zcode-cli/packages/bootstrap/src/process-resource-sampler.ts`、
-  `zcode-protocol-entrypoint.ts`、`zcode-protocol/server.ts`、`zcode-protocol-v4/v4-gateway.ts`、
+- Shared: `packages/shared/src/memoryDiagnostics.ts` (`createMemorySampleWriteGate`, `formatMemorySampleLine`,
+  `createMemoryDiagnosticsRegistry`, `memoryUsageToSampleFields`)
+- CLI: `apps/zcode-cli/packages/bootstrap/src/process-resource-sampler.ts`, `zcode-protocol-entrypoint.ts`,
+  `zcode-protocol/server.ts`, `zcode-protocol-v4/v4-gateway.ts`,
   `apps/zcode-cli/packages/adapters/src/storage/index.ts`
-- services：`packages/services/src/memoryDiagnostics.ts` 与五个 service 的自注册
-- host：`packages/desktop/src/host/hostMemoryDiagnosticsLog.ts`（门控与行格式）；
-  host/index.ts 的入口是 `hostSelfResourceTelemetry.ts`，它包住本模块，把同一次 `memoryUsage()`
-  读数同时交给资源遥测（`onMemoryUsage` 钩子与写盘门控无关：本地行可能被门控跳过，遥测样本每 60 秒都发）
-- main：`packages/desktop/src/main/mainMemoryDiagnostics.ts`、`desktopResourceTelemetry.ts`
-- renderer：`packages/ui/src/lib/memoryDiagnostics.ts`、`packages/ui/src/logger.ts`；
-  采样器的 `reportHeapSample` 注入点在写盘门控之前，把同一次 `performance.memory` 读数经
-  `IPlatformService.reportRendererHeapSample` 交给资源遥测（本地行可能被门控跳过，遥测样本每 60 秒
-  都发；Web 端与手机远控没有桥即 no-op）
+- services: `packages/services/src/memoryDiagnostics.ts` and the self-registration of five services
+- host: `packages/desktop/src/host/hostMemoryDiagnosticsLog.ts` (gating and line format); the entry in
+  host/index.ts is `hostSelfResourceTelemetry.ts`, which wraps this module and hands the same `memoryUsage()`
+  reading to resource telemetry too (the `onMemoryUsage` hook is independent of the write gate: the local line may
+  be skipped by gating while the telemetry sample is sent every 60 s)
+- main: `packages/desktop/src/main/mainMemoryDiagnostics.ts`, `desktopResourceTelemetry.ts`
+- renderer: `packages/ui/src/lib/memoryDiagnostics.ts`, `packages/ui/src/logger.ts`; the sampler's
+  `reportHeapSample` injection point precedes the write gate and hands the same `performance.memory` reading to
+  resource telemetry via `IPlatformService.reportRendererHeapSample` (the local line may be skipped by gating
+  while the telemetry sample is sent every 60 s; Web and mobile remote control have no bridge, so it is a no-op)
 
-## 验收 Case
+## Acceptance cases
 
-| Case ID | Setup                     | Action                  | Assertions                                                                                                                 | Layer |
-| ------- | ------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------- | ----- |
-| MEM-001 | 空 gate                   | 首次 evaluate           | 返回 `first`                                                                                                               | unit  |
-| MEM-002 | 上次 heap 100000          | heap 104000、计数器不变 | 返回 `null`                                                                                                                | unit  |
-| MEM-003 | 上次 heap 100000          | heap 106000             | 返回 `changed`                                                                                                             | unit  |
-| MEM-004 | 计数器某 key 变化         | evaluate                | 返回 `changed`                                                                                                             | unit  |
-| MEM-005 | 全部不变                  | 满 300s                 | 返回 `heartbeat`，之后重新计时                                                                                             | unit  |
-| MEM-006 | registry 有 provider 抛错 | collect                 | 其余 provider 正常返回，抛错者跳过                                                                                         | unit  |
-| MEM-007 | CLI sampler               | 注入 readMemoryUsage    | onSample 第二参数为完整 memoryUsage，协议样本形状不变                                                                      | unit  |
-| MEM-008 | host 60s tick             | 推进 timer              | logger.info 一行含 `role=utility_host heapUsedKb=`；stop 后不再输出；同一次读数同时经 parentPort 发出 `HostResourceSample` | unit  |
-| MEM-009 | main 6 个 10s tick        | 推进 timer              | logger.info 一行含 `role=main` 与 `ws.<process_role>=`；同一次读数同时作为 `perf_process_window` 的 main heap 样本         | unit  |
-| MEM-010 | renderer 生产构建         | `logMemoryDiagnostics`  | 仍调用桥；无桥 no-op                                                                                                       | unit  |
-| MEM-011 | renderer 60s tick         | 推进 timer              | 同一次读数既经 preload 桥发出 heap 样本，又按门控写本地行；门控跳过写盘的 tick 仍发样本；桥抛错不影响本地行                | unit  |
+| Case ID | Setup                            | Action                          | Assertions                                                                                                                                                                                          | Layer |
+| ------- | -------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| MEM-001 | empty gate                       | first evaluate                  | returns `first`                                                                                                                                                                                     | unit  |
+| MEM-002 | last heap 100000                 | heap 104000, counters unchanged | returns `null`                                                                                                                                                                                      | unit  |
+| MEM-003 | last heap 100000                 | heap 106000                     | returns `changed`                                                                                                                                                                                   | unit  |
+| MEM-004 | one counter key changes          | evaluate                        | returns `changed`                                                                                                                                                                                   | unit  |
+| MEM-005 | all unchanged                    | 300 s elapsed                   | returns `heartbeat`, timing restarts                                                                                                                                                                | unit  |
+| MEM-006 | registry has a throwing provider | collect                         | other providers return normally, the thrower is skipped                                                                                                                                             | unit  |
+| MEM-007 | CLI sampler                      | inject readMemoryUsage          | second onSample argument is the full memoryUsage, protocol sample shape unchanged                                                                                                                   | unit  |
+| MEM-008 | host 60s tick                    | advance timer                   | logger.info prints a line with `role=utility_host heapUsedKb=`; no more output after stop; the same reading is also sent as `HostResourceSample` via parentPort                                     | unit  |
+| MEM-009 | main 6 x 10s ticks               | advance timer                   | logger.info prints a line with `role=main` and `ws.<process_role>=`; the same reading is also the main heap sample of `perf_process_window`                                                         | unit  |
+| MEM-010 | renderer production build        | `logMemoryDiagnostics`          | still calls the bridge; no-op without a bridge                                                                                                                                                      | unit  |
+| MEM-011 | renderer 60s tick                | advance timer                   | the same reading sends the heap sample over the preload bridge and writes a local line per the gate; ticks skipped by the gate still send the sample; a bridge throw does not affect the local line | unit  |

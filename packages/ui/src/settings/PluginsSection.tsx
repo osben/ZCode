@@ -53,6 +53,11 @@ import {
 } from "@/settings/pluginStoreTryPrompt.js";
 import { usePluginUninstall } from "@/settings/usePluginUninstall.js";
 import {
+  CodeIntelligenceSettingRow,
+  PluginLanguageServerList,
+} from "@/settings/PluginLanguageServers.js";
+import { useLspStore, type LspWorkspaceTarget } from "@/store/lspStore.js";
+import {
   buildStoreItems,
   type StorePluginItem,
   resolveManagedPluginDisplay,
@@ -158,14 +163,14 @@ function PluginList({
   onOpenPluginStore: (returnScopeKey?: string, intent?: "add-marketplace") => void;
   showMarketplaceBreadcrumb?: boolean;
   onVisibleCountChange?: (count: number) => void;
-  /** Scope 选中在线远端设备的「用户」时为该设备；同步按钮只在此时显示。 */
+  /** When the Scope selects the "User" of an online remote device, that device; the sync button shows only then. */
   dataSyncSourceServerId?: string | null;
   unscopedServices?: IServiceAccessor;
   cacheAuthorityKey?: string;
 }) {
   const { intl, locale } = useZCodeIntl();
-  // 「用户」由 Scope 显式给出服务（本机 base / 远端 source-settings），不按路径推断 Host：
-  // 本机项目路径可能与远程 tab 路径相同，推断会把本机「用户」路由到远端。
+  // "User" gets its service explicitly from the Scope (local base / remote source-settings); the Host is not inferred from the path:
+  // a local project path may equal a remote tab path, so inference would route the local "User" to the remote.
   const targetServiceResolution = useWorkspaceServicesResolution(
     target?.workspacePath,
     target?.remoteSessionId,
@@ -310,6 +315,28 @@ function PluginList({
   useEffect(() => {
     onVisibleCountChange?.(visibleInstalledPlugins.length + visibleBuiltInPlugins.length);
   }, [onVisibleCountChange, visibleBuiltInPlugins.length, visibleInstalledPlugins.length]);
+  const lspEnabled = useLspStore((state) => state.enabled);
+  const lspServers = useLspStore((state) => state.servers);
+  const lspLoadError = useLspStore((state) => state.loadError);
+  const lspSaveErrorKey = useLspStore((state) => state.saveErrorKey);
+  const lspPendingKey = useLspStore((state) => state.pendingKey);
+  const refreshLsp = useLspStore((state) => state.refresh);
+  const setLspEnabled = useLspStore((state) => state.setEnabled);
+  const setLspDiagnosticsAfterEdit = useLspStore((state) => state.setDiagnosticsAfterEdit);
+  const lspWorkspacePath = target?.workspacePath;
+  const lspWorkspaceIdentity = target?.workspaceIdentity;
+  const lspRemoteSessionId = target?.remoteSessionId;
+  const lspTarget = useMemo<LspWorkspaceTarget | null>(
+    () =>
+      lspWorkspacePath
+        ? {
+            workspacePath: lspWorkspacePath,
+            ...(lspWorkspaceIdentity ? { workspaceIdentity: lspWorkspaceIdentity } : {}),
+            ...(lspRemoteSessionId ? { remoteSessionId: lspRemoteSessionId } : {}),
+          }
+        : null,
+    [lspWorkspacePath, lspWorkspaceIdentity, lspRemoteSessionId],
+  );
   const refreshAfterPluginChange = useCallback(async () => {
     if (!target || !targetServiceResolution.rpcReady) return;
     await initialize({
@@ -327,7 +354,7 @@ function PluginList({
     target,
     targetServiceResolution.rpcReady,
   ]);
-  // 同步按钮打开数据同步弹窗的插件分类；设置页入口不传 workspace 映射。推送后刷新本页插件列表。
+  // The sync button opens the plugin category of the data sync dialog; the settings entry passes no workspace mapping. Refresh this page's plugin list after a push.
   const dataSync = useSettingsDataSyncEntry({
     category: "plugins",
     sourceServerId: dataSyncSourceServerId,
@@ -354,6 +381,9 @@ function PluginList({
         : pluginId;
       if (enabled && !(await confirmEnable(pluginId, pluginLabel))) return;
       const succeeded = await setEnabled(pluginId, enabled, pluginManagementService, configScope);
+      if (lspTarget && targetServiceResolution.rpcReady) {
+        void refreshLsp(pluginManagementService, lspTarget);
+      }
       if (!succeeded) {
         toast(
           usePluginManagementStore.getState().error ??
@@ -453,7 +483,7 @@ function PluginList({
   );
   const [updatingAll, setUpdatingAll] = useState(false);
   const updateAllAbortRef = useRef<AbortController | null>(null);
-  // 服务替换后旧 store 的字段不会变化；提交新上下文或卸载时使旧批次永久失效，防止继续写旧目标。
+  // After a service swap the old store's fields do not change; committing a new context or unmounting invalidates the old batch permanently, so it cannot keep writing to the old target.
   useLayoutEffect(
     () => () => updateAllAbortRef.current?.abort(),
     [
@@ -464,7 +494,7 @@ function PluginList({
       targetServiceResolution.rpcReady,
     ],
   );
-  // 「全部更新」与已安装、内置分组的展示顺序一致，且不受搜索过滤影响。
+  // "Update all" follows the same display order as the installed and built-in groups, and is not affected by the search filter.
   const updateAllItems = useMemo(
     () =>
       [...scopedPluginGroups.installed, ...scopedPluginGroups.builtIn].flatMap((plugin) => {
@@ -475,9 +505,9 @@ function PluginList({
   );
   const handleUpdateAll = useCallback(
     async (pluginIds: string[]) => {
-      // 批量期间切换 Scope 时，store 会被新 Scope 重新 initialize；以点击时的 store 上下文为准，
-      // 变化即中止。结尾不再调用 refreshAfterPluginChange：每次 updatePlugin 已按当前上下文重载，
-      // 旧闭包再 initialize 会把 store 写回旧 Scope，导致列表变空。
+      // When the Scope changes during a batch, the store is re-initialized for the new Scope; the store context at click time is authoritative,
+      // and a change aborts the batch. The end no longer calls refreshAfterPluginChange: each updatePlugin already reloads for the current context,
+      // since a stale closure initializing again would write the store back to the old Scope and empty the list.
       const contextKey = (state: ReturnType<typeof usePluginManagementStore.getState>) =>
         [state.workspacePath, state.workspaceIdentity, state.authorityKey, state.configScope].join(
           "\0",
@@ -493,7 +523,7 @@ function PluginList({
           {
             isCurrent: () =>
               !batch.signal.aborted && contextKey(usePluginManagementStore.getState()) === startKey,
-            // 行内已更新或正在更新的插件不再重复调用 plugins/update。
+            // Plugins already updated or updating inline are not sent to plugins/update again.
             needsUpdate: (pluginId) =>
               needsPluginUpdate(usePluginManagementStore.getState(), pluginId),
           },
@@ -672,11 +702,15 @@ function PluginList({
     targetServiceResolution.rpcReady,
   ]);
 
+  useEffect(() => {
+    if (!lspTarget || !targetServiceResolution.rpcReady) return;
+    void refreshLsp(pluginManagementService, lspTarget);
+  }, [lspTarget, pluginManagementService, refreshLsp, targetServiceResolution.rpcReady]);
   const renderPluginRows = (items: ZCodePluginInfo[]) => (
     <div className="grid grid-cols-1 gap-y-1">
       {items.map((plugin) => (
         <div key={plugin.id} data-testid="plugin-settings-plugin-row" data-plugin-id={plugin.id}>
-          {/* 共用市场卡片，避免管理列表额外标签行和图标尺寸导致两处行高不一致。 */}
+          {/* Shared marketplace card, so the manage list's extra label row and icon size do not make row heights differ between the two places. */}
           <PluginStoreCard
             management
             item={
@@ -765,6 +799,29 @@ function PluginList({
               }),
             });
           }}
+          languageServers={
+            selectedPlugin.packageStatus === "missing" || !lspTarget ? undefined : (
+              <PluginLanguageServerList
+                servers={lspServers.filter((server) => server.pluginId === selectedPlugin.id)}
+                globalEnabled={lspEnabled}
+                pendingKey={lspPendingKey}
+                loadFailed={lspLoadError !== null}
+                failedServerId={
+                  lspSaveErrorKey?.startsWith("diagnostics:")
+                    ? lspSaveErrorKey.slice("diagnostics:".length)
+                    : null
+                }
+                onSetDiagnosticsAfterEdit={(serverId, enabled) => {
+                  void setLspDiagnosticsAfterEdit(
+                    pluginManagementService,
+                    lspTarget,
+                    serverId,
+                    enabled,
+                  );
+                }}
+              />
+            )
+          }
           advanced={
             selectedPlugin.packageStatus === "missing" ? undefined : (
               <PluginStoreAdvancedSection>
@@ -833,6 +890,18 @@ function PluginList({
 
   return (
     <section className="space-y-6" aria-labelledby="plugin-installed-title">
+      {searchQuery.trim() || !lspTarget ? null : (
+        <CodeIntelligenceSettingRow
+          enabled={lspEnabled ?? true}
+          pending={lspPendingKey === "enabled"}
+          disabled={lspEnabled === null || !targetServiceResolution.rpcReady}
+          saveFailed={lspSaveErrorKey === "enabled"}
+          onChange={(enabled) => {
+            if (!lspTarget) return;
+            void setLspEnabled(pluginManagementService, lspTarget, enabled);
+          }}
+        />
+      )}
       {hasEmptySearchResult ? (
         <EmptyState
           message={intl.formatMessage({
@@ -1019,12 +1088,12 @@ export function PluginsSection({
   const activeWorkspacePath = workspacePath ?? storeActiveWorkspacePath;
   const activeWorkspaceIdentity = workspaceIdentity ?? storeActiveWorkspaceIdentity ?? undefined;
   const handleScopeFallback = useCallback(() => {
-    // 市场返回记录的是具体 workspace identity；目标已关闭或断连时，
-    // 静默选中 User 会让用户误以为 Workspace 配置仍在展示，因此提示并显式切换。
+    // The marketplace records a concrete workspace identity; when that target is closed or disconnected,
+    // silently selecting User would make the user think the Workspace config is still shown, so it prompts and switches explicitly.
     toast(intl.formatMessage({ id: "settings.plugin.scopeUnavailableFallback" }));
   }, [intl]);
-  // Scope 状态唯一 owner：按设备分组、默认选中当前 workspace 所在设备的「用户」，
-  // 远端「用户」经该设备的 source-settings attachment 读写，离线时 fail-closed。
+  // The Scope state has a single owner: grouped by device, defaulting to the "User" of the device that hosts the current workspace,
+  // remote "User" reads and writes through that device's source-settings attachment, and fails closed when offline.
   const scope = useSettingsScope({
     workspacePath: activeWorkspacePath,
     workspaceIdentity: activeWorkspaceIdentity,
@@ -1035,7 +1104,7 @@ export function PluginsSection({
   useEffect(() => {
     onScopeChange?.(selectedScopeKey);
   }, [onScopeChange, selectedScopeKey]);
-  // 分区与表单只看到选中设备的项目；设备内「用户」统一写作 "user"。
+  // Sections and forms only see the projects of the selected device; the device's "User" is always written as "user".
   const workspaceTabs = scope.deviceTargets;
   const localScopeKey = scope.toLocalScopeKey(selectedScopeKey);
   const userScope = scope.user;
@@ -1083,8 +1152,8 @@ export function PluginsSection({
       ? { kind: "workspace", key: resolution.key, tab: resolution.target }
       : { kind: "user", key: "user" };
   }, [scope.resolution]);
-  // 插件商店作用于当前 workspace 的 Host；只有选中当前 workspace 所在设备的「用户」时提供入口，
-  // 否则在商店里安装会写到另一台设备。
+  // The plugin store acts on the Host of the current workspace; the entry is offered only when the "User" of the device hosting the current workspace is selected,
+  // otherwise installing from the store would write to another device.
   const marketplaceAvailable = selectedScope.kind === "user" && scope.isActiveWorkspaceDevice;
   const openPluginStoreForSelectedScope = useCallback(
     (_returnScopeKey?: string, intent?: "add-marketplace") => {
@@ -1134,7 +1203,7 @@ export function PluginsSection({
   }, [commandEditorWorkspaceMissing]);
 
   const selectedTargetKey = target ? workspaceKey(target) : "";
-  // 选中设备离线或 attachment 未就绪时不渲染任何列表：读写一律失败并提示，不显示旧快照。
+  // When the selected device is offline or its attachment is not ready, no list is rendered: reads and writes all fail with a prompt, and no stale snapshot is shown.
   const scopeBlocked = resolveSettingsScopeBlock(scope, selectedScope.kind === "user");
   const blockedNotice = scopeBlocked ? (
     <SettingsScopeBlockedNotice state={scopeBlocked} device={scope.device} />

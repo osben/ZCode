@@ -157,7 +157,7 @@ export function projectToolReferences(
     catalog!.set(LOCAL_TOOL_SEARCH_NAME, searchTool);
   }
   const renderDefinition = mode === "local" ? createLocalToolDefinitionRenderer() : undefined;
-  // 同批结果尚未被模型看到：直到下一条 assistant 才合入已交付集合，避免并行搜索互相去重。
+  // Results from the same batch have not been seen by the model yet: they join the delivered set only at the next assistant message, so parallel searches do not dedupe each other.
   const visible = mode === "local" ? new Set<string>() : undefined;
   const pending = mode === "local" ? new Set<string>() : undefined;
   const projected: RuntimeMessageEntry[] = [];
@@ -168,9 +168,9 @@ export function projectToolReferences(
       for (const name of pending) visible!.add(name);
       pending.clear();
     }
-    // 只有请求模式为 off 时隐藏公告；目录清空或控制工具暂时不可用都不能改写已发送的公告。
+    // Announcements are hidden only when the request mode is off; an emptied catalog or temporarily unavailable control tools must not rewrite an announcement already sent.
     if (hideAnnouncements && isToolSearchAnnouncementMetadata(entry.metadata)) continue;
-    // 同一会话可以切换模式；仅在请求副本中配对改名，不污染原始历史或正在发送的请求。
+    // A session can switch modes; names are rewritten in pairs only in the request copy, without polluting the original history or the request being sent.
     if (mode !== "off") {
       if (entry.kind === "attachment") {
         if (isToolSearchAnnouncementMetadata(entry.metadata)) {
@@ -235,7 +235,7 @@ export function projectToolReferences(
         ? undefined
         : catalog?.get(block.toolName);
       if (tool && !renderDefinition) {
-        // 结果外的成功提示仅用于 Native；Local 已在结果内给出加载和调用指引。
+        // The success hint outside the result is used only by Native; Local already gives loading and calling guidance inside the result.
         if (successfulSearch && entry.message.toolCallId)
           loadedToolCallIds.add(entry.message.toolCallId);
         if (tool.name !== block.toolName) {
@@ -244,20 +244,20 @@ export function projectToolReferences(
         } else content?.push(block);
         continue;
       }
-      // 仅在引用确实被移除/展开时复制；普通结果与有效 Native 引用直接共享原历史。
+      // Copy only when a reference is actually removed or expanded; ordinary results and valid Native references share the original history directly.
       content ??= original.slice(0, index);
       if (tool && renderDefinition) {
         if (successfulSearch && deferred.has(tool.name) && visible!.has(tool.name)) {
           (alreadyLoaded ??= new Set()).add(tool.name);
         } else {
           (definitions ??= []).push(renderDefinition(tool));
-          // 常驻及 compact 提升工具仍直接调用，不能混入包装调用的首搜指引。
+          // Resident and compact-promoted tools are still called directly; they must not be mixed into the first-search guidance for wrapped calls.
           if (successfulSearch && deferred.has(tool.name))
             (newlyLoaded ??= new Set()).add(tool.name);
         }
         if (successfulSearch) pending!.add(tool.name);
       }
-      // 被删除的引用不切断连续段，保持原来“先过滤再展开”的合并语义。
+      // A removed reference does not break the contiguous run, keeping the original "filter first, then expand" merge semantics.
     }
     if (definitions) content!.push(localDefinitionsBlock(definitions));
     if (newlyLoaded)
@@ -293,7 +293,7 @@ function localDefinitionsBlock(definitions: readonly string[]): ModelMessageCont
   return { type: "text", text: `<functions>\n${definitions.join("\n")}\n</functions>` };
 }
 
-/** 公告隐藏名称是宽松字段：冷恢复只保留公告 removedNames 里的字符串，其余忽略。 */
+/** Announcement hidden names are a lenient field: cold resume keeps only the strings listed in the announcement removedNames and ignores the rest. */
 export function parseToolSearchHiddenNames(
   value: unknown,
   announcement: { removedNames: readonly string[] },

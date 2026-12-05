@@ -1,14 +1,15 @@
 # Subagent Session Directory
 
-## 目标
+## Goal
 
-父 Session 的子智能体状态使用一份只读投影，同时驱动 Activity 胶囊及浮层、
-子智能体目录和失效 tab 清理。目录只展示当前有效 conversation branch 中能够可靠关联到
-已持久化 `subagent_child` session 的 Agent/Task 调用，不创建占位 session，也不新增数据库表。
+A parent Session's subagent state is one read-only projection that drives the Activity capsule and its
+popover, the subagent directory and stale-tab cleanup. The directory shows only
+Agent/Task calls in the currently effective conversation branch that can be reliably tied to a
+persisted `subagent_child` session. It creates no placeholder session and adds no database table.
 
-Workflow activity 不进入该投影，现有 Workflow 数据结构和交互保持不变。
+Workflow activity does not enter this projection; existing Workflow data structures and interactions are unchanged.
 
-## 权威与查询
+## Authority and query
 
 ```text
 child runtime ── persist subagent_child session ── SubagentSpawned/status/stopped
@@ -16,113 +17,146 @@ child runtime ── persist subagent_child session ── SubagentSpawned/statu
                                                    ▼
 CLI ProductProjection V4 snapshot.subagents
 ├─ revision
-├─ childSessionIds[]（当前 branch manifest）
-├─ running[]（完整、不分页）
+├─ childSessionIds[] (current branch manifest)
+├─ running[] (complete, not paged)
 └─ endedTotal
        │
        ├─ desktop-continuous ────────────────┐
-       └─ web-remote-replayable snapshot/gap ├─ UI 纯消费
-                                             └─ UI 仅用 session/subagents 查询 ended 分页详情
+       └─ web-remote-replayable snapshot/gap ├─ UI is a pure consumer
+                                             └─ UI uses session/subagents only to query ended paged details
 ```
 
-- V4 `snapshot.subagents` 是当前 branch 的唯一运行态权威；composer 数量、状态摘要、运行项、
-  child tab 失效清理都直接消费该投影，不再另发 `session/subagents` 查询来重建 running 状态。
-- UI 对 `session/subagents` 仅消费已结束详情的 keyset 分页，不参与运行中成员计数或 tab
-  manifest；响应中的旧 running/manifest 字段只作协议兼容与 CLI 冷恢复校验，不再是 renderer 权威。
-- `SubagentSpawned` 对外可见前，child session 必须已经持久化且可读取为
-  `taskType=subagent_child`。run、background start 和 resume 使用同一顺序，不允许投影先公布一个
-  尚不存在的 child，也不通过 renderer 延迟、轮询或切换 Session 自愈。
-- 同一次 CLI 投影提交原子更新 `childSessionIds`、`running`、`endedTotal` 和对应 Agent row；
-  UI 不在事件和查询之间做二次拼接。`revision` 只随该投影提交递增，迟到或重复 delta 不得回退状态。
+1. V4 `snapshot.subagents` is the single running-state authority of the current branch. The composer
+   count, status summary, running items and child-tab invalidation cleanup all consume it directly; no
+   separate `session/subagents` query rebuilds running state.
+2. The UI consumes `session/subagents` only for keyset paging of ended details. It takes no part in
+   counting running members or the tab manifest; the old running/manifest fields in the response are
+   only protocol compatibility and CLI cold-recovery verification and are no longer renderer authority.
+3. Before `SubagentSpawned` becomes externally visible, the child session must already be persisted and
+   readable as `taskType=subagent_child`. run, background start and resume use the same order; the
+   projection must not announce a child that does not exist yet, and there is no self-healing through
+   renderer delays, polling or session switching.
+4. One CLI projection commit atomically updates `childSessionIds`, `running`, `endedTotal` and the
+   matching Agent row; the UI does no second stitching between events and queries. `revision` increases
+   only with that projection commit, and a late or duplicate delta must not roll back state.
+5. The active branch uses the append-only transcript's `keptMessageIDs + branchCutAfterMessageID`
+   semantics; compact compresses only the provider context and does not delete directory members.
+6. A child on an old branch removed by edit/retry leaves the projection at once; fork inherits copies of
+   reliable ended `childSessionId` references in the transcript but does not inherit the original
+   Session's running state.
+7. Association prefers the `childSessionId` in tool output/metadata. When a foreground completion result
+   has only a stable `agentId`, build the official `sess_subagent_{agentId}` identity per the Agent
+   runtime rule and verify again that the session really exists with `taskType=subagent_child`. A running
+   foreground uses the parent event log's `parentToolCallId -> childSessionId` relation and must still
+   hit an active-branch tool call; never guess by title, time or list position.
+8. A child that has run is normally already persisted after a model request, tool or cancel failure; if
+   the failure happens before the first persistence, or history cannot reliably prove the child
+   association, no stub is shown.
+9. `running` includes foreground, background, blocked and waiting; success, failed, cancelled and lost
+   all belong to `ended`, and each item keeps its concrete state. A child still running when the previous
+   runtime process exited (started before this process, no live fact in this process, nothing persisted
+   since this process started) no longer counts as running. A terminal state the old process wrote to
+   `metadata.json` in the output directory (stopped on normal shutdown, failed, completed) shows as
+   cancelled / failed / success; one without a terminal state is marked `lost`. Criteria and the
+   interruption reminder to the model: Subagent tool design doc, "Agents left by a previous runtime"
+   (`apps/zcode-cli/docs/design/v2/tool/07-subagent.md`).
+10. Cold recovery first rebuilds rows from the persisted transcript and then validates members against
+    the verified `taskType=subagent_child` fact in the session store; ambiguous, unpersisted or
+    branch-cut references in old history cannot enter `snapshot.subagents`. The running recovery state is
+    completed by the runtime overlay and not guessed from history titles or times.
+11. The ended query response carries an independent query `revision`, uses a stable keyset cursor, 20
+    per page, newest first. `snapshot.subagents.childSessionIds` is the current branch's tab invalidation
+    list, not a second copy of display data.
 
-- active branch 使用 append-only transcript 的 `keptMessageIDs + branchCutAfterMessageID` 语义；
-  compact 只压缩 provider context，不删除目录成员。
-- edit/retry 移除的旧分支 child 立即退出投影；fork 继承复制 transcript 中可靠的已结束
-  `childSessionId` 引用，但不继承原 Session 的运行态。
-- 关联优先读取 tool output/metadata 中的 `childSessionId`；foreground 完成结果只有稳定
-  `agentId` 时，按 Agent runtime 的正式 `sess_subagent_{agentId}` 身份规则构造并再次验证对应
-  session 确实存在且 `taskType=subagent_child`。运行中的 foreground 使用 parent event log 的
-  `parentToolCallId -> childSessionId` 关系，并且仍须命中 active branch tool call；不按标题、时间
-  或列表位置猜测。
-- 已运行 child 在模型请求、工具或取消失败后通常已经持久化；若失败发生在首次持久化之前，
-  或历史记录无法可靠证明 child 关联，则不展示 stub。
-- `running` 包含 foreground、background、blocked 和 waiting；success、failed、cancelled、lost
-  统一属于 `ended`，每项继续保留具体状态。
-- 上一代 runtime 进程退出时仍在运行的 child（启动早于本进程、本进程无活事实、child 在本进程启动后
-  没有落盘）不再算 running；旧进程写在输出目录 `metadata.json` 里的终态（正常关闭时的停止、失败、完成）照常显示为 cancelled / failed / success，没有终态的标 `lost`。判据与给模型的中断提醒见
-  [Subagent 工具「上一代 runtime 遗留的 Agent」](../apps/zcode-cli/docs/design/v2/tool/07-subagent.md)。
-- 冷恢复先从持久 transcript 重建 row，再以 session store 中已验证的
-  `taskType=subagent_child` 事实校验成员；旧历史里模糊、未持久或已被 branch cut 移除的引用不能进入
-  `snapshot.subagents`。运行中的恢复态由 runtime overlay 补齐，不能仅凭历史标题或时间猜测。
-- 已结束查询响应携带独立查询 `revision`，使用稳定 keyset cursor、每页 20 条、最新优先。
-  `snapshot.subagents.childSessionIds` 是当前 branch 的 tab 失效清单，不是第二份展示数据。
-
-## UI 合同
+## UI contract
 
 ```text
 Activity capsule
-├─ 运行项：Bash / 独立 Subagent / Workflow 顶层计数；Workflow 内部 Agent 去重
-└─ 本批全部结束：保留结果到下次成功发送
+├─ running items: top-level count of Bash / standalone Subagent / Workflow; Agents inside a Workflow are deduplicated
+└─ whole batch ended: keep the result until the next successful send
 
-Activity 浮层
-├─ 当前运行项与本批已结束项；可打开详情，可控运行项提供 Stop
-└─ Subagents · N -> 打开或复用 Subagent 目录 tab（N 为完整已结束总数）
+Activity popover
+├─ current running items and the ended items of this batch; details can be opened, controllable running items offer Stop
+└─ Subagents · N -> opens or reuses the Subagent directory tab (N is the full ended total)
 
-Subagent directory（桌面 / 普通 Web）
-├─ 正在运行（不分页）
-└─ 已结束 · N
+Subagent directory (desktop / ordinary Web)
+├─ Running (not paged)
+└─ Ended · N
    ├─ newest first
-   └─ 再显示 20 个
+   └─ show 20 more
 ```
 
-- Activity 的运行计数为 Bash、独立 Subagent 与 Workflow 顶层项总数，显示“活动 N”；
-  `snapshot.subagents.running` 同时包含 foreground、background、blocked 和 waiting，
-  不能把它缩窄为“后台”。Workflow 内部 Agent 按协议身份去重。
-- 本批全部结束后保留完成／停止／失败摘要；下次成功发送清除，失败发送保留。
-  只有已清除历史时不显示胶囊，不为目录增加常驻胶囊。
-- 历史目录入口位于 Activity 浮层列表底部，不再建立“智能体”折叠分区。
-- Activity 的运行项以 V4 `snapshot.subagents.running` 作为 child 身份、展示和 Stop
-  能力的事实源。仅 runtime 确认当前执行支持单项停止时，running 项携带 `stopControl`
-  （`taskId` 与本次执行的 `executionId`）；UI 不再关联 `backgroundWorks` 推断 Agent Stop，
-  也不得用 agentId、标题或时间猜测。点击发送父会话的 `stopSubagent`，由该会话 runtime
-  校验 task 归属、执行身份和未结束状态；迟到命令不能停止同一 agentId 经 `SendMessage`
-  恢复的新执行。没有能力字段时不显示 Stop。按钮阻止详情点击冒泡；请求期间禁用重复操作，
-  失败反馈可见，成功后等权威投影移除运行项，不在 UI 提前删除。`cancelBackgroundWork`
-  仍用于 Bash/Workflow 的既有控制，不扩大其语义。
-- Stop 只结束目标 child，不取消父 turn 或其它 child。前台取消经原 Agent 工具调用返回停止
-  结果，不发后台终态通知，也不把已停止任务重新写为 failed；后台沿用 killed 通知和
-  `SubagentStopped(stopped)`。产物写入或通知入队失败仍取消目标并发布结束事件，再明确
-  报告失败，不回滚 killed。
-  结束事件携带 `executionId`，投影拒绝旧执行的迟到终态。完成与停止竞争时只提交先到的
-  终态，另一侧不得覆盖或重复通知。
-- `stopControl` 是当前 runtime 能力，不持久化为历史权限。冷恢复仅重建成员和展示；旧事件、
-  失效 child、已结束任务及没有活 runtime 证明的 running 行不提供 Stop。桌面 continuous 和
-  手机 replayable 消费同一投影，命令执行时仍做 runtime 校验。
-- 目录项使用 20px `WorkflowAgentFace`（完成徽标随同一 SVG 等比例缩放），沿用代理配置颜色（缺席按类型名取色）。running 使用运行表情，waiting／blocked 使用等待表情，success 使用完成徽标，failed 使用失败表情，cancelled／lost 静态显示；完成状态仅显示头像完成徽标，不重复显示状态文字；其他状态保留本地化文字。
-- 头像与第一行内容垂直居中，按实际行高对齐，不使用固定顶部偏移。标题、状态和相对时间在第一行，摘要或错误在第二行；标题 `text-ui-base`，状态、摘要和时间 `text-ui-sm`。移除页内重复标题；无运行项时隐藏运行中分组和其空状态，已结束列表直接置顶。目录只读，不新增 stop/cancel 控件；数据、排序、分页和原会话导航不变。
-- live completion 由 V4 投影把同一项移出 running 并更新 `endedTotal`；目录随后按 ended-only
-  查询把该项合并到顶部，但保留已加载页面和滚动位置。
-- 目录 tab 使用 16px 中性静态 `SubagentCollectionIcon`，与标题垂直居中，不显示单个代理状态或完成徽标。
-- 目录 tab 稳定身份为
-  `subagent-directory:{workspaceKey}:{rootSessionId}:{parentSessionId}`；child tab 为
-  `subagent-session:{workspaceKey}:{rootSessionId}:{childSessionId}`。
-- 点击目录项复用统一 child 详情打开请求。同一 root 内重复点击复用；原 Session 与 fork
-  root 不同，因此可以各自持有指向同一历史 child 的 tab。
-- edit/retry 使 child 失效时自动关闭对应详情 tab，不进入“最近关闭”；若当前激活的是该 tab，
-  优先回到已打开的目录，否则回到前一个可见 tab。compact 不关闭 tab。
-- 目录 tab 和 child tabs 都只保存在 renderer 内存，不跨刷新恢复。
+- The Activity running count is the total of Bash, standalone Subagent and top-level Workflow items, shown as
+  "Activity N" (zh-CN "活动 N"). `snapshot.subagents.running` contains foreground, background, blocked and
+  waiting together, so it must not be narrowed to "background". Agents inside a Workflow are deduplicated by
+  protocol identity.
+- After the whole batch ends, the completed / stopped / failed summary is kept; the next successful send clears
+  it, and a failed send keeps it. When only cleared history remains, no capsule is shown, and no resident
+  capsule is added for the directory.
+- The history directory entry sits at the bottom of the Activity popover list; there is no longer an "Agents"
+  collapsible section.
+- The Activity running items use V4 `snapshot.subagents.running` as the source of child identity,
+  display and Stop capability. Only when the runtime confirms the current execution supports per-item
+  stop does a running item carry `stopControl` (`taskId` and this execution's `executionId`). The UI
+  does not infer Agent Stop from `backgroundWorks` and never guesses by agentId, title or time. Click
+  sends the parent session's `stopSubagent`; that session's runtime validates task ownership, execution
+  identity and not-yet-ended state. A late command cannot stop a new execution resumed for the same
+  agentId through `SendMessage`. Without the capability field no Stop shows. The button stops the
+  detail click from bubbling, is disabled while the request is in flight, shows visible failure
+  feedback, and on success waits for the authoritative projection to remove the item (the UI does not
+  delete it early). `cancelBackgroundWork` stays for the existing Bash/Workflow control and is not
+  widened.
+- Stop ends only the target child, not the parent turn or other children. Foreground cancel returns a
+  stop result through the original Agent tool call, sends no background terminal notification, and does
+  not rewrite the stopped task as failed. Background keeps the killed notification and
+  `SubagentStopped(stopped)`. If artifact write or notification enqueue fails, the target is still
+  cancelled and the end event published, then the failure is reported explicitly; killed is not rolled
+  back. The end event carries `executionId`, and the projection rejects late terminals from an older
+  execution. When completion races stop, only the first terminal commits; the other side must not
+  overwrite it or notify twice.
+- `stopControl` is a current-runtime capability and is not persisted as a historical permission. Cold
+  recovery rebuilds membership and display only: old events, invalid children, ended tasks and running
+  rows without live-runtime proof get no Stop. Desktop continuous and mobile replayable consume the same
+  projection; the runtime still validates at command time.
+- A directory item uses a 20px `WorkflowAgentFace` (the completion badge scales with the same SVG) and keeps
+  the agent's configured color (falling back to a color by type name when absent). Running uses the running
+  expression, waiting / blocked the waiting expression, success the completion badge, failed the failure
+  expression, and cancelled / lost are static. A completed status shows only the avatar's completion badge
+  without repeating status text; other statuses keep localized text.
+- The avatar is vertically centered with the first row by the actual row height, with no fixed top offset.
+  Title, status and relative time are on the first row, and the summary or error on the second; the title uses
+  `text-ui-base`, and status, summary and time use `text-ui-sm`. The duplicate in-page title is removed; with
+  no running items the running group and its empty state are hidden and the ended list sits at the top. The
+  directory is read-only and adds no stop/cancel control; data, ordering, paging and original-session
+  navigation are unchanged.
+- On live completion the V4 projection moves the item out of running and updates `endedTotal`; the
+  directory then merges the item at the top by an ended-only query while keeping the loaded pages and
+  scroll position.
+- The directory tab uses a 16px neutral static `SubagentCollectionIcon`, vertically centered with the title,
+  and shows no single agent's status or completion badge.
+- The directory tab's stable identity is `subagent-directory:{workspaceKey}:{rootSessionId}:{parentSessionId}`;
+  a child tab is `subagent-session:{workspaceKey}:{rootSessionId}:{childSessionId}`.
+- Clicking a directory item reuses the unified child detail open request. Repeated clicks within the
+  same root reuse; the original Session and a fork root differ, so each can hold a tab pointing to the
+  same historical child.
+- When edit/retry invalidates a child, the corresponding detail tab closes automatically and does not
+  enter "recently closed"; if that tab is active, return to an open directory first, otherwise to the
+  previous visible tab. compact does not close tabs.
+- The directory tab and child tabs live only in renderer memory and are not restored across refresh.
 
-## 多端边界
+## Multi-client boundary
 
-- 桌面端与普通 Web 提供目录及分页。
-- 手机 `/remote` 不提供目录；Agent/Task 和 Running 行仍可在现有右侧抽屉打开 child 详情。
-- 桌面继续使用 `desktop-continuous`，手机继续使用 `web-remote-replayable`；两端消费同一 V4
-  `snapshot.subagents`，手机重连仍由既有 snapshot/gap 恢复。ended-only 查询通过当前 trusted host
-  attachment 到同一 CLI/runtime，不在 relay、desktop main 或 Host 增加状态。
-- remote workspace 贯穿 `workspaceIdentity` 和 `remoteSessionId`；身份 key 始终为
-  `workspaceIdentity?.trim() || workspacePath`。
+- Desktop and ordinary Web provide the directory and paging.
+- Mobile `/remote` provides no directory; Agent/Task and Running rows can still open the child detail in
+  the existing right drawer.
+- Desktop keeps `desktop-continuous` and mobile keeps `web-remote-replayable`; both consume the same V4
+  `snapshot.subagents`, and mobile reconnect still recovers via the existing snapshot/gap. The ended-only
+  query reaches the same CLI/runtime through the current trusted host attachment and adds no state in the
+  relay, desktop main or Host.
+- A remote workspace carries `workspaceIdentity` and `remoteSessionId` throughout; the identity key is
+  always `workspaceIdentity?.trim() || workspacePath`.
 
-## 可访问性、主题和国际化
+## Accessibility, theme and i18n
 
 - 目录 section 和 item 使用语义标题、button、可见 focus；状态不能只靠颜色表达。
 - 使用 `DESIGN.md` 的 surface/text/border/semantic token，兼容 Zai Light/Dark。

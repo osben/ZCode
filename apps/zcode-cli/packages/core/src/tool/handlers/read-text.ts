@@ -13,10 +13,10 @@ import {
 import { estimateTokens } from "../../context/utils.js";
 import type { ToolBatchNotice } from "../types.js";
 
-/** 同视图、文件未变时 Read 的模型可见结果。 */
+/** Model-visible Read result when the view is unchanged and the file has not changed. */
 export const READ_FILE_UNCHANGED_STUB =
   "Wasted call — file unchanged since your last Read. Refer to that earlier tool_result instead.";
-/** 整文件读取超过 token 上限、部分视图也放不下时的错误码（`CoreError.context.code`）。 */
+/** Error code (`CoreError.context.code`) when a whole-file read exceeds the token cap and even a partial view does not fit. */
 export const READ_OUTPUT_TOO_MANY_TOKENS_CODE = "read_output_too_many_tokens";
 const EMPTY_FILE_REMINDER = formatReadToolResultWarning(
   "Warning: the file exists but the contents are empty.",
@@ -70,7 +70,7 @@ export async function readTextFileForModel({
   });
 }
 
-/** Read 工具结果里的部分视图提示；tool_result 本身不含它，由工具批次之后的附件发送。 */
+/** Partial-view notice for the Read tool result; the tool_result itself does not carry it — it is sent by the attachment after the tool batch. */
 export function formatReadBatchNotice(output: unknown): ToolBatchNotice | undefined {
   if (typeof output !== "object" || output === null) return undefined;
   const record = output as { type?: unknown; partialViewNotice?: unknown };
@@ -84,8 +84,8 @@ export function formatReadTextOutput(output: ReadTextOutput): string {
     ? `${formatReadToolResultWarning(output.partialViewNotice)}\n\n`
     : "";
 
-  // 修复原因：只有 totalLines 为 0 才算空文件时，空文件读取结果被规范成 1 行，
-  // 空文件和按 offset 读到的空行都被说成 offset 太大。
+  // Root cause: when only totalLines === 0 counted as an empty file, an empty-file read result was
+  // normalized to 1 line, and both empty files and empty reads at an offset were reported as offset-too-large.
   if (!output.content) {
     if (output.numLines >= 1 && output.totalLines > 1) {
       return `${partialViewPrefix}${addReadLineNumbers({ content: "", startLine: output.startLine })}`;
@@ -99,8 +99,8 @@ export function formatReadTextOutput(output: ReadTextOutput): string {
     return `${partialViewPrefix}${warning}`;
   }
 
-  // 成功文本结果的模型可见契约只包含条件提醒与带行号正文；
-  // 历史安全提醒不属于当前 tool result 路径。
+  // The model-visible contract for a successful text result includes only conditional guidance and line-numbered body text;
+  // legacy safety guidance is not part of the current tool-result path.
   return `${partialViewPrefix}${addReadLineNumbers({
     content: output.content,
     startLine: output.startLine,
@@ -183,8 +183,9 @@ function normalizeReadTextOutput(output: ReadTextOutput): ReadTextOutput {
   return output;
 }
 
-// 部分视图：按 行数 × 上限 / 全文 token × 0.85 估算保留行数，超出时按 0.7 逐步缩小；
-// 按行缩小用完仍放不下（单行过长或前段很密）时改按字符截取。提示不进 tool_result，由工具批次之后的附件发送。
+// Partial view: estimate kept lines as lineCount × cap / wholeFileTokens × 0.85, shrinking by 0.7
+// steps when it overflows; when line shrinking is exhausted (a very long line or a dense head),
+// fall back to a character slice. The notice does not go into tool_result; it is sent by the attachment after the tool batch.
 function createTokenCapPartialView(
   read: FileSystemReadTextRangeResult,
   tokenCount: number,
@@ -195,8 +196,9 @@ function createTokenCapPartialView(
   if (lines.length === 0) return undefined;
 
   const charsPerToken = Math.max(0.5, content.length / tokenCount);
-  // 平均密度只用于估算初始长度；是否放得进上限与整文件判定用同一估算。
-  // 按平均密度判定时，前段比全文更密（例如前段中文多）的部分视图会超过上限。
+  // Average density is only for the initial length estimate; whether the view fits uses the same
+  // estimate as the whole-file check.
+  // Under average-density judging, a partial view whose head is denser than the whole file (e.g. more CJK early on) can exceed the cap.
   const fits = (text: string) => estimateTokens(text) <= READ_MAX_OUTPUT_TOKENS;
   let lineCount = Math.max(
     1,
@@ -226,13 +228,13 @@ function createTokenCapPartialView(
       charCount = Math.max(1, Math.floor(charCount * READ_PARTIAL_VIEW_SHRINK_RATIO));
     }
     view = dropTrailingHighSurrogate(view);
-    // 缩小次数用完仍放不下时不返回超限视图，由调用方按 token 超限报错。
+    // When shrink steps are exhausted and it still does not fit, return no over-cap view; the caller reports the token overflow.
     if (!fits(view)) return undefined;
     byCharacters = true;
   }
 
   const shownLines = byCharacters ? view.split("\n").length : lineCount;
-  // 修复原因：提示固定写 "lines 1-N"，视图不从第 1 行开始时行号和下一页 offset 都错。
+  // Root cause: the notice hardcoded "lines 1-N", so both the line numbers and the next-page offset were wrong when the view does not start at line 1.
   const lastShownLine = read.startLine + shownLines - 1;
   const tokens = `${tokenCount} tokens, cap ${READ_MAX_OUTPUT_TOKENS}`;
   const partialViewNotice =

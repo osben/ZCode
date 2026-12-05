@@ -39,6 +39,7 @@ import {
   isFileSystemPortError,
   slimRetainedModelRequest,
 } from "@zcode/contracts";
+import { ACP_PROVIDER_ID_PREFIX } from "@zcode/provider";
 import type { ZCodeWorkspaceRef } from "@zcode/shared";
 import { extractMarkdownArtifactImageRefs } from "@zcode/shared";
 import type {
@@ -181,6 +182,7 @@ function rowTargetActionForCommand(
     case "retryTurn":
     case "applyFileRewind":
     case "setAssistantFeedback":
+    case "setRowPinned":
     case "setHighspeedMetrics":
       return type;
     default:
@@ -226,15 +228,39 @@ interface BinaryReadCacheEntry {
   payload: Promise<{ bytes: Uint8Array; mediaType: string }>;
 }
 
+/** sessions-index metadata for one session: derived by the host, carried into summary derivation. */
+interface SessionIndexMeta {
+  createdAt: number;
+  lastActivityAt: number;
+  lastOutcome?: SessionSummary["lastOutcome"];
+  parentSessionId?: string;
+  /** Execution worktree facts from the runtime; present only for worktree sessions. */
+  executionWorktree?: { path: string; branchName?: string };
+  /**
+   * Sidebar child-conversation facts (spec: sidebar-child-conversation-counts.md §3): true totals
+   * from the store plus the capped newest-first list; running facts come from the live registry.
+   */
+  sideChatCount?: number;
+  subagentCount?: number;
+  runningSubagentCount?: number;
+  childSessions?: SessionSummary["childSessions"];
+  /** True when the worktree directory is absent on disk (host-side stat); drives the missing badge. */
+  executionWorktreeMissing?: boolean;
+  /** True for an incognito session; drives the sidebar incognito marker. */
+  incognito?: boolean;
+}
+
 export interface V4GatewayHost {
-  /** 正在拆旧实例时，不允许订阅抢先重建 publisher。 */
+  /** While the old instance is being torn down, a subscribe must not rebuild the publisher first. */
   isSessionStopping?(sessionId: string): boolean;
   cliVersion?: string;
-  /** 会话是否在宿主注册表中活跃（inbox 的 sessionNotFound 裁决依据）。 */
+  /** Whether the session is active in the host registry (basis for the inbox's sessionNotFound decision). */
   sessionExists(sessionId: string): boolean;
+  /** Restore a persisted runtime-less preparation before subscribe decides between live and cold resume. */
+  restorePreparedSession?(sessionId: string): Promise<void>;
   /**
-   * V4 冷恢复钩子。gateway 用同一个 READY promise 包住 runtime activation 与 projection
-   * hydration；宿主只负责恢复 record。
+   * V4 cold-recovery hook. The gateway wraps runtime activation and projection hydration in the same
+   * READY promise; the host only restores the record.
    */
   loadPersistedMessages?(sessionId: string): Promise<MessageWithParts[]>;
   retainSessionRuntime?(sessionId: string): Promise<() => void>;
@@ -272,13 +298,19 @@ export interface V4GatewayHost {
    * 未实现（旧宿主）→ sessions-index 路径整体不激活（no-op），不影响 conversation。
    */
   getSessionWorkspaceId?(sessionId: string): string | null;
+  /** Parent of a side-chat record (sidebar §9); subagents and primary forks are excluded by the host. */
+  getChildSessionParentId?(sessionId: string): string | null;
+  /** Side-chat activity refreshes the parent summary without changing its activity timestamp. */
+  onChildSessionActivity?(parentSessionId: string, childSessionId: string): void;
   /** sessions-index：会话的列表用元信息（createdAt/父会话/最后活动时刻）。 */
-  getSessionIndexMeta?(sessionId: string): {
-    createdAt: number;
-    lastActivityAt: number;
-    lastOutcome?: SessionSummary["lastOutcome"];
-    parentSessionId?: string;
-  } | null;
+  getSessionIndexMeta?(sessionId: string): SessionIndexMeta | null;
+  /** Runtime-less Host-owned setup facts for a preparing session's initial conversation snapshot. */
+  getSessionSubmissionPreparationSeed?(
+    sessionId: string,
+  ): ConversationSnapshot["meta"]["submissionPreparation"] | null;
+  getSessionPreparationSeed?(
+    sessionId: string,
+  ): ConversationSnapshot["meta"]["worktreePreparation"] | null;
   /**
    * config 种子：会话 runtime 的当前真值（模型选型/思考深度/协作模式）。
    * 投影初值不能写死空值——runtime 的启动默认模型、项目持久化 mode 偏好、历史会话
@@ -287,6 +319,14 @@ export interface V4GatewayHost {
    * 会话不在册返回 null（gateway 跳过，保持空初值）；未实现（旧宿主/测试桩）同。
    */
   getSessionConfigSeed?(sessionId: string): SessionConfigSeed | null;
+  /**
+   * Stored selects of the session's ACP agent (specs/acp-agent-runtime.md "S6"). Session events live in
+   * memory only, so a cold projection reads the offered options from the session binding instead.
+   */
+  getSessionExternalAgentConfigSeed?(
+    sessionId: string,
+    providerId: string,
+  ): Promise<ConversationSnapshot["config"]["externalAgentConfig"] | null>;
   /** 只读会话创建期 App 开关，不读取实时设置或推断 Memory 工具使用。 */
   getSessionMemoryEnabled?(sessionId: string): boolean | undefined;
   /**
@@ -657,11 +697,15 @@ export class ConversationV4Gateway {
     string,
     Map<string, Set<ProjectionEventCommitWaiter>>
   >();
-  /** 没有独立 bootstrap record、但由父 runtime 持续转发 raw events 的 live child。 */
+  /** Live child with no separate bootstrap record, whose parent runtime continues forwarding raw events. */
   private readonly detachedLiveSessions = new Set<string>();
+  /** Detached subagents currently between TurnStarted and their terminal event. */
+  private readonly detachedRunningSessions = new Set<string>();
   /**
-   * detached subagent child 的父 record 归属与终态时间。child 没有自己的 record，publisher 只能随父 record 释放，
-   * 或在 turn 结束且无订阅者、超过 grace 后由低频 tick 释放；否则会驻留到进程退出。
+   * Parent-record ownership and terminal time for a detached subagent child. The child has no record
+   * of its own, so the publisher can be released with the parent record or by a low-frequency tick
+   * after the turn ends, there are no subscribers, and the grace period expires; otherwise it stays
+   * resident until process exit.
    */
   private readonly detachedChildParent = new Map<string, string>();
   private readonly detachedChildrenByParent = new Map<string, Set<string>>();
@@ -719,6 +763,22 @@ export class ConversationV4Gateway {
     }
   }
 
+  /** Publish the initial list/topic projection for a Host-reserved session identity. */
+  notifyPreparedSessionChanged(sessionId: string): void {
+    try {
+      const publisher = this.ensurePublisher(sessionId);
+      publisher.seedWorktreePreparation(this.host.getSessionPreparationSeed?.(sessionId));
+      publisher.seedSubmissionPreparation(this.host.getSessionSubmissionPreparationSeed?.(sessionId));
+      publisher.requestSnapshotForSubscribers();
+      for (const [routeKey, state] of this.flushStates) {
+        if (state.sessionId === sessionId) this.scheduleFlush(routeKey, state, publisher);
+      }
+      this.publishCurrentSummaryToIndex(sessionId);
+    } catch (error) {
+      this.host.onError?.("v4.preparedSession.publish", error);
+    }
+  }
+
   /** durable session_input 已提交后、Core 启动前发布；仍由原 owner 控制生命周期。 */
   admitPendingInput(sessionId: string, envelope: CommandEnvelope, admittedAt: number): void {
     const publisher = this.ensurePublisher(sessionId);
@@ -772,7 +832,8 @@ export class ConversationV4Gateway {
     this.coldResume = new ColdSessionResumeCoordinator(host);
     this.inbox = new CommandInbox({
       prepareDecision: async (envelope) => {
-        // 重启正在等待旧 inbox 收口，不能让迟到命令反向等待同一个 restart，形成互等。
+        // A restart is waiting for the old inbox to settle; a late command must not in turn wait on
+        // that same restart, which would deadlock both.
         if (envelope.sessionId && this.host.isSessionStopping?.(envelope.sessionId))
           throw new Error("fault.sessionLifecycle.stopping");
         if (
@@ -1222,8 +1283,11 @@ export class ConversationV4Gateway {
       if (state.sessionId !== sessionId) continue;
       this.scheduleFlush(routeKey, state, publisher);
     }
-    // sessions-index fan-out（防御式：任何异常都不能打断 conversation 主路径）。
+    // Fan out to sessions-index defensively; no exception may interrupt the main conversation path.
     this.fanOutToIndex(sessionId, event);
+    if (event.type !== SessionEventType.ModelStreaming) {
+      this.notifyParentOfChildActivity(sessionId);
+    }
   }
 
   /**
@@ -1248,19 +1312,47 @@ export class ConversationV4Gateway {
       }
       children.add(sessionId);
     }
-    // child 是一次性 session，没有 record 也没有后继 turn，publisher 曾驻留到进程退出。
-    // 记下终态时间，供 pruneDetachedChildPublishers 在 grace 后释放；child 再次开 turn 则撤销。
+    // The child is a one-shot session with no record or later turn; its publisher previously stayed
+    // until process exit. Record terminal time so pruneDetachedChildPublishers releases it after the
+    // grace period; clear the mark if the child starts another turn.
     if (event.type === SessionEventType.TurnComplete || event.type === SessionEventType.TurnError) {
       this.detachedTerminalAt.set(sessionId, Date.now());
+      this.detachedRunningSessions.delete(sessionId);
     } else if (event.type === SessionEventType.TurnStarted) {
       this.detachedTerminalAt.delete(sessionId);
+      this.detachedRunningSessions.add(sessionId);
     }
     this.ingest(sessionId, event);
   }
 
+  /** Detached subagents have no host session record, so expose their gateway-owned lifecycle facts. */
+  getDetachedChildSessionFacts(): Array<{
+    parentSessionId: string;
+    sessionId: string;
+    running: boolean;
+  }> {
+    return [...this.detachedChildParent].map(([sessionId, parentSessionId]) => ({
+      parentSessionId,
+      sessionId,
+      running: this.detachedRunningSessions.has(sessionId),
+    }));
+  }
+
+  private notifyParentOfChildActivity(sessionId: string): void {
+    // Sidebar child facts cover side chats only (§9); detached subagents never notify the parent.
+    const parentSessionId = this.host.getChildSessionParentId?.(sessionId) ?? null;
+    if (!parentSessionId || parentSessionId === sessionId) return;
+    try {
+      this.host.onChildSessionActivity?.(parentSessionId, sessionId);
+    } catch (error) {
+      this.host.onError?.("v4.sessionsIndex.childActivity", error);
+    }
+  }
+
   /**
-   * 低频 tick 兜底：释放已终态、无订阅者、且没有自己 record 的 detached child publisher。
-   * 释放后再被订阅走既有 cold resume（child 作为 subagent_child 持久化在 session store）。返回释放数。
+   * Low-frequency fallback tick: release detached child publishers that are terminal, have no
+   * subscribers, and have no record of their own. A later subscription uses the existing cold-resume
+   * path (the child is persisted as subagent_child in the session store). Returns the number released.
    */
   pruneDetachedChildPublishers(
     nowMs: number = Date.now(),
@@ -1331,18 +1423,42 @@ export class ConversationV4Gateway {
   }
 
   /** 会话列表元信息（宿主 hook 缺省时的兜底：createdAt=0，lastActivityAt=now）。 */
-  private resolveIndexMeta(sessionId: string): {
-    createdAt: number;
-    lastActivityAt: number;
-    lastOutcome?: SessionSummary["lastOutcome"];
-    parentSessionId?: string;
-  } {
+  /** Re-derive a live parent summary after its child facts cache refreshes. */
+  publishSessionIndexSummary(sessionId: string): void {
+    this.publishCurrentSummaryToIndex(sessionId);
+  }
+
+  /** Publish child-store facts for an existing index row, including parents with no live runtime. */
+  publishSessionIndexChildFacts(
+    sessionId: string,
+    facts: Pick<
+      SessionSummary,
+      "sideChatCount" | "subagentCount" | "runningSubagentCount" | "childSessions"
+    >,
+  ): void {
+    for (const workspaceId of this.indexPublishers.keys()) {
+      const publisher = this.indexPublishers.get(workspaceId);
+      if (publisher?.updateChildFacts(sessionId, facts)) this.flushIndex(workspaceId);
+    }
+  }
+
+  /** 会话列表元信息（宿主 hook 缺省时的兜底：createdAt=0，lastActivityAt=now）。 */
+  private resolveIndexMeta(sessionId: string): SessionIndexMeta {
     const meta = this.host.getSessionIndexMeta?.(sessionId);
     return {
       createdAt: meta?.createdAt ?? 0,
       lastActivityAt: meta?.lastActivityAt ?? this.now(),
       ...(meta?.lastOutcome ? { lastOutcome: meta.lastOutcome } : {}),
       ...(meta?.parentSessionId ? { parentSessionId: meta.parentSessionId } : {}),
+      ...(meta?.executionWorktree ? { executionWorktree: meta.executionWorktree } : {}),
+      ...(meta?.sideChatCount ? { sideChatCount: meta.sideChatCount } : {}),
+      ...(meta?.subagentCount ? { subagentCount: meta.subagentCount } : {}),
+      ...(meta?.runningSubagentCount ? { runningSubagentCount: meta.runningSubagentCount } : {}),
+      ...(meta?.childSessions && meta.childSessions.length > 0
+        ? { childSessions: meta.childSessions }
+        : {}),
+      ...(meta?.executionWorktreeMissing ? { executionWorktreeMissing: true } : {}),
+      ...(meta?.incognito ? { incognito: true } : {}),
     };
   }
 
@@ -1616,8 +1732,12 @@ export class ConversationV4Gateway {
     if (sessionId === null) {
       throw new Error(`Unsupported topic: ${params.topic}`);
     }
+    // A subscribe may race the createSession that reserved this id (the renderer subscribes as soon as it
+    // reserves). Wait for that create, so "not found" is only answered for a session that does not exist.
+    await this.inbox.whenSessionCreationSettles(sessionId);
     if (this.host.isSessionStopping?.(sessionId))
       throw new Error("fault.sessionLifecycle.stopping");
+    await this.host.restorePreparedSession?.(sessionId);
     const isLiveConversation = this.hasLiveConversation(sessionId);
     this.host.onDebug?.(
       `subscribe conversation session=${sessionId} coldResume=${String(!isLiveConversation)}`,
@@ -1660,6 +1780,8 @@ export class ConversationV4Gateway {
                 params.additionalDirectories,
               )
             : await this.hydratePublisher(sessionId);
+    publisher.seedWorktreePreparation(this.host.getSessionPreparationSeed?.(sessionId));
+      publisher.seedSubmissionPreparation(this.host.getSessionSubmissionPreparationSeed?.(sessionId));
     const cliSessionRestoreMs = !isLiveConversation
       ? Math.max(0, Math.round(performance.now() - restoreStartedAt))
       : undefined;
@@ -1841,7 +1963,8 @@ export class ConversationV4Gateway {
       !this.publishers.has(params.sessionId) &&
       !this.hasLiveConversation(params.sessionId)
     ) {
-      // 预加载只读热会话：冷会话不恢复（恢复要读库重放、可能续期运行时），由调用方跳过。
+      // Preload reads only warm sessions: a cold session is not resumed (resume reads and replays
+      // the store and may renew the runtime); the caller skips it.
       throw new V4SessionNotResidentError(params.sessionId);
     }
     const publisher = this.historyOpenings.has(params.sessionId)
@@ -2153,9 +2276,11 @@ export class ConversationV4Gateway {
    * 越队），于是「重启后打开历史会话」时它必然先于订阅被处理、必然拿到 sessionNotFound：
    * 工具卡的 join 回退整块消失，卡片退回编译态，被打断的 run 连入口都没有。
    *
-   * 只拉 record，**不**建 READY publisher：journal 与 conversation log 无关，读一页 run
-   * 不需要投影（同一判断见这两个 query 刻意不带 atSeq/atLogEpoch）。习语与 attachmentBegin
-   * 逐字相同；宿主生命周期 owner 按会话单飞，与并发订阅共享同一次 activation。
+   * Only pull the record, **without** building a READY publisher: the journal is unrelated to the
+   * conversation log, so reading a page of runs needs no projection (the same judgement is why
+   * these two queries deliberately omit atSeq/atLogEpoch). The idiom is identical to
+   * attachmentBegin; the host lifecycle owner single-flights per session and shares one activation
+   * with concurrent subscribes.
    *
    * 活性判定必须与 subscribe 同一条
    * `hasLiveConversation`，不能只看 `sessionExists`。dwf actor transcript 是 detached live
@@ -2913,6 +3038,10 @@ export class ConversationV4Gateway {
     return this.getQueueLength(sessionId) > 0 || this.inbox.hasPinnedSessionState(sessionId);
   }
 
+  getQueueAutoDrain(sessionId: string): boolean | null {
+    return this.publishers.get(sessionId)?.getSnapshot().queue.autoDrain ?? null;
+  }
+
   getQueueHead(sessionId: string): {
     autoDrain: boolean;
     dispatchState: QueueItem["dispatch"]["state"];
@@ -3010,7 +3139,10 @@ export class ConversationV4Gateway {
     });
   }
 
-  /** 释放之前等待旧 hydration 真正退出；取消 ready Promise 不等于异步重建已经停止。 */
+  /**
+   * Before releasing, wait for the old hydration to really exit; cancelling the ready Promise does
+   * not mean the async rebuild has stopped.
+   */
   async releaseSessionProjection(sessionId: string): Promise<void> {
     const opening = this.historyOpenings.get(sessionId);
     const hydration = this.hydrationInFlight.get(sessionId);
@@ -3019,16 +3151,21 @@ export class ConversationV4Gateway {
     this.disposeSession(sessionId);
   }
 
-  /** 旧 runner 的 finally 可能发布过终态；释放屏障后再次清理，不能留给新实例继承。 */
+  /**
+   * The old runner's finally may have published a terminal state; clean up again after the release
+   * barrier so a new instance cannot inherit it.
+   */
   async finishSessionRelease(sessionId: string): Promise<void> {
     await this.inbox.resetReleasedSession(sessionId);
     this.disposeSession(sessionId);
   }
 
   /**
-   * 彻底删除（项目数据删除）后从全部 sessions-index 投影中移除该会话。会话未加载时没有
-   * 注册表记录可查 workspace，所以遍历所有投影；会话 ID 全局唯一，不会误删别的会话。
-   * 不移除会让已存在的投影在下次快照里带回该会话，Host 会把它当作新发现的会话重新登记。
+   * After a hard delete (project data deletion), remove the session from every sessions-index
+   * projection. An unloaded session has no registry record to look up its workspace, so walk all
+   * projections; session IDs are globally unique, so no other session is removed by mistake.
+   * Without removal, an existing projection would bring the session back in its next snapshot and
+   * the Host would register it again as newly discovered.
    */
   forgetIndexedSession(sessionId: string): void {
     for (const workspaceId of this.indexPublishers.keys()) {
@@ -3134,8 +3271,10 @@ export class ConversationV4Gateway {
     if (options.clearCommandInbox) this.inbox.clearSession(sessionId);
     this.telemetryNormalizer.clearSession(sessionId);
     this.detachedLiveSessions.delete(sessionId);
+    this.detachedRunningSessions.delete(sessionId);
     this.projectionFaultedSessions.delete(sessionId);
-    // detached child 归属清理：自己作为 child 从父表摘除；作为父则连带释放没有 record 的 child。
+    // Clean up detached-child ownership: if this session is a child, remove it from the parent map;
+    // if it is a parent, also release children without their own record.
     this.detachedTerminalAt.delete(sessionId);
     const parentId = this.detachedChildParent.get(sessionId);
     if (parentId !== undefined) {
@@ -3187,6 +3326,7 @@ export class ConversationV4Gateway {
     this.rawSequenceStates.clear();
     this.telemetryEventIds.clear();
     this.detachedLiveSessions.clear();
+    this.detachedRunningSessions.clear();
     this.detachedChildParent.clear();
     this.detachedChildrenByParent.clear();
     this.detachedTerminalAt.clear();
@@ -3222,8 +3362,10 @@ export class ConversationV4Gateway {
         now: this.now,
       });
       this.publishers.set(sessionId, publisher);
-      // config 种子：创建即注入 runtime 真值（不产 delta / 不 bump revision）。
+      // Config seed: inject runtime truth at creation (emits no delta and does not bump revision).
       this.seedPublisherConfig(sessionId, publisher);
+      publisher.seedWorktreePreparation(this.host.getSessionPreparationSeed?.(sessionId));
+      publisher.seedSubmissionPreparation(this.host.getSessionSubmissionPreparationSeed?.(sessionId));
     }
     return publisher;
   }
@@ -3246,8 +3388,9 @@ export class ConversationV4Gateway {
   }
 
   /**
-   * 生命周期 owner 只复用历史结果，直接执行实例激活；不能等待投影的激活回调。
-   * 旧实现复用 opening 时丢弃新回调，ensureReady 因而永远等不到 activated。
+   * The lifecycle owner only reuses the history result and runs instance activation directly; it
+   * must not wait for the projection's activation callback. The old implementation dropped the new
+   * callback when reusing an opening, so ensureReady never saw activated.
    */
   async prepareSessionHistory(
     sessionId: string,
@@ -3262,9 +3405,11 @@ export class ConversationV4Gateway {
     );
     const opening = this.historyOpenings.get(sessionId)!;
     await history;
-    // start 只观察同一生命周期结果，不由调用方等待；无订阅者也会完成投影。
+    // start only observes the same lifecycle result and is not awaited by the caller; the
+    // projection completes even without subscribers.
     opening.start();
-    // 让已登记订阅的历史首帧先进入 outbox，随后 owner 才执行可能同步扫描插件的激活。
+    // Let the first history frame of registered subscriptions enter the outbox first; only then
+    // does the owner run activation, which may scan plugins synchronously.
     await new Promise<void>((resolve) => setImmediate(resolve));
     return opening.messages;
   }
@@ -3358,7 +3503,8 @@ export class ConversationV4Gateway {
             resolveReady(result);
           })()
             .catch(async (error: unknown) => {
-              // 实例失败由生命周期 owner 清理；纯投影失败不能拆掉已 ready 的执行环境。
+              // Instance failures are cleaned up by the lifecycle owner; a pure projection failure
+              // must not tear down an execution environment that is already ready.
               if (!this.disposed && this.historyOpenings.get(sessionId) === opening) {
                 const result = this.publishers.get(sessionId);
                 if (result)
@@ -3529,6 +3675,7 @@ export class ConversationV4Gateway {
       // 创建时种子可能落空（record 尚未入册），首次订阅补一次（幂等、事件优先）。
       this.hydrationBuffers.delete(sessionId);
       this.seedPublisherConfig(sessionId, latestPublisher);
+      await this.seedPublisherExternalAgentConfig(sessionId, latestPublisher);
       if (loaded.sharedContextImport) {
         latestPublisher.seedSharedContextImport(loaded.sharedContextImport);
       }
@@ -3647,6 +3794,7 @@ export class ConversationV4Gateway {
     // （reconcileResumedRuntimeSettings），而合成/持久化事件里可能没有 ModelSelected——
     // 种子只填事件未触碰的字段，日志有值时以日志为准（冷恢复口径）。
     this.seedPublisherConfig(sessionId, publisher);
+    await this.seedPublisherExternalAgentConfig(sessionId, publisher);
     if (loaded.usageSeed === undefined) {
       await this.seedPublisherUsage(sessionId, publisher, persistedMessages);
     }
@@ -3797,6 +3945,24 @@ export class ConversationV4Gateway {
    */
   private hasLiveConversation(sessionId: string): boolean {
     return this.host.sessionExists(sessionId) || this.detachedLiveSessions.has(sessionId);
+  }
+
+  private async seedPublisherExternalAgentConfig(
+    sessionId: string,
+    publisher: ConversationTopicPublisher,
+  ): Promise<void> {
+    const getSeed = this.host.getSessionExternalAgentConfigSeed;
+    if (!getSeed) return;
+    // Only an ACP agent session has an external config binding. Any other session skips the store, so a
+    // plain subscribe never reads the shared session database for it.
+    if (!publisher.getSnapshot().config.provider.startsWith(ACP_PROVIDER_ID_PREFIX)) return;
+    try {
+      publisher.seedExternalAgentConfig(
+        await getSeed.call(this.host, sessionId, publisher.getSnapshot().config.provider),
+      );
+    } catch (error) {
+      this.host.onError?.("v4.externalAgentConfigSeed", error);
+    }
   }
 
   private async seedPublisherUsage(

@@ -1,0 +1,2 @@
+The following deferred tools are available via LocalToolSearch. Use query "select:<name>[,<name>...]" to load their complete schemas, then call them through DeferredToolCall with {name, input}. Call resident tools directly:
+{{lines}}

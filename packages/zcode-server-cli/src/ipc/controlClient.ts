@@ -5,8 +5,8 @@ import { controlResponseSchema, type ControlRequest } from "../contracts.js";
 import { encodeJsonLine, JsonLineDecoder } from "./framing.js";
 import { ControlRequestError } from "./controlError.js";
 
-// Omit 不对 union 分发：直接 Omit<ControlRequest, "id"> 会丢掉 confirmation/force 等
-// 变体字段，调用方无法以字面量构造合法请求。用分发式 Omit 保留每个命令的完整形状。
+// Omit does not distribute over unions: directly applying Omit<ControlRequest, "id"> drops variant fields such as confirmation/force,
+// preventing callers from constructing valid requests as literals. Use distributive Omit to preserve each command's full shape.
 type DistributedOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 export type ControlRequestInput = DistributedOmit<ControlRequest, "id">;
 
@@ -21,8 +21,9 @@ export async function requestControl(
   return await new Promise<unknown>((resolve, reject) => {
     const timeout = setTimeout(() => {
       socket.destroy();
-      // 超时说明 Supervisor 已接受连接却不应答；带公开码让桌面端显示“远端服务无响应”，
-      // 而不是按文案被归类成连接超时。CLI 不在这里强杀 Supervisor（R2 §8.1）。
+      // A timeout means the Supervisor accepted the connection but stopped responding; the public
+      // code makes the desktop show "remote service unresponsive" instead of it being classified
+      // as a connection timeout by message text. The CLI does not force-kill the Supervisor here (R2 §8.1).
       reject(
         new ControlRequestError(
           SOURCE_SERVER_CONTROL_UNRESPONSIVE_ERROR_CODE,
@@ -63,8 +64,9 @@ export async function requestControl(
 }
 
 /**
- * `requestControl` 是否因 control endpoint 不存在或无人监听而失败（socket 文件缺失、拒绝连接、
- * Windows 命名管道无效）。只表达“没有 Supervisor 在应答”，不包含已连上却不应答的超时。
+ * Whether `requestControl` failed because the control endpoint does not exist or nobody is
+ * listening (missing socket file, connection refused, invalid Windows named pipe). Expresses only
+ * "no Supervisor answering", not the timeout of a connection that was accepted but unresponsive.
  */
 export function isControlEndpointUnavailable(error: unknown): boolean {
   if (typeof error !== "object" || error === null || !("code" in error)) return false;

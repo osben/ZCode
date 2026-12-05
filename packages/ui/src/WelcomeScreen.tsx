@@ -1,8 +1,8 @@
 /* oxlint-disable eslint(max-lines) */
 /**
- * WelcomeScreen —— OAuth / API Key 登录入口
+ * WelcomeScreen — OAuth / API Key sign-in entry
  *
- * 通过 useOAuth hook 驱动 OAuth 流程。
+ * Drives the OAuth flow through the useOAuth hook.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LoaderCircle, TriangleAlertIcon } from "lucide-react";
@@ -23,6 +23,7 @@ import {
 import { Alert, AlertDescription } from "./components/ui/alert.js";
 import { Button } from "./components/ui/button.js";
 import { ZCodeAboutLogo } from "@/components/ui/ZCodeAboutLogo.js";
+import { toast } from "@/components/ui/toast.js";
 import { useOAuth } from "./hooks/useOAuth.js";
 import { usePlatform } from "./hooks/usePlatform.js";
 import { useZCodeIntl } from "./i18n/IntlProvider.js";
@@ -30,7 +31,6 @@ import { LoginApiKeyForm } from "./login/LoginApiKeyForm.js";
 import { ThemeHeroVisual } from "./openWorkspacePageThemeHero.js";
 import { useZCodeStore } from "./store/StoreProvider.js";
 import { DesktopOverlayWindowControls } from "@/DesktopOverlayWindowControls.js";
-import { toast } from "@/components/ui/toast.js";
 import type { useCredentialStoreRecovery } from "@/hooks/useCredentials.js";
 import {
   AlertDialog,
@@ -151,7 +151,7 @@ export function WelcomeScreen({ onComplete }: WelcomeScreenProps) {
   return (
     <main className="relative h-full min-h-dvh overflow-hidden bg-background text-foreground">
       <ThemeHeroVisual className="absolute inset-0" />
-      {/* 原生拖拽命中不受 pointer-events/z-index 约束；拖拽层必须避开窗控，且先于 no-drag 区声明。 */}
+      {/* Native drag hit testing is not constrained by pointer-events/z-index; the drag layer must avoid window controls and be declared before the no-drag region. */}
       <div className="pointer-events-none absolute left-0 top-0 right-0 z-10 flex h-12 items-center [app-region:drag] platform-windows-desktop:right-[134px] platform-linux-desktop:right-[134px]" />
       <DesktopOverlayWindowControls />
       {/* 矮窗口展开表单时，绝对定位的协议会盖住操作区；同一滚动布局保证两者可达，窗控仍在外层。 */}
@@ -215,6 +215,17 @@ export function shouldCompleteLoginFromExistingUser(params: {
   return params.hasUser && !params.attempt;
 }
 
+/** Writes the authorization URL to the clipboard; resolves false when the clipboard is unavailable or rejects. */
+async function copyOAuthLoginLink(url: string): Promise<boolean> {
+  if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return false;
+  try {
+    await navigator.clipboard.writeText(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function LoginPanel({ active, onComplete }: LoginPanelProps) {
   const { intl, locale, setLocalePreference } = useZCodeIntl();
   const {
@@ -269,7 +280,7 @@ export function LoginPanel({ active, onComplete }: LoginPanelProps) {
     ) => {
       const activeAttempt = activeLoginEntryAttemptRef.current;
       if (activeAttempt && activeAttempt.id !== loginEntryAttemptId) {
-        // 用户在统一登录页开始另一条登录流程时，旧购买意图不能继续等待。
+        // When users start another sign-in flow from the unified sign-in page, the previous purchase intent must stop waiting.
         finishActiveLoginEntryAttempt("cancelled");
       }
       // 上一次失败遗留的 store oauthError 若不清掉，新流程进入等待态后
@@ -320,9 +331,9 @@ export function LoginPanel({ active, onComplete }: LoginPanelProps) {
 
     consumedLoginRequestRef.current = loginEntryRequest.id;
     clearLoginEntryRequest(loginEntryRequest.id);
-    // Model Provider 的登录/连接入口以前绕过统一登录入口直接发起 OAuth，
-    // 导致用户看不到统一的等待、取消和错误状态。这里在 WelcomeScreen 打开后自动启动指定 provider，
-    // 复用登录入口的 loading 流程，同时用 request id 防止 React 严格模式下重复发起。
+    // The Model Provider sign-in/connection entry previously started OAuth directly, bypassing the unified sign-in entry,
+    // so users could not see the shared waiting, cancellation, and error states. Automatically start the specified provider when WelcomeScreen opens,
+    // reusing the sign-in entry’s loading flow and using a request ID to prevent duplicate starts in React Strict Mode.
     void startTrackedLogin(
       loginEntryRequest.providerId,
       {
@@ -332,12 +343,12 @@ export function LoginPanel({ active, onComplete }: LoginPanelProps) {
     );
   }, [active, clearLoginEntryRequest, loginEntryRequest, startTrackedLogin]);
 
-  // Root 层 OAuth 回调失败时写入 Zustand oauthError，统一登录入口负责显示错误。
+  // When an OAuth callback fails in Root, it writes Zustand oauthError; the unified sign-in entry displays the error.
   useEffect(() => {
     if (oauthError && active) {
       finishActiveLoginEntryAttempt("failed");
-      reset(); // 重置 useOAuth 的 waiting 状态
-      // oauthError 已在 store 中，下方 UI 会读取并显示
+      reset(); // Reset the useOAuth waiting state
+      // oauthError is already in the store, and the UI below reads and displays it
     }
   }, [active, finishActiveLoginEntryAttempt, oauthError, reset]);
 
@@ -370,8 +381,8 @@ export function LoginPanel({ active, onComplete }: LoginPanelProps) {
         attempt: activeLoginEntryAttemptRef.current,
       })
     ) {
-      // 全局 user 可能来自另一个 Provider，不能把刚发起的购买登录
-      // 误判为成功；Provider-specific attempt 只由匹配的 OAuth success 完成。
+      // The global user may belong to another Provider, so do not treat a just-started purchase sign-in
+      // as successful; a provider-specific attempt is complete only after its matching OAuth success.
       reset();
       setOAuthError(null);
       void onComplete("oauth");
@@ -397,8 +408,8 @@ export function LoginPanel({ active, onComplete }: LoginPanelProps) {
         successProvider: lastOAuthSuccessProvider,
       })
     ) {
-      // provider connection 复用同一个登录入口视觉流程，
-      // 但成功后不会写 App user；这里用 Root 的成功信号关闭登录入口，保持用户交互不变。
+      // Provider connection reuses the same sign-in entry flow and appearance,
+      // but it does not write the App user on success. Use Root’s success signal to close the sign-in entry while preserving the user interaction.
       finishActiveLoginEntryAttempt("succeeded");
       reset();
       setOAuthError(null);
@@ -418,20 +429,6 @@ export function LoginPanel({ active, onComplete }: LoginPanelProps) {
   const resetApiKeyForm = useCallback(() => {
     setLoginMode("providers");
   }, []);
-
-  const handleCopyLoginLink = useCallback(async () => {
-    if (!authorizeUrl || typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
-      toast(intl.formatMessage({ id: "login.oauth.copyLinkFailed" }));
-      return;
-    }
-
-    try {
-      await navigator.clipboard.writeText(authorizeUrl);
-      toast(intl.formatMessage({ id: "login.oauth.copyLinkSuccess" }));
-    } catch {
-      toast(intl.formatMessage({ id: "login.oauth.copyLinkFailed" }));
-    }
-  }, [authorizeUrl, intl]);
 
   useEffect(() => {
     if (active) {
@@ -473,13 +470,14 @@ export function LoginPanel({ active, onComplete }: LoginPanelProps) {
         {null}
       </LoginPanelHeader>
 
-      {/* idle → waiting 会整体替换操作区，而等待态比按钮列表矮；页面垂直居中时
-          卡片会先缩小、授权链接出现后再变高，表现为点击登录时抖动。
-          固定状态区最小高度，让卡片外框在切换期间保持稳定。 */}
+      {/* Going from idle to waiting replaces the whole action area, and the waiting state is shorter than
+          the button list; with the page vertically centered the card would shrink first and grow again once
+          the authorization link appears, which shows up as jitter on clicking login.
+          Pin a minimum height for the status area so the card frame stays stable during the switch. */}
       <div className="min-h-36 space-y-6">
-        {/* Bugfix: Root 层写入 oauthError（轮询/回调失败）后 effect 会把 useOAuth reset 回 idle，
-            若只判断 status==="idle" 会让失败块和渠道按钮列表同屏、状态纠缠。
-            失败期间统一由下方失败块接管（重新登录/取消），渠道列表等错误清掉后再回来。 */}
+        {/* Bugfix: after Root writes oauthError (polling/callback failure), an effect resets useOAuth to idle,
+            so checking only status==="idle" would show the failure block alongside the provider buttons and mix their states.
+            While failed, the error block below takes over (retry/cancel); the provider list returns after the error is cleared. */}
         {status === "idle" && !oauthError && loginMode === "providers" && (
           <div className="space-y-4">
             {loadingProviders ? (
@@ -583,15 +581,15 @@ export function LoginPanel({ active, onComplete }: LoginPanelProps) {
               size="lg"
               data-testid={TID_OAUTH_CANCEL}
               onClick={() => {
-                // OAuth 等待态里的“取消”只应取消浏览器授权等待，
-                // 不能关闭整个登录入口，否则用户需要重新从入口打开才能换登录方式。
+                // “Cancel” in the OAuth waiting state should cancel only the browser authorization wait,
+                // not close the entire sign-in entry, or users would have to reopen it to choose another sign-in method.
                 finishActiveLoginEntryAttempt("cancelled");
                 void cancel(pendingProvider ?? undefined);
               }}
             >
               {intl.formatMessage({ id: "login.oauth.cancel" })}
             </Button>
-            {/* 第三行固定占位，授权链接晚到时只替换内容，不改变卡片高度和按钮位置。 */}
+            {/* The third row is a fixed placeholder: when the authorization link arrives late only the content is replaced, leaving card height and button positions unchanged. */}
             <div className="mt-4 flex h-7 items-center justify-center gap-1 text-center text-ui-sm text-foreground-subtle">
               {authorizeUrl ? (
                 <>
@@ -600,7 +598,18 @@ export function LoginPanel({ active, onComplete }: LoginPanelProps) {
                     type="button"
                     className="font-medium text-brand underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     data-testid={TID_OAUTH_COPY_LOGIN_LINK}
-                    onClick={() => void handleCopyLoginLink()}
+                    onClick={() => {
+                      // The opened URL carries OAuth state: it goes only to the clipboard and is never logged.
+                      void copyOAuthLoginLink(authorizeUrl).then((copied) => {
+                        toast(
+                          intl.formatMessage({
+                            id: copied
+                              ? "login.oauth.copyLinkSuccess"
+                              : "login.oauth.copyLinkFailed",
+                          }),
+                        );
+                      });
+                    }}
                   >
                     {intl.formatMessage({ id: "login.oauth.copyLoginLink" })}
                   </button>
@@ -611,7 +620,7 @@ export function LoginPanel({ active, onComplete }: LoginPanelProps) {
         )}
 
         {(status === "error" || oauthError) && (
-          // 错误文案已改为全局 toast；这里只保留失败态操作，test id 继续标记失败状态。
+          // The error text is now a global toast; only the failed-state actions stay here, and the test id keeps marking the failed state.
           <div className="space-y-4" data-testid={TID_OAUTH_ERROR}>
             <Button
               className="h-10 w-full text-ui-base"
@@ -625,9 +634,9 @@ export function LoginPanel({ active, onComplete }: LoginPanelProps) {
                 if (!retryProvider) {
                   return;
                 }
-                // OAuth 回调失败会触发 reset()，它会清空 pendingProvider。
-                // 重新登录必须沿用刚才失败的渠道；没有记录时回到当前选中的区域。
-                // store 残留错误由 startTrackedLogin 发起前统一清理。
+                // An OAuth callback failure triggers reset(), which clears pendingProvider.
+                // Signing in again must reuse the provider that just failed; with no record, fall back to the currently selected region.
+                // Stale errors left in the store are cleared by startTrackedLogin before it starts.
                 void startTrackedLogin(retryProvider);
               }}
             >
@@ -639,9 +648,9 @@ export function LoginPanel({ active, onComplete }: LoginPanelProps) {
               size="lg"
               data-testid={TID_OAUTH_CANCEL}
               onClick={() => {
-                // 失败态不能只有「重新登录」沿原渠道重试：想换渠道只能关闭
-                // 登录入口重开，容易在同一条失败链路上反复失败。这里对齐等待态取消的
-                // 语义：结束本次失败流程回到渠道列表，登录入口不关闭。
+                // The failure state must offer more than “Sign in again” on the same provider; switching providers should not require closing
+                // and reopening the sign-in entry, which can repeat the same failure flow. Match the waiting-state cancellation
+                // semantics: end this failed attempt and return to the provider list without closing the sign-in entry.
                 finishActiveLoginEntryAttempt("cancelled");
                 setOAuthError(null);
                 void cancel(pendingProvider ?? undefined);
@@ -679,7 +688,7 @@ function LoginPanelHeader({
 
 function LoginPanelLogo() {
   return (
-    // 登录 logo 壳是固定深色底，边框不能跟随浅色主题 token，否则浅色主题下边框过重。
+    // The sign-in logo shell has a fixed dark background; its border must not follow the light-theme token or it will look too heavy in light mode.
     <div
       className="relative flex size-16 items-center justify-center rounded-2xl bg-[linear-gradient(180deg,#000000_0%,#151718_100%)] text-[#ffffff] shadow-lg/20 before:pointer-events-none before:absolute before:inset-0 before:rounded-2xl before:border before:border-[rgba(255,255,255,0.1)]"
       aria-label="ZCode"

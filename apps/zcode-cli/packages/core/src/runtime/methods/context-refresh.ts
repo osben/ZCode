@@ -1,4 +1,5 @@
 import { formatLocalIsoDate, type TraceContext } from "@zcode/contracts";
+import { incognitoExcludes } from "@zcode/shared";
 import { buildCurrentDateSection } from "../../context/sections/current-date.js";
 import {
   instructionFileRecord,
@@ -55,9 +56,9 @@ export function rebuildContextPrefix(
   // 通知在 microtask 之后才发出（bootstrap tracker 合并），届时下面的同步重建已经完成。
   supersedeContextComposition(runtime, "context_prefix");
   if (!runtime.contextBuilder || !runtime.contextInitialized) {
-    // 首轮 context 初始化前，model/outputStyle 变更只能刷新同步预览，
-    // 不能把 config-only fallback envInfo 写入 config.envInfo。否则真实 context source
-    // 会以为 envInfo 已由外部显式提供，跳过平台和 git 探测。
+    // Before the first context initialization, model/outputStyle changes may refresh only the synchronous preview;
+    // do not write config-only fallback envInfo into config.envInfo. Otherwise the real context source would treat envInfo as externally supplied
+    // and skip platform and git detection.
     if (runtime.contextBuilder) {
       runtime.contextBuilder = runtime.createContextBuilderFromSnapshot(
         runtime.createConfigOnlyContextSnapshot(runtime.workingDirectory),
@@ -100,9 +101,9 @@ export function rebuildContextPrefix(
   return [...contextEntries, ...turnEntries.slice(countContextPrefixMessages(turnEntries))];
 }
 
-// 输入附件中的环境、模型、output style 指令与回复语言
-// （environment → model → output_style_instructions → language）。
-// ToolSearch 公告、agent listing、skills 由 turn-loop 紧随其后追加。
+// Environment, model, output style instructions and reply language as input attachments
+// (environment -> model -> output_style_instructions -> language).
+// turn-loop appends the ToolSearch announcement, agent listing and skills right after.
 export async function appendRuntimeContextAnnouncements(
   runtime: AgentRuntimeInternal,
   state: TurnRequestState,
@@ -180,24 +181,28 @@ export function buildRuntimeContextAnnouncements(
     replyLanguage?: string | null;
   },
 ): RuntimeAttachmentEntry[] {
-  if (!announcesEnvironment(input.contextResult)) return [];
   const last = lastAnnouncedAttachments(entries);
   const attachments: RuntimeAttachmentEntry[] = [];
-  const previous = environmentOf(last.get("environment"))?.snapshot;
-  const hasFullBlock = entries.some((entry) => environmentOf(entry)?.full);
-  // 环境公告带 Desktop 段与会话的 Gen UI 输出目录（withDesktopContext，纯计算，不建目录）：
-  // 正式请求与 context 组成预演走同一份规则，预演出的环境公告与真实首个请求一致。
-  const environment = input.environment && withDesktopContext(runtime, input.environment);
-  const announcement = environment
-    ? buildEnvironmentAnnouncement(environment, previous, hasFullBlock)
-    : null;
-  if (announcement) attachments.push(environmentAttachment(announcement));
-  const identity = buildModelSection(input.model)!;
-  if (last.get("model")?.content !== identity.content) {
-    attachments.push(systemReminderAttachmentEntry("model", identity.content));
+  if (announcesEnvironment(input.contextResult)) {
+    const previous = environmentOf(last.get("environment"))?.snapshot;
+    const hasFullBlock = entries.some((entry) => environmentOf(entry)?.full);
+    // The environment announcement carries the Desktop section and the session's Gen UI output
+    // directory (withDesktopContext, pure computation, no directory is created): the real request
+    // and the context composition preview follow the same rule, so the previewed announcement
+    // matches the real first request.
+    const environment = input.environment && withDesktopContext(runtime, input.environment);
+    const announcement = environment
+      ? buildEnvironmentAnnouncement(environment, previous, hasFullBlock)
+      : null;
+    if (announcement) attachments.push(environmentAttachment(announcement));
+    const identity = buildModelSection(input.model)!;
+    if (last.get("model")?.content !== identity.content) {
+      attachments.push(systemReminderAttachmentEntry("model", identity.content));
+    }
   }
-  // output style 只对主线程宣告。内容与最近一次宣告不同时再宣告；
-  // 清除风格时，若最近一次宣告的是某个风格，宣告一次重置。
+  // Output style is announced to the main thread only, and again only when it differs from the last
+  // announcement; clearing a style announces one reset if the last announcement was a style. It sits
+  // outside the env_info gate because the fork's incognito toggles can drop the environment section.
   if (querySourceForTask(runtime.config.taskType) === "main_turn") {
     const previousStyle = last.get("output_style_instructions")?.content;
     const instructions =
@@ -259,9 +264,11 @@ async function resolveCurrentEnvironment(
   if (cwd === baseline.cwd || !port) {
     const current = baselineCurrentEnvironment(runtime, previous)!;
     if (!runtime.repositoryRecheckPending || !port) return current;
-    // 修复原因：目录不变时沿用历史，冷恢复后的新 runtime 就一直报告存储里的"是否仓库"；
-    // 会话中途 git init 后冷恢复，环境公告仍写 false。新 runtime 第一次公告重读一次，只取是否仓库，
-    // 平台、shell、系统版本仍沿用历史。
+    // Fix reason: reusing history when the directory is unchanged meant a new runtime after cold
+    // recovery kept reporting the stored "is repository" forever; after a mid-session git init and
+    // cold recovery the environment announcement still said false. A new runtime re-reads once on
+    // its first announcement, taking only the repository flag — platform, shell, and OS version
+    // still come from history.
     const facts = await port.resolveEnvironment(
       { workingDirectory: cwd, effectiveShellDisplayName: shell, trace },
       { signal },
@@ -270,15 +277,16 @@ async function resolveCurrentEnvironment(
     runtime.repositoryRecheckPending = false;
     return { ...current, isGitRepository: isEnvInfoGitRepository(facts) };
   }
-  // 新目录的仓库属性必须重新探测，不能沿用起始目录冻结的 envInfo。
+  // A new directory's repository status must be re-probed; do not reuse the envInfo frozen at the start directory.
   const facts = await port.resolveEnvironment(
     { workingDirectory: cwd, effectiveShellDisplayName: shell, trace },
     { signal },
   );
   throwIfTurnAborted(signal);
   runtime.repositoryRecheckPending = false;
-  // cwd/shell 与事实来自同一次读取，公告自洽。IO 期间的变化不重试：
-  // 历史是唯一基线，下一次请求比较最新公告与当前状态时再宣告。
+  // cwd/shell and the facts come from one read, so the announcement is self-consistent. Changes
+  // during the IO are not retried: history is the only baseline, and the next request announces
+  // when comparing the latest announcement with the current state.
   return environmentSnapshot(
     { ...facts, cwd, shell: shell ?? facts.shell },
     additionalWorkingDirectories,
@@ -349,7 +357,10 @@ export function collectSkillsListing(
   tools: readonly { name: string }[],
 ): RuntimeAttachmentEntry | undefined {
   return collectSkillsListingAttachment({
-    outcome: currentSkillCatalog(runtime),
+    // Incognito without skills drops only the listing; discovery, the catalog and the Skill tool stay.
+    outcome: incognitoExcludes(runtime.config.incognito, "skills")
+      ? undefined
+      : currentSkillCatalog(runtime),
     entries,
     tools,
     metadataBudget: runtime.config.skillMetadataBudget,
@@ -367,8 +378,8 @@ export async function appendRuntimeSkillsAnnouncement(
 }
 
 /**
- * 请求前公告：instructions → session_context → date。
- * 每次模型请求前都运行，不受输入附件的跳过规则影响。
+ * Pre-request announcements: instructions → session_context → date.
+ * Runs before every model request, unaffected by input-attachment skip rules.
  */
 export async function appendRequestAnnouncements(
   runtime: AgentRuntimeInternal,
@@ -392,10 +403,11 @@ export async function appendRequestAnnouncements(
 }
 
 /**
- * 按给定历史去重后需要宣告的请求前公告。
- * 指令文件（含 Memory 索引）按已公告的文件比较，见 buildInstructionAnnouncement；增量的 reason
- * 取 runtime 状态（启动时 session_start，compaction 提交重读后 compaction）。
- * compact 移除旧公告后按剩余历史重新宣告一次。Git 会话上下文由调用方按同一规则先读好传入。
+ * Pre-request announcements still needed after deduping against the given history; compaction
+ * also uses it to place announcements before the summary. Instruction files (including the
+ * Memory index) do not change while the runtime runs: announce only when absent from history,
+ * no content comparison. After compact removes old announcements, re-announce once against the
+ * remaining history. The Git session context is pre-read by the caller under the same rules.
  */
 export function buildRequestAnnouncements(
   runtime: AgentRuntimeInternal,
@@ -436,13 +448,10 @@ function buildSessionContextAndDate(
 }
 
 /**
- * compaction 放在 summary 之前的请求前公告：保留段已有的来源不重复，date 也按来源判断。
- * date 不比较内容：保留段里是过期日期时，summary 前若再加一条日期变化，
- * 下一次请求又以保留段里的旧日期为基准追加一条，同一请求出现两次。
- * 指令公告只认完整块：保留段有完整块时不放，内容变化由下一次请求追加增量；保留段没有完整块时
- * （只有增量也算没有）放完整块，内容取 instructionSource（compaction 重读的结果，提交前不交给 runtime）。
- * 修复原因：原来指令公告例外，保留段有完整块且内容变化时在 summary 之前放增量；增量落在保留段之前，
- * 与保留段里的旧公告顺序颠倒，下一次请求以保留段的旧公告为最新，又追加一次同样的增量。
+ * Pre-request announcements compaction places before the summary: sources already in the
+ * preserved segment are not repeated, date included by source. Date is not content-compared:
+ * with a stale date in the preserved segment, adding a date change before the summary would
+ * make the next request append another one based on the old preserved date — twice in one request.
  */
 export function buildCompactLeadingAnnouncements(
   runtime: AgentRuntimeInternal,
@@ -540,10 +549,11 @@ function instructionAttachment(
 }
 
 /**
- * compaction 重述环境、模型、output style 指令与回复语言：
- * 保留段已有完整环境块或同类公告时不重复；否则取 compact 前最近一次公告。
- * 历史里没有时不重述，由下一次请求的输入附件收集补上。
- * 最近一次 output style 公告是重置时不重述。compaction 不向 Host 读回复语言。
+ * Compaction restates the environment, model, output-style instructions and reply language: not repeated when
+ * the preserved segment already has a full environment block or a same-source announcement;
+ * otherwise the most recent pre-compact announcement is used. Not restated when absent from
+ * history; the next request's input-attachment collection fills it in. Not restated when the
+ * latest output-style announcement is a reset. Compaction does not read the reply language back from the Host.
  */
 export function restateContextAfterCompact(
   runtime: AgentRuntimeInternal,
@@ -577,14 +587,14 @@ function restateEnvironmentAndModel(
   return attachments;
 }
 
-// 已恢复和克隆的条目在 hydrate / clone 时校验过 environment 元数据，这里直接读取。
+// Restored and cloned entries had their environment metadata validated at hydrate / clone time; read directly here.
 function environmentOf(entry: RuntimeMessageEntry | undefined) {
   return entry?.kind === "attachment" && entry.metadata.source === "environment"
     ? entry.metadata.environment
     : undefined;
 }
 
-/** 历史中最近一次环境公告的快照。 */
+/** Snapshot of the most recent environment announcement in history. */
 export function latestAnnouncedEnvironment(entries: readonly RuntimeMessageEntry[]) {
   return environmentOf(lastAnnouncedAttachments(entries).get("environment"))?.snapshot;
 }
@@ -628,18 +638,28 @@ export function latestAnnouncedLanguage(
 }
 
 /**
- * Git 会话上下文每个窗口（会话开始或 compaction 之后的历史）只决定一次，只看历史：
- * 已有 Git 公告就沿用，什么都不读（切目录也不重读）。请求前已有 date 公告，说明本窗口的首个请求
- * 决定过（决定后同一批写入 date），也什么都不读：当时没有 Git、之后进入仓库或冷恢复后继续都一样。
- * 否则按当前目录读取 Git，是仓库才宣告；不在仓库时不宣告，并记住该目录（是否在仓库由文件系统查找
- * .git 决定，总是确定的）。compaction 为压缩后的历史决定：保留段已有 Git 公告就沿用，否则读取。
- * 新会话初始化时刚读过 Git，只给第一次判断用一次（目录未变时）；恢复的快照来自存储，不算。
- * 读到的 Git 只进入公告，不改 runtime 的 context 快照。
- * 修复原因：原来按「上一次构建结果里有没有 Git 段」决定是否读取；会话从非仓库目录开始，
- * 或在非仓库目录 compact 一次之后，进入仓库也永远不再宣告 Git。现在进入仓库后，从下一个窗口开始宣告。
- * 修复原因（date 判断）：非仓库窗口没有 Git 公告，"已决定"原来只记在 runtime 内存里；冷恢复后的
- * 新 runtime 又读 Git 并宣告，与环境公告里的 "Is a git repository: false" 矛盾。现在恢复的窗口与 live
- * 一样沿用历史、不读 Git；新 runtime 只在环境公告里报告自己读到的是否仓库。
+ * Git session context is decided once per window (the history since session start or the last
+ * compaction), looking at history only: with a Git announcement already present, reuse it and
+ * read nothing (not even after a directory switch). If a date announcement already exists
+ * before the request, the window's first request already decided (date is written in the same
+ * batch after deciding), so read nothing either: no Git at that time, entering a repository
+ * later, or resuming after cold recovery are all the same. Otherwise read Git for the current
+ * directory and announce only if it is a repository; if not, do not announce and remember the
+ * directory (repository-ness is decided by a filesystem .git lookup and is always definitive).
+ * Compaction decides for the compacted history: reuse if the preserved segment has a Git
+ * announcement, otherwise read. At new-session initialization Git was just read; that serves
+ * only the first decision (when the directory is unchanged); a restored snapshot comes from
+ * storage and does not count. The Git read goes into the announcement only and does not modify
+ * the runtime's context snapshot.
+ * Fix reason: whether to read used to be decided by "does the last build result have a Git
+ * section"; a session starting in a non-repository directory, or compacting once there, never
+ * announced Git again after entering a repository. Now, after entering a repository, the next
+ * window announces it.
+ * Fix reason (date check): a non-repository window has no Git announcement, and "decided" used
+ * to live only in runtime memory; a new runtime after cold recovery read Git again and
+ * announced, contradicting "Is a git repository: false" in the environment announcement. Now
+ * restored windows reuse history and skip the Git read just like live ones; a new runtime only
+ * reports its own repository finding in the environment announcement.
  */
 export async function resolveSessionContextAnnouncement(
   runtime: AgentRuntimeInternal,
@@ -648,27 +668,30 @@ export async function resolveSessionContextAnnouncement(
   trace: TraceContext,
   signal?: AbortSignal,
 ): Promise<RuntimeAttachmentEntry | undefined> {
-  // 子 agent 与自定义 system prompt 不带 Git（与 context builder 的分支相同）。
+  // Subagents and custom system prompts carry no Git (same branch as the context builder).
   if (runtime.config.subagentContext || runtime.config.systemPrompt?.trim()) return undefined;
-  // 预取只服务第一次判断，不论这次历史里有没有 Git；否则很久之后的 compaction 会用到旧快照。
+  // The prefetch serves only the first decision, whether or not this history has Git; otherwise a much later compaction would use a stale snapshot.
   const prefetched = runtime.sessionStartGitPrefetch === true;
   runtime.sessionStartGitPrefetch = false;
   const last = lastAnnouncedAttachments(entries);
   if (last.has("session_context")) return undefined;
   if (occasion === "request" && last.has("date")) return undefined;
   const directory = runtime.workingDirectory;
-  // 本 runtime 已确认不是仓库的目录，之后的窗口不再检查。修复原因：不在仓库时每次判断都要跑一次
-  // git 检查，慢文件系统上可能等到 git 命令超时。
+  // Directories this runtime already confirmed as non-repositories are not checked again in
+  // later windows. Fix reason: outside a repository every decision used to run a git check,
+  // which on slow filesystems could wait out the git command timeout.
   if (runtime.nonGitDirectories?.has(directory)) return undefined;
   const snapshot = runtime.contextSourceSnapshot;
   const port = runtime.contextSourcePort;
   if (!snapshot || !port) {
-    // 没有 context port 时，会话起始快照是唯一的 Git 来源。
+    // Without a context port, the session-start snapshot is the only Git source.
     return startSnapshotSessionContext(runtime);
   }
   if (prefetched && directory === snapshot.workingDirectory) {
-    // 修复原因：起始快照原来分不清"确定不是仓库"与"没读到"，为空时不记住，第二个请求还要再查一次。
-    // 现在它来自文件系统查找，说"不是仓库"就是确定结论，同样记住目录。
+    // Fix reason: the start snapshot could not tell "definitely not a repository" from "not
+    // read"; empty was not remembered and the second request checked again. It now comes from a
+    // filesystem lookup, so "not a repository" is a definitive conclusion — remember the
+    // directory the same way.
     if (snapshot.envInfo.isGitRepository === false) rememberNonGitDirectory(runtime, directory);
     return startSnapshotSessionContext(runtime);
   }
@@ -730,10 +753,12 @@ export async function persistAnnouncements(
   model?: Model,
 ): Promise<void> {
   for (const entry of attachments) {
-    // 持久化成功才算已宣告；同一历史同时负责恢复、去重和 provider 投影。
-    // 与 ToolSearch 公告、compaction 附件同一种隐藏提醒记录：不写顶层 source，
-    // 旧版本 App 按封闭列表校验该字段，新值会让它拒绝整个会话。
-    // 隐藏提醒不是对话消息，不移动对话指针（compaction 覆盖边界、timeline 锚点读它）。
+    // Announced only once persistence succeeds; the same history serves recovery, dedup, and
+    // provider projection at once. The same hidden-reminder record as ToolSearch announcements
+    // and compaction attachments: no top-level source is written, because older Apps validate
+    // that field against a closed list and a new value would make them reject the whole session.
+    // A hidden reminder is not a conversation message and does not move the conversation pointer
+    // (compaction override boundaries and timeline anchors read it).
     const persisted = await persistRuntimeReminderMessage.call(runtime, entry, traceContext, {
       model,
       anchor: buildProjectionAnchor(traceContext, "synthetic"),

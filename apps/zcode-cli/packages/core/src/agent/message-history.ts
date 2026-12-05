@@ -45,7 +45,7 @@ export interface ToolCallInput {
   blockIndex?: number;
 }
 
-// 仅模型协议出口和原始调用诊断使用；内部消费者始终读取目标 name/input。
+// Used only at the model-protocol exit and for raw-call diagnostics; internal consumers always read the target name/input.
 export function toModelToolCall(call: ToolCallInput): ModelToolCall {
   if (!call.modelCallWrapper) return call;
   return {
@@ -76,7 +76,7 @@ export interface ModelInputMessage {
 export type RuntimeMessageSource =
   | SystemReminderSource
   | "shared_context"
-  // 用户停止本轮后追加的普通 user 文本标记，按用户输入参与相邻 user 的换行规则。
+  // Plain user text marker appended after the user stops this turn; joins adjacent-user line-break rules as user input.
   | "interrupt_marker"
   // 输出达到上限后追加的 Continue 提示：普通 user 文本，按隐藏提醒记录持久化，不算用户输入。
   | "output_token_continuation"
@@ -84,8 +84,9 @@ export type RuntimeMessageSource =
   | "legacy_synthetic";
 
 /**
- * 中断标记的 source。持久化后写进 semantics.source（string，类型检查不到），
- * 冷恢复与 Memory 计数按它识别标记，统一用这个常量比较。
+ * The interrupt marker's source. Once persisted it lands in semantics.source (a string the type
+ * checker cannot see); cold recovery and Memory counting identify the marker by it — always
+ * compare against this constant.
  */
 export const INTERRUPT_MARKER_SOURCE = "interrupt_marker" satisfies RuntimeMessageSource;
 
@@ -97,9 +98,11 @@ export interface RuntimeMessageMetadata {
   compactBoundary?: { boundaryId: string; preCompactDiscoveredTools?: readonly string[] };
   toolSearchAnnouncement?: ToolSearchAnnouncement;
   /**
-   * 公告 removedNames 中仍在 registry、只因本轮限制隐藏的名称；请求投影据此渲染中性删除文案。
-   * 放在 toolSearchAnnouncement 之外：那个对象按严格 schema 校验，旧版本读到新键会丢掉整条公告事实；
-   * 这里是宽松字段，旧版本忽略它。
+   * Names from the announcement's removedNames that are still in the registry and only hidden by
+   * this round's restriction; the request projection renders neutral removal wording from this.
+   * Kept outside toolSearchAnnouncement: that object is validated by a strict schema, and an old
+   * version seeing a new key would drop the whole announcement fact; this is a lenient field old
+   * versions ignore.
    */
   toolSearchHiddenNames?: readonly string[];
   toolSearchMcpDelta?: ToolSearchMcpDelta;
@@ -111,7 +114,7 @@ export interface RuntimeMessageMetadata {
   /** context_prefix 公告了哪些指令文件；之后的请求据此判断是否追加增量。 */
   instructions?: InstructionAnnouncement;
   inputPresentation?: RuntimeInputPresentation;
-  /** 这条输入的页面状态 reminder 正文；provider 投影排序结束后才在输入旁派生 reminder。 */
+  /** Page-state reminder body for this input; the reminder is derived next to the input only after provider projection ordering finishes. */
   genUiState?: string;
 }
 
@@ -121,11 +124,12 @@ export interface RuntimeMessageMessageEntry {
   kind?: "message";
   message: ModelInputMessage;
   metadata?: RuntimeMessageMetadata;
-  /** 已提交 assistant 自己的 provider tokens；不会发送到 provider。 */
+  /** Provider tokens from the committed assistant message itself; not sent to the provider. */
   tokens?: TokenUsageInfo;
   /**
-   * 同一条持久化 assistant 拆出的多条 runtime entry 共用的分组键（服务端内置工具轮次）。
-   * compact 按它把这些 entry 视为一组，与按数据库消息分组的持久化边界保持一致；不会发送到 provider。
+   * Grouping key shared by the runtime entries split from one persisted assistant (server-built-in
+   * tool rounds). compact treats these entries as one group by it, consistent with the database
+   * message-grouping persistence boundary; never sent to the provider.
    */
   compactGroupKey?: string;
   /** 见 {@link RuntimeAttachmentEntry.time}。 */
@@ -190,10 +194,10 @@ export interface MessageHistory {
     modelCallWrapper?: ModelCallWrapper,
   ): void;
 
-  // 借用当前权威 entries，只允许同步只读；跨异步边界时由调用方做数组浅快照。
+  // Borrow the current authoritative entries for synchronous read-only use; callers take a shallow array snapshot across async boundaries.
   borrowReadOnlyRuntimeEntries(): readonly RuntimeMessageEntry[];
 
-  // 创建可写的防御性副本；Runtime 内部普通只读点应使用 borrowReadOnlyRuntimeEntries。
+  // Create a writable defensive copy; ordinary read-only points inside Runtime should use borrowReadOnlyRuntimeEntries.
   toRuntimeEntries(): RuntimeMessageEntry[];
 
   // Replace the active provider-visible history after compact/rewind.
@@ -369,9 +373,9 @@ export function countContextPrefixMessages(
   return count === -1 ? messagesOrEntries.length : count;
 }
 
-/** 会话前缀：system 消息与没有来源标记的旧版 `<system-reminder>` 上下文。 */
+/** Session prefix: system messages and legacy `<system-reminder>` context without a source marker. */
 export function isContextPrefixEntry(item: ModelInputMessage | RuntimeMessageEntry): boolean {
-  // 指令文件已改为持久化公告，带来源标记的条目都属于会话历史，不再算作 prefix。
+  // Instruction files became persisted announcements; entries with a source marker are session history and no longer count as prefix.
   if (isRuntimeAttachmentEntry(item)) return false;
   const message = messageFromEntryInput(item);
   if (message.role === "system") return true;
@@ -684,8 +688,8 @@ export function cloneRuntimeMessageEntry(entry: RuntimeMessageEntry): RuntimeMes
 }
 
 /**
- * Compact 之后 preserved assistant 的 provider usage 仍属于被替换的旧前缀。
- * 只对 projection 副本清零，不能改写 SessionStore 中的原始 tokens。
+ * Provider usage on preserved assistant messages after Compact still belongs to the replaced old prefix.
+ * Zero it only in the projection copy; do not modify the original tokens in SessionStore.
  */
 export function invalidateRuntimeTokenUsage(tokens: TokenUsageInfo): TokenUsageInfo {
   return {
@@ -783,7 +787,7 @@ export function cloneModelInputMessage(message: ModelInputMessage): ModelInputMe
   if (message.cacheControl) next.cacheControl = { ...message.cacheControl };
   if (message.toolCalls) next.toolCalls = message.toolCalls.map((toolCall) => ({ ...toolCall }));
   if (message.toolCallId) next.toolCallId = message.toolCallId;
-  // 空字符串是可恢复调用的 provider 原始名称，不能在 request-local clone 时按 falsy 丢失。
+  // An empty string is the provider's original name for a recoverable call; do not drop it as falsy during a request-local clone.
   if (message.toolName !== undefined) next.toolName = message.toolName;
   if (message.modelCallWrapper) next.modelCallWrapper = message.modelCallWrapper;
   if (message.isError !== undefined) next.isError = message.isError;
@@ -823,13 +827,14 @@ export function createMessageHistory(): MessageHistory {
   return new MessageHistoryImpl();
 }
 
-/** 用户附件的已解析内容及持久化来源；不依赖 runtime 或文件读取。 */
+/** Resolved content of a user attachment plus its persisted source; independent of runtime or file reads. */
 export type UserMessageAttachment = Pick<FilePart, "filename" | "mime" | "source" | "metadata"> & {
   contentBlock: ModelMessageContentBlock;
 };
 
-// 首发、队列消费和恢复曾分别组装，导致正文、PDF、路径引用顺序及文本附件语义漂移。
-// 统一在消息历史边界组装；调用方只负责解析内容，不再各自分组。
+// First send, queue consumption, and recovery each assembled attachments separately, drifting
+// body/PDF/path-reference order and text-attachment semantics. Assembly is unified at the
+// message-history boundary; callers only resolve content and no longer group on their own.
 export function buildUserMessageEntries(
   input: ModelMessageContent,
   attachments: readonly UserMessageAttachment[],
@@ -892,7 +897,7 @@ function normalizeRealUserContent(
 
 export function isPastedInlineImageAttachment(attachment: UserMessageAttachment): boolean {
   if (attachment.contentBlock.type === "image") {
-    // 冷恢复会把本地媒体重建为 inline；分组必须使用持久化来源，不能据此把本地图片当成粘贴图片。
+    // Cold recovery rebuilds local media as inline; grouping must use the persisted source and must not classify local images as pasted images based on this.
     return !attachment.source && attachment.contentBlock.source?.kind === "inline";
   }
   return (
@@ -928,8 +933,9 @@ export function promptAttachmentInputForResolvedAttachment(
     return {
       content: attachment.contentBlock.text,
       kind: "file",
-      // provider-visible 的 Read 输入要和用户提交的附件引用一致。
-      // local file 的 filename 只是展示名；只有缺少 source 时才用它兜底，避免 live/hydrate 轨迹漂移。
+      // The provider-visible Read input must match the attachment reference the user submitted.
+      // A local file's filename is display-only; fall back to it only when source is missing, so
+      // live/hydrate traces do not drift.
       label: attachment.source.text.value ?? attachment.filename,
       preview: attachment.metadata?.preview,
     };
@@ -968,8 +974,9 @@ export function isFailedTextAttachmentPlaceholder(attachment: UserMessageAttachm
 }
 
 /**
- * 旧 App 把页面状态拼进正文，队列和分享因此展示了内部尾块。
- * 只在 CLI 输入/历史边界解码；新版即使没有状态也传 []，用户手写标签不再被猜测删除。
+ * The old App spliced page state into the body, so queues and shares showed internal tail
+ * blocks. Decoding happens only at the CLI input/history boundary; the new version passes []
+ * even without state, and user-hand-written tags are no longer guessed away.
  */
 export function normalizeGenUiInput(
   text: string,
@@ -982,13 +989,14 @@ export function normalizeGenUiInput(
     const parsed = genUiModelContextSchema.safeParse(JSON.parse(match[1]!));
     if (parsed.success) return { text: text.slice(0, match.index), genUiContext: parsed.data };
   } catch {
-    // 旧格式只接纳完整的合法 JSON；不删除用户正文中的残缺示例。
+    // The legacy format only accepts complete valid JSON; do not delete broken examples from the user's body text.
   }
   return { text };
 }
 
-// 页面状态属于这条输入，挂在输入 entry 上；普通发送、guide 取出和冷恢复共用这个函数。
-// 正文在这里校验并渲染一次：请求组装每次请求会运行多次，不在投影里重复序列化。
+// Page state belongs to this input and hangs on the input entry; normal send, guide pickup, and
+// cold recovery share this function. The body is validated and rendered once here: request
+// assembly runs multiple times per request, so do not re-serialize in the projection.
 export function attachGenUiContext(
   entry: RuntimeMessageMessageEntry,
   context: GenUiModelContext | undefined,

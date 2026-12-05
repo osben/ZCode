@@ -55,10 +55,83 @@ import {
 import { resolveAppFollowupMode } from "@/v4/composer/followupModeSettings.js";
 import { isComposerEditScopeId } from "@/composer-edit-mode/contract.js";
 import { logger } from "@/logger.js";
-import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
+import {
+  readSlashCatalogRevision,
+  useSlashCatalogRevisionStore,
+  useZCodeSessionStore,
+} from "@/store/zcodeSessionStore.js";
+import type { ConfigOptionsStatus } from "@/store/zcodeSessionStoreTypes.js";
 
 /** 目录水合单飞（per workspaceKey）：draft、已有 session 和严格模式双挂载共享一次 RPC。 */
 const workspaceCatalogHydrationFlights = new Map<string, Promise<void>>();
+
+/**
+ * Fork (W9h, ocr #623): how a catalog hydration read settles. A read that started before a slash
+ * catalog invalidation (`stale`) leaves the status to a newer read of the same workspace; with no
+ * newer read and the status still "loading" it reports its failure, and a success releases that
+ * stranded "loading" without writing its pre-invalidation catalog.
+ */
+export type CatalogFlightSettlement = "write" | "drop" | "settle-ready";
+
+/** The single-flight key of one workspace's catalog read at one catalog revision. */
+export function catalogFlightKey(workspaceKey: string, revision: number): string {
+  return `${workspaceKey}#${revision}`;
+}
+
+/** Whether a read of this workspace keyed at a revision later than `revision` is still in flight. */
+export function hasNewerCatalogFlight(
+  flightKeys: Iterable<string>,
+  workspaceKey: string,
+  revision: number,
+): boolean {
+  const prefix = `${workspaceKey}#`;
+  for (const key of flightKeys) {
+    if (!key.startsWith(prefix)) continue;
+    const suffix = key.slice(prefix.length);
+    if (/^\d+$/.test(suffix) && Number(suffix) > revision) return true;
+  }
+  return false;
+}
+
+export function catalogFlightSettlement(params: {
+  outcome: "success" | "failure";
+  stale: boolean;
+  newerFlightInProgress: boolean;
+  status: ConfigOptionsStatus;
+}): CatalogFlightSettlement {
+  if (!params.stale) return "write";
+  // A newer read still running, or one that already settled the status, owns it.
+  if (params.newerFlightInProgress || params.status !== "loading") return "drop";
+  return params.outcome === "failure" ? "write" : "settle-ready";
+}
+
+/**
+ * Provider and model only (ISSUE-035). The reasoning level is deliberately not compared: a Snapshot may omit
+ * it, another window may change it, and a reasoning-level change is not a model pick.
+ */
+function isSameModel(selection: ModelSelection, base: ModelSelection): boolean {
+  return selection.providerId === base.providerId && selection.modelId === base.modelId;
+}
+
+/** Once the picked model is accepted it is the Session's selection, so it is no longer a pending pick (ISSUE-035). */
+function withoutModelSelectionPick(draft: V4ComposerDraft): V4ComposerDraft {
+  if (draft.modelSelectionPicked === undefined && draft.modelSelectionPickedFrom === undefined)
+    return draft;
+  const { modelSelectionPicked: _accepted, modelSelectionPickedFrom: _base, ...rest } = draft;
+  return rest;
+}
+
+/** Marks an explicit pick in an existing Session; `base` is the Session model the pick was made against. */
+function withModelSelectionPick(
+  draft: V4ComposerDraft,
+  base: ModelSelection | undefined,
+): V4ComposerDraft {
+  return {
+    ...withoutModelSelectionPick(draft),
+    modelSelectionPicked: true,
+    ...(base ? { modelSelectionPickedFrom: base } : {}),
+  };
+}
 
 export function applyDraftModelSelection(
   current: Partial<SessionConfigState>,
@@ -117,19 +190,21 @@ export interface DraftConfigControl {
   /** 当前草稿生命周期冻结的初始化 config；只供 prewarm/createSession 建立时使用。 */
   resolveInitialDraftConfig: () => Partial<SessionConfigState> | undefined;
   composerDraft: V4ComposerDraft;
-  /** 当前 scope incarnation；Root promotion 沿用同一 token，离开再返回会生成新 token。 */
+  /** Current scope incarnation; Root promotion reuses the same token, and leaving and returning generates a new token. */
   composerDraftScopeToken: symbol;
-  /** 输入热路径只暂存正文，不触发父级 render 或 localStorage。 */
+  /** The input hot path only stages the body; it does not trigger a parent render or localStorage. */
   stageComposerContent: (content: ComposerDraftContent) => void;
-  /** 为 effect setup 捕获一次性生命周期收口；切换后仍只写回该 scope incarnation。 */
+  /** Captures a one-shot lifecycle commit for effect setup; after a switch it still writes back only to that scope incarnation. */
   captureComposerContentLifecycleCommit: () => (content: ComposerDraftContent) => void;
-  /** 发送事务绑定提交时的 scope；失败恢复和成功结算都不能写入后来切换的 scope。 */
+  /** The submission transaction binds to the scope at commit time; failure recovery and successful settlement must not write into a scope switched to later. */
   captureComposerSubmissionDraftTransaction: (
     content: ComposerDraftContent,
   ) => ComposerSubmissionDraftTransaction;
-  /** 普通保存只落盘已有正文缓冲，不发布整页配置更新。 */
+  /** Ordinary save only persists the existing body buffer and does not publish a full-page config update. */
   persistComposerContent: (content: ComposerDraftContent) => void;
-  updateComposerContent: (content: ComposerDraftContent) => void;
+  updateComposerContent: (
+    content: Pick<V4ComposerDraft, "text" | "editorStateJson" | "mention" | "firstSubmission">,
+  ) => void;
   replaceComposerDraft: (draft: Omit<V4ComposerDraft, "updatedAt">) => void;
   /** 新任务被接纳后，把当前完整 Root Draft 原子式转移到真实 Session scope。 */
   promoteComposerDraft: (createdSessionId: string) => boolean;
@@ -215,6 +290,8 @@ export function useDraftConfigControl(params: {
   } = params;
   const workspaceKey = workspaceIdentity?.trim() || workspacePath;
   const displayProvider = provider ?? ZCODE_AGENT_PROVIDER;
+  // Fork (W9h): a cached catalog invalidation (zcodeSessionStore.ts) re-runs the hydration below.
+  const slashCatalogRevision = useSlashCatalogRevisionStore((state) => state.revision);
   const agentService = useZCodeAgentService(workspacePath, null, workspaceIdentity);
   useEffect(() => {
     const subscription = agentService.onDynamicPluginStartupDegraded({
@@ -338,6 +415,8 @@ export function useDraftConfigControl(params: {
       selection: modelSelectionInput ?? null,
     },
   );
+  // The Host view above was read for this stored selection, before any in-render initialization.
+  const viewedSelection = draft.modelSelection;
   const modelSelectionView =
     modelSelectionRead.state.status === "ready" ? modelSelectionRead.state.view : null;
   if (currentState.initialization === "new-task" && !draft.mode && modelSelectionView) {
@@ -355,12 +434,23 @@ export function useDraftConfigControl(params: {
         migration: { source: "recent", base: initialized.recentModelSelection },
       };
   }
-  // 空配置先初始化了权限，旧逻辑便因已有 mode 永久跳过模型初始化。
-  // 仅为无模型原意图的 Root 草稿补齐首次可用选择；不重置正文、权限或 Plan，
-  // 也不替换失效的旧选择、已有 Session 或分享导入的配置。
-  if (sessionId === null && !draft.modelSelection && modelSelectionView) {
-    const selection = resolveDraftInitialModelSelection(modelSelectionView, null).selection;
-    if (selection) draft = { ...draft, modelSelection: selection };
+  // An empty root draft that already has a mode must still receive its first usable model.
+  // Also replace a stored root selection the picker cannot resolve (effectiveSelection is null)
+  // with the Host preferredSelection. The Recent record is not rewritten here; the next accepted
+  // submission of the same scope replaces it. Existing sessions and imports are not touched.
+  if (sessionId === null && modelSelectionView) {
+    const preferred = resolveDraftInitialModelSelection(modelSelectionView, null).selection;
+    if (!draft.modelSelection) {
+      if (preferred) draft = { ...draft, modelSelection: preferred };
+    } else if (
+      // A selection seeded in this render has no Host verdict yet; wait for the read it triggers.
+      draft.modelSelection === viewedSelection &&
+      !modelSelectionView.effectiveSelection &&
+      preferred &&
+      !isSameModelSelection(preferred, draft.modelSelection)
+    ) {
+      draft = { ...draft, modelSelection: preferred };
+    }
   }
   // edit scope 的模式/Plan 是本次编辑的提交配置，不能被 Session 快照的首帧初始化覆盖。
   if (sessionId && sessionConfig && currentState.initialization !== "edit") {
@@ -380,7 +470,8 @@ export function useDraftConfigControl(params: {
         ...draft,
         mode: currentMode,
         planEnabled: currentPlan,
-        modelSelection: sessionConfig.modelSelection,
+        // Keep a model chosen before mode hydration; the first session snapshot must not overwrite it.
+        modelSelection: draft.modelSelection ?? sessionConfig.modelSelection,
       };
     } else if (previous) {
       // 只处理本次打开后出现的新关联；使用最新快照值，不能从历史事件推导固定 yolo/Plan。
@@ -404,6 +495,42 @@ export function useDraftConfigControl(params: {
     ) {
       currentState = { ...currentState, observedConfig };
     }
+  }
+  // ISSUE-035: a pick is stale once the Session model moves away from the model it was made against
+  // (another window, a Host fallback, the CLI). Drop the marker and adopt the Session model, so a stale pick
+  // cannot silently switch the next send back. The text is kept.
+  // A pick made before any Snapshot arrived (or a record written before the base existed) takes the
+  // first Snapshot as its base, so it can expire like any other pick. If that Snapshot already has the
+  // picked model, the pick is a no-op and must not keep a marker.
+  if (
+    sessionId !== null &&
+    draft.modelSelectionPicked &&
+    !draft.modelSelectionPickedFrom &&
+    sessionConfig?.modelSelection
+  ) {
+    const base = sessionConfig.modelSelection;
+    draft =
+      draft.modelSelection && isSameModel(draft.modelSelection, base)
+        ? withoutModelSelectionPick(draft)
+        : { ...draft, modelSelectionPickedFrom: base };
+  }
+  // The drop applies only to a resolvable stale pick. An unresolvable pick is stored intent (ISSUE-026):
+  // it stays, and the composer keeps naming the model reason.
+  if (
+    sessionId !== null &&
+    draft.modelSelectionPicked &&
+    draft.modelSelectionPickedFrom &&
+    sessionConfig?.modelSelection &&
+    modelSelectionView?.effectiveSelection &&
+    !isSameModel(sessionConfig.modelSelection, draft.modelSelectionPickedFrom)
+  ) {
+    draft = { ...withoutModelSelectionPick(draft), modelSelection: sessionConfig.modelSelection };
+  }
+  // A fork child can first hydrate with mode only, then receive its inherited model selection
+  // in a later snapshot. Fill only the missing selection so the user can send immediately, while
+  // preserving any model choice already made in this session-scoped draft.
+  if (sessionId !== null && !draft.modelSelection && sessionConfig?.modelSelection) {
+    draft = { ...draft, modelSelection: sessionConfig.modelSelection };
   }
   if (draft !== currentState.draft) currentState = { ...currentState, draft };
   if (currentState !== storedState) setStoredState(currentState);
@@ -441,6 +568,9 @@ export function useDraftConfigControl(params: {
   );
   const draftConfigRef = useRef(draftConfig);
   draftConfigRef.current = draftConfig;
+  // Read by the pick handler at call time, so a new Snapshot does not recreate the handler.
+  const sessionConfigRef = useRef(sessionConfig);
+  sessionConfigRef.current = sessionConfig;
   const createDraftPersistence = useCallback(
     (targetScopeId = stateRef.current.promotedSessionId ?? scopeId) => {
       const workspace = useZCodeSessionStore
@@ -450,8 +580,8 @@ export function useDraftConfigControl(params: {
         const current = useZCodeSessionStore
           .getState()
           .getWorkspaceState(workspacePath, workspaceIdentity);
-        // Bug 根因：自动保存不再触发父级 render 后，旧闭包可能把已关闭的分组归属写回来。
-        // 同一草稿从唯一 owner 读取最新意图；新草稿/项目已接管时仍冻结原 scope 的归属。
+        // Root cause: auto-save no longer triggers a parent render, so a stale closure could write back a group assignment that was already closed.
+        // The same draft reads the latest intent from its single owner; while a new draft or project has taken over, the original scope's assignment stays frozen.
         const placement =
           current.draftFocusVersion === workspace.draftFocusVersion &&
           current.draftProjectId === workspace.draftProjectId
@@ -468,7 +598,7 @@ export function useDraftConfigControl(params: {
                   placement.draftProjectId !== undefined
                     ? placement.draftProjectId
                     : value.projectId,
-                // undefined 是显式撤销分组，不能回退到旧正文快照中的 taskGroupId。
+                // undefined explicitly revokes the group and must not fall back to the taskGroupId in the old body snapshot.
                 taskGroupId: placement.draftTaskGroupId,
               }
             : value,
@@ -615,18 +745,28 @@ export function useDraftConfigControl(params: {
     [isCurrentScope, mergeStagedContent, persistDraft, scopePersistenceTarget],
   );
   const updateDraftConfig = useCallback(
-    (update: (current: Partial<SessionConfigState>) => Partial<SessionConfigState>) => {
+    (
+      update: (current: Partial<SessionConfigState>) => Partial<SessionConfigState>,
+      // ISSUE-035: an explicit model pick in an existing session is kept even without text.
+      options?: { pick?: { base: ModelSelection | undefined } | "cleared" },
+    ) => {
       const next = update(draftConfigRef.current);
       const mode = submissionModeSchema.safeParse(next.mode);
-      updateComposerDraft((current) => ({
-        ...current,
-        mode: mode.success ? mode.data : current.mode,
-        modelSelection: next.modelSelection,
-        // 导入等待目录期间的显式选择也是有效选择，不能再被默认初始化覆盖。
-        ...(current.mode ? {} : { mode: mode.success ? mode.data : "build" }),
-      }));
+      updateComposerDraft((current) => {
+        const draft: V4ComposerDraft = {
+          ...current,
+          mode: mode.success ? mode.data : current.mode,
+          modelSelection: next.modelSelection,
+          // 导入等待目录期间的显式选择也是有效选择，不能再被默认初始化覆盖。
+          ...(current.mode ? {} : { mode: mode.success ? mode.data : "build" }),
+        };
+        if (options?.pick === "cleared") return withoutModelSelectionPick(draft);
+        if (options?.pick && sessionId !== null)
+          return withModelSelectionPick(draft, options.pick.base);
+        return draft;
+      });
     },
-    [updateComposerDraft],
+    [sessionId, updateComposerDraft],
   );
 
   // ── 服务端草稿模型迁移（docs/chat/draft-model-migration.md）──
@@ -800,7 +940,9 @@ export function useDraftConfigControl(params: {
           stateRef.current.draft.modelSelection !== original
         )
           return;
-        updateComposerDraft((current) => ({ ...current, modelSelection: selection }));
+        updateComposerDraft((current) =>
+          withoutModelSelectionPick({ ...current, modelSelection: selection }),
+        );
       };
     },
     [scopeKey, updateComposerDraft],
@@ -816,7 +958,7 @@ export function useDraftConfigControl(params: {
 
   const stageComposerContent = useCallback(
     (content: Pick<V4ComposerDraft, "text" | "editorStateJson" | "mention">) => {
-      // scopeKey 会在 A₁→B→A₂ 后复用；旧输入回调必须同时校验本次挂载身份。
+      // scopeKey is reused after A₁→B→A₂; a stale input callback must also validate this mount's identity.
       if (!isCurrentScope()) return;
       stagedContentRef.current = {
         scopeKey,
@@ -828,7 +970,7 @@ export function useDraftConfigControl(params: {
       };
       bumpScopeContentRevision(scopePersistenceTarget);
       if (stateRef.current.promotedSessionId) {
-        // 首发接纳到路由切换之间仍是同一 pane；这一窄窗口需同步更新 owner，避免 render 读取 ref。
+        // Between first-submission admission and the route switch it is still the same pane; this narrow window must update the owner synchronously so render does not read a stale ref.
         const nextDraft = {
           ...stateRef.current.draft,
           editorStateJson: undefined,
@@ -944,7 +1086,7 @@ export function useDraftConfigControl(params: {
           state = "finalized";
         },
         finalize: () => {
-          // ACK、投影和发送 Promise 可先后到达；事务唯一持有结算状态，副作用只执行一次。
+          // The ACK, projection, and send Promise may arrive in any order; the transaction alone holds settlement state, and side effects run exactly once.
           if (state === "finalized") return null;
           const current = isCurrent();
           const pending = stagedContentRef.current;
@@ -995,15 +1137,17 @@ export function useDraftConfigControl(params: {
   const persistComposerContent = useCallback(
     (content: ComposerDraftContent) => {
       if (!isCurrentScope()) return;
-      // Bug 根因：350ms 自动保存走配置 setState，导致整页、Logo 和 Timeline 一起刷新。
-      // 正文继续由编辑器及既有 staged buffer 持有；配置变更/发送事务仍会合并或结算它。
+      // Root cause: the 350ms auto-save went through a config setState, refreshing the whole page, Logo, and Timeline together.
+      // The body is still owned by the editor and the existing staged buffer; config changes and submission transactions still merge or settle it.
       stageComposerContent(content);
       persistDraft(mergeStagedContent(stateRef.current.draft));
     },
     [isCurrentScope, stageComposerContent, persistDraft, mergeStagedContent],
   );
   const updateComposerContent = useCallback(
-    (content: Pick<V4ComposerDraft, "text" | "editorStateJson" | "mention">) => {
+    (
+      content: Pick<V4ComposerDraft, "text" | "editorStateJson" | "mention" | "firstSubmission">,
+    ) => {
       updateComposerDraft((current) => ({
         ...current,
         editorStateJson: undefined,
@@ -1080,6 +1224,9 @@ export function useDraftConfigControl(params: {
       (option) => option.category === "mode" && option.type === "select",
     );
     const hasSlashCommandCatalog = workspaceState.slashCommands.length > 0;
+    // One flight per workspace and catalog revision: a read that started before an invalidation
+    // must not hold off the fresh read, and its result is dropped below.
+    const flightKey = catalogFlightKey(workspaceKey, slashCatalogRevision);
     const shouldHydrateCatalog = shouldHydrateWorkspaceCatalog({
       configOptions,
       sessionId,
@@ -1089,11 +1236,11 @@ export function useDraftConfigControl(params: {
       catalogScope: isDraft ? "draft" : "known-session",
       hasModePresentation,
       hasSlashCommandCatalog,
-      flightInProgress: workspaceCatalogHydrationFlights.has(workspaceKey),
+      flightInProgress: workspaceCatalogHydrationFlights.has(flightKey),
       configOptionsStatus: workspaceState.configOptionsStatus,
       workspaceKey,
     });
-    const existingFlight = workspaceCatalogHydrationFlights.get(workspaceKey);
+    const existingFlight = workspaceCatalogHydrationFlights.get(flightKey);
     if (existingFlight) {
       return;
     }
@@ -1102,6 +1249,19 @@ export function useDraftConfigControl(params: {
     }
 
     store.setConfigOptionsStatus(workspacePath, "loading", workspaceIdentity);
+    const settleCatalogFlight = (outcome: "success" | "failure") => {
+      return catalogFlightSettlement({
+        outcome,
+        stale: readSlashCatalogRevision() !== slashCatalogRevision,
+        newerFlightInProgress: hasNewerCatalogFlight(
+          workspaceCatalogHydrationFlights.keys(),
+          workspaceKey,
+          slashCatalogRevision,
+        ),
+        status: useZCodeSessionStore.getState().getWorkspaceState(workspacePath, workspaceIdentity)
+          .configOptionsStatus,
+      });
+    };
     const flight = prepareWorkspaceWithZCodeSessionService({
       workspacePath,
       workspaceIdentity,
@@ -1120,6 +1280,15 @@ export function useDraftConfigControl(params: {
           ),
           workspaceKey,
         });
+        const settlement = settleCatalogFlight("success");
+        if (settlement === "settle-ready") {
+          useZCodeSessionStore
+            .getState()
+            .setConfigOptionsStatus(workspacePath, "ready", workspaceIdentity);
+        }
+        if (settlement !== "write") {
+          return;
+        }
         const latest = useZCodeSessionStore.getState();
         latest.setConfigOptions(workspacePath, baseOptions, workspaceIdentity);
         latest.setConfigOptionsStatus(workspacePath, "ready", workspaceIdentity);
@@ -1130,19 +1299,27 @@ export function useDraftConfigControl(params: {
         );
       })
       .catch((error) => {
+        if (settleCatalogFlight("failure") === "drop") {
+          logger.debug("[v4-workspace-catalog] stale hydration failure dropped", {
+            error: String(error),
+            workspaceKey,
+          });
+          return;
+        }
         useZCodeSessionStore
           .getState()
           .setConfigOptionsStatus(workspacePath, "error", workspaceIdentity);
         logger.warn(`[v4-workspace-catalog] workspace 目录水合失败: ${String(error)}`);
       })
       .finally(() => {
-        workspaceCatalogHydrationFlights.delete(workspaceKey);
+        workspaceCatalogHydrationFlights.delete(flightKey);
       });
-    workspaceCatalogHydrationFlights.set(workspaceKey, flight);
+    workspaceCatalogHydrationFlights.set(flightKey, flight);
   }, [
     agentStartupAllowed,
     displayProvider,
     sessionId,
+    slashCatalogRevision,
     workspaceIdentity,
     workspaceKey,
     workspacePath,
@@ -1172,11 +1349,18 @@ export function useDraftConfigControl(params: {
         workspacePath,
         workspaceIdentity: workspaceIdentity ?? null,
       });
-      updateDraftConfig((current) => applyDraftModelSelection(current, modelSelection));
+      // ISSUE-035: an explicit pick in an existing Session is kept without text. Picking the Session's own
+      // model is a no-op, so it stores no marker and clears an earlier pick. Root drafts never store one.
+      const base = sessionId !== null ? sessionConfigRef.current?.modelSelection : undefined;
+      const isNoOp = base !== undefined && isSameModel(modelSelection, base);
+      updateDraftConfig((current) => applyDraftModelSelection(current, modelSelection), {
+        pick: sessionId === null ? undefined : isNoOp ? "cleared" : { base },
+      });
     },
     [
       modelSelectionView,
       modelSelectionRead.state,
+      sessionId,
       updateDraftConfig,
       workspaceIdentity,
       workspacePath,

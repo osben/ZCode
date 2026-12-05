@@ -16,7 +16,8 @@ export * from "./plugins/index.js";
 export * from "./auth/index.js";
 export * from "./browser/index.js";
 export * from "./mcp/index.js";
+export * from "./lsp/index.js";
 export * from "./workflow/index.js";
 export * from "./tools/index.js";
-// 官方命令端点转发 zcode-server 时复用 MCP 的网络配置（代理、CA）。
+// The official command endpoint reuses MCP network config (proxy, CA) when forwarding to zcode-server.
 export { createMcpTransportFetch } from "./mcp/network.js";

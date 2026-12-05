@@ -1,12 +1,12 @@
 import { getPluginSandboxHost } from "./pluginSandbox/index.js";
-/* eslint-disable max-lines -- 桌面命令分发需要共享窗口与平台上下文，集中维护更便于一致性 */
+/* eslint-disable max-lines -- Desktop command dispatch shares window/platform context; keeping it together makes behavior easier to keep consistent. */
 import { readZCodeStdioTapDevState, setZCodeStdioTapDevEnabled } from "@zcode/services/node";
 import {
   buildZCodeEndpointUrls,
+  DEFAULT_LOCALE,
   DEFAULT_ZCODE_ENDPOINT_ORIGIN,
   DesktopCommandIds,
   REWARDS_PARTITION,
-  TEST_ZCODE_ENDPOINT_ORIGIN,
   getCommunityUrlFromConfigs,
   getFeedbackUrlFromConfig,
   normalizeZCodeEndpointOrigin,
@@ -24,6 +24,7 @@ import { app, BrowserWindow, dialog, session, shell } from "electron";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { showAboutDialog } from "./about.js";
+import { restoreDictationSystemMuteForShutdown } from "./desktopDictationSystemAudio.js";
 import { checkForUpdateMenuClick } from "./autoUpdater.js";
 import { resolveCuaOsSupport } from "./cuaOsSupport.js";
 import { syncWindowControlsOverlayForZoomLevel } from "./desktopWindowButtonPosition.js";
@@ -161,8 +162,8 @@ export function updateDesktopZoomLevel(
   const nextLevel =
     action === "reset" ? 0 : clampDesktopZoomLevel(currentLevel + (action === "in" ? 1 : -1));
 
-  // 系统缩放快捷键需要可用，但不能无限放大/缩小导致界面失控。
-  // Electron zoomLevel 的真实比例是 1.2^level；这里改用 zoomFactor，保证每档统一为 1.1。
+  // System zoom shortcuts should work without allowing unbounded zoom in either direction.
+  // Electron zoomLevel uses a real scale of 1.2^level; use zoomFactor here so each step is consistently 1.1.
   targetWindow.webContents.setZoomFactor(resolveDesktopZoomFactorForLevel(nextLevel));
   syncWindowControlsOverlayForZoomLevel(targetWindow, nextLevel);
   targetWindow.webContents.send(PlatformChannels.DesktopZoomLevelChanged, { zoomLevel: nextLevel });
@@ -177,30 +178,65 @@ function showMessageBoxWithOptionalParent(
     ? dialog.showMessageBox(parentWindow, options)
     : dialog.showMessageBox(options);
 }
-async function clearAllDataAndRelaunch(options: {
-  credentialsDir: string;
-  beforeClearAllData: () => Promise<void>;
-  logger: {
-    info: (...args: unknown[]) => void;
-    error: (...args: unknown[]) => void;
-  };
-}) {
-  const { response } = await dialog.showMessageBox({
-    type: "warning",
-    buttons: ["Cancel", "Clear All"],
-    defaultId: 0,
-    cancelId: 0,
-    title: "Clear All Data",
+const CLEAR_ALL_DATA_MESSAGES: Record<
+  Locale,
+  { title: string; message: string; detail: string; cancelLabel: string; confirmLabel: string }
+> = {
+  "zh-CN": {
+    title: "清除所有数据",
     message: "确定要清除所有数据吗？",
     detail:
       "将删除 ~/.zcode/v2（配置、凭据、日志）和浏览器缓存（localStorage）。操作不可恢复，清除后应用将自动重启。",
+    cancelLabel: "取消",
+    confirmLabel: "全部清除",
+  },
+  "en-US": {
+    title: "Clear All Data",
+    message: "Clear all data?",
+    detail:
+      "This deletes ~/.zcode/v2 (settings, credentials, logs) and the browser cache (localStorage). It cannot be undone. The app restarts afterwards.",
+    cancelLabel: "Cancel",
+    confirmLabel: "Clear All",
+  },
+  "uk-UA": {
+    title: "Очистити всі дані",
+    message: "Очистити всі дані?",
+    detail:
+      "Буде видалено ~/.zcode/v2 (налаштування, облікові дані, журнали) і кеш браузера (localStorage). Цю дію не можна скасувати. Після очищення застосунок перезапуститься.",
+    cancelLabel: "Скасувати",
+    confirmLabel: "Очистити все",
+  },
+};
+
+async function clearAllDataAndRelaunch(options: {
+  credentialsDir: string;
+  locale: Locale;
+  beforeClearAllData: () => Promise<void>;
+  logger: {
+    info: (...args: unknown[]) => void;
+    warn: (...args: unknown[]) => void;
+    error: (...args: unknown[]) => void;
+  };
+}) {
+  const messages =
+    CLEAR_ALL_DATA_MESSAGES[options.locale] ?? CLEAR_ALL_DATA_MESSAGES[DEFAULT_LOCALE];
+  const { response } = await dialog.showMessageBox({
+    type: "warning",
+    buttons: [messages.cancelLabel, messages.confirmLabel],
+    defaultId: 0,
+    cancelId: 0,
+    title: messages.title,
+    message: messages.message,
+    detail: messages.detail,
   });
   if (response !== 1) {
     return;
   }
 
-  // 旧入口直接 exit 会跳过预装进程收尾；先停掉写入方，再清除 v2，避免退出时晚写。
+  // The legacy entry calling exit directly skips the preinstalled-process shutdown; stop the writers first, then clear v2, so nothing writes late during exit.
   await options.beforeClearAllData();
+  // Cleared only after confirmation: clearing these partitions signs the user out of Coding Plan.
+  await clearCodingPlanWebviewStorage({ logger: options.logger });
   await getPluginSandboxHost()?.clearBrowserData();
   const { rm } = await import("node:fs/promises");
   try {
@@ -214,7 +250,7 @@ async function clearAllDataAndRelaunch(options: {
     try {
       await win.webContents.executeJavaScript("localStorage.clear()");
     } catch {
-      // 窗口可能已经销毁，忽略
+      // The window may already be destroyed; ignore it.
     }
   }
 
@@ -228,6 +264,9 @@ async function clearAllDataAndRelaunch(options: {
     options.logger.error("[clear-all-data] failed to clear session data:", error);
   }
 
+  // Clear All exits outside exitPreparedApp, so the dictation system mute must be released here
+  // or a restart during a recording would leave the OS muted into the relaunched app.
+  await restoreDictationSystemMuteForShutdown();
   app.relaunch();
   app.exit(0);
 }
@@ -239,8 +278,9 @@ export async function clearCodingPlanWebviewStorage(options: {
   };
 }) {
   try {
-    // Coding Plan webview 使用独立持久 partition，默认窗口 session.clearStorageData()
-    // 不会覆盖它；退出登录/清理数据时必须显式清除，避免旧账号 token 被下一次官网首屏读到。
+    // The Coding Plan webview uses a separate persistent partition, which is not covered by the
+    // default window's session.clearStorageData(). Explicitly clear it on logout/data cleanup so the
+    // next visit to the official site cannot read an old account token.
     await session.fromPartition(CODING_PLAN_WEBVIEW_PARTITION).clearStorageData();
     await session.fromPartition(REWARDS_PARTITION).clearStorageData();
     options.logger.info("[coding-plan-webview] cleared persistent partition storage");
@@ -264,8 +304,9 @@ export function resolveLocalAppConfigPath(options?: {
 }): string {
   const isPackaged = options?.isPackaged ?? app.isPackaged;
   if (isPackaged) {
-    // app.getAppPath() 在正式包中指向 resources/app.asar，向上两级后会误读
-    // Contents/config。内置配置由 electron-builder 放在 resources/config，必须从 resourcesPath 解析。
+    // In production, app.getAppPath() points to resources/app.asar; walking up two levels would
+    // incorrectly read Contents/config. electron-builder places bundled config in resources/config,
+    // so resolve it from resourcesPath.
     return join(options?.resourcesPath ?? process.resourcesPath, "config/default.json");
   }
   return join(options?.appPath ?? app.getAppPath(), "../../config/default.json");
@@ -497,8 +538,9 @@ function showZCodeEndpointPromptWindow(options: {
       finish(decodeURIComponent(title.slice("zcode-endpoint-submit:".length)));
     });
 
-    // Electron 菜单命令在主进程触发，调用 renderer 的 window.prompt 可能被禁用或没有焦点，表现为点击无反应。
-    // 这里改为主进程创建受控 modal 输入窗，确保 Custom... 始终有可见交互入口。
+    // Electron menu commands run in main; calling renderer window.prompt may be disabled or unfocused,
+    // making the click appear to do nothing. Create a controlled modal input window in main so
+    // Custom... always has a visible interaction path.
     void promptWindow.loadURL(
       `data:text/html;charset=utf-8,${encodeURIComponent(
         buildZCodeEndpointPromptHtml(options.currentValue),
@@ -527,8 +569,9 @@ async function persistDesktopZoomLevel(options: {
   settingService: { update(patch: Pick<AppSettings, "desktopZoomLevel">): Promise<void> };
 }) {
   try {
-    // 桌面缩放命令原本只改当前 BrowserWindow，重启后没有任何恢复来源。
-    // 这里在命令成功后把夹取后的档位写入 setting.json，让快捷键、View 菜单和侧边栏菜单共享同一持久化事实源。
+    // The desktop zoom command previously changed only the current BrowserWindow, with no source to
+    // restore the setting after restart. Persist the clamped level to setting.json on success so
+    // keyboard shortcuts, the View menu, and the sidebar menu share one source of truth.
     await options.settingService.update({ desktopZoomLevel: options.zoomLevel });
   } catch (error) {
     options.logger.warn("[desktop-zoom] persist zoom level failed:", error);
@@ -553,8 +596,9 @@ function resolveChangelogUrl(
   locale: Locale,
   endpointOrigin = DEFAULT_ZCODE_ENDPOINT_ORIGIN,
 ): string {
-  // 帮助菜单里的外链以前只有固定英文地址，切到中文界面后仍会落到英文 changelog。
-  // 这里统一收口到主进程按当前应用语言分流，避免菜单模板里手写分支后续再出现多处不一致。
+  // The Help menu's external link used a fixed English URL, so the changelog remained in English
+  // after switching the interface to Chinese. Route it through main using the current app language
+  // to avoid adding inconsistent branches to menu templates.
   const origin = buildZCodeEndpointUrls(endpointOrigin).origin;
   return locale === "zh-CN" ? `${origin}/cn/changelog` : `${origin}/en/changelog`;
 }
@@ -599,9 +643,11 @@ export async function executeDesktopCommand(options: {
     ): Promise<void>;
   };
   zcodeEndpointEnvBaseOrigin?: string | null;
+  /** Distinct test origin for the endpoint menu; undefined when none is configured (spec: specs/zcode-test-endpoint-menu.md). */
+  zcodeTestEndpointOrigin?: string;
   credentialsDir: string;
   currentApplicationLocale: Locale;
-  /** 远控诊断：向已配对手机拉取日志并导出（窗口 id 为命令来源窗口）。 */
+  /** Remote-control diagnostics: pull logs from a paired phone and export them (window id is the originating window). */
   pullMobileLogs?: (windowId: number | undefined) => Promise<unknown>;
 }) {
   const targetWindow = resolveTargetWindow(options.senderWindow);
@@ -696,7 +742,7 @@ export async function executeDesktopCommand(options: {
       );
       return;
     case DesktopCommandIds.CheckForUpdates:
-      // 按产品身份而不是后端环境放行：生产后端的 Preview 同样没有更新器。
+      // Gate by product identity rather than backend environment: Preview also has no updater when using the production backend.
       if (ZCODE_PRODUCT_FLAVOR === "production") {
         checkForUpdateMenuClick(targetWindow);
       } else {
@@ -746,8 +792,16 @@ export async function executeDesktopCommand(options: {
       });
       return;
     case DesktopCommandIds.SetZCodeEndpointTest:
+      // TEST_ZCODE_ENDPOINT_ORIGIN equals production since the open-source import; saving it as
+      // "test" made the menu snap back to Production, so only a distinct configured origin is saved.
+      if (!options.zcodeTestEndpointOrigin) {
+        options.logger.warn(
+          "[desktop-command] test endpoint unavailable: ZCODE_TEST_BASE_URL is not set to a non-production origin",
+        );
+        return;
+      }
       await setZCodeEndpointOverride({
-        value: TEST_ZCODE_ENDPOINT_ORIGIN,
+        value: options.zcodeTestEndpointOrigin,
         settingService: options.settingService,
         onZCodeEndpointChanged: options.onZCodeEndpointChanged,
         logger: options.logger,
@@ -786,9 +840,9 @@ export async function executeDesktopCommand(options: {
       });
       return;
     case DesktopCommandIds.ClearAllData:
-      await clearCodingPlanWebviewStorage({ logger: options.logger });
       await clearAllDataAndRelaunch({
         credentialsDir: options.credentialsDir,
+        locale: options.currentApplicationLocale,
         beforeClearAllData: options.beforeClearAllData,
         logger: options.logger,
       });

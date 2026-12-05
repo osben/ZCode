@@ -95,10 +95,10 @@ async function rebuildOfficialMarketplace(storageRoot: string): Promise<Record<s
     return name !== undefined && !cdnPluginNames.has(name);
   });
 
-  // 内置插件与 CDN 插件曾使用两个 marketplace id，UI 会把内置市场当成
-  // 无 source 的独立市场并在刷新时报 not found。两个分片必须独立持久化后再合并，
-  // 否则应用启动时的 seed 会覆盖 CDN 目录，或 CDN 刷新会覆盖内置目录。同名时以
-  // 可刷新的 CDN 市场条目为准，但只过滤合并目录，不删除应用内置缓存。
+  // Built-in and CDN plugins previously used two marketplace IDs, so the UI treated the built-in marketplace as a
+  // separate source-less marketplace and reported not found on refresh. Persist the two slices separately before
+  // merging them; otherwise startup seeding can overwrite the CDN catalog or a CDN refresh can overwrite built-ins.
+  // When names collide, prefer the refreshable CDN entry, but filter only the merged catalog and do not delete the app's built-in cache.
   const merged = {
     ...(bundledManifest ?? {}),
     ...(cdnManifest ?? {}),

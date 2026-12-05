@@ -53,7 +53,11 @@ import {
   type ExecutionShellSelection,
   type MessageId,
 } from "@zcode/contracts";
-import { isRemoteWorkspaceIdentity, resolveZCodeRuntimeEnv } from "@zcode/shared";
+import {
+  incognitoExcludes,
+  isRemoteWorkspaceIdentity,
+  resolveZCodeRuntimeEnv,
+} from "@zcode/shared";
 import {
   ZCODE_ATTACHMENT_FAULT_CODES,
   ZCodeAttachmentFaultError,
@@ -80,6 +84,7 @@ import {
   getSubagentOutputRootDir,
   projectIdFromDirectory,
 } from "./paths.js";
+import { createSessionLsp, type SessionLsp } from "./lsp-session.js";
 import {
   asInputHistoryStore,
   asLocalSettingStore,
@@ -122,6 +127,8 @@ import {
 import { resolveBuiltInNodeReplMcpServers } from "./built-in-node-repl.js";
 import { resolveZCodeCustomCommandPrompt } from "../custom-command-prompt.js";
 import { resolveZCodeBuiltinPromptCommandInvocation } from "../builtin-prompt-command.js";
+import { loadPersistedSystemPromptOverrides } from "../system-prompt.js";
+import { loadPersistedOutputStyle } from "../output-style.js";
 import { BUILTIN_WORKFLOW_COMMAND_NAME } from "../builtin-workflow-command.js";
 import {
   loadPluginAgentTemplates,
@@ -188,9 +195,19 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
   const appVersion = options.version ?? "0.0.0";
   const sessionId = options.sessionId ?? createSessionId();
   const traceContext = options.traceContext ?? createRootTraceContext({ sessionId });
-  const workingDirectory = resolve(options.runtimeConfig?.workingDirectory ?? process.cwd());
-  // Hook Trust identity（D23）：受管 worktree 归一为源仓库路径，snapshot 与 Trust record 共用该键。
-  // createConfig 是同步函数，resolver 要异步读取 .git 链接，所以在这里先算好再传入。
+  // Execution worktree wins over workingDirectory: the agent executes in the linked worktree while
+  // workspacePath (and the persisted session identity) keep pointing at the parent workspace.
+  // A worktree marked missing (resume fallback after out-of-band deletion) must NOT become the
+  // execution cwd; the session continues in the parent workspace instead.
+  const executionWorktree = options.runtimeConfig?.executionWorktree;
+  const workingDirectory = resolve(
+    (executionWorktree && !executionWorktree.missing ? executionWorktree.path : undefined) ??
+      options.runtimeConfig?.workingDirectory ??
+      process.cwd(),
+  );
+  // Hook Trust identity (D23): a managed worktree maps to the source repository path, and the snapshot and
+  // the Trust record share that key. createConfig is synchronous while the resolver reads the .git link
+  // asynchronously, so the identity is computed here and passed in.
   const workspaceHookTrustIdentity = await resolveWorkspaceHookTrustIdentityForWorkspace({
     workspacePath: workingDirectory,
     ...(options.runtimeConfig?.memory?.workspaceIdentity?.trim()
@@ -245,6 +262,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
   let nodeReplBrowserBroker: NodeReplBrowserBroker | undefined;
   let ownedNodeReplBrowserBroker: NodeReplBrowserBroker | undefined;
   let providerModelRuntime: ApiProviderModelRuntime | undefined;
+  let sessionLsp: SessionLsp | undefined;
   let standaloneSessionControl: CliSessionControlRuntime | undefined;
   let mcpConfigurationSource:
     | Awaited<ReturnType<typeof createAppMcpConfigurationSource>>
@@ -257,11 +275,21 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       cliStorageRoot,
       resolveZCodeRuntimeEnv(options.env ?? process.env) === "development",
     );
-    // 初始化与父轮必须使用同一 Host 来源，避免 CLI storage.dir 的另一份定义在首轮消失。
-    const hostSubagentSnapshot = await options.readSubagentRuntimeConfig?.({
-      signal: new AbortController().signal,
-      traceContext,
-    });
+    // Incognito profile (docs/design/v2/incognito-session.md). Without custom agents every agent
+    // source resolves as the built-in fallback and no per-turn Host read is installed.
+    const incognito = options.runtimeConfig?.incognito;
+    const customAgentsExcluded = incognitoExcludes(incognito, "customAgents");
+    const readSubagentRuntimeConfig = customAgentsExcluded
+      ? undefined
+      : options.readSubagentRuntimeConfig;
+    // Initialization and the parent turn must use the same Host source, preventing a separate
+    // CLI storage.dir definition from disappearing in the first turn.
+    const hostSubagentSnapshot = customAgentsExcluded
+      ? ({ kind: "built-in-fallback" } as const)
+      : await readSubagentRuntimeConfig?.({
+          signal: new AbortController().signal,
+          traceContext,
+        });
     const zcodeSubagentProfileOutcome = hostSubagentSnapshot
       ? subagentProfilesFromSnapshot(hostSubagentSnapshot)
       : await loadZCodeAgentProfiles({
@@ -275,14 +303,17 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       cliStorageRoot,
       configResult,
       env: options.env,
+      incognito,
       logger,
       options,
       startupTimer,
       workingDirectory,
     });
-    // 随 CLI 内置的技能包（dynamic-workflows 等）：不属于任何插件，用户无法停用或卸载。
+    // Skills shipped with the CLI (such as dynamic-workflows): they do not belong to a plugin, so users cannot disable or uninstall them.
     const bundledSkillRoots = resolveBundledSkillRoots({ cliStorageRoot, logger });
-    const pluginTemplates = loadPluginAgentTemplates({ logger, plugins: pluginOutcome.plugins });
+    const pluginTemplates = customAgentsExcluded
+      ? { profiles: [], diagnostics: [] }
+      : loadPluginAgentTemplates({ logger, plugins: pluginOutcome.plugins });
     const pluginSubagentProfiles =
       hostSubagentSnapshot?.kind === "built-in-fallback"
         ? []
@@ -381,20 +412,45 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       sessionControl = bindRoot(sessionId);
     }
     const localSettingStore = asLocalSettingStore(sessionStore);
-    // 受管 worktree 会话的项目身份（权限 project_id、项目记忆）映射回源仓库路径，与 Hook Trust
-    // 继承同一 resolver（docs/git/worktree.md §6.6.3）。远程 workspace 的 Trust identity 是
-    // 不透明身份而不是目录，保持按工作目录派生；映射失败时 resolver 已退回工作目录。
+    // Project-scoped persisted settings (collaboration mode) belong to the session's workspace, not
+    // the execution worktree: worktree sessions must read and write the same mode as sibling
+    // sessions of the parent project. Plain CLI runs have no workspacePath and keep using the cwd.
+    // Project identity of a managed worktree session (permission project_id, project memory) maps back
+    // to the source repository path, through the same resolver as Hook Trust inheritance (docs/git/worktree.md
+    // section 6.6.3). A remote workspace's Trust identity is an opaque identity, not a directory, so it stays
+    // derived from the working directory; when the mapping fails the resolver has already fallen back to the
+    // working directory, and the mapping is then skipped.
     const projectDirectory =
       !options.runtimeConfig?.memory?.workspaceIdentity?.trim() &&
       workspaceHookTrustIdentity !== workingDirectory
         ? workspaceHookTrustIdentity
         : undefined;
-    const projectID = projectIdFromDirectory(projectDirectory ?? workingDirectory);
+    const projectID = projectIdFromDirectory(
+      projectDirectory ?? resolve(options.runtimeConfig?.workspacePath ?? workingDirectory),
+    );
     const persistedMode = options.runtimeConfig?.mode
       ? undefined
       : readProjectPermissionMode(localSettingStore, projectID);
+    // Session-level overrides win; otherwise fall back to the persisted files on disk.
+    // The loader reads the fixed ~/.zcode/system-prompt location (same rule as the global
+    // AGENTS.md), not the redirected storage root, so it stays in sync with the host service.
+    // skipUserConfig also skips operator files (settings.json, prompt overrides), as in createConfig.
+    const persistedSystemPromptOverrides =
+      options.runtimeConfig?.systemPromptOverrides ||
+      options.skipUserConfig ||
+      incognitoExcludes(incognito, "systemPromptOverrides")
+        ? undefined
+        : await loadPersistedSystemPromptOverrides({ env: options.env ?? process.env, logger });
+    // Session-level output style wins; otherwise fall back to the persisted active style on disk.
+    const persistedOutputStyle =
+      options.runtimeConfig?.outputStyle ||
+      options.skipUserConfig ||
+      incognitoExcludes(incognito, "outputStyle")
+        ? undefined
+        : await loadPersistedOutputStyle({ storageRoot, logger });
     const browserControlPort = options.browserControlPort;
-    // 与 MCP 配置源并发获取：两者各自读盘，互不等待。注入 skillPort（测试）时不建实时目录。
+    // Fetched concurrently with the MCP config source: each reads from disk and neither waits for the other.
+    // No live catalog is built when skillPort is injected (tests).
     skillCatalogPending =
       configResult.config.features.skill && configResult.config.skills.enabled && !options.skillPort
         ? createAppSkillPort({
@@ -407,7 +463,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
             logger,
           })
         : undefined;
-    // 先挂上处理，MCP 获取失败时 skill 目录的拒绝不成为未处理的 rejection。
+    // Attach a handler first so that if the MCP fetch fails, a rejection of the skill catalog does not become an unhandled rejection.
     skillCatalogPending?.catch(() => undefined);
     mcpConfigurationSource = await createAppMcpConfigurationSource({
       options,
@@ -437,6 +493,8 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       configResult,
       options,
       persistedMode,
+      persistedSystemPromptOverrides,
+      persistedOutputStyle,
       pluginHooks: pluginOutcome.hooks,
       mcpConfiguration: mcpConfigurationSource?.getSnapshot() ??
         options.runtimeConfig?.mcp ?? { enabled: false, servers: {} },
@@ -500,7 +558,10 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
         maxOutputBytes: runtimeConfig.hooks?.maxOutputBytes ?? 32_768,
       },
       sessionId,
-      snapshot: configResult.sources.project.workspaceHookSnapshot,
+      // Incognito without hooks never admits workspace hooks, so no trust review or admission runs.
+      snapshot: incognitoExcludes(incognito, "hooks")
+        ? undefined
+        : configResult.sources.project.workspaceHookSnapshot,
       userConfigPath: configResult.sources.user.path,
       workingDirectory,
       ...(options.workspaceHookReviewHost
@@ -606,7 +667,8 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
         bashOutputTempDir: tmpdir(),
         processEnv: options.env ?? process.env,
       });
-    // 本 app 只服务一个 session：它的子进程统一带上这个 session 的官方命令端点 env。
+    // This app serves exactly one session: all of its child processes carry this session's official
+    // command endpoint env.
     const officialCommandEnv = options.officialCommandEnv;
     const officialCommandIdentity = options.runtimeConfig?.memory?.workspaceIdentity;
     const officialCommandWorkspace = {
@@ -628,8 +690,23 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
     const ownsExecutionPort = options.executionPort === undefined;
     const pdfDocumentPort =
       options.pdfDocumentPort ?? createPopplerPdfDocumentAdapter({ executionPort });
-    // browser-use 控制端口：仅当宿主（desktop）注入时可用，无本地 fallback（纯 CLI 无浏览器底座）。
+    // browser-use control port: available only when injected by the host (desktop); no local
+    // fallback exists because plain CLI has no browser foundation.
     const fileSystemPort = options.fileSystemPort ?? createNodeFileSystemAdapter();
+    const lspWorkspaceIdentity = options.runtimeConfig?.memory?.workspaceIdentity?.toString();
+    // Remote workspaces are out of scope for V1 (spec 19-lsp.md §4): never start servers for them.
+    sessionLsp = createSessionLsp({
+      hub: options.lspRuntimeHub,
+      servers: isRemoteWorkspaceIdentity(lspWorkspaceIdentity ?? "")
+        ? []
+        : pluginOutcome.lspServers,
+      cliStorageRoot,
+      fileSystemPort,
+      workingDirectory,
+      workspaceIdentity: lspWorkspaceIdentity,
+      env: options.env ?? process.env,
+      logger,
+    });
     const httpClientPort =
       options.httpClientPort ??
       createNodeWebFetchHttpClientAdapter({
@@ -733,7 +810,8 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
           traceContext: resumeTraceContext,
         });
         await runtime.activatePausedTargetAfterResume(resumeTraceContext);
-        // SessionResumed 已清理旧投影；即使声明未变也要重新发布当前准入。
+        // SessionResumed cleared the old projection; republish the current admission even if the
+        // declaration is unchanged.
         try {
           await mcpPort?.refreshWorkspaceTrustAdmission?.(true);
         } catch (error) {
@@ -800,6 +878,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
     providerModelRuntime = new ApiProviderModelRuntime({
       registry: options.providerRegistry,
       modelAdapter,
+      ...(options.externalAgents ? { externalAgents: options.externalAgents } : {}),
     });
     providerModelRuntime.start();
     // model factory 提前到三条 workflow child 装配线之前构造：script workflow bridge、dwf actor
@@ -1001,10 +1080,10 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
     });
     runtime = new AgentRuntime(sessionId, runtimeConfig, {
       mcpConfigurationSource,
-      ...(options.readSubagentRuntimeConfig
+      ...(readSubagentRuntimeConfig
         ? {
             loadAgentDefinitions: async (input) => {
-              const snapshot = await options.readSubagentRuntimeConfig!(input);
+              const snapshot = await readSubagentRuntimeConfig!(input);
               const parsed = subagentProfilesFromSnapshot(snapshot);
               const pluginProfiles =
                 snapshot.kind === "built-in-fallback"
@@ -1039,7 +1118,8 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       agentTelemetry: modelTelemetry.agentExecution,
       // 主代理的模型请求过治理器的 observer：立即放行，但让治理器看见它的 429 / 成功。
       modelRequestAdmission: workflowConcurrencyGovernor.observer(),
-      // 主代理的 subagent 不是 observer：和 workflow run 一样排队、看冷却，同一父会话共用一条队列。
+      // The main agent's subagents are not observers: like workflow runs they queue and honor
+      // cooldown; one queue per parent session.
       subagentModelRequestAdmission: (parentSessionId) =>
         workflowConcurrencyGovernor.sessionSubagents(parentSessionId),
       eventStore: options.eventStore ?? createInMemorySessionEventStore(),
@@ -1086,10 +1166,12 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       automationPort: options.automationPort,
       offPeakPort: options.offPeakPort,
       topicResourcePort: options.topicResourcePort,
+      ...(sessionLsp.service ? { lsp: sessionLsp.service } : {}),
       pluginDiscoveryPort: options.pluginDiscoveryPort,
       appVersion,
       traceContext,
     });
+    sessionLsp.attach(runtime);
     markRuntimeConstructed({
       hasInjectedModelAdapter: options.modelAdapter !== undefined,
       sessionId,
@@ -1121,8 +1203,9 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
               source: "command",
               traceContext: resolverOptions?.traceContext ?? traceContext,
             });
-            // 同一展开点打会话能力标签（docs/design/v2/model/session-features-header.md）；
-            // 灰度关闭时命令不展开、不进入本分支，所以不打。
+            // Tag the session feature at the same expansion point
+            // (docs/design/v2/model/session-features-header.md); when the rollout is off the
+            // command does not expand and never reaches this branch, so no tag.
             runtime?.recordSessionFeature({
               feature: ModelRequestSessionFeature.WorkflowCmd,
               traceContext: resolverOptions?.traceContext ?? traceContext,
@@ -1169,9 +1252,10 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       traceContext,
       workingDirectory,
     });
-    // 额度停止的 run 到点自动续跑（dynamic-workflow-quota-resume.ts）。续跑与 UI 的「恢复」同一条路
-    // （port.resume → 重臂追踪：终态通知、后台任务条目、常驻护栏），外加统一执行边界：冷启动补做时
-    // 会话可能还没从存储恢复。
+    // Runs stopped by quota auto-resume when due (dynamic-workflow-quota-resume.ts). Resume takes
+    // the same path as the UI "Resume" (port.resume -> re-arm tracking: terminal notification,
+    // background task entry, resident guard), plus the unified execution boundary: on a cold-start
+    // catch-up the session may not have been restored from storage yet.
     const quotaAutoResume =
       dynamicWorkflowRunPort === undefined ||
       dynamicWorkflowJournal === undefined ||
@@ -1204,7 +1288,8 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
         ? {}
         : {
             closeDynamicWorkflowRuns: () => {
-              // 先停自动续跑：关闭中的 service 拒绝 resume，到点的定时器不该再去撞它。
+              // Stop auto-resume first: a closing service rejects resume, and a due timer must not
+              // hit it.
               quotaAutoResume?.dispose();
               return dynamicWorkflowRunPort.close();
             },
@@ -1243,6 +1328,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
     });
 
     const closeSession = sessionFacade.close;
+    const activeSessionLsp = sessionLsp;
     const resolvePromptAttachment = async (input: {
       ref: string;
       mime: string;
@@ -1487,15 +1573,22 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
         } finally {
           try {
             providerModelRuntime?.dispose();
+            await activeSessionLsp?.close();
           } finally {
             try {
-              await modelTelemetry.shutdown();
-            } catch (error) {
-              // 遥测失败不表示 session 仍占用运行资源，也不能覆盖真正的关闭错误。
-              logger.warn("Session telemetry shutdown failed", {
-                event: "session.telemetry_shutdown.failed",
-                error: error instanceof Error ? error.message : String(error),
-              });
+              // The resident ACP agent process belongs to this session (specs/acp-agent-runtime.md).
+              await options.externalAgents?.stopSession(sessionId);
+            } finally {
+              try {
+                await modelTelemetry.shutdown();
+              } catch (error) {
+                // A telemetry failure does not mean the session still holds runtime resources, and
+                // must not mask the real close error.
+                logger.warn("Session telemetry shutdown failed", {
+                  event: "session.telemetry_shutdown.failed",
+                  error: error instanceof Error ? error.message : String(error),
+                });
+              }
             }
           }
         }
@@ -1680,6 +1773,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       () => undefined,
     );
     providerModelRuntime?.dispose();
+    void sessionLsp?.close().catch(() => undefined);
     void modelTelemetry.shutdown().catch(() => undefined);
     void ownedNodeReplBrowserBroker?.close();
     startupTimer.fail("ZCode app startup failed", error, {

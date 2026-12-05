@@ -116,13 +116,56 @@ describe("ToolExecutor hook additional context", () => {
       );
 
     expect(result.success).toBe(false);
-    // 有 Hook 与没有 Hook 时，模型看到的是同一段错误原文。
+    // With and without a Hook, the model sees the same raw error text.
     expect(result.modelContent).toEqual(withoutHooks.modelContent);
     expect(result.error?.message).toBe(withoutHooks.error?.message);
     expect(JSON.stringify(result.modelContent ?? "")).not.toContain("failure context");
     expect(result.hookAdditionalContexts).toEqual([
       "PreToolUse:FailingContextTool hook additional context: pre failure context",
       "PostToolUseFailure:FailingContextTool hook additional context: post failure context",
+    ]);
+  });
+
+  it("keeps terminal provider facts when PostToolUseFailure adds context", async () => {
+    const fixture = createExecutorFixture("tool-hook-provider-failure-context");
+    fixture.registry.register(
+      createTestToolEntry("ProviderFailingTool", async () => {
+        throw Object.assign(new Error("request has been blocked"), {
+          context: { providerCode: "3012", retryable: false, source: "provider", statusCode: 405 },
+        });
+      }),
+    );
+    const hookRunner = createInMemoryHookRunner({
+      hooks: [
+        {
+          event: HookEventName.PostToolUseFailure,
+          matcher: "ProviderFailingTool",
+          callback: async (input) => ({
+            hookSpecificOutput: {
+              additionalContext: "post failure context",
+              hookEventName: input.hookEventName,
+            },
+          }),
+        },
+      ],
+    });
+
+    const result = await fixture.createExecutor(hookRunner).execute(
+      {
+        id: createToolCallId("provider-failure-context"),
+        input: {},
+        name: "ProviderFailingTool",
+      },
+      { traceContext: fixture.traceContext },
+    );
+
+    expect(result.success).toBe(false);
+    expect(result.modelContent).toContain(
+      "request has been blocked\n\nProvider failure: status=405 provider_error_code=3012 retryable=false",
+    );
+    // Hook text is delivered as hookAdditionalContexts (runtime attachments), not spliced into modelContent.
+    expect(result.hookAdditionalContexts).toEqual([
+      "PostToolUseFailure:ProviderFailingTool hook additional context: post failure context",
     ]);
   });
 
@@ -305,8 +348,8 @@ describe("ToolExecutor hook additional context", () => {
     expect(result.success).toBe(true);
     expect(handlerRan).toBe(true);
     expect(events.map((event) => event.type)).toEqual([
-      // D20：block 决策只产生一个终态事件（runner.ts:143 为 blocked ? Blocked : Completed）。
-      // 此前同时断言 Completed + Blocked，会让「被拦截」在 UI 上呈现为已完成绿勾。
+      // D20: a block decision produces exactly one terminal event (runner.ts:143 is blocked ? Blocked : Completed).
+      // Previously asserting Completed + Blocked together made "blocked" render in the UI as a completed green check.
       SessionEventType.HookRunStarted,
       SessionEventType.HookRunBlocked,
     ]);
@@ -591,7 +634,7 @@ describe("ToolExecutor hook additional context size cap", () => {
     const store = createHookArtifactStore(new Error("disk full"));
     const result = await executeWithPostContext("tool-hook-cap-write-failed", context, store);
 
-    // 第 10000 个字符是代理对的高位，截断时一起去掉，不留半个字符。
+    // The 10000th character is the high surrogate of a pair; truncation drops both, leaving no half character.
     expect(result.hookAdditionalContexts).toEqual([
       `PostToolUse:CapTool hook additional context: ${"a".repeat(9_999)}\n\n` +
         "[Hook additionalContext truncated at 10000 chars — persist-to-disk failed: disk full]",
@@ -605,7 +648,7 @@ describe("ToolExecutor hook additional context size cap", () => {
     const store = createHookArtifactStore();
     const executor = createToolExecutor({
       artifactStore: store,
-      // 成功路径格式化 Hook 上下文之后，写结果事件时失败，进入 catch。
+      // The success path formats the Hook context, then writing the result event fails and drops into catch.
       emitEvent: async (event) => {
         if (event.type === SessionEventType.ToolCallResult) throw new Error("event store down");
       },
@@ -635,7 +678,7 @@ describe("ToolExecutor hook additional context size cap", () => {
       { traceContext: fixture.traceContext },
     );
 
-    // catch 复用成功路径已过滤、已格式化的结果：只落盘一次，附件指向同一个文件。
+    // catch reuses the success path's filtered, formatted result: persisted once, and the attachment points at the same file.
     expect(result.success).toBe(false);
     expect(store.requests).toHaveLength(1);
     expect(result.hookAdditionalContexts).toEqual([

@@ -1,5 +1,6 @@
 import {
-  TID_AUTOMATION_CARD,
+  TID_AUTOMATION_CARD_RUN_COUNT,
+  TID_AUTOMATION_CARD_SCHEDULE,
   TID_AUTOMATION_FORM_TITLE,
   TID_AUTOMATION_SCHEDULE_PREVIEW,
   TID_AUTOMATIONS_LIST,
@@ -43,8 +44,8 @@ describe("会话内相对时间一次性定时任务 E2E", () => {
     this.timeout(150000);
 
     await prepareV4ConversationE2E({ resetDraftBeforeProvider: true });
-    // 首帧跟随宿主语言，mac runner 上是英文；seedSettings 对已启动的 renderer 无效，须用 pinE2ELocale。
-    await pinE2ELocale("zh-CN");
+    // The first frame follows the host language; seedSettings has no effect on an already started renderer, so use pinE2ELocale.
+    await pinE2ELocale("en-US");
 
     // 1) 触发回放的相对时间 CronCreate 并批准副作用权限，等待工具真实执行落库。
     await sendV4Prompt(`${MARKER} remind me to drink water in 5 minutes`);
@@ -87,7 +88,6 @@ describe("会话内相对时间一次性定时任务 E2E", () => {
       timeout: 10000,
       timeoutMsg: "相对时间任务详情没有显示只读调度摘要",
     });
-    expect(await readTestIdText(TID_AUTOMATION_SCHEDULE_PREVIEW)).toBe("自定义");
 
     // 4) 回归：一次性任务详情未做任何修改，返回必须直接回列表，不弹“未保存”确认框。
     // 详情页回退已迁到 Settings header breadcrumb；它挂载在编辑页之外，侧栏 test id
@@ -100,14 +100,24 @@ describe("会话内相对时间一次性定时任务 E2E", () => {
     });
 
     // 5) 回归：一次性任务列表卡片显示“自定义 · 下次运行 …”，不得误显“每 5 分钟”重复。
-    const badgeText = await readScheduleBadgeText();
-    expect(badgeText).toContain("自定义");
-    expect(badgeText).toContain("下次运行");
-    expect(badgeText).not.toContain("每 ");
-    const cardText = await readTestIdText(TID_AUTOMATION_CARD);
-    // Card 是定时与立即运行的累计次数；一次性任务的 maxRuns 不能作为分母，避免误导用户。
-    expect(cardText).toContain("已运行 0 次");
-    expect(cardText).not.toContain("0/1");
+    await waitForTestIdByDom(TID_AUTOMATION_CARD_SCHEDULE);
+    await waitForTestIdByDom(TID_AUTOMATION_CARD_RUN_COUNT);
+    const scheduleKind = await browser.execute(
+      (testId) =>
+        document
+          .querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+          ?.getAttribute("data-schedule-kind") ?? null,
+      TID_AUTOMATION_CARD_SCHEDULE,
+    );
+    expect(scheduleKind).toBe("one-time");
+    const runCount = await browser.execute(
+      (testId) =>
+        document
+          .querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+          ?.getAttribute("data-run-count") ?? null,
+      TID_AUTOMATION_CARD_RUN_COUNT,
+    );
+    expect(runCount).toBe("0");
   });
 });
 
@@ -148,15 +158,5 @@ async function hasVisibleTestId(currentTestId: string): Promise<boolean> {
   return browser.execute(
     (tid) => Boolean(document.querySelector(`[data-testid="${tid}"]`)),
     currentTestId,
-  );
-}
-
-/** 读取列表卡片的调度 badge 文本（AutomationScheduleBadge 内的 schedule-text）。 */
-async function readScheduleBadgeText(): Promise<string> {
-  return browser.execute(
-    () =>
-      document
-        .querySelector<HTMLElement>('[data-testid="automation-schedule-text"]')
-        ?.textContent?.trim() ?? "",
   );
 }

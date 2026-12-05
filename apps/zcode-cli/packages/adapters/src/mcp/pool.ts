@@ -250,8 +250,9 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
         entry.refs.add(leaseId);
         ownerAdded = entry.refs.size !== previousRefCount;
       } else {
-        // 过去 pool、adapter 和 stdio PID 的日志彼此没有稳定关联键，无法从一个
-        // session 追到实际 MCP 子进程。连接上下文在 entry 创建时固定，后续 lease 共用同一 ID。
+        // Pool, adapter, and stdio PID logs previously had no stable correlation key, so it was
+        // impossible to trace a session to its MCP child process. Fix the connection context when the
+        // entry is created; later leases share the same ID.
         const connectionContext = createConnectionContext({
           config,
           connectOptions,
@@ -277,7 +278,8 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
           workingDirectory: connectOptions.workingDirectory,
           ...(connectOptions.workspaceKey ? { workspaceKey: connectOptions.workspaceKey } : {}),
         });
-        // 连接归 pool，不能继承第一个 session 的关闭信号，否则会连带中止其他 lease。
+        // The connection belongs to the pool and must not inherit the first session's close
+        // signal, or it would abort the other leases along with it.
         const controller = new AbortController();
         adapter.onSnapshotChanged?.(notifySnapshot);
         entry = {
@@ -329,8 +331,9 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
         });
       }
       if (previousKey !== key) {
-        // workspace 隔离连接会被多个 session 共享，不能把首个 session 记成唯一 owner；
-        // 单独记录 lease 生命周期才能准确表达多对一关系。
+        // Workspace-isolated connections can be shared by multiple sessions, so the first session
+        // cannot be recorded as the sole owner. Record each lease lifecycle to represent this many-to-one
+        // relationship accurately.
         logger?.info("MCP connection lease acquired", {
           ...entry.connectionContext,
           event: "mcp.pool.lease.acquired",
@@ -340,8 +343,9 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
           ...(sessionId ? { sessionId } : {}),
         });
       }
-      // 租约先提交；每次等待直接交给连接 owner，不能复用首个 caller 的预算或取消结果。
-      // 会话关闭或调用方取消只结束本次等待，连接任务仍归 adapter，不影响共享该连接的其他 lease。
+      // The lease is committed first; each wait goes straight to the connection owner and must not reuse
+      // the first caller's budget or cancellation result. Session close or caller cancellation ends only
+      // this wait; the connection task still belongs to the adapter and does not affect other leases sharing it.
       return await wait(
         entry.adapter.connectServer(serverName, config, { ...connectOptions, signal }),
         signal,
@@ -407,7 +411,8 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
           const source = entry.adapter.waitForAppConnection
             ? await wait(entry.adapter.waitForAppConnection(serverName))
             : (entry.adapter.appConnectionSnapshot?.(serverName) ?? null);
-          // 共享连接可能仍被其它会话持有；等待结束不能复活已释放或换源的本会话 lease。
+          // The shared connection may still be held by other sessions; the end of a wait must
+          // not revive this session's already-released or re-sourced lease.
           return !leaseClosed && leased.get(serverName) === key && entries.get(key) === entry
             ? toLeaseSnapshot(entry, source)
             : null;
@@ -488,7 +493,7 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
           signal: callerSignal(callOptions?.signal),
         });
       },
-      // 资源列表与订阅经同一 entry 的 adapter；登记表在 adapter（连接层）里，多 session 共享。
+      // Resource listing and subscriptions use the adapter in the same entry; the registry lives in the adapter (connection layer) and is shared across sessions.
       async listResources(request, callOptions) {
         const adapter = requireEntry(request.serverName).adapter;
         if (!adapter.listResources) {
@@ -702,10 +707,8 @@ function connectionKey(input: {
   leaseId: string;
   serverName: string;
 }): string {
-  // 默认 session isolation；只有明确声明 workspace 的无状态 server 才允许跨 session 复用。
-  // 共享按工作目录分组（stdio 进程的 cwd）；会话 key 也进入分组，因为 adapter 在创建时固定 key，
-  // 同一 cwd 下 key 不同的会话（例如受管 worktree 目录又被单独添加为项目）若复用连接，官方 MCP
-  // 授权头会按第一个会话的 key 路由（MR !3520 review SG-01）。
+  // Isolate by session by default; reuse across sessions only for stateless servers that explicitly
+  // declare workspace isolation.
   const scope =
     input.config.isolation === "workspace"
       ? [

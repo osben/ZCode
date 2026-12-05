@@ -229,7 +229,7 @@ describe(`${CASE_MARKER}: Desktop continuous + Mobile replayable 同时运行的
       viewport: MOBILE_VIEWPORT,
       isMobile: true,
       hasTouch: true,
-      locale: "zh-CN",
+      locale: "en-US",
     });
     // 新浏览器上下文不继承 Desktop 的测试账号；否则停在登录页，尚未进入长稳循环。
     await seedMobileFixtureLogin(mobileContext);

@@ -53,7 +53,7 @@ after(async () => {
   await server?.close();
 });
 for (const proof of ["ack", "queryOnly"])
-  test(`归属未就绪时已发送审批，${proof} 凭据仅在归属确定后写回`, async () => {
+  test(`approval sent before scope is ready, ${proof} credentials are written back only after the scope is confirmed`, async () => {
     const page = await browser.newPage();
     try {
       await page.goto(`${origin}fixture?grant=won&holdScope&${proof}`);
@@ -77,7 +77,7 @@ for (const proof of ["ack", "queryOnly"])
     }
   });
 for (const current of ["build", "guarded"])
-  test(`项目归属失败仍提交批准: ${current}`, async () => {
+  test(`project scope failure still submits approval: ${current}`, async () => {
     const page = await browser.newPage();
     try {
       await page.goto(`${origin}fixture?grant=won&scopeError=1&current=${current}`);
@@ -104,7 +104,7 @@ for (const current of ["build", "guarded"])
     }
   });
 for (const saved of ["guarded", "yolo"])
-  test(`重试只允许提交 Agent 已保存的模式: ${saved}`, async () => {
+  test(`retry only submits the mode the agent has saved: ${saved}`, async () => {
     const page = await browser.newPage();
     try {
       await page.goto(`${origin}fixture?grant=won&mismatch=${saved}`);
@@ -122,7 +122,7 @@ for (const saved of ["guarded", "yolo"])
       if (saved === "guarded") await confirmRisk();
       const alert = page.getByRole("alert");
       await alert.waitFor();
-      const name = saved === "guarded" ? "自主模式" : "完全访问";
+      const name = saved === "guarded" ? "Autonomous mode" : "Full access";
       assert.ok((await alert.textContent()).includes(name));
       assert.equal(await page.getByTestId("permission-target-picker").count(), 0);
       assert.ok((await action.getAttribute("aria-label")).includes(name));
@@ -140,7 +140,7 @@ for (const saved of ["guarded", "yolo"])
       await page.close();
     }
   });
-test("日语按独立动作和模式展示，完整无障碍名称遵循译文语序", async () => {
+test("Japanese shows the standalone action and mode; the full accessible name follows translated word order", async () => {
   const page = await browser.newPage();
   try {
     await page.goto(`${origin}fixture?grant=won&locale=ja-JP`);
@@ -158,7 +158,7 @@ for (const [locale, label] of [
   ["ko-KR", "허용하고 모드 전환: 전체 액세스"],
   ["ru-RU", "Разрешить и переключить режим на Полный доступ"],
 ])
-  test(`固定模式使用完整译文语序 ${locale}`, async () => {
+  test(`fixed mode uses full translated word order ${locale}`, async () => {
     const page = await browser.newPage();
     try {
       await page.goto(`${origin}fixture?grant=won&current=guarded&locale=${locale}`);
@@ -216,7 +216,7 @@ for (const [grant, expected, width, theme] of [
       await picker.click();
       await page.getByTestId("permission-target-guarded").click();
       await page.getByRole("menu").waitFor({ state: "hidden" });
-      await page.getByRole("option", { name: "允许，并切换为自主模式" }).click();
+      await page.getByRole("option", { name: "Allow and switch to Autonomous mode" }).click();
       await page.getByRole("button", { name: "New A" }).click();
       assert.equal(await page.getByTestId("draft-mode").textContent(), expected);
       await page.getByRole("button", { name: "New B" }).click();
@@ -227,11 +227,11 @@ for (const [grant, expected, width, theme] of [
   });
 }
 
-test("自主模式只显示切到完全访问的动作", async () => {
+test("guarded mode only shows the action that switches to full access", async () => {
   const page = await browser.newPage();
   try {
     await page.goto(`${origin}fixture?grant=won&current=guarded`);
-    const action = page.getByRole("option", { name: "允许，并切换为完全访问" });
+    const action = page.getByRole("option", { name: "Allow and switch to Full access" });
     await action.waitFor();
     assert.equal(await page.getByTestId("permission-target-picker").count(), 0);
     await action.click();
@@ -256,16 +256,14 @@ for (const width of [390, 1200])
         await options.first().waitFor();
         assert.equal(await options.count(), 4);
         assert.equal(
-          await options.nth(1).getAttribute("aria-label"),
-          mobile ? "始终允许此命令" : "Always allow this command",
+          await options.nth(1).getAttribute("data-permission-option-kind"),
+          "allowAlways",
         );
-        assert.equal(
-          await options.nth(2).getAttribute("aria-label"),
-          mobile ? "完全访问" : "Full access",
-        );
+        assert.equal(await options.nth(2).getAttribute("data-permission-option-kind"), "custom");
         await options.first().focus();
         await page.keyboard.press("5");
-        // 权限选项通过 RAF 转移焦点，等待真实焦点落点，避免在同帧抢先断言。
+        // Permission options move focus via RAF; wait for the real focus landing spot to avoid
+        // asserting too early in the same frame.
         await page.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA");
         assert.equal(
           await page.getByRole("textbox").evaluate((el) => document.activeElement === el),
@@ -302,8 +300,11 @@ for (const width of [390, 1200])
         await page.goto(`${origin}fixture?theme=${theme}&command=long`);
         const command = page.getByTestId("execute-command");
         await command.waitFor();
-        assert.equal(await page.getByText("没有输出。", { exact: true }).count(), 0);
-        const toggle = page.getByRole("button", { name: "展开命令", exact: true });
+        assert.equal(
+          await page.getByTestId("execute-detail").getByTestId("bash-result-output").count(),
+          0,
+        );
+        const toggle = page.locator("[data-command-preview-toggle]");
         await toggle.waitFor();
         assert.equal(await toggle.getAttribute("aria-expanded"), "false");
         assert.equal(
@@ -353,7 +354,7 @@ for (const width of [390, 1200])
         await page.keyboard.press("Enter");
         assert.equal(
           await page
-            .getByRole("button", { name: "收起", exact: true })
+            .locator('[data-command-preview-toggle][aria-expanded="true"]')
             .getAttribute("aria-expanded"),
           "true",
         );
@@ -369,7 +370,7 @@ for (const width of [390, 1200])
         await page.keyboard.press("Shift+Tab");
         await page.keyboard.press("Shift+Tab");
         assert.equal(await command.evaluate((el) => document.activeElement === el), true);
-        const collapse = page.getByRole("button", { name: "收起", exact: true });
+        const collapse = page.locator('[data-command-preview-toggle][aria-expanded="true"]');
         await page.waitForFunction(() => {
           const button = document.querySelector('button[aria-expanded="true"]');
           return (
@@ -421,13 +422,16 @@ for (const width of [390, 1200])
           path: join(artifacts, `command-${width}-${theme}.png`),
           fullPage: true,
         });
-        await page.getByRole("button", { name: "收起", exact: true }).click();
-        await page.getByRole("button", { name: "展开命令", exact: true }).waitFor();
+        await page.locator('[data-command-preview-toggle][aria-expanded="true"]').click();
+        await page.locator('[data-command-preview-toggle][aria-expanded="false"]').waitFor();
         await page.getByRole("option").first().click();
         assert.equal(await page.getByTestId("response").textContent(), "allowOnce");
         await page.goto(`${origin}fixture?theme=${theme}`);
         await page.getByRole("option").first().waitFor();
-        assert.equal(await page.getByRole("button", { name: "展开命令", exact: true }).count(), 0);
+        assert.equal(
+          await page.locator('[data-command-preview-toggle][aria-expanded="false"]').count(),
+          0,
+        );
       } finally {
         await page.close();
       }

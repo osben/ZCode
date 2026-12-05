@@ -1,4 +1,4 @@
-import { useTabStore } from "@/store/TabStoreProvider.js";
+import { useOptionalTabStore } from "@/store/TabStoreProvider.js";
 import { useShallow } from "zustand/react/shallow";
 import { isWorkspaceTab, type WorkspaceTabState } from "@/store/tabStore.js";
 import { useRemoteWorkspaceSessionStore } from "@/store/remoteWorkspaceSessionStore.js";
@@ -44,9 +44,9 @@ export function resolveRemoteWorkspaceSessionIdForTarget<TServices>(params: {
         workspacePath: params.workspacePath,
         workspaceIdentity: workspaceIdentity ?? activeTabWorkspaceIdentity,
         remoteSessionId: explicitRemoteSessionId,
-        // 缺少 identity 也可能是 local workspace，不能一律伪造成旧 remote tab。
-        // 只有精确匹配的 active tab，或调用方已定位的目标 tab 真正携带 remoteTarget 时，
-        // 才开放旧数据的 path fallback。
+        // An identity may be absent for a local workspace, so do not treat every such workspace
+        // as a legacy remote tab. Allow the path fallback for legacy data only when the exact
+        // active tab matches or the caller's resolved target tab actually carries remoteTarget.
         remoteTarget: matchingActiveTab?.remoteTarget ?? params.remoteTarget,
       },
       params.state,
@@ -60,7 +60,7 @@ export function useResolvedRemoteWorkspaceSessionId(
   workspaceIdentity?: string | null,
   remoteTarget?: unknown,
 ): string | null {
-  const activeWorkspaceTab = useTabStore(
+  const activeWorkspaceTab = useOptionalTabStore(
     useShallow((state) => {
       if (!workspacePath || !state.activeTabId) {
         return null;
@@ -74,7 +74,7 @@ export function useResolvedRemoteWorkspaceSessionId(
       const matches = workspaceIdentity
         ? activeTab.workspaceIdentity?.trim() === workspaceIdentity.trim()
         : activeTab.workspacePath === workspacePath;
-      // 首次新建补全 tab 分类曾让同工作区所有会话行更新；只订阅连接解析真正消费的字段。
+      // Completing the tab classification on first creation used to update every session row of the same workspace; subscribe only to the fields connection resolution consumes.
       return matches
         ? {
             workspacePath: activeTab.workspacePath,

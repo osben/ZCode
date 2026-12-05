@@ -58,7 +58,7 @@ function createRunningTaskUpdateGuard(): ControlRequestError {
   );
 }
 
-/** 返回被替换的版本；无法证明方向（首装或非 semver 历史版本）时不视为降级。 */
+/** Returns the replaced version; when the direction cannot be proven (first install or a non-semver past version) it is not treated as a downgrade. */
 function readDowngradedFromVersion(
   previous: ReleaseManifest | null,
   target: ReleaseManifest,
@@ -133,8 +133,8 @@ export async function runLocalArchiveUpdateCommand(
     target: currentServerTarget(),
     onProgress,
   });
-  // 降级只能由用户显式确认。方向在持有 update lock 后按真实 current 判定：Desktop 的
-  // probe 结果可能已过时（其他设备刚升级远端），不能让普通更新把更新的远端静默降级。
+  // A downgrade needs explicit user confirmation. The direction is decided from the real current version while holding the update lock:
+  // the Desktop probe result may be stale (another device just upgraded the remote), so a plain update must not silently downgrade a newer remote.
   const downgradedFrom = readDowngradedFromVersion(previous, prepared);
   if (downgradedFrom && !argv.includes("--allow-downgrade")) {
     await releaseManager.removePending();
@@ -177,8 +177,8 @@ async function discardPreparedUpdateBestEffort(
   try {
     await discard();
   } catch (error: unknown) {
-    // 准备产物清理属于非关键收尾；直接 await discard 会让清理失败覆盖
-    // running-task guard 或 control socket 的原始错误，导致用户看到错误的排障方向。
+    // Cleaning prepared artifacts is non-critical finalization; directly awaiting discard would let cleanup failure replace
+    // the original running-task guard or control-socket error, misleading the user about the cause.
     log.warn("failed to discard prepared update after command failure", error);
   }
 }
@@ -195,9 +195,9 @@ export async function runUpdateCommand(
   const force = argv.includes("--force");
   let discardPreparedUpdate: (() => Promise<void>) | undefined;
   if (!force) {
-    // prepareOnlineUpdate 会下载、解压并写入 pending release；旧流程在准备完成后
-    // 才由 apply-update 检查运行任务，导致 guard 拒绝时仍留下网络和磁盘副作用。先检查已知的
-    // 运行任务，并在准备完成后再次检查；最终 apply-update guard 仍覆盖最后一小段竞态。
+    // prepareOnlineUpdate downloads, extracts, and writes a pending release. Previously, apply-update checked for running tasks only after preparation,
+    // leaving network and disk side effects even when the guard rejected the update. Check known running tasks first
+    // and check again after preparation; the final apply-update guard still covers the remaining race window.
     const result = updatePreparationResultSchema.parse(
       await requestControl(layout.controlEndpoint, { command: "prepare-update" }),
     );

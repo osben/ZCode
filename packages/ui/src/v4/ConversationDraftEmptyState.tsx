@@ -1,8 +1,8 @@
 /**
- * 草稿态空态问候：时间问候语 + ZCode Logo。
- * 自旧版 ChatView/ChatViewEmptyState.tsx 恢复（该组件随旧 ChatView 删除，
- * i18n key `chat.empty.greeting.*` 一直保留）；边界时刻自动换档逻辑保真。
- * 手机远控复用同一组件，但继续保留 20px 紧凑标题；桌面草稿首页才按标题自身宽度适配。
+ * Empty-state greeting for drafts: time-based greeting plus the ZCode logo.
+ * Restored from the old ChatView/ChatViewEmptyState.tsx (the component was removed with the old ChatView,
+ * but the i18n keys `chat.empty.greeting.*` remained); preserves the automatic greeting change at time boundaries.
+ * Mobile remote control reuses this component and keeps the compact 20px title; only the desktop draft home adapts to the title's own width.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import darkEmptyStateLogoUrl from "@/assets/Z.svg";
@@ -211,7 +211,7 @@ export function ConversationDraftEmptyState({
 function ZCodeEmptyStateLogo({ className }: { className?: string }) {
   return (
     <>
-      {/* 修复原因：夜间资源已自带渐变和透明度，公共容器叠加遮罩会让它重复变淡；渐隐效果只属于浅色线框。 */}
+      {/* Fix rationale: the night resource already ships its own gradient and opacity; the shared container mask would fade it twice. The fade effect belongs to the light outline only. */}
       <svg
         aria-hidden="true"
         className={cn(
@@ -233,7 +233,8 @@ function ZCodeEmptyStateLogo({ className }: { className?: string }) {
           stroke="currentColor"
         />
       </svg>
-      {/* 深色资源包含专用渐变与模糊效果，不能通过 currentColor 复刻；主题类保证两套 Logo 互斥显示。 */}
+      {/* Dark assets include dedicated gradients and blur that cannot be reproduced with currentColor.
+          Theme classes ensure that only one of the two logos is displayed. */}
       <img
         aria-hidden="true"
         className={cn(className, "hidden dark:block")}

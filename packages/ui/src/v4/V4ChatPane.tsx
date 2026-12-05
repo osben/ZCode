@@ -36,6 +36,9 @@ import type {
 export interface V4ChatPaneProps {
   workspacePath: string;
   workspaceIdentity?: string;
+  remoteSessionId?: string;
+  /** Side conversation (selection chat) embeds the composer without the main-pane chrome. */
+  selectionSideChat?: boolean;
   /** Prompt 模板埋点当前仅覆盖 Desktop。 */
   isDesktop?: boolean;
   readOnly?: boolean;
@@ -59,6 +62,11 @@ export interface V4ChatPaneProps {
   activeTaskChangeSummary?: ZCodeTaskChangeSummary | null;
   onRefreshGit?: () => void;
   onOpenGitReview?: (sourceId?: GitChangeSourceId) => void;
+  /** Opens a created worktree through the shared workspace + draft flow. */
+  onCreateTaskInWorkspace?: (
+    workspacePath: string,
+    workspaceIdentity?: string,
+  ) => void | Promise<void>;
   onOpenBrowserUrl?: (url: string) => void;
   onOpenAutomationsMain?: OpenAutomationsMain;
   onOpenCodeViewer?: (source: CodeViewerSource) => void;
@@ -89,6 +97,8 @@ export interface V4ChatPaneProps {
 export function V4ChatPane({
   workspacePath,
   workspaceIdentity,
+  remoteSessionId,
+  selectionSideChat = false,
   isDesktop = false,
   readOnly = false,
   readOnlyReason,
@@ -107,6 +117,7 @@ export function V4ChatPane({
   activeTaskChangeSummary,
   onRefreshGit,
   onOpenGitReview,
+  onCreateTaskInWorkspace,
   onOpenBrowserUrl,
   onOpenAutomationsMain,
   onOpenCodeViewer,
@@ -152,12 +163,14 @@ export function V4ChatPane({
       <SessionPane
         paneId="workspace-main"
         readOnly={readOnly}
+        selectionSideChat={selectionSideChat}
         readOnlyReason={readOnlyReason}
         allowEscapeStopOutsidePane={allowEscapeStopOutsidePane}
         sessionId={sessionId}
         openTrigger={openTrigger}
         workspacePath={workspacePath}
         workspaceIdentity={workspaceIdentity}
+        remoteSessionId={remoteSessionId}
         isDesktop={isDesktop}
         compactForRemoteControl={compactForRemoteControl}
         provider={provider}
@@ -171,6 +184,7 @@ export function V4ChatPane({
         activeTaskChangeSummary={activeTaskChangeSummary}
         onRefreshGit={onRefreshGit}
         onOpenGitReview={onOpenGitReview}
+        onCreateTaskInWorkspace={onCreateTaskInWorkspace}
         onOpenBrowserUrl={onOpenBrowserUrl}
         onOpenAutomationsMain={onOpenAutomationsMain}
         onOpenCodeViewer={onOpenCodeViewer}

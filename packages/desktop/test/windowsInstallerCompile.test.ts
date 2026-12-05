@@ -12,7 +12,7 @@ const desktopDir = resolve(import.meta.dirname, "..");
 const builderDir = dirname(require.resolve("app-builder-lib/package.json"));
 
 it("compiles real UAC calls when the plugin directory follows the custom include", async (context) => {
-  // NSIS 自带的 mac 编译器是 x86_64；Apple Silicon 缺少 Rosetta 时只跳过此环境不支持的编译测试。
+  // The NSIS-bundled mac compiler is x86_64; on Apple Silicon without Rosetta, skip only this unsupported compile test.
   if (process.platform === "darwin" && process.arch === "arm64") {
     try {
       await execFileAsync("/usr/bin/arch", ["-x86_64", "/usr/bin/true"]);
@@ -25,8 +25,9 @@ it("compiles real UAC calls when the plugin directory follows the custom include
       throw error;
     }
   }
-  // 26.17.0 将 NSIS 下载与路径解析收口到 toolset resolver；旧 nsisUtil 私有导出已移除。
-  // 测试必须复用正式构建入口，避免用另一套 compiler/include/plugin 路径掩盖兼容问题。
+  // electron-builder 26.17.0 moved NSIS download and path resolution into the toolset resolver; the old
+  // nsisUtil private exports were removed. The test must reuse the production build entry so a second
+  // compiler/include/plugin path set cannot hide compatibility problems.
   const { getMakeNsisPath, getNsisPluginsPath } = require(
     resolve(builderDir, "out/toolsets/windows.js"),
   );
@@ -43,7 +44,7 @@ it("compiles real UAC calls when the plugin directory follows the custom include
   try {
     for (const uninstaller of [false, true]) {
       const output = join(temp, uninstaller ? "uninstaller.exe" : "installer.exe");
-      // 只编译不执行：载荷复用当前文件，所有平台都能验证真实 NSIS 插件解析。
+      // Compile only, do not run: the payload reuses this file, so every platform can verify real NSIS plugin resolution.
       const args = [
         "-V2",
         "-INPUTCHARSET",
@@ -60,8 +61,10 @@ it("compiles real UAC calls when the plugin directory follows the custom include
         `-DELEVATED_LOG_PATH=${join(temp, "elevated.log")}`,
         join(desktopDir, "test/fixtures/installer-nsh-smoke.nsi"),
       ];
+      // makensis Unicode builds abort with std::bad_alloc under the C locale; pin UTF-8 so the result
+      // does not depend on the caller's LANG/LC_ALL (electron-builder pins it the same way in production).
       const result = await execFileAsync(compiler, args, {
-        env: { ...process.env, ...makeNsis.env },
+        env: { ...process.env, ...makeNsis.env, LC_ALL: "C.UTF-8" },
       });
       expect(`${result.stdout}${result.stderr}`).not.toContain("warning 6000");
       expect((await stat(output)).size).toBeGreaterThan(0);
@@ -87,7 +90,7 @@ it("compiles real UAC calls when the plugin directory follows the custom include
           `-DOLD_CLEANUP_EXE=${join(temp, "uninstaller.exe")}`,
           join(desktopDir, "test/fixtures/installer-preserve-files.nsi"),
         ],
-        { env: { ...process.env, ...makeNsis.env } },
+        { env: { ...process.env, ...makeNsis.env, LC_ALL: "C.UTF-8" } },
       );
       expect((await stat(recoveryOutput)).size).toBeGreaterThan(0);
     }

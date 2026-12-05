@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { INCOGNITO_LOCKDOWN_PROFILE } from "@zcode/shared";
 import type {
   SessionGoal,
   MessageId,
@@ -321,7 +322,7 @@ describe("session fork history", () => {
     expect(committedBundle!.messages.at(-1)?.info.source).toBe("selection_side_chat");
     expect(JSON.stringify(committedBundle!.messages)).not.toContain("session_fork");
 
-    // 直接恢复 producer 的原子 bundle，避免手写 metadata fixture 掩盖 fork 漏写字段。
+    // Restore the producer's atomic bundle directly; a hand-written metadata fixture could hide fields fork forgot to write.
     const persisted = JSON.parse(JSON.stringify(committedBundle!.messages)) as MessageWithParts[];
     const boundary = persisted.at(-1)!;
     expect(boundary.parts[0]).toMatchObject({
@@ -555,7 +556,7 @@ describe("session fork history", () => {
     expect(notice.info.parentID).toBe(identities.notice.hiddenMessageId);
     expect(timeline.anchorMessageId).toBe(identities.messageIds.get(assistant.info.id));
     expect(timeline.anchorTurnId).toBe(identities.notice.turnId);
-    // parent target 只允许保留在 forkOrigin/session_fork 的来源事实；所有 child-local 引用必须闭合。
+    // The parent target may survive only in the forkOrigin/session_fork provenance fact; all child-local references must be closed.
     const childLocalRefs = {
       hiddenId: hidden.info.id,
       hiddenPartId: hidden.parts[0]?.id,
@@ -736,7 +737,7 @@ describe("session fork history", () => {
       providerId: "glm",
       options: { reasoningLevel: "high" },
     };
-    // 停止后写的中断标记：只记 provider/model，不带 options。
+    // Interrupt marker written after stop: records provider/model only, no options.
     const marker = buildRuntimeReminderMessage(
       {
         config: { agentName: "zcode-agent" },
@@ -812,7 +813,7 @@ describe("session fork history", () => {
       targetTranscriptTurnId: "turn-runtime",
     });
 
-    // 取 fork 点之前最后一条对话消息（assistant）的选型，而不是中断标记或 runtime 当前值。
+    // Take the selection of the last conversation message (assistant) before the fork point, not the interrupt marker or the runtime's current value.
     expect(
       committedBundle!.entries.find((entry) => entry.type === SESSION_ENTRY_MODEL_SELECTION)?.data,
     ).toEqual({ modelId: "glm-4-air", providerId: "glm", options: { reasoningLevel: "max" } });
@@ -941,7 +942,7 @@ describe("session fork history", () => {
       sessionId: "sess_atomic_stable_child",
     });
 
-    // 从真实 producer bundle 恢复，防止 notice 缺少 part metadata 后退化为普通 user 文本。
+    // Restore from the real producer bundle so a notice missing part metadata cannot degrade into plain user text unnoticed.
     const persisted = JSON.parse(JSON.stringify(committedBundle!.messages)) as MessageWithParts[];
     const boundary = persisted.at(-2)!;
     expect(boundary.info.semantics).toMatchObject({
@@ -1206,7 +1207,7 @@ describe("session fork history", () => {
       2,
     );
     if (user.info.role !== "user" || assistant.info.role !== "assistant") return;
-    // 加速轮的 user/assistant 按 highspeed-card-spec §5 记录本轮真实执行模型（单轮执行事实）。
+    // The accelerated round's user/assistant record the round's real execution model per highspeed-card-spec §5 (one-shot execution fact).
     user.info.modelSelection = {
       modelId: "glm-4.6" as never,
       providerId: HIGHSPEED_PROVIDER_IDS.zai as never,
@@ -1231,7 +1232,7 @@ describe("session fork history", () => {
       appendEvent: async () => undefined,
       config: { agentName: "zcode-agent", mode: "build" },
       createEvent: (_type: unknown, payload: Record<string, unknown>) => ({ payload }),
-      // 加速是 `selectionScope=execution`，从不改写常驻 Selection：它就是用户的原模型。
+      // Acceleration is `selectionScope=execution` and never rewrites the resident Selection: that is the user's original model.
       getSessionModelSelection: () => ({
         modelId: "glm-4-air",
         providerId: "glm",
@@ -1255,7 +1256,7 @@ describe("session fork history", () => {
       workspaceRoot: "/workspace",
     };
 
-    // 不带显式选型（回落历史/常驻）与调用方显式传入加速选型，child 结果必须一致。
+    // Without an explicit selection (falling back to history/resident) and with the caller explicitly passing the accelerated selection, the child result must be identical.
     const explicitCases: (ModelSelection | undefined)[] = [
       undefined,
       { modelId: "glm-4.6" as never, providerId: HIGHSPEED_PROVIDER_IDS.zai as never },
@@ -1275,7 +1276,7 @@ describe("session fork history", () => {
         },
       });
 
-      // child 常驻在加速 Provider 上会让用户看到「原模型没带过来」，首轮还会 ModelRequestAuthMissing。
+      // A child resident on the accelerated provider would show the user "the original model did not carry over", and the first round would also hit ModelRequestAuthMissing.
       expect(
         committedBundle!.entries.find((entry) => entry.type === SESSION_ENTRY_MODEL_SELECTION),
       ).toMatchObject({
@@ -1388,7 +1389,7 @@ describe("session fork history", () => {
         strictLocalReferences: true,
       },
     );
-    // 旧版本 fork 原样复制 metadata；映射不到的声明只影响公告位置，不能阻断 fork。
+    // Old forks copied metadata as-is; an unmappable declaration only shifts announcement position and must not block the fork.
     expect(cloned).toMatchObject({
       metadata: { compactLeadingMessageIds: ["msg_child_announcement"] },
     });
@@ -1715,6 +1716,40 @@ describe("session fork history", () => {
     });
   });
 
+  it.each([
+    { label: "incognito parent", incognito: { ...INCOGNITO_LOCKDOWN_PROFILE, hooks: true } },
+    { label: "normal parent", incognito: undefined },
+  ])("fork child of an $label copies the parent profile", async ({ incognito }) => {
+    const createdSessions: Array<{ incognito?: unknown }> = [];
+    const runtime = {
+      rootTraceContext: { traceId: "trace_fork_incognito" },
+      sessionId: SESSION_ID,
+      sessionStore: {
+        createSession: async (input: { incognito?: unknown }) => {
+          createdSessions.push(input);
+        },
+      },
+    };
+    const parentSession = {
+      directory: "/workspace",
+      id: SESSION_ID,
+      projectID: "project_fork_incognito",
+      slug: "parent-incognito",
+      taskType: "interactive",
+      time: { created: 1, updated: 1 },
+      title: "incognito parent",
+      version: "test",
+      ...(incognito ? { incognito } : {}),
+    } as SessionInfo;
+
+    await createForkedSession(runtime as never, {
+      forkedSessionId: "sess_child_incognito" as SessionId,
+      parentSession,
+    });
+
+    expect(createdSessions[0]?.incognito).toEqual(incognito);
+  });
+
   it("stable fork child 与 sourceCommandId/target metadata 通过原子 store 能力一起创建", async () => {
     const atomicCreates: Array<{
       input: { id: SessionId };
@@ -1739,7 +1774,7 @@ describe("session fork history", () => {
           metadata: StableConversationForkChildMetadata,
         ) {
           atomicCreates.push({ input, metadata });
-          // 原子 store 发现同 command fact 时会返回第一次创建的 child。
+          // When the atomic store sees the same command fact, it returns the child from the first creation.
           return { id: "sess_existing_child" as SessionId };
         },
       },
@@ -2315,7 +2350,7 @@ describe("session fork history", () => {
       goalVerificationEntry("entry_before", "msg_checkpoint_1", 1, true),
       goalVerificationEntry("entry_after", "msg_checkpoint_2", 2, false),
     ];
-    // helper 默认 target_goal_1；fork 点快照测试需要两个 entry 都属于显式 target。
+    // The helper defaults to target_goal_1; the fork-point snapshot test needs both entries under an explicit target.
     for (const entry of entries) {
       const data = entry.data as { payload: Record<string, unknown> };
       data.payload.targetId = "target_at_fork";

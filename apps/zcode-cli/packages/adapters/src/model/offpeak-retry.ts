@@ -1,17 +1,19 @@
-/* off-peak 排队协议只对显式声明 off-peak-queue 的请求生效。
-   429/3105 等待不消耗普通重试预算；3102 过号、3106 运行超时均携带过期标记，
-   由 Host 结束本次任务，不自动补号。其他 provider 不采用这些业务码语义。 */
+/* The off-peak queueing protocol applies only to requests that explicitly declare off-peak-queue.
+   429/3105 waits do not consume the normal retry budget; 3102 missed-slot and 3106 run timeout
+   both carry the expiry marker — the Host ends this task and does not reissue a ticket
+   automatically. Other providers do not use these business-code semantics. */
 import { isOffPeakTicketExpiredCode } from "@zcode/shared";
 import type { ClassifiedModelFailure } from "./failure-classifier.js";
 import { isProviderBusinessError } from "./model-execution.js";
 
 /**
- * ⚠ 与 desktop 侧 @zcode/shared/src/off-peak-types.ts 的同名常量跨包同值（wire 契约）：
- * providerId 随 per-turn runtimeModel 注入，错误标记随 task 终态错误文本回传，改动须两侧同步。
+ * ⚠ The same-named constants in desktop's @zcode/shared/src/off-peak-types.ts must have identical
+ * values across packages (wire contract): providerId is injected through per-turn runtimeModel, and
+ * the error marker is returned in the task's terminal error text. Changes must be synchronized on both sides.
  */
 export const OFF_PEAK_TICKET_EXPIRED_MARKER = "off-peak-ticket-expired";
 
-/** 单次排队等待钳制（D24 规则 2）：min(Retry-After, 5min)；无 Retry-After 时保守 60s 探测。 */
+/** Clamp a single queued wait (D24 rule 2): min(Retry-After, 5min); probe conservatively after 60s when Retry-After is absent. */
 export const OFF_PEAK_QUEUE_WAIT_CAP_MS = 5 * 60_000;
 export const OFF_PEAK_QUEUE_WAIT_DEFAULT_MS = 60_000;
 
@@ -20,8 +22,8 @@ export type OffPeakFailureDecision =
   | { kind: "ticketExpired" };
 
 /**
- * 判定 off-peak 特有失败语义；非 idle plan provider 一律返回 null（零影响）。
- * error 需传 unwrapRetryError 之后的原始错误（ProviderBusinessError 才能读到业务码）。
+ * Classify off-peak-specific failure semantics; always return null for providers outside the idle plan (no effect).
+ * Pass the original error after unwrapRetryError so ProviderBusinessError codes remain available.
  */
 export function resolveOffPeakFailureDecision(params: {
   offPeak: boolean;
@@ -32,11 +34,11 @@ export function resolveOffPeakFailureDecision(params: {
   const businessCode = isProviderBusinessError(params.error)
     ? params.error.providerCode
     : undefined;
-  // 3102/3106 按新契约区分；3001 仅保留旧网关兼容，不将新的 3104 无效票据归为过期。
+  // 3102/3106 are distinguished by the new contract; 3001 stays only for old-gateway compatibility — the new 3104 invalid ticket is not treated as expired.
   if (isOffPeakTicketExpiredCode(businessCode) || businessCode === "3001") {
     return { kind: "ticketExpired" };
   }
-  // 排队真实信号 = HTTP 429（3105 带 Retry-After）；无业务码的裸 429 同样按排队处理。
+  // The actual queue signal is HTTP 429 (3105 with Retry-After); a bare 429 without a business code also means queued.
   if (businessCode === "3105" || params.failure.statusCode === 429) {
     return {
       kind: "queued",

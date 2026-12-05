@@ -1,37 +1,44 @@
-# 二次确认弹窗
+# Confirm Dialog
 
-## 目标
+## Goal
 
-- 为 `packages/ui` 提供一个全局可复用的二次确认弹窗。
-- 先覆盖两个高风险操作：删除 task、移除 project。
+- Provide `packages/ui` with a globally reusable confirm dialog.
+- It first covers two high-risk operations: deleting a task and removing a project.
 
-## 实现
+## Implementation
 
-- `packages/ui/src/store/confirmDialogStore.ts` 用 Zustand 管理单例确认请求，调用侧通过 Promise 等待结果。
-- `packages/ui/src/ConfirmDialog.tsx` 负责渲染弹窗，布局和按钮区对齐 `z-work` 的确认弹窗样式。
-- `packages/ui/src/Root.tsx` 在根节点挂载 `ConfirmDialogHost`，保证 desktop、web、本地、remote 都走同一套 UI 逻辑。
+- `packages/ui/src/store/confirmDialogStore.ts` manages a singleton confirmation request with Zustand; callers wait for the result through a Promise.
+- `packages/ui/src/ConfirmDialog.tsx` renders the dialog, with layout and button area aligned to the `z-work` confirm dialog style.
+- `packages/ui/src/Root.tsx` mounts `ConfirmDialogHost` at the root, so desktop, web, local and remote all use the same UI logic.
 
-## 接入点
+## Integration points
 
-- `packages/ui/src/TaskList.tsx` 删除 task 前先弹确认框。
-- `packages/ui/src/WorkspaceSidebar.tsx` 移除 project 前先弹确认框。
+- `packages/ui/src/TaskList.tsx` shows the confirmation before deleting a task.
+- `packages/ui/src/WorkspaceSidebar.tsx` shows the confirmation before removing a project.
 
-## 更新确认的窄窗口布局（2026-11-19）
+## Update confirmation in a narrow window (2026-11-19)
 
-- 更新重启确认声明 `presentation: "update-confirmation"`，仅影响这个请求，不改变其他确认弹窗。
-- 独立更新窗口宽度为 512px，不能用 viewport 的 `sm` 断点把桌面操作区变成全宽纵向按钮。
-- 更新确认标题用 `text-ui-base font-medium`，说明用 `text-ui-sm text-foreground-subtle`，正文自然换行。
-- 按钮按内容宽度横排靠右，空间不足时自然换行；使用共享 Button 的 `lg`（32px）尺寸，隐藏 Enter/Esc 提示文字。
-- 表面使用 `bg-popover`，不额外拼接透明度；按钮保留现有主/次按钮主题令牌。
-- Enter 确认、Escape 取消、活动任务检查和确认后更新路径都不变。
-- 验收覆盖 512px、390px 和宽窗口、Zai Light/Dark、中英文；同时检查默认确认框不受影响。
+- The update restart confirmation declares `presentation: "update-confirmation"`. It affects only this request and
+  does not change other confirm dialogs.
+- The standalone update window is 512px wide. The viewport `sm` breakpoint must not turn the desktop action area
+  into full-width stacked buttons.
+- The update confirmation title uses `text-ui-base font-medium`, the description uses
+  `text-ui-sm text-foreground-subtle`, and the body wraps naturally.
+- Buttons sit in a row, right-aligned, at content width, and wrap when space runs out. They use the shared Button
+  `lg` size (32px) and hide the Enter/Esc hint text.
+- The surface uses `bg-popover` with no extra transparency. Buttons keep the existing primary and secondary theme
+  tokens.
+- Enter to confirm, Escape to cancel, the active-task check and the update-after-confirm path are unchanged.
+- Acceptance covers 512px, 390px and a wide window, Zai Light/Dark, Chinese and English, and checks that the
+  default confirm dialog is not affected.
 
-浏览器验收入口：`node --test packages/ui/test/browser/manual-review/pending/update-confirmation.test.mjs`。
-使用真实 `ConfirmDialogHost`、主题与国际化，共 12 组通过；检查按钮横排、32px 高度、16px 侧边距、
-文字层级、默认确认框不变及 Enter/Escape 结算。截图位于
-`packages/desktop/.e2e-artifacts/update-confirmation-browser/`。不调用真实更新安装，不代表原生窗口或安装链验收。
+Browser acceptance entry: `node --test packages/ui/test/browser/manual-review/pending/update-confirmation.test.mjs`.
+It uses the real `ConfirmDialogHost`, theme and i18n. 12 groups pass. They check the button row, the 32px height,
+the 16px side margin, the text hierarchy, that the default confirm dialog is unchanged, and Enter/Escape settling.
+Screenshots are in `packages/desktop/.e2e-artifacts/update-confirmation-browser/`. The real update install is not
+called, so this is not acceptance of the native window or the install chain.
 
-## 交互约束
+## Interaction constraints
 
-- `Esc` 取消，`Enter` 确认。
-- 关闭 project 只移除侧边栏项目，不影响磁盘文件。
+- `Esc` cancels, `Enter` confirms.
+- Closing a project only removes the sidebar entry and does not affect files on disk.

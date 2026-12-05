@@ -1,3 +1,5 @@
+import type { LspService } from "../lsp/service.js";
+import type { NestedInstructionTracker } from "../context/nested-instructions/tracker.js";
 import type { AgentRuntime } from "./agent-runtime.js";
 import type { McpSession } from "../mcp/runtime/session.js";
 import { PermissionService, ToolScheduler } from "./deps.js";
@@ -67,7 +69,7 @@ import type { AgentRuntimeHookMethods } from "./internal-hook-methods.js";
 import type { MemoryRecallState } from "../memory/recall/index.js";
 import type { ProjectMemoryRecallPrefetch } from "./helpers/project-memory-recall.js";
 import type { ProjectMemoryExtractionScheduler } from "./helpers/project-memory-extraction.js";
-import type { ProjectMemoryUpdate } from "./helpers/project-memory-dream.js";
+import type { BackgroundDreamRun, ProjectMemoryUpdate } from "./helpers/project-memory-dream.js";
 import type { RuntimeTelemetryFacade } from "../telemetry/runtime-telemetry.js";
 import type { WorkspaceHookRuntimeAdmissionPort } from "../hooks/workspace-hook-runtime-admission.js";
 
@@ -111,24 +113,29 @@ export interface AgentRuntimeInternal
   sessionModelSelection: ModelSelection | undefined;
   messageHistory: MessageHistory;
   readFileState: ReadFileStateMap;
+  nestedInstructionTracker: NestedInstructionTracker;
   cachedTools: ModelToolContract[] | null;
   /** 首次装配选定的会话工具运行位置；分支刷新复用它，不能回落到另一种实现。 */
   sessionControlKind?: "cli" | "app";
   /** 工作流工具面是否已注册（launch.md「On demand: activation」）；非 onDemand 会话出生即 true。 */
   dynamicWorkflowToolsActivated: boolean;
   dynamicWorkflowActivationSource?: DynamicWorkflowActivationSource;
-  /** 本会话用过的能力标签（session-features 模块是唯一写入方）；只增不减。 */
+  /** Language-server service handed in through deps; absent when code intelligence is not wired. */
+  lspService?: LspService;
+  /** Whether the LSP tool is currently registered (service present, enabled, and a server binary installed). */
+  lspToolAvailable: boolean;
+  /** Capability tags used by this session (the session-features module is the only writer); append-only. */
   sessionFeatures: Set<ModelRequestSessionFeature>;
-  /** session-features entry 写入队列的尾部；串行写，避免旧集合覆盖新集合。 */
+  /** Tail of the session-features entry write queue; writes are serial so an older set never overwrites a newer one. */
   sessionFeaturesWrite: Promise<void>;
   contextBuilder: ContextBuilder | null;
   contextInitialized: boolean;
   contextSourceSnapshot?: ContextSourceSnapshot;
-  // 新会话初始化时刚读过的 Git 尚未用于宣告；第一次判断后清除，恢复的会话不设。
+  // Git state just read during new-session init has not been announced yet; cleared after the first check, never set for restored sessions.
   sessionStartGitPrefetch?: boolean;
-  // 本 runtime 已确认不是 Git 仓库的目录；同一目录不再检查（目录里 git init 后由新 runtime 发现）。
+  // Directories this runtime confirmed are not Git repositories; not rechecked (a later git init is picked up by a new runtime).
   nonGitDirectories?: Set<string>;
-  // 从存储恢复的 runtime 还没有自己读过是否仓库；第一次环境公告读一次后清除。
+  // A runtime restored from storage has not checked for a repository itself yet; read once on the first environment announcement, then cleared.
   repositoryRecheckPending?: boolean;
   latestContextBuildResult?: ContextBuildResult;
   // 指令增量的 reason：未设置即 session_start；compaction 提交重读后改为 compaction，之后不再改回。
@@ -144,6 +151,8 @@ export interface AgentRuntimeInternal
   memoryExtractionScheduler?: ProjectMemoryExtractionScheduler;
   memoryDreamLastScanAtMs: number;
   pendingMemoryUpdate?: ProjectMemoryUpdate;
+  /** Live background /dream runs keyed by runtime-task id; the background stop dispatch aborts the controller. */
+  backgroundDreamRuns: Map<string, BackgroundDreamRun>;
   contextSourcePort?: ContextSourcePort;
   skillPort?: SkillPort;
   mcpPort?: McpPort;
@@ -231,6 +240,12 @@ export interface AgentRuntimeInternal
   pendingModelChangeTimeline?: PendingModelChangeTimeline;
   pendingWorktreeCreation?: import("@zcode/contracts").WorktreeCreationFact;
   sessionStartHookRan: boolean;
-  sessionTitleGenerationAttempted: boolean;
+  /** Title generation attempts that reached the model in this runtime (specs/session-title-polish.md §6). */
+  sessionTitleGenerationAttempts: number;
+  sessionTitleGenerationInFlight: boolean;
+  /** True once a generated/custom title is known; stops further attempts. */
+  sessionTitleGenerationSettled: boolean;
+  /** First title seed this runtime saw; a retry prefers it over the current message. */
+  sessionTitleSeed?: { input: string; messageID?: MessageId };
   agentTelemetry: RuntimeTelemetryFacade;
 }

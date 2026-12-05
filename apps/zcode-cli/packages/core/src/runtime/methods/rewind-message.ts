@@ -1,4 +1,4 @@
-/* eslint-disable max-lines -- rewind message primitive 与 cascade 封装共享 conversation/workspace 语义，避免拆分时误改原 /rewind 行为。 */
+/* eslint-disable max-lines -- The rewind message primitive and cascade wrapper share conversation/workspace semantics; keeping them together avoids changing existing /rewind behavior during a split. */
 import {
   RewindScope,
   RewindStrategy,
@@ -308,9 +308,9 @@ async function rewindWorkspaceToCheckpoints(
   const restoredFiles: WorkspaceRewindRestoredFile[] = [];
   for (const { artifact } of artifacts) {
     throwIfTurnAborted(options.abortSignal);
-    // cascade 是 UI 消息级撤销的外置高阶接口。一个消息级撤销可能跨过多个
-    // 文件变更 checkpoint。先完整读取全部 artifact，再按创建顺序倒序写文件；这样
-    // artifact 缺失/损坏这类可预见失败不会发生在 workspace 已经半回退之后。
+    // Cascade is the external high-level interface for UI message-level undo. One message-level undo may span multiple
+    // file-change checkpoints. Read all artifacts first, then write files in reverse creation order so predictable failures
+    // such as missing/corrupt artifacts do not occur after the workspace has already been partially rolled back.
     restoredFiles.push(
       ...(await this.restoreWorkspaceCheckpointArtifact(
         artifact,
@@ -384,8 +384,8 @@ async function readWorkspaceCheckpointArtifact(
 }
 type ConversationRewindPlan =
   | {
-      // ConversationRewindResult.evaluation 是对外结果的可选字段，
-      // 但 available plan 已经完成 active-chain 校验，后续落事件必须有 evaluation。
+      // ConversationRewindResult.evaluation is optional in the public result,
+      // but the available plan has already passed active-chain validation, so subsequent events must include evaluation.
       evaluation: NonNullable<ConversationRewindResult["evaluation"]>;
       branchCutAfterMessageId: MessageId;
       branchGeneration: number;
@@ -415,8 +415,8 @@ export async function rewindConversationToMessage(
 ): Promise<ConversationRewindResult> {
   const plan = await buildConversationRewindPlan.call(this, {
     targetMessageId: options.targetMessageId,
-    // 仅纯 conversation scope 开启 assistant 锚点回溯（v4 edit/retry 路径）；
-    // both/cascade 的显式流保持严格目标校验。
+    // Enable assistant-anchor resolution only for pure conversation scope (the v4 edit/retry path);
+    // explicit both/cascade flows retain strict target validation.
     remapAssistantAnchor: options.scope === undefined || options.scope === RewindScope.Conversation,
   });
   if (plan.kind === "unavailable") {
@@ -444,9 +444,9 @@ async function buildConversationRewindPlan(
   options: {
     targetMessageId: MessageId;
     /**
-     * assistant 锚点回溯映射开关：仅纯 conversation scope（v4 editUserQuery/retryTurn
-     * 的 `/rewind conversation <assistantMessageId>`）开启；cascade/both 的显式 TUI
-     * 流保持严格 user prompt 目标校验（precheck reject，不隐式扩大回滚范围）。
+     * Enable assistant-anchor mapping only for pure conversation scope (`/rewind conversation <assistantMessageId>`
+     * in v4 editUserQuery/retryTurn); explicit cascade/both TUI flows retain strict user-prompt target validation
+     * (reject at precheck, without implicitly expanding the rollback scope).
      */
     remapAssistantAnchor?: boolean;
   },
@@ -464,8 +464,8 @@ async function buildConversationRewindPlan(
   const persistedMessages = await this.sessionStore.messages({
     sessionID: this.sessionId,
   });
-  // rewind target 可以位于当前 compact boundary 之前。定位 edit target 时只能
-  // 应用 append-only branch cut，compact scope 只用于 provider history，不能提前隐藏 target。
+  // A rewind target may precede the current compact boundary. When locating an edit target,
+  // apply only the append-only branch cut; compact scope applies only to provider history and must not hide the target early.
   const activeMessages = selectActiveConversationBranch(persistedMessages, {
     branchCutAfterMessageId: session?.revert?.branchCutAfterMessageID,
     rewindCreatedMessageId: session?.revert?.createdMessageID,
@@ -475,9 +475,9 @@ async function buildConversationRewindPlan(
   const requestedIndex = activeMessages.findIndex(
     (message) => message.info.id === options.targetMessageId,
   );
-  // v4 editUserQuery/retryTurn 使用同一 turn 的 assistant messageId 作为 rewind 锚点，
-  // 因为 user 行没有稳定的 messageId。将该锚点回溯到所属 turn 的 user prompt，
-  // 让持久消息与运行时历史都从该 prompt 开始截断，避免编辑重跑或冷恢复时带回旧分支。
+  // v4 editUserQuery/retryTurn use an assistant messageId from the same turn as the rewind anchor
+  // because user rows have no stable messageId. Resolve that anchor back to the turn's user prompt,
+  // truncating persisted messages and runtime history from that prompt so edits/retries or cold recovery do not restore the old branch.
   let targetIndex = requestedIndex;
   if (
     options.remapAssistantAnchor === true &&
@@ -516,7 +516,7 @@ async function buildConversationRewindPlan(
 
   const targetMessage = activeMessages[targetIndex]!;
   if (!isRewindableUserPrompt(targetMessage)) {
-    // 严格路径（remapAssistantAnchor 未开启）：非 user prompt 目标维持 precheck reject。
+    // Strict path (remapAssistantAnchor disabled): continue rejecting non-user-prompt targets at precheck.
     return {
       evaluation,
       kind: "unavailable",
@@ -570,8 +570,8 @@ async function applyConversationRewindPlan(
   await this.sessionStore!.setRevert({
     sessionID: this.sessionId,
     revert: {
-      // 只保存 target/created 无法在连续编辑或重启后还原旧 rewind 前缀。
-      // keptMessageIDs 保存的是本次 rewind 前 active branch 的保留前缀，避免旧分支重新浮出。
+      // Saving only target/created cannot restore the previous rewind prefix after consecutive edits or a restart.
+      // keptMessageIDs stores the retained prefix of the active branch before this rewind, preventing an old branch from resurfacing.
       keptMessageIDs: keptMessages.map((message) => message.info.id as MessageId),
       branchCutAfterMessageID: branchCutAfterMessageId,
       branchGeneration,
@@ -649,7 +649,7 @@ async function cancelRemovedBranchBackgroundTasks(
       traceContext: options.traceContext,
     });
     if (!result.ok) {
-      // fail closed：无法确认旧分支后台工作已停时，不提交 branch cut，也不碰 workspace。
+      // Fail closed: if we cannot confirm background work on the old branch has stopped, do not commit the branch cut or touch the workspace.
       throw new Error(`rewind background task cancellation failed: ${task.taskId}`);
     }
   }
@@ -666,8 +666,8 @@ async function finishUnavailableConversationRewind(
     traceContext: TraceContext;
   },
 ): Promise<ConversationRewindResult> {
-  // 失败/冲突不是一次已经提交的 branch cut，不能伪造 RewindTriggered。
-  // 否则 live projection 会裁 UI，而 store/provider history 仍保留旧分支。
+  // Failure/conflict is not a committed branch cut; do not fabricate RewindTriggered.
+  // Otherwise the live projection would trim the UI while the store/provider history retained the old branch.
   return {
     evaluation: options.evaluation,
     keptMessageCount: 0,
@@ -694,7 +694,7 @@ async function rebuildConversationDerivedState(
     rewindTargetMessageId: options.targetMessageId,
   };
 
-  // branch 重建，避免 compact/microcompact/read cache 或 provider usage 泄漏旧分支。
+  // Rebuild the branch to prevent compact/microcompact/read cache or provider usage from leaking the old branch.
   this.messageHistory.reset();
   await hydrateMessageHistoryFromSession({
     artifactStore: this.artifactStore,
@@ -705,7 +705,7 @@ async function rebuildConversationDerivedState(
   await hydrateReadFileStateFromSession({
     messages: options.persistedMessages,
     readFileState: this.readFileState,
-    // rewind 不重新加载 context：保留会话开始写入的 MEMORY.md 记录。
+    // rewind does not reload context: keep the MEMORY.md record written at session start.
     retainContextSeeds: true,
     workingDirectory: this.workingDirectory,
     workspaceRoot: this.workspaceRoot,
@@ -741,8 +741,9 @@ async function rebuildConversationDerivedState(
   this.autoCompactConsecutiveFailures = 0;
 }
 
-// 修复原因：隐藏提醒写在用户输入与 assistant 之间。assistant 锚点回溯停在它上面，旧输入留在历史里；
-// turnNumber 也把它算成一轮，冷恢复比 live 大。它不是对话消息，两处都跳过。
+// Root cause: hidden reminders sit between the user input and the assistant. Assistant-anchor
+// rewind stopped on them, leaving the old input in history; turnNumber also counted them as a
+// turn, making cold recovery larger than live. They are not conversation messages — skip them in both places.
 function isRewindableUserPrompt(message: MessageWithParts): boolean {
   return message.info.role === "user" && !message.info.summary && !isHiddenReminderMessage(message);
 }

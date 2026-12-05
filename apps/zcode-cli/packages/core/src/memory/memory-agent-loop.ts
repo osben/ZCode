@@ -1,8 +1,11 @@
+import { assertNotExternalAgentModel } from "@zcode/contracts";
 import { isAbsolute } from "node:path";
 
 import type {
   ExecutionShellSelection,
   ModelInputMessage,
+  ModelUsage,
+  ModelResult,
   Model,
   ModelRequest,
   ModelToolCall,
@@ -27,12 +30,29 @@ import {
 import { isRuntimeReadOnlyBashCommand } from "../tool/handlers/bash-semantics.js";
 import type { ToolRegistry } from "../tool/registry.js";
 import type { ExecutableToolCall, ToolExecutionResult } from "../tool/types.js";
-import { resolveContainedMemoryFilePath, resolveSafeMemoryFilePath } from "./memory-file-path.js";
+import {
+  isDreamJournalRelativePath,
+  memoryFileRelativePath,
+  resolveContainedMemoryFilePath,
+  resolveSafeMemoryFilePath,
+} from "./memory-file-path.js";
 import { auxiliaryModelOptions } from "../model/auxiliary-model-options.js";
 
 export type MemoryAgentModelRequest = ModelRequest;
 
-/** 渲染器给出的一轮请求：消息、工具目录与 ToolSearch 开关。 */
+/** Per provider request timing + usage captured for callers that record usage facts (manual Dream). */
+export interface MemoryAgentLoopRequestUsage {
+  index: number;
+  completedAt: number;
+  durationMs: number;
+  startedAt: number;
+  status: "completed" | "error" | "cancelled";
+  result?: ModelResult;
+  error?: unknown;
+  usage?: ModelUsage;
+}
+
+/** One request produced by the renderer: messages, the tool catalog, and the ToolSearch switch. */
 export interface MemoryAgentRenderedRequest {
   messages: ModelInputMessage[];
   tools: ModelToolContract[];
@@ -41,6 +61,7 @@ export interface MemoryAgentRenderedRequest {
 
 export interface MemoryAgentLoopResult {
   entries: RuntimeMessageEntry[];
+  requests: MemoryAgentLoopRequestUsage[];
   turns: number;
 }
 
@@ -63,24 +84,26 @@ const MEMORY_AGENT_READ_ONLY_TOOLS = new Set(["Read", "Grep", "Glob"]);
 const MEMORY_AGENT_MISSING_RESULT = "Tool call returned no result";
 
 /**
- * Memory Agent（Extraction、Dream）的循环。与 Main 共用单步内核，不另写"工具结果 → 下一次请求"：
- * 每轮用 Main 的渲染器从 entries 生成请求；通过 Memory 策略的 call 按 Main 的调度执行；
- * 一批结果用 Main 结算的同一个函数变成 entries（tool result + 批次附件）。见 memory/README.md。
+ * Memory Agent loop (Extraction, Dream). It shares Main's single-step kernel instead of a separate "tool result -> next request" path:
+ * each turn renders the request from entries with Main's renderer; calls that pass the Memory policy run through Main's scheduler;
+ * a result batch becomes entries (tool results + batch attachments) via the same function Main uses to settle. See memory/README.md.
  */
 export async function runMemoryAgentLoop(input: {
   abortSignal?: AbortSignal;
-  /** executeToolCalls 执行 Bash 用的 shell，必须与执行方是同一份。 */
+  onRequestStart?: (index: number) => void;
+  onRequestSettled?: (request: MemoryAgentLoopRequestUsage) => Promise<void>;
+  /** The shell executeToolCalls uses to run Bash; it must be the same one the executor uses. */
   bashShellSelection: ExecutionShellSelection | undefined;
-  /** 初始 entries：Main 的 provider entries 加 prompt。 */
+  /** Initial entries: Main's provider entries plus the prompt. */
   entries: readonly RuntimeMessageEntry[];
-  /** Main 的渲染器：每轮从全部 entries 生成请求。 */
+  /** Main's renderer: builds each request from all entries. */
   renderRequest: (entries: readonly RuntimeMessageEntry[]) => MemoryAgentRenderedRequest;
-  /** Main 的调度与执行；只收到通过 Memory 策略的 call。 */
+  /** Main's scheduling and execution; receives only calls that pass the Memory policy. */
   executeToolCalls: (
     toolCalls: ExecutableToolCall[],
     options: { abortSignal?: AbortSignal },
   ) => Promise<ToolExecutionResult[]>;
-  /** 结算读取工具声明的批次提示。 */
+  /** Settlement reads the batch hints declared by tools. */
   registry: Pick<ToolRegistry, "get">;
   maxTurns: number;
   model: Model;
@@ -89,13 +112,14 @@ export async function runMemoryAgentLoop(input: {
   workspaceRoot: string;
 }): Promise<MemoryAgentLoopResult> {
   const entries = [...input.entries];
+  const requests: MemoryAgentLoopRequestUsage[] = [];
   let turns = 0;
 
   for (; turns < input.maxTurns; turns += 1) {
     input.abortSignal?.throwIfAborted();
     const rendered = input.renderRequest(entries);
-    // 只在 Memory 初始快照投影会漏掉 Read 等工具后续产生的媒体；每一次
-    // provider 请求都必须执行同一套 capability + budget 策略。
+    // Projecting only the initial Memory snapshot would miss media produced later by tools such as Read; every
+    // provider request must apply the same capability + budget policy.
     const mediaProjection = projectMessagesForModelMediaPolicy(
       rendered.messages,
       input.model.properties.inputFormat,
@@ -104,11 +128,40 @@ export async function runMemoryAgentLoop(input: {
       abortSignal: input.abortSignal,
       messages: mediaProjection.messages,
       options: auxiliaryModelOptions(input.model),
-      // Memory agent 的 provider request 必须保留 Main 的真实工具目录；执行权限只在 tool-use 边界收窄。
+      // The Memory agent's provider request must preserve Main's real tool catalog; execution permissions are narrowed only at the tool-use boundary.
       tools: rendered.tools,
       toolSearchEnabled: rendered.toolSearchEnabled,
     };
-    const response = await input.model.generateText(request);
+    input.onRequestStart?.(turns);
+    const startedAt = Date.now();
+    let response: ModelResult;
+    try {
+      response = await assertNotExternalAgentModel(input.model, "memory agent").generateText(request);
+    } catch (error) {
+      const completedAt = Date.now();
+      await input.onRequestSettled?.({
+        index: turns,
+        startedAt,
+        completedAt,
+        durationMs: completedAt - startedAt,
+        status: input.abortSignal?.aborted ? "cancelled" : "error",
+        error,
+      });
+      throw error;
+    }
+    const completedAt = Date.now();
+    const observation: MemoryAgentLoopRequestUsage = {
+      index: turns,
+      startedAt,
+      completedAt,
+      durationMs: completedAt - startedAt,
+      status: "completed",
+      result: response,
+      usage: response.usage,
+    };
+    requests.push(observation);
+    // Persist before abort checks and tools: a later failure must not erase paid requests.
+    await input.onRequestSettled?.(observation);
     input.abortSignal?.throwIfAborted();
 
     const toolCalls = response.toolCalls ?? [];
@@ -143,8 +196,8 @@ export async function runMemoryAgentLoop(input: {
     const executedById = new Map(
       batch.toolResults.map((entry) => [entry.message.toolCallId, entry] as const),
     );
-    // tool result 按 call 的声明顺序；被拒绝的 call 不进入调度，原位写拒绝结果。
-    // 每个 tool_use 都要有 tool_result，否则下一次请求被 provider 拒绝；执行方没给结果时补错误结果。
+    // Tool results follow the calls' declared order; denied calls are not scheduled and get their rejection result in place.
+    // Every tool_use needs a tool_result or the provider rejects the next request; fill in an error result when the executor returns none.
     for (const toolCall of toolCalls) {
       const deniedReason = deniedReasons.get(toolCall.id);
       entries.push(
@@ -162,15 +215,15 @@ export async function runMemoryAgentLoop(input: {
     entries.push(...batch.attachments);
   }
 
-  return { entries, turns };
+  return { entries, requests, turns };
 }
 
 export function evaluateMemoryAgentToolPolicy(
   input: MemoryAgentToolPolicyInput,
 ): MemoryAgentToolPolicyDecision {
   const contract = input.tools.find((tool) => tool.name === input.toolCall.name);
-  // catalog miss 被合并进 Memory 权限拒绝会让未注册工具没有先走
-  // No such tool 错误处理。此分支只闭合原 call id，不进入工具执行面。
+  // If a catalog miss is merged into a Memory permission rejection, an unregistered tool will not first receive
+  // the "No such tool" handling. This branch only closes the original call ID and does not enter tool execution.
   if (!contract) return denyUnavailableMemoryAgentTool(input.toolCall.name);
 
   if (
@@ -266,7 +319,11 @@ function isContainedMarkdownBashRemoval(
     }
     if (/[*?[]/u.test(argument)) return false;
     if (!isAbsolute(argument) || !argument.endsWith(".md")) return false;
-    if (resolveContainedPath(argument, input) === undefined) return false;
+    const resolved = resolveContainedPath(argument, input);
+    if (resolved === undefined) return false;
+    // Dream snapshots are runtime-owned; removing one would leave the journal pointing at nothing.
+    const relativePath = memoryFileRelativePath(input.rootDir, resolved);
+    if (relativePath === undefined || isDreamJournalRelativePath(relativePath)) return false;
     pathCount += 1;
   }
   return pathCount > 0;
@@ -294,7 +351,7 @@ function stringProperty(value: unknown, property: string): string | undefined {
   return typeof propertyValue === "string" ? propertyValue : undefined;
 }
 
-// 拒绝结果会进入下一轮 provider request，需按基线区分 Bash 与其他工具的固定文案。
+// Rejection results enter the next provider request; follow the baseline by using different fixed messages for Bash and other tools.
 function denyMemoryAgentBash(rootDir: string): MemoryAgentToolPolicyDecision {
   return {
     allowed: false,

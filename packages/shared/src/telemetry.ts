@@ -65,7 +65,7 @@ export const PLUGIN_TELEMETRY_EVENTS = [
   "plugin_runtime_error",
 ] as const;
 
-/** 只清洗上报副本；拒绝任意配置/URL/路径和自由错误文本。 */
+/** Sanitizes the reported copy only; rejects arbitrary config/URL/path and free-form error text. */
 export function sanitizePluginTelemetryDetail(
   detail: Readonly<Record<string, string>>,
 ): Record<string, string> {
@@ -83,7 +83,7 @@ export function sanitizePluginTelemetryDetail(
   );
 }
 
-/** 手机只转发发现行为；管理结果由同一个 Desktop Host 产生。 */
+/** Mobile only reports discovery behavior; management results come from the same Desktop Host. */
 export const mobilePluginDiscoveryTelemetrySchema = z
   .object({
     elementName: z.literal("plugin_discovery"),
@@ -125,7 +125,7 @@ export function normalizeTelemetryUiMode(value: unknown): TelemetryUiMode {
 }
 
 export interface TelemetryRendererContext {
-  /** UI 当前界面模式；旧 renderer 缺失时由上报边界归为 unknown。 */
+  /** Current UI surface mode; the reporting boundary maps it to unknown when an older renderer omits it. */
   uiMode?: TelemetryUiMode;
   clientTimezone: string;
   clientLanguage: string;
@@ -154,7 +154,7 @@ export interface ArmsCustomEventPayload {
   properties?: Record<string, string | number | boolean | undefined>;
 }
 
-/** desktop main 实际传给 armsRum.sendCustom 的最终参数。 */
+/** Final arguments actually passed by desktop main to armsRum.sendCustom. */
 export interface FinalArmsCustomEventPayload {
   name: string;
   type: "custom";
@@ -163,7 +163,7 @@ export interface FinalArmsCustomEventPayload {
   properties: Record<string, string>;
 }
 
-/** 仅 E2E test bridge 可读取的 main-process 内存记录。 */
+/** Main-process in-memory record readable only by the E2E test bridge. */
 export interface FinalArmsCustomEventE2EEntry {
   sequence: number;
   recordedAt: number;
@@ -171,13 +171,13 @@ export interface FinalArmsCustomEventE2EEntry {
 }
 
 export interface ConfigureFinalArmsCustomEventE2ERequest {
-  /** 命中后仍进入 ring，但不调用真实 armsRum.sendCustom。 */
+  /** Still enters the ring when matched, but does not call the real armsRum.sendCustom. */
   suppressedEventNames: string[];
 }
 
 /**
- * URL 配置进入业务埋点前只允许提取 hostname。
- * 无效值和非 HTTP(S) 协议返回空串，避免误把完整 URL、userinfo 或任意文本带入 payload。
+ * Before URL configuration enters product telemetry, extract only the hostname.
+ * Invalid values and non-HTTP(S) schemes return an empty string, preventing full URLs, userinfo, or arbitrary text from entering the payload.
  */
 export function resolveSafeTelemetryHostname(value: string | null | undefined): string {
   const normalized = value?.trim();
@@ -191,7 +191,7 @@ export function resolveSafeTelemetryHostname(value: string | null | undefined): 
   }
 }
 
-/** 错误原文可能带任意格式密钥；整体丢弃，不用正则猜测秘密边界。 */
+/** Raw errors may contain secrets in arbitrary formats; discard them entirely rather than guessing secret boundaries with regex. */
 export function sanitizeTelemetryErrorMessage(value: string | null | undefined): string {
   return value ? "[redacted]" : "";
 }
@@ -200,8 +200,8 @@ const MAX_TELEMETRY_SKILL_NAME_LENGTH = 64;
 const TELEMETRY_SKILL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u;
 
 /**
- * 只用于已解析的 Skill 名称，不能据此信任模型请求参数。
- * 不 trim 或截断，以免把敏感文本残片变成看似合法的标识；出网时再次检查同一规则。
+ * Only for already-resolved skill names; do not trust model request parameters based on this.
+ * No trimming or truncation, so fragments of sensitive text cannot become seemingly valid identifiers; the same rule is checked again on egress.
  */
 export function sanitizeTelemetrySkillName(value: unknown): string {
   if (
@@ -290,14 +290,14 @@ export function sanitizeToolErrorCode(value: string): string {
 function sanitizeLoginHostname(value: string): string {
   const hostname = resolveSafeTelemetryHostname(value);
   if (hostname) return hostname;
-  // UI 已取过 hostname 时 Core 仍需幂等；只接受精确 hostname，不放行无协议的路径或凭据。
+  // Core must remain idempotent even when the UI has already extracted the hostname; accept only an exact hostname, not protocol-less paths or credentials.
   const normalized = value.trim().toLowerCase();
   return normalized && resolveSafeTelemetryHostname(`https://${normalized}`) === normalized
     ? normalized
     : "";
 }
 
-/** 只清洗上报副本；业务错误、授权地址和调用方持有的 detail 不得被修改。 */
+/** Sanitize only the reporting copy; do not modify business errors, authorization URLs, or caller-owned details. */
 export function sanitizeTelemetryEventDetail(
   elementName: string,
   detail: Readonly<Record<string, string>>,

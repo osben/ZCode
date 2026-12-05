@@ -200,23 +200,34 @@ async function waitForResumedSubagentStopped(
   childSessionId: string,
   timeout: number,
 ): Promise<void> {
-  await browser.waitUntil(
-    async () => {
-      const [running, composerCounts] = await Promise.all([
-        readRunningSubagentControls(),
-        getV4ComposerBackgroundWorkCounts(),
-      ]);
-      return (
-        !running.some((item) => item.childSessionId === childSessionId) &&
-        composerCounts === null &&
-        (await $(
+  let observed = "";
+  try {
+    await browser.waitUntil(
+      async () => {
+        const [running, composerCounts] = await Promise.all([
+          readRunningSubagentControls(),
+          getV4ComposerBackgroundWorkCounts(),
+        ]);
+        const stoppedShown = await $(
           '[data-status-capsule-content="activity"] [data-activity-result="stopped"]',
-        ).isDisplayed())
-      );
-    },
-    {
-      timeout,
-      timeoutMsg: "点击 Stop 后 resumed subagent 的运行计数、停止结果或 running row 没有收口",
-    },
-  );
+        ).isDisplayed();
+        observed = JSON.stringify({
+          stillRunning: running.some((item) => item.childSessionId === childSessionId),
+          composerCounts,
+          stoppedShown,
+        });
+        return (
+          !running.some((item) => item.childSessionId === childSessionId) &&
+          composerCounts === null &&
+          stoppedShown
+        );
+      },
+      {
+        timeout,
+        timeoutMsg: "点击 Stop 后 resumed subagent 的运行计数、停止结果或 running row 没有收口",
+      },
+    );
+  } catch (error) {
+    throw new Error(`${(error as Error).message}; last observed ${observed}`, { cause: error });
+  }
 }

@@ -38,7 +38,7 @@ describe("LocalToolSearch 与 ToolSearch 共用不可展开卡片", () => {
   before(async function () {
     this.timeout(240_000);
     replay = await startConversationModelProviderReplayServer(CASE_NAME);
-    // 工作区 helper 通过 Escape 退出新 profile 引导，避免旧跳过按钮路径等待隐藏元素。
+    // The workspace helper exits new-profile onboarding via Escape, avoiding the old skip-button path that waited on a hidden element.
     await waitForWorkspaceApp(DEFAULT_WORKSPACE, 30_000);
     const providerId = "e2e-tool-discovery-card-provider";
     const providerName = "Tool discovery card E2E";
@@ -55,7 +55,7 @@ describe("LocalToolSearch 与 ToolSearch 共用不可展开卡片", () => {
       },
     });
     await prepareV4ConversationE2E({ skipProvider: true });
-    // 新草稿有独立模型偏好；在最终草稿上选模型，避免后续初始化重新采用默认模型。
+    // New drafts have their own model preference; select the model on the final draft so later initialization does not re-adopt the default model.
     await selectUpstreamProviderModelById(MODEL_ID, {
       includePlainModelFallback: false,
       providerId,
@@ -71,17 +71,19 @@ describe("LocalToolSearch 与 ToolSearch 共用不可展开卡片", () => {
     await replay?.stop();
   });
 
-  it("TS14-SUMMARY：空输入、单选、多选、关键词、无匹配及失败只显示摘要", async function () {
+  it("TS14-SUMMARY: empty input, single select, multi select, keyword, no match and failure show only the summary", async function () {
     this.timeout(180_000);
-    await sendV4Prompt("E2E_TOOL_DISCOVERY_CARD_SUMMARY 搜索工具并检查卡片，不执行目标工具。");
-    // fixture 先提交正文，越过原有可重试前奏缓冲，再观察真实工具占位并释放参数。
+    await sendV4Prompt(
+      "E2E_TOOL_DISCOVERY_CARD_SUMMARY searches tools and checks the card without running the target tool.",
+    );
+    // The fixture commits the body text first, getting past the original retryable preamble buffer; then observe the real tool placeholder and release the arguments.
     try {
-      await expectCard("card_single", /^(搜索工具|Search tools)$/u, "pending");
+      await expectCard("card_single", /^Search tools$/u, "pending");
     } finally {
       await releaseControlledReplay("tool-discovery-card-summary");
     }
     await waitForV4AssistantMessageContaining("E2E_TOOL_DISCOVERY_CARD_DONE");
-    await waitForV4Pane((pane) => !pane.canStop, "搜索轮次未结束", 30_000);
+    await waitForV4Pane((pane) => !pane.canStop, "search turn did not finish", 30_000);
     const toolNames = await getUpstreamRequestToolNames({
       includes: ["E2E_TOOL_DISCOVERY_CARD_SUMMARY"],
       excludes: ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
@@ -98,7 +100,7 @@ describe("LocalToolSearch 与 ToolSearch 共用不可展开卡片", () => {
     ] as const) {
       await expectCard(
         id,
-        new RegExp(`(?:搜索工具：|Search tools: )${query}`),
+        new RegExp(`(?:Search tools: )${query}`),
         id === "card_invalid" ? "failed" : "completed",
       );
       const result = await getLatestUpstreamToolResultByToolCallId(id);
@@ -115,6 +117,7 @@ describe("LocalToolSearch 与 ToolSearch 共用不可展开卡片", () => {
     for (const locale of ["zh-CN", "en-US"] as const) {
       for (const theme of ["zai-light", "zai-dark"] as const) {
         await setPresentation(locale, theme);
+        // The summary prefix is locale-specific; the zh-CN loop must match the zh-CN label.
         const label = locale === "zh-CN" ? "搜索工具：" : "Search tools: ";
         await expectCard(
           "card_multi",
@@ -126,15 +129,17 @@ describe("LocalToolSearch 与 ToolSearch 共用不可展开卡片", () => {
     }
   });
 
-  it("TS14-STOP：参数流式生成时停止，卡片不展示部分 JSON 或结果", async function () {
+  it("TS14-STOP: stop while arguments stream; the card shows no partial JSON or result", async function () {
     this.timeout(90_000);
-    await sendV4Prompt("E2E_TOOL_DISCOVERY_CARD_STOP 搜索工具，在参数未完成时停止。");
-    await expectCard("card_stopped", /搜索工具|Search tools/u, "pending");
+    await sendV4Prompt(
+      "E2E_TOOL_DISCOVERY_CARD_STOP searches tools and stops before the arguments finish.",
+    );
+    await expectCard("card_stopped", /Search tools/u, "pending");
     await clickV4Stop();
-    await waitForV4Pane((pane) => !pane.canStop, "停止后会话仍在运行", 30_000);
-    await expectCard("card_stopped", /搜索工具|Search tools/u, "stopped");
+    await waitForV4Pane((pane) => !pane.canStop, "session still running after stop", 30_000);
+    await expectCard("card_stopped", /Search tools/u, "stopped");
     expect(await getLatestUpstreamToolResultByToolCallId("card_stopped")).toBeNull();
-    // 用户停止会关闭 HTTP 连接并取消测试 gate，无需再释放已取消的流。
+    // A user stop closes the HTTP connection and cancels the test gate, so the cancelled stream does not need to be released.
   });
 
   it("TS14-DEFERRED：隐藏包装参数预览和待办，保留包装错误", async function () {
@@ -151,7 +156,7 @@ describe("LocalToolSearch 与 ToolSearch 共用不可展开卡片", () => {
         { timeout: 15_000, timeoutMsg: "包装调用未进入受控参数流" },
       );
       await waitForV4AssistantMessageContaining("Preparing a deferred todo.");
-      // 等待原始投影包含本轮 header、user、正文及包装行，避免在事件到达前断言不存在。
+      // Wait until the raw projection includes this turn's header, user message, body and wrapper row, so the non-existence assertion does not run before the events arrive.
       await browser.waitUntil(
         async () => (await getV4TimelineScrollState()).totalRowCount >= before.totalRowCount + 4,
         { timeout: 15_000, timeoutMsg: "包装行尚未到达 UI 投影" },
@@ -184,7 +189,7 @@ async function expectCard(callId: string, label: RegExp, status: string) {
   const block = await browser.$(`[data-testid="${snapshot.testId}"]`);
   await browser.waitUntil(async () => (await block.getAttribute("data-status")) === status, {
     timeout: 15_000,
-    timeoutMsg: `${callId} 未变为 ${status}`,
+    timeoutMsg: `${callId} did not change to ${status}`,
   });
   if (status === "pending" || status === "stopped") {
     expect(await block.getAttribute("data-tool-name")).toBe("LocalToolSearch");
@@ -203,7 +208,7 @@ async function expectCard(callId: string, label: RegExp, status: string) {
   );
 }
 
-async function setPresentation(locale: "zh-CN" | "en-US", theme: "zai-light" | "zai-dark") {
+async function setPresentation(locale: "en-US" | "zh-CN", theme: "zai-light" | "zai-dark") {
   const changed = await browser.execute(
     (nextLocale, nextTheme) => {
       const actions = (window as typeof window & { __testActions?: Record<string, unknown> })
@@ -223,7 +228,7 @@ async function setPresentation(locale: "zh-CN" | "en-US", theme: "zai-light" | "
       (await browser.$("html").getAttribute("class"))?.split(" ").includes(`theme-${theme}`),
     {
       timeout: 10_000,
-      timeoutMsg: "主题未更新",
+      timeoutMsg: "theme not updated",
     },
   );
 }

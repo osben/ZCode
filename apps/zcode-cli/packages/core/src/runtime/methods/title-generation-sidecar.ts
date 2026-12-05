@@ -1,3 +1,4 @@
+import { assertNotExternalAgentModel } from "@zcode/contracts";
 import {
   SessionEventType,
   createChildTraceContext,
@@ -19,6 +20,7 @@ import { createRuntimeModel } from "./runtime-model.js";
 import { cloneModelSelection } from "../model-selection.js";
 import { auxiliaryModelOptions } from "../../model/auxiliary-model-options.js";
 import { getOffPeakExecution } from "../off-peak/runtime.js";
+import { sanitizeTitleSeed } from "@zcode/shared";
 import { latestAnnouncedLanguage } from "./context-refresh.js";
 
 export interface TitleModelContext {
@@ -34,7 +36,7 @@ export function retainTitleModelContext(
   const explicitSelection = runtime.config.titleGeneration?.modelSelection;
   const execution = getOffPeakExecution(runtime);
   const idle = execution && !execution.lifecycle.terminal && !execution.lifecycle.ownedByUser;
-  // 标题先异步读库，主轮可能在此期间结束；必须在入队时冻结选择并独立保留票据。
+  // Titles read the store asynchronously and the main turn may finish meanwhile; freeze the selection at enqueue time and hold the ticket independently.
   if (!explicitSelection && idle && execution.executionId === offPeakExecutionId) {
     const binding = execution.authority.createBinding();
     return {
@@ -43,7 +45,7 @@ export function retainTitleModelContext(
       release: () => binding.release(),
     };
   }
-  // 独立标题遵循自己的配置；未归属闲时执行的调用不能借用临时 Session 闲时模型。
+  // Standalone titles follow their own config; calls not owned by an off-peak execution must not borrow a temporary Session's off-peak model.
   const selection =
     explicitSelection ?? (idle ? execution.ordinarySelection : runtime.getSessionModelSelection());
   return { selection: selection && cloneModelSelection(selection), release() {} };
@@ -58,8 +60,8 @@ const MAX_TITLE_CHARS = 100;
 
 const DEFAULT_TITLE_LANGUAGE_RULE = "- Use the user's primary language.";
 
-// 标题 sidecar 的 user message 是原始 query，弱约束时模型可能把它当成对话请求直接回答。
-// system prompt 必须明确 query 只作为标题素材，并禁止回答或执行；首句保持稳定供旧 model-io 识别。
+// The title sidecar's user message is the raw query; with weak constraints, the model may answer it as a conversation request.
+// The system prompt must state that the query is title material only and forbid answering or executing it; keep the opening sentence stable for legacy model-io recognition.
 const SESSION_TITLE_SYSTEM_PROMPT = `Generate a concise title for this coding session.
 
 This is a title-generation task, not a conversation.
@@ -162,7 +164,7 @@ async function generateTitleCandidateImpl(
   await this.appendEvent(modelRequestEvent, modelTraceContext);
   events.push(modelRequestEvent);
   const networkEventStartIndex = events.length;
-  // title 跨 turn 存活，但不能跨所属 runtime 的关闭；超时与关闭共用实际请求取消链。
+  // A title survives across turns but not the owning runtime's shutdown; timeout and shutdown share the actual request cancellation chain.
   const titleAbortSignal = AbortSignal.any([
     this.shutdownSignal,
     AbortSignal.timeout(positiveTimeoutMs(this.config.titleGeneration?.timeoutMs)),
@@ -189,7 +191,7 @@ async function generateTitleCandidateImpl(
   };
 
   const resultPromise = runWithModelInvocationContext(invocationContext, () =>
-    model.generateText({
+    assertNotExternalAgentModel(model, "title generation").generateText({
       abortSignal: titleAbortSignal,
       messages,
       tools: [],
@@ -276,11 +278,11 @@ function buildTitleMessages(input: string, language: string | undefined): ModelI
     : SESSION_TITLE_SYSTEM_PROMPT;
   return [
     { role: "system", content: system },
-    { role: "user", content: normalizeTitleInput(input) },
+    { role: "user", content: normalizeTitleInput(sanitizeTitleSeed(input)) },
   ];
 }
 
-function cleanGeneratedTitle(raw: string): string | null {
+export function cleanGeneratedTitle(raw: string): string | null {
   const withoutThinking = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
   const parsed = parseTitleJson(withoutThinking);
   const candidate = parsed ?? firstNonEmptyLine(withoutThinking);
@@ -291,14 +293,15 @@ function cleanGeneratedTitle(raw: string): string | null {
     .replace(/[.。!！?？:：,，;；]+$/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  if (!/[A-Za-z0-9\u3400-\u9fff]/.test(cleaned)) return null;
+  // Any script counts: a Cyrillic, kana, Hangul or Arabic title must not fall back to the truncated first input.
+  if (!/[\p{L}\p{N}]/u.test(cleaned)) return null;
   return cleaned.length > MAX_TITLE_CHARS
     ? `${cleaned.slice(0, MAX_TITLE_CHARS - 3).trim()}...`
     : cleaned;
 }
 
 function parseTitleJson(text: string): string | null {
-  const candidates = [text, extractFencedJson(text)].filter(
+  const candidates = [text, extractFencedJson(text), extractInlineJsonObject(text)].filter(
     (candidate): candidate is string => typeof candidate === "string" && candidate.length > 0,
   );
   for (const candidate of candidates) {
@@ -320,10 +323,18 @@ function parseTitleJsonCandidate(text: string): string | null {
 }
 
 function extractFencedJson(text: string): string | null {
-  // 部分模型会把标题 JSON 包在 Markdown fenced code block 中返回，
-  // 直接 JSON.parse 会失败，并让后续首行兜底误把 ```json 清洗成标题。
-  const match = text.trim().match(/^```[ \t]*(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n?```$/i);
+  // Some models wrap title JSON in a Markdown fenced code block.
+  // JSON.parse would fail, and the later first-line fallback could incorrectly sanitize ```json as the title.
+  // The block may follow a lead-in line ("Here is the title:"), which would otherwise become the title.
+  const match = text.match(/(?:^|\n)[ \t]*```[ \t]*(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n?[ \t]*```/i);
   return match?.[1]?.trim() ?? null;
+}
+
+function extractInlineJsonObject(text: string): string | null {
+  // A lead-in on the same line ("Title: {...}") hides the object from JSON.parse and the fence match.
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  return start >= 0 && end > start ? text.slice(start, end + 1) : null;
 }
 
 function firstNonEmptyLine(text: string): string | null {

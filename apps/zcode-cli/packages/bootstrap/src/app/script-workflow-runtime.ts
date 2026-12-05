@@ -55,7 +55,7 @@ type ScriptWorkflowRunOptions = {
 } & Parameters<PrepareUserExecutionBoundary>[0];
 
 export class ScriptWorkflowRuntime {
-  // 与 dwf run service / 进程级治理器同一份默认并发实现（决策 30）；legacy 工具仍只有本地 limiter，不接治理器。
+  // Use the same default-concurrency implementation as the dwf run service / process-level governor (decision 30); legacy tools still use only a local limiter and do not connect to the governor.
   private readonly concurrency = resolveWorkflowDefaultConcurrency();
   private readonly limiter = new WorkflowLimiter(this.concurrency);
   private callIndex = 0;
@@ -88,7 +88,7 @@ export class ScriptWorkflowRuntime {
       );
       if (errors.length) throw new AggregateError(errors, "Workflow cleanup failed");
     })().catch((error) => {
-      // 清理失败的 child 仍在 children 中，最终 owner 必须能重试。
+      // Children whose cleanup failed stay in children; the final owner must be able to retry.
       this.closePromise = undefined;
       throw error;
     });
@@ -444,7 +444,7 @@ export class ScriptWorkflowRuntime {
       throw error;
     } finally {
       unsubscribe?.();
-      // activity 结果已经落地；释放失败保留 child，不能把成功结果改写成脚本执行失败。
+      // The activity result has already landed; a release failure keeps the child and must not rewrite the successful result into a script failure.
       const cancelled = options?.abortSignal?.aborted === true;
       const released = cancelled ? childRuntime.close() : childRuntime.retire();
       const release = released.then(

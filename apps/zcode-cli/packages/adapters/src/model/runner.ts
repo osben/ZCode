@@ -20,6 +20,7 @@ import type {
   ModelTextResult,
 } from "@zcode/contracts";
 import type { RegistryModelConfig, RegistryProviderConfig } from "@zcode/provider";
+import { wellFormed } from "./runner-record.js";
 import {
   AiSdkModelExecution,
   type AiSdkResolvedModel,
@@ -42,6 +43,7 @@ import {
 } from "./reasoning-history-normalization.js";
 import {
   defaultRuntime,
+  type AiSdkAccountAccess,
   type AiSdkModelRuntime,
   type AiSdkModelTextRequest,
   type ResolvedAiSdkModel,
@@ -49,6 +51,12 @@ import {
 import { resolveModelRequestCapabilities } from "./tool-search.js";
 import { createModel, type ModelExecutionRequest } from "./model.js";
 import { refreshOffPeakRequestAuth } from "./off-peak-request-auth.js";
+import { isAccountAccess } from "./account-access-mode.js";
+import { aggregateModelStreamToTextResult } from "./stream-to-text-result.js";
+import {
+  attachSiwcUsageToFinishEvent,
+  attachSiwcUsageToTextResult,
+} from "./siwc-usage-capture.js";
 
 export type { AiSdkModelRetryOptions } from "./retry-policy.js";
 export type {
@@ -62,7 +70,7 @@ export type {
 export { normalizeUsage, toModelStreamEvent } from "./runner-normalization.js";
 
 export interface AiSdkModelAdapterOptions {
-  /** 注入请求观测或测试传输，仍经过现有代理、协议及参数映射链。 */
+  /** Inject request observation or a test transport; still goes through the existing proxy, protocol, and parameter mapping chain. */
   transport?: typeof globalThis.fetch;
   observeTransport?: (transport: typeof globalThis.fetch) => typeof globalThis.fetch;
   defaultHeaders?: AiSdkModelExecutionConfig["defaultHeaders"];
@@ -141,8 +149,8 @@ export class AiSdkModelAdapter {
     }
     this.statusSink = {
       async publish(event) {
-        // 多个 sink 必须独立执行：任一 sink 失败不得连带影响其他 sink，
-        // 也不能阻塞原有调用链。
+        // Sinks must execute independently: one sink's failure must not affect the others
+        // or block the original call chain.
         const results = await Promise.allSettled([
           Promise.resolve().then(() => current.publish(event)),
           Promise.resolve().then(() => sink.publish(event)),
@@ -164,12 +172,11 @@ export class AiSdkModelAdapter {
       optionSpecs: options.modelConfig.optionSpecs,
     });
     const properties = options.modelConfig.properties;
+    const accountAccess = resolveAccountAccess(options.providerConfig.access);
     const resolved = {
       ...boundResolution.resolved,
       properties,
-      ...(options.providerConfig.access.type === "zhipu-account"
-        ? { accountAccess: options.providerConfig.access }
-        : {}),
+      ...(accountAccess ? { accountAccess } : {}),
     };
     const optionSpecs = options.modelConfig.optionSpecs;
     const toLegacyRequest = (request: ModelExecutionRequest): AiSdkModelTextRequest => {
@@ -181,18 +188,21 @@ export class AiSdkModelAdapter {
       const shouldAttachReasoningTelemetry = request.options.reasoningLevel !== undefined;
       const selectedReasoningLevel = request.options.reasoningLevel;
       const requestAuthDependency = options.requestDependencies?.requestAuth;
-      // Bug 根因：加速卡（highspeed）与 Off-Peak 同为 Coding Plan 派生模式，本轮动态鉴权
-      // （zcode JWT + Coding Plan 双 JWT + X-Highspeed-Card-ID，见 docs/highspeed/highspeed-card-spec.md
-      // §2.2）经 modelExecution.requestAuth 下发到执行作用域 Source。若门禁只认 off-peak，highspeed
-      // 会落到下面的账号 runtime-header 刷新分支，把整包 requestAuth（含卡 ID）丢弃，加速请求因缺卡 ID/
-      // 错误鉴权被 /api/v1/highspeed 网关判 401。两种派生免签模式必须同样消费执行作用域 Source。
+      // Bug root cause: the highspeed card and Off-Peak are both Coding-Plan-derived modes; this turn's
+      // dynamic auth (zcode JWT + Coding Plan dual JWT + X-Highspeed-Card-ID, see
+      // docs/highspeed/highspeed-card-spec.md §2.2) reaches the execution-scoped Source via
+      // modelExecution.requestAuth. If the gate recognized only off-peak, highspeed fell into the account
+      // runtime-header refresh branch below, dropping the whole requestAuth (card ID included), and the
+      // /api/v1/highspeed gateway rejected the accelerated request with 401 for the missing card ID /
+      // wrong auth. Both derived sign-free modes must consume the execution-scoped Source alike.
       const requestAuthRequired =
         options.providerConfig.access.type === "zhipu-account" &&
         (options.providerConfig.access.mode === "off-peak" ||
           options.providerConfig.access.mode === "highspeed");
-      // 调用级 runtime header Port 只服务绑定完整 Account Access 的账号型 Model；
-      // 普通 API-key Model 若也消费该 Port，会把静态鉴权误送到 Host 刷新并在请求前失败。
-      // 派生模式保留执行作用域票据/卡身份；Off-Peak 的 PAT 仍逐请求向原账号 owner 刷新。
+      // The call-level runtime header Port serves only account-type Models bound to a full Account
+      // Access; a plain API-key Model consuming it would misroute static auth to the Host refresh and
+      // fail before the request. Derived modes keep the execution-scoped ticket/card identity; the
+      // Off-Peak PAT is still refreshed per request against the original account owner.
       const refreshRuntimeHeadersBeforeAttempt = requestAuthRequired
         ? async (input: ModelRequestAuthSourceInput) => {
             const requestAuth = await requestAuthDependency?.source?.resolve(input);
@@ -214,7 +224,7 @@ export class AiSdkModelAdapter {
                 : requestAuth;
             return { headersApplied: true, requestAuth: refreshedAuth };
           }
-        : options.providerConfig.access.type === "zhipu-account"
+        : isAccountAccess(options.providerConfig.access)
           ? (contextRefreshRuntimeHeadersBeforeAttempt ??
             (async () => {
               throw new ModelProtocolError(
@@ -237,8 +247,9 @@ export class AiSdkModelAdapter {
                 ...invocationContext.modelCall,
                 reasoning: {
                   ...invocationContext.modelCall?.reasoning,
-                  // 过去按 none/off 等档位名称猜测 enabled/disabled，导致 Telemetry
-                  // 把 Provider 方言当成统一语义。这里只记录请求实际选择的公开档位。
+                  // The old code guessed enabled/disabled from level names like none/off, so Telemetry
+                  // treated provider dialects as one semantic. Record only the public level the request
+                  // actually selected.
                   ...(selectedReasoningLevel ? { requestedLevel: selectedReasoningLevel } : {}),
                 },
               },
@@ -275,9 +286,7 @@ export class AiSdkModelAdapter {
               }),
             ),
             properties,
-            ...(options.providerConfig.access.type === "zhipu-account"
-              ? { accountAccess: options.providerConfig.access }
-              : {}),
+            ...(accountAccess ? { accountAccess } : {}),
           })
         : () => ({
             ...boundResolution.resolveRequest({
@@ -287,9 +296,7 @@ export class AiSdkModelAdapter {
               },
             }),
             properties,
-            ...(options.providerConfig.access.type === "zhipu-account"
-              ? { accountAccess: options.providerConfig.access }
-              : {}),
+            ...(accountAccess ? { accountAccess } : {}),
           });
     };
     return createModel({
@@ -309,6 +316,17 @@ export class AiSdkModelAdapter {
       executor: {
         generateText: (request) => {
           const legacyRequest = toLegacyRequest(request);
+          if (options.providerConfig.access.type === "chatgpt-account") {
+            // The SIWC direct route rejects non-streaming requests (stream:true is required on
+            // every inference call), so route generateText through the streaming path and aggregate.
+            return aggregateModelStreamToTextResult(
+              this.streamTextWithResolved(
+                legacyRequest,
+                resolved,
+                resolveForRequest(legacyRequest, request.options),
+              ),
+            );
+          }
           return this.generateTextWithResolved(
             legacyRequest,
             resolved,
@@ -327,12 +345,20 @@ export class AiSdkModelAdapter {
     });
   }
 
+  // Sanitize lone surrogates first, then normalize reasoning history.
+  private projectLogicalRequest(
+    request: AiSdkModelTextRequest,
+    resolved: ResolvedAiSdkModel,
+  ): AiSdkModelTextRequest {
+    return projectRequestHistory(toWellFormedModelRequest(request, this.logger), resolved);
+  }
+
   private generateTextWithResolved(
     request: AiSdkModelTextRequest,
     resolved: ResolvedAiSdkModel,
     resolveModel: () => ResolvedAiSdkModel,
   ): Promise<ModelTextResult> {
-    const projectedRequest = projectRequestHistory(request, resolved);
+    const projectedRequest = this.projectLogicalRequest(request, resolved);
     return runGenerateText({
       debugDir: this.debugDir,
       env: this.env,
@@ -344,7 +370,11 @@ export class AiSdkModelAdapter {
       runtime: this.runtime,
       statusSink: this.statusSink,
       modelIoFullRetentionEnabled: this.modelIoFullRetentionEnabled,
-    });
+    }).then((result) =>
+      // The final attempt's response headers were captured into the binding-shared object;
+      // attach the freshest snapshot (if any) to the result usage for turn-completion transport.
+      resolved.siwcUsageCapture ? attachSiwcUsageToTextResult(result, resolved.siwcUsageCapture) : result,
+    );
   }
 
   private async *streamTextWithResolved(
@@ -352,21 +382,30 @@ export class AiSdkModelAdapter {
     resolved: ResolvedAiSdkModel,
     resolveModel: () => ResolvedAiSdkModel,
   ): AsyncGenerator<ModelStreamEvent> {
-    const projectedRequest = projectRequestHistory(request, resolved);
-    yield* runStreamText({
+    const projectedRequest = this.projectLogicalRequest(request, resolved);
+    const stream = runStreamText({
       debugDir: this.debugDir,
       env: this.env,
       logger: this.logger,
       request: projectedRequest,
       resolveModel,
       resolved,
-      // single-attempt 预算（带 selectionFallback 的执行作用域句柄）把 maxAttempts 收敛为 1。
+      // A single-attempt budget (execution-scoped handle with selectionFallback) converges maxAttempts to 1.
       retry: resolveRetryOptionsForBudget(this.retry, projectedRequest.modelRetryBudget),
       runtime: this.runtime,
       statusSink: this.statusSink,
       streamIdleTimeoutMs: this.streamIdleTimeoutMs,
       modelIoFullRetentionEnabled: this.modelIoFullRetentionEnabled,
     });
+    if (!resolved.siwcUsageCapture) {
+      yield* stream;
+      return;
+    }
+    // Only the finish event carries usage out of the stream; patch it after the stream settled
+    // so the snapshot reflects the final attempt's response headers.
+    for await (const event of stream) {
+      yield attachSiwcUsageToFinishEvent(event, resolved.siwcUsageCapture);
+    }
   }
 }
 
@@ -378,6 +417,15 @@ function requireMaxOutputTokens(options: ModelOptions): number {
     );
   }
   return options.maxOutputTokens;
+}
+
+/** Both account domains need per-attempt runtime-header refresh; only zhipu carries a wire payload. */
+function resolveAccountAccess(
+  access: RegistryProviderConfig["access"],
+): AiSdkAccountAccess | undefined {
+  if (access.type === "zhipu-account") return access;
+  if (access.type === "chatgpt-account") return { type: "chatgpt-account" };
+  return undefined;
 }
 
 function hasRequestAuth(
@@ -408,9 +456,40 @@ function projectRequestHistory(
   }
   if (resolved.providerKind !== "anthropic") return request;
 
-  // 结构归一化过去位于每次物理请求都会经过的 serializer，签名修复重试
-  // 因而会再次删除上一轮刚补出的 assistant 占位并合并 user。逻辑请求入口只投影一次，
-  // 后续 attempt 只能复用或从这份 request-local history 派生。
+  // Structure normalization used to live in the serializer that every physical request passes through, so
+  // signature-repair retries re-deleted the assistant placeholder the previous round had just restored and
+  // merged user messages again. The logical request entry projects exactly once; later attempts only reuse
+  // or derive from this request-local history.
   const messages = normalizeReasoningHistory(request.messages, targetModel);
   return messages === request.messages ? request : { ...request, messages };
+}
+
+const LONE_SURROGATE_SANITIZED_EVENT = "model.request.lone_surrogate_sanitized";
+
+/**
+ * A lone UTF-16 surrogate cannot be encoded as UTF-8 JSON, so the provider rejects the whole
+ * request. Replace each one with U+FFFD in messages, tools and the response schema. The caller's
+ * objects are never mutated; a clean request is returned as the same object.
+ */
+export function toWellFormedModelRequest(
+  request: AiSdkModelTextRequest,
+  logger?: Logger,
+): AiSdkModelTextRequest {
+  const counter = { replacedStrings: 0 };
+  const messages = wellFormed(request.messages, counter);
+  const tools = wellFormed(request.tools, counter);
+  const responseJsonSchema = wellFormed(request.responseJsonSchema, counter);
+  if (counter.replacedStrings === 0) return request;
+  const querySource = request.metadata?.querySource;
+  logger?.warn("Model request contained unpaired UTF-16 surrogates; replaced with U+FFFD", {
+    event: LONE_SURROGATE_SANITIZED_EVENT,
+    ...(typeof querySource === "string" ? { querySource } : {}),
+    replacedStrings: counter.replacedStrings,
+  });
+  return {
+    ...request,
+    messages,
+    ...(tools === undefined ? {} : { tools }),
+    ...(responseJsonSchema === undefined ? {} : { responseJsonSchema }),
+  };
 }

@@ -21,6 +21,7 @@ Renderer 模块，层序 `domain → app → adapters → components`；公开�
 - 上下文图片与网页元素截图共用 `useContextImageAttachments`：同 id 覆盖或移除时撤旧附件；撤销语义按调用方配置：插件上下文用当下的撤销函数（原行为）；网页元素截图切会话用附加当时的撤销函数（切走时撤旧会话里的截图，切回随条目重新附加，不重复；composer 卸载时撤掉它附加的截图，重挂后按条目重新附加一张）。截图选中即作为会话附件上传完成、不走跨机暂存，发送在途时撤销只移除输入框条目，不影响已发出的引用，所以不区分在途附件。
 - `display.ui` 无效、Web/手机/远程、不支持平台或初始化失败继续普通 MCP 卡回退。工具行替代与折叠策略仍由投影派生；不会另建 accepted-input queue 或改变 continuous/replayable 语义。
 - 工具失败、取消或 `display.ui.isError` 只保留普通工具记录，不占用 inline/侧栏区域、不自动开侧栏，手动固定/showInline/最近回合不能越过此门禁；失败不替代已有成功页面。原始错误结果及页面通知语义保持不变。
+- `deriveLogicalUiInstances` determines the latest three turns by the first occurrence of each turnId across all projection rows. Turns without plugin cards count, and late rows from older turns do not change their order. Turn deduplication must scale linearly with row count instead of repeatedly scanning previously seen turns. Arbitrary string turnIds, including prototype-like keys, retain the same semantics. The index belongs only to the current pure-function call; it adds no cross-frame state. Logical-instance grouping, successful-result replacement, error handling, and showInline decisions remain unchanged.
 
 组件只经 hooks/服务端口访问外部能力；controller 不导入适配器，domain 只做纯计算。侧栏 tab、composer 上下文仍由既有 UI owner 持有，不与页面状态重复写入。
 

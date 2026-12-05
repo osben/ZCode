@@ -1,33 +1,33 @@
 # Desktop Logout Confirmation And Restart
 
-## 背景
+## Background
 
-桌面端退出登录会改变全局鉴权上下文。现有 ZCode Agent 会话、运行中的 task、后台工具链都依赖当前 provider token 和派生 Start/Coding Plan key。为了避免退出登录后旧会话继续持有失效上下文，桌面端退出登录需要在用户确认后中断当前运行并重启 App。
+Desktop logout changes the global authentication context. Existing ZCode Agent sessions, running tasks, and background toolchains depend on the current provider token and the derived Start/Coding Plan key. To keep stale sessions from holding dead context after logout, desktop logout must — after user confirmation — interrupt current runs and restart the app.
 
-## 设计
+## Design
 
-- UI 侧继续使用统一 `ConfirmDialogHost`，不新增弹窗组件。
-- Root 的 `handleLogout` 在执行 `oauthService.logout()` 前先查询桌面主进程维护的运行中会话计数。
-- 如果检测到运行中 agent session，确认文案显示具体数量；如果没有检测到，文案仍说明 App 会重启。
-- “断开连接并重启”是完成退出登录流程的主操作，确认按钮使用统一 ConfirmDialog 的默认 primary 按钮；运行中会话风险只通过标题和描述说明，不降级为 warning/danger 按钮。
-- 用户取消时不触发 telemetry、logout 或重启。
-- 用户确认后按原有顺序清理 OAuth、provider family domain 和展示态，然后通过桌面命令请求 App 重启。
-- 桌面端在退出流程露出登录入口之前进入“退出中”阻断态，直到 App 重启：即 OAuth logout 与设置写入成功后、打开登录页和清空用户之前。期间 Root 只渲染启动画面（`RootStartupLoading`），不渲染登录页、登录按钮或工作区。原因：OAuth flow 只保存在当前 Host 内存中，重启前发起的登录会随 Host 退出丢失，浏览器授权完成后新进程只能报 `OAuth state 不匹配或已过期`。
-- 不在确认时就进入阻断态：阻断态会卸载工作区，确认后、清空用户前的步骤（读设置、OAuth logout、写设置）失败时，界面必须保持原样，不丢失仅存于内存的界面状态（如已关闭的职业引导）。
-- 阻断态内任一步失败（刷新、清理 webview 存储或重启命令本身），立即退出阻断态，展示登录入口（此时用户已清空），错误照常向上抛出；不使用超时解除阻断。
-- Web / mobile remote 不进入阻断态，退出后直接展示登录入口。
+- The UI keeps the unified `ConfirmDialogHost`; no new dialog component.
+- Root's `handleLogout` queries the desktop main process's running-session count before `oauthService.logout()`.
+- With running agent sessions detected, the confirmation copy shows the exact count; without, the copy still states that the app will restart.
+- "断开连接并重启" is the primary action completing the logout flow, using the unified ConfirmDialog's default primary button; the running-session risk is conveyed only by title and description, never downgraded to a warning/danger button.
+- Cancel triggers no telemetry, logout, or restart.
+- On confirm, OAuth, provider family domain, and presentation state are cleaned in the existing order, then the app restart is requested via the desktop command.
+- On desktop, the logout flow enters a "logging out" blocking state before it exposes the sign-in entry, and stays in it until the app restarts: that is, after the OAuth logout and the settings write succeed, and before the sign-in page is opened and the user is cleared. During this time Root renders only the startup screen (`RootStartupLoading`), not the sign-in page, the sign-in button or the workspace. Reason: the OAuth flow is kept only in the current Host's memory, so a sign-in started before the restart is lost when the Host exits, and after the browser authorization finishes the new process can only report `OAuth state does not match or has expired`.
+- The blocking state is not entered at confirm time: it unmounts the workspace, and when a step after confirm but before the user is cleared (reading settings, OAuth logout, writing settings) fails, the UI must stay as it was and must not lose UI state that lives only in memory (such as a closed career onboarding).
+- If any step inside the blocking state fails (refresh, clearing webview storage, or the restart command itself), it leaves the blocking state at once and shows the sign-in entry (the user is already cleared by then), and the error is thrown upward as usual; no timeout is used to lift the block.
+- Web / mobile remote do not enter the blocking state and show the sign-in entry directly after logout.
 
 ```text
-用户确认退出
-  读设置 → oauth.logout → 写设置        ← 失败：保持原界面
-  └─ [桌面] 进入退出中阻断态（启动画面，无登录入口）
-       打开登录页 / setUser(null) → refreshProviderState
-       → ClearCodingPlanWebviewStorage → RelaunchApp → 新进程
-       失败 → 退出阻断态 → 登录入口
+user confirms logout
+  read settings → oauth.logout → write settings        ← on failure: keep the original UI
+  └─ [desktop] enter the logging-out blocking state (startup screen, no sign-in entry)
+       open sign-in page / setUser(null) → refreshProviderState
+       → ClearCodingPlanWebviewStorage → RelaunchApp → new process
+       on failure → leave the blocking state → sign-in entry
 ```
 
-## 边界
+## Boundaries
 
-- 运行中会话计数来自 main 进程已有的 host running task 统计，只用于桌面端确认文案，不把 session/task 业务状态下沉到 main。
-- Web / mobile remote 不使用该重启命令；Web fallback 返回 0 个运行中会话并保持 no-op。
-- 重启命令先走现有 app quit preparation，确保 host process 和 agent 子进程仍按桌面退出路径清理。
+- The running-session count comes from main's existing host running-task statistics, used only for the desktop confirmation copy — session/task business state is not sunk into main.
+- Web/mobile remote never uses the restart command; the Web fallback returns 0 running sessions and stays a no-op.
+- The restart command goes through the existing app quit preparation, so host processes and agent children still clean up along the desktop quit path.

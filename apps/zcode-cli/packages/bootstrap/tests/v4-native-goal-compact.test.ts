@@ -395,8 +395,35 @@ describe("v4 原生 sendGoalCommand", () => {
     expect(host.legacyMutations).toEqual(["goal_set", "goal_continuation_completed"]);
   });
 
+  it("ISSUE-063 (B07): held + clearQueueAndSend releases the stop hold before the new goal is set", async () => {
+    const calls: string[] = [];
+    const app = makeApp({
+      clearQueueItems: vi.fn().mockImplementation(async () => {
+        calls.push("clear");
+        return 1;
+      }),
+      setQueueAutoDrain: vi.fn().mockImplementation(async (autoDrain: boolean) => {
+        calls.push(`autoDrain:${autoDrain}`);
+      }),
+      completeExternalQueueDrain: vi.fn().mockImplementation(() => {
+        calls.push("completeDrain");
+      }),
+      setTarget: vi.fn().mockImplementation(async (input: { objective: string }) => {
+        calls.push("setTarget");
+        return { targetID: "g-063", objective: input.objective, status: "active" };
+      }),
+    });
+    const record = makeRecord({ app });
+    const host = makeHost(record, { getInputRoutingMode: () => "choice" });
+    await new V4CommandExecutor(host).execute(
+      envelope("sendGoalCommand", { text: "新目标", heldQueueDisposition: "clearQueueAndSend" }),
+    );
+    await settle();
+    expect(calls.slice(0, 4)).toEqual(["clear", "autoDrain:true", "completeDrain", "setTarget"]);
+  });
+
   it("set 的 Selection 不在 Worker Registry 时在写目标前拒绝，不改 target、不续跑", async () => {
-    // Bug 根因：目标续跑没有模型准入，Provider 下架后 /goal 先写入目标再在 Core 建模失败。
+    // Bug root cause: goal continuation had no model admission, so after a provider was removed, /goal wrote the target first and then failed to build the model in Core.
     const app = makeApp({ listModels: () => [] });
     const record = makeRecord({ app });
     await expect(

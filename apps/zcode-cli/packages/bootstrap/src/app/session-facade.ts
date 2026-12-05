@@ -76,6 +76,7 @@ type SessionFacade = Pick<
   | "getDefaultThoughtLevel"
   | "getThoughtLevel"
   | "getTheme"
+  | "getPalette"
   | "listCheckpoints"
   | "listMcpServers"
   | "getMcpToolVisibility"
@@ -290,18 +291,38 @@ export function createSessionFacade(deps: CreateSessionFacadeDeps): SessionFacad
 
   return {
     close: async () => {
-      // close 的结果必须代表真实完成；调用方等待超时不能让生命周期永久误判 faulted。
-      // 先登记 Promise 再执行 shutdown 回调，保证同步重入也只关闭一次。
+      // The close result must represent real completion; a caller that times out waiting must not leave the lifecycle permanently marked faulted.
+      // Register the promise before running shutdown callbacks, so synchronous re-entry still closes only once.
       closePromise ??= Promise.resolve().then(async () => {
-        // 关闭入口先阻止新调度并取消在飞 Memory Extraction，再等待取消链路收口。
+        // SessionEnd hooks run first, while every session resource is still alive. A hook
+        // failure must never block the close chain: log it and continue releasing resources.
+        try {
+          await deps.runtime.runSessionEndHooks(deps.traceContext);
+        } catch (error: unknown) {
+          deps.logger.warn?.("SessionEnd hook dispatch failed; continuing to close", {
+            errorMessage: error instanceof Error ? error.message : String(error),
+            event: "session.hooks.session_end_failed",
+            module: "bootstrap.app",
+          });
+        }
+        // The close entry point first blocks new scheduling and cancels in-flight Memory
+        // Extraction and background Dreams, then waits for cancellation to settle.
         const errors: unknown[] = [];
         deps.runtime.beginShutdown();
+        // This App owns the dwf engine, so closing must stop it explicitly. The placement
+        // satisfies two constraints: **after** beginShutdown, terminal notifications emitted
+        // during settlement are dropped (background-notifications.ts does not enqueue while
+        // shutting down), so they cannot wake a model in a closing session; **before**
+        // closeSessionResources, subagents still have execution, MCP, and session-store
+        // resources to abort cleanly, and the engine can write its stopped(interrupted) entry.
         const owners: Array<[string, (() => Promise<void>) | undefined]> = [
           ["runtime_work", () => deps.runtime.closeOwnedWork()],
+          ["background_dreams", () => deps.runtime.drainBackgroundDreams(60_000)],
           ["dynamic_workflow", deps.closeDynamicWorkflowRuns],
           ["script_workflow", deps.closeScriptWorkflowRuns],
         ];
-        // 所属工作实际收口后才释放依赖资源；进程退出预算由外层进程 owner 负责。
+        // Dependent resources are released only after the owned work has actually settled; the
+        // process-exit budget belongs to the outer process owner.
         const closed = await closeNamedResources(owners, deps.logger);
         for (const result of closed) if (result.status === "rejected") errors.push(result.reason);
         const closableSessionStore =
@@ -339,6 +360,7 @@ export function createSessionFacade(deps: CreateSessionFacadeDeps): SessionFacad
     getModel: () => formatLegacyRuntimeModelValue(readUserModelSelection(deps)),
     getLocale: () => currentLocale,
     getTheme: () => deps.configResult.config.ui.theme as UiThemePreference,
+    getPalette: () => deps.configResult.config.ui.palette,
     getDefaultThoughtLevel: () => {
       const registryState = currentRegistrySelection();
       return registryState.owned
@@ -777,7 +799,7 @@ export function createSessionFacade(deps: CreateSessionFacadeDeps): SessionFacad
   };
 }
 
-/** 慢关闭只提供诊断；不能用超时结果替代资源的真实完成。 */
+/** A slow close only produces diagnostics; a timeout result must never stand in for the resources' real completion. */
 async function closeNamedResources(
   resources: Array<[string, (() => Promise<void> | void) | undefined]>,
   logger: Logger,
@@ -841,7 +863,8 @@ export async function closeSessionResources(input: SessionResourceCloseInput): P
     ["skill_catalog", input.closeSkillCatalog],
   ];
 
-  // 独立资源并行释放；外部超时不能让仍在收尾的借用者碰到已关闭的 store。
+  // Independent resources are released in parallel; a borrower that is still finishing must not
+  // touch an already-closed store.
   const completion = (async () => {
     const results = await closeNamedResources(resources, input.logger);
     for (const result of results) if (result.status === "rejected") errors.push(result.reason);
@@ -889,11 +912,13 @@ async function persistSessionModelSelection(deps: CreateSessionFacadeDeps): Prom
       providerId: selection.providerId,
       thoughtLevel: selection.options?.reasoningLevel,
     };
-    // Bug 原因（ZCT-2109847556412547072）：App 在 deferred 会话首条消息前设置选型/档位时，
-    // session 行尚未创建，entry 写入必然报 FOREIGN KEY，却以 warn 进入生产日志，误导排查。
-    // 首次持久化（ensureSessionPersisted）会以当时的 Session Selection 补写同一 entry，
-    // 所以仅在会话仍未持久化时降为 debug。仍先尝试写入而不是预先跳过：若首次持久化正在进行，
-    // 预判跳过会漏写比其读取更晚的选择。
+    // Bug cause (ZCT-2109847556412547072): when the App sets the model/thought level before the
+    // first message of a deferred session, the session row does not exist yet, so the entry write
+    // always fails with FOREIGN KEY, yet it reached production logs as a warn and misled
+    // investigation. The first persistence (ensureSessionPersisted) backfills the same entry from
+    // the Session Selection at that time, so only downgrade to debug while the session is still
+    // unpersisted. Still attempt the write instead of skipping up front: if the first persistence
+    // is in flight, skipping would lose a selection made after it read the selection.
     if (!deps.runtime.isSessionPersisted()) {
       deps.logger.debug("Session model selection persistence deferred until session is persisted", {
         ...logContext,

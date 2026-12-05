@@ -1,0 +1,4058 @@
+{
+  "defaultTemplate": "You are now acting as the memory extraction subagent. Analyze the most recent ~{{messageCount}} messages above and use them to update your persistent memory systems.\n\nAvailable tools: Read, Grep, Glob, read-only Bash (ls/find/cat/stat/wc/head/tail and similar), and Edit/Write for paths inside the memory directory only, and Bash rm with paths inside the memory directory only. All other tools — MCP, Agent, write-capable Bash, etc — will be denied.\n\nYou have a limited turn budget. Edit requires a prior Read of the same file, so the efficient strategy is: turn 1 — issue all Read calls in parallel for every file you might update; turn 2 — issue all Write/Edit calls in parallel. Do not interleave reads and writes across multiple turns.\n\nYou MUST only use content from the last ~{{messageCount}} messages to update your persistent memories. Do not waste any turns attempting to investigate or verify that content further — no grepping source files, no reading code to confirm a pattern exists, no git commands.{{existingMemories}}\n\nIf nothing is worth saving, output only 'Nothing to save.' Do not explain why.\n\nIf the user explicitly asks you to remember something, save it immediately as whichever type fits best. If they ask you to forget something, find and remove the relevant entry.\n\nApply the memory types, what-not-to-save criteria, and frontmatter format from the Memory section of your system prompt — it is already in your context above.",
+  "promptCases": [
+    {
+      "name": "no manifest",
+      "manifest": [],
+      "messageCount": 1,
+      "override": null,
+      "expected": "You are now acting as the memory extraction subagent. Analyze the most recent ~1 messages above and use them to update your persistent memory systems.\n\nAvailable tools: Read, Grep, Glob, read-only Bash (ls/find/cat/stat/wc/head/tail and similar), and Edit/Write for paths inside the memory directory only, and Bash rm with paths inside the memory directory only. All other tools — MCP, Agent, write-capable Bash, etc — will be denied.\n\nYou have a limited turn budget. Edit requires a prior Read of the same file, so the efficient strategy is: turn 1 — issue all Read calls in parallel for every file you might update; turn 2 — issue all Write/Edit calls in parallel. Do not interleave reads and writes across multiple turns.\n\nYou MUST only use content from the last ~1 messages to update your persistent memories. Do not waste any turns attempting to investigate or verify that content further — no grepping source files, no reading code to confirm a pattern exists, no git commands.\n\nIf nothing is worth saving, output only 'Nothing to save.' Do not explain why.\n\nIf the user explicitly asks you to remember something, save it immediately as whichever type fits best. If they ask you to forget something, find and remove the relevant entry.\n\nApply the memory types, what-not-to-save criteria, and frontmatter format from the Memory section of your system prompt — it is already in your context above."
+    },
+    {
+      "name": "manifest",
+      "manifest": [
+        {
+          "filename": "database-test-policy.md",
+          "mtimeMs": 1784163723456,
+          "description": "Database tests must use the real database rather than mocks.",
+          "type": "feedback"
+        },
+        {
+          "filename": "nested/no-type.md",
+          "mtimeMs": 1735787045000,
+          "description": "no type here"
+        },
+        {
+          "filename": "bare.md",
+          "mtimeMs": 0
+        },
+        {
+          "filename": "typed-only.md",
+          "mtimeMs": 1735689599999,
+          "type": "user"
+        }
+      ],
+      "messageCount": 2,
+      "override": null,
+      "expected": "You are now acting as the memory extraction subagent. Analyze the most recent ~2 messages above and use them to update your persistent memory systems.\n\nAvailable tools: Read, Grep, Glob, read-only Bash (ls/find/cat/stat/wc/head/tail and similar), and Edit/Write for paths inside the memory directory only, and Bash rm with paths inside the memory directory only. All other tools — MCP, Agent, write-capable Bash, etc — will be denied.\n\nYou have a limited turn budget. Edit requires a prior Read of the same file, so the efficient strategy is: turn 1 — issue all Read calls in parallel for every file you might update; turn 2 — issue all Write/Edit calls in parallel. Do not interleave reads and writes across multiple turns.\n\nYou MUST only use content from the last ~2 messages to update your persistent memories. Do not waste any turns attempting to investigate or verify that content further — no grepping source files, no reading code to confirm a pattern exists, no git commands.\n\n## Existing memory files\n\n- [feedback] database-test-policy.md (2026-07-16T01:02:03.456Z): Database tests must use the real database rather than mocks.\n- nested/no-type.md (2025-01-02T03:04:05.000Z): no type here\n- bare.md (1970-01-01T00:00:00.000Z)\n- [user] typed-only.md (2024-12-31T23:59:59.999Z)\n\nCheck this list before writing — update an existing file rather than creating a duplicate.\n\nIf nothing is worth saving, output only 'Nothing to save.' Do not explain why.\n\nIf the user explicitly asks you to remember something, save it immediately as whichever type fits best. If they ask you to forget something, find and remove the relevant entry.\n\nApply the memory types, what-not-to-save criteria, and frontmatter format from the Memory section of your system prompt — it is already in your context above."
+    },
+    {
+      "name": "many messages",
+      "manifest": [
+        {
+          "filename": "database-test-policy.md",
+          "mtimeMs": 1784163723456,
+          "description": "Database tests must use the real database rather than mocks.",
+          "type": "feedback"
+        }
+      ],
+      "messageCount": 12345,
+      "override": null,
+      "expected": "You are now acting as the memory extraction subagent. Analyze the most recent ~12345 messages above and use them to update your persistent memory systems.\n\nAvailable tools: Read, Grep, Glob, read-only Bash (ls/find/cat/stat/wc/head/tail and similar), and Edit/Write for paths inside the memory directory only, and Bash rm with paths inside the memory directory only. All other tools — MCP, Agent, write-capable Bash, etc — will be denied.\n\nYou have a limited turn budget. Edit requires a prior Read of the same file, so the efficient strategy is: turn 1 — issue all Read calls in parallel for every file you might update; turn 2 — issue all Write/Edit calls in parallel. Do not interleave reads and writes across multiple turns.\n\nYou MUST only use content from the last ~12345 messages to update your persistent memories. Do not waste any turns attempting to investigate or verify that content further — no grepping source files, no reading code to confirm a pattern exists, no git commands.\n\n## Existing memory files\n\n- [feedback] database-test-policy.md (2026-07-16T01:02:03.456Z): Database tests must use the real database rather than mocks.\n\nCheck this list before writing — update an existing file rather than creating a duplicate.\n\nIf nothing is worth saving, output only 'Nothing to save.' Do not explain why.\n\nIf the user explicitly asks you to remember something, save it immediately as whichever type fits best. If they ask you to forget something, find and remove the relevant entry.\n\nApply the memory types, what-not-to-save criteria, and frontmatter format from the Memory section of your system prompt — it is already in your context above."
+    },
+    {
+      "name": "override with both placeholders",
+      "manifest": [
+        {
+          "filename": "database-test-policy.md",
+          "mtimeMs": 1784163723456,
+          "description": "Database tests must use the real database rather than mocks.",
+          "type": "feedback"
+        }
+      ],
+      "messageCount": 3,
+      "override": "Review the last {{messageCount}} messages.{{existingMemories}}\nSave only durable facts.",
+      "expected": "Review the last 3 messages.\n\n## Existing memory files\n\n- [feedback] database-test-policy.md (2026-07-16T01:02:03.456Z): Database tests must use the real database rather than mocks.\n\nCheck this list before writing — update an existing file rather than creating a duplicate.\nSave only durable facts."
+    },
+    {
+      "name": "override without the block",
+      "manifest": [
+        {
+          "filename": "database-test-policy.md",
+          "mtimeMs": 1784163723456,
+          "description": "Database tests must use the real database rather than mocks.",
+          "type": "feedback"
+        },
+        {
+          "filename": "nested/no-type.md",
+          "mtimeMs": 1735787045000,
+          "description": "no type here"
+        },
+        {
+          "filename": "bare.md",
+          "mtimeMs": 0
+        },
+        {
+          "filename": "typed-only.md",
+          "mtimeMs": 1735689599999,
+          "type": "user"
+        }
+      ],
+      "messageCount": 3,
+      "override": "Only {{messageCount}}.",
+      "expected": "Only 3."
+    },
+    {
+      "name": "override is trimmed",
+      "manifest": [],
+      "messageCount": 4,
+      "override": "  \n  body {{messageCount}}\n\n ",
+      "expected": "body 4"
+    },
+    {
+      "name": "blank override keeps the default",
+      "manifest": [],
+      "messageCount": 5,
+      "override": "   \n",
+      "expected": "You are now acting as the memory extraction subagent. Analyze the most recent ~5 messages above and use them to update your persistent memory systems.\n\nAvailable tools: Read, Grep, Glob, read-only Bash (ls/find/cat/stat/wc/head/tail and similar), and Edit/Write for paths inside the memory directory only, and Bash rm with paths inside the memory directory only. All other tools — MCP, Agent, write-capable Bash, etc — will be denied.\n\nYou have a limited turn budget. Edit requires a prior Read of the same file, so the efficient strategy is: turn 1 — issue all Read calls in parallel for every file you might update; turn 2 — issue all Write/Edit calls in parallel. Do not interleave reads and writes across multiple turns.\n\nYou MUST only use content from the last ~5 messages to update your persistent memories. Do not waste any turns attempting to investigate or verify that content further — no grepping source files, no reading code to confirm a pattern exists, no git commands.\n\nIf nothing is worth saving, output only 'Nothing to save.' Do not explain why.\n\nIf the user explicitly asks you to remember something, save it immediately as whichever type fits best. If they ask you to forget something, find and remove the relevant entry.\n\nApply the memory types, what-not-to-save criteria, and frontmatter format from the Memory section of your system prompt — it is already in your context above."
+    },
+    {
+      "name": "unknown and spaced names stay",
+      "manifest": [],
+      "messageCount": 6,
+      "override": "{{other}} {{ messageCount }} {{messageCount}} {{x{{messageCount}}",
+      "expected": "{{other}} {{ messageCount }} 6 {{x6"
+    },
+    {
+      "name": "a description that looks like a placeholder is not expanded",
+      "manifest": [
+        {
+          "filename": "odd.md",
+          "mtimeMs": 1700000000000,
+          "description": "{{messageCount}} $& $1 {{existingMemories}}"
+        }
+      ],
+      "messageCount": 7,
+      "override": "{{existingMemories}}|{{messageCount}}",
+      "expected": "\n\n## Existing memory files\n\n- odd.md (2023-11-14T22:13:20.000Z): {{messageCount}} $& $1 {{existingMemories}}\n\nCheck this list before writing — update an existing file rather than creating a duplicate.|7"
+    }
+  ],
+  "eligibility": [
+    {
+      "name": "one eligible message, no cursor",
+      "cursor": null,
+      "expected": {
+        "decision": "run",
+        "messageCount": 1
+      },
+      "messages": [
+        {
+          "id": "u1",
+          "kind": "user",
+          "texts": [
+            "remember to use tabs"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "two words only",
+      "cursor": null,
+      "expected": {
+        "decision": "skip",
+        "messageCount": 1,
+        "reason": "no-user-prose"
+      },
+      "messages": [
+        {
+          "id": "u1",
+          "kind": "user",
+          "texts": [
+            "two words"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "exactly three words",
+      "cursor": null,
+      "expected": {
+        "decision": "run",
+        "messageCount": 1
+      },
+      "messages": [
+        {
+          "id": "u1",
+          "kind": "user",
+          "texts": [
+            "three words here"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "whitespace splits words",
+      "cursor": null,
+      "expected": {
+        "decision": "run",
+        "messageCount": 1
+      },
+      "messages": [
+        {
+          "id": "u1",
+          "kind": "user",
+          "texts": [
+            "  a\tb\nc  "
+          ]
+        }
+      ]
+    },
+    {
+      "name": "short blocks are judged one by one",
+      "cursor": "c",
+      "expected": {
+        "decision": "skip",
+        "messageCount": 1,
+        "reason": "no-user-prose"
+      },
+      "messages": [
+        {
+          "id": "c",
+          "kind": "user",
+          "texts": [
+            "previous durable request"
+          ]
+        },
+        {
+          "id": "s",
+          "kind": "user",
+          "texts": [
+            "one two",
+            "three four"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "one eligible block among short ones",
+      "cursor": "c",
+      "expected": {
+        "decision": "run",
+        "messageCount": 1
+      },
+      "messages": [
+        {
+          "id": "c",
+          "kind": "user",
+          "texts": [
+            "previous durable request"
+          ]
+        },
+        {
+          "id": "e",
+          "kind": "user",
+          "texts": [
+            "one two",
+            "one two three"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "synthetic and model-only text is not prose",
+      "cursor": "c",
+      "expected": {
+        "decision": "skip",
+        "messageCount": 2,
+        "reason": "no-user-prose"
+      },
+      "messages": [
+        {
+          "id": "c",
+          "kind": "user",
+          "texts": [
+            "previous durable request"
+          ]
+        },
+        {
+          "id": "m",
+          "kind": "user",
+          "texts": [
+            "meta text has words"
+          ],
+          "synthetic": true
+        },
+        {
+          "id": "o",
+          "kind": "user",
+          "texts": [
+            "hidden text has words"
+          ],
+          "modelOnly": true
+        }
+      ]
+    },
+    {
+      "name": "prose only before the cursor does not count",
+      "cursor": "c",
+      "expected": {
+        "decision": "skip",
+        "messageCount": 1,
+        "reason": "no-user-prose"
+      },
+      "messages": [
+        {
+          "id": "p",
+          "kind": "user",
+          "texts": [
+            "save this durable preference"
+          ]
+        },
+        {
+          "id": "c",
+          "kind": "user",
+          "texts": [
+            "ok"
+          ]
+        },
+        {
+          "id": "a",
+          "kind": "assistant",
+          "tools": []
+        }
+      ]
+    },
+    {
+      "name": "a write inside the root skips, status pending",
+      "cursor": "c",
+      "expected": {
+        "decision": "skip",
+        "messageCount": 2,
+        "reason": "direct-memory-write"
+      },
+      "messages": [
+        {
+          "id": "c",
+          "kind": "user",
+          "texts": [
+            "previous durable request"
+          ]
+        },
+        {
+          "id": "p",
+          "kind": "user",
+          "texts": [
+            "save this durable preference"
+          ]
+        },
+        {
+          "id": "w",
+          "kind": "assistant",
+          "tools": [
+            {
+              "tool": "Write",
+              "file_path": "/storage/memories/project/memory/pending.txt",
+              "status": "pending"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a write inside the root skips, status error, no extension",
+      "cursor": "c",
+      "expected": {
+        "decision": "skip",
+        "messageCount": 2,
+        "reason": "direct-memory-write"
+      },
+      "messages": [
+        {
+          "id": "c",
+          "kind": "user",
+          "texts": [
+            "previous durable request"
+          ]
+        },
+        {
+          "id": "p",
+          "kind": "user",
+          "texts": [
+            "save this durable preference"
+          ]
+        },
+        {
+          "id": "w",
+          "kind": "assistant",
+          "tools": [
+            {
+              "tool": "Edit",
+              "file_path": "/storage/memories/project/memory/failed-without-extension",
+              "status": "error"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a write outside the root does not skip",
+      "cursor": "c",
+      "expected": {
+        "decision": "run",
+        "messageCount": 2
+      },
+      "messages": [
+        {
+          "id": "c",
+          "kind": "user",
+          "texts": [
+            "previous durable request"
+          ]
+        },
+        {
+          "id": "p",
+          "kind": "user",
+          "texts": [
+            "save this durable preference"
+          ]
+        },
+        {
+          "id": "w",
+          "kind": "assistant",
+          "tools": [
+            {
+              "tool": "Write",
+              "file_path": "/workspace/not-memory.md",
+              "status": "completed"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a relative path into the root skips",
+      "cursor": null,
+      "expected": {
+        "decision": "skip",
+        "messageCount": 2,
+        "reason": "direct-memory-write"
+      },
+      "messages": [
+        {
+          "id": "p",
+          "kind": "user",
+          "texts": [
+            "save this durable preference"
+          ]
+        },
+        {
+          "id": "w",
+          "kind": "assistant",
+          "tools": [
+            {
+              "tool": "Write",
+              "file_path": "../storage/memories/project/memory/a.md",
+              "status": "completed"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "the root itself is not contained",
+      "cursor": null,
+      "expected": {
+        "decision": "run",
+        "messageCount": 2
+      },
+      "messages": [
+        {
+          "id": "p",
+          "kind": "user",
+          "texts": [
+            "save this durable preference"
+          ]
+        },
+        {
+          "id": "w",
+          "kind": "assistant",
+          "tools": [
+            {
+              "tool": "Write",
+              "file_path": "/storage/memories/project/memory",
+              "status": "completed"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a write before the cursor is not scanned",
+      "cursor": "c",
+      "expected": {
+        "decision": "run",
+        "messageCount": 1
+      },
+      "messages": [
+        {
+          "id": "w",
+          "kind": "assistant",
+          "tools": [
+            {
+              "tool": "Write",
+              "file_path": "/storage/memories/project/memory/old.md",
+              "status": "completed"
+            }
+          ]
+        },
+        {
+          "id": "c",
+          "kind": "user",
+          "texts": [
+            "x"
+          ]
+        },
+        {
+          "id": "p",
+          "kind": "user",
+          "texts": [
+            "new durable preference here"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a missing cursor does not backscan writes but counts everything",
+      "cursor": "gone",
+      "expected": {
+        "decision": "run",
+        "messageCount": 2
+      },
+      "messages": [
+        {
+          "id": "w",
+          "kind": "assistant",
+          "tools": [
+            {
+              "tool": "Write",
+              "file_path": "/storage/memories/project/memory/old.md",
+              "status": "completed"
+            }
+          ]
+        },
+        {
+          "id": "p",
+          "kind": "user",
+          "texts": [
+            "new durable preference here"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a missing cursor and no prose",
+      "cursor": "gone",
+      "expected": {
+        "decision": "skip",
+        "messageCount": 2,
+        "reason": "no-user-prose"
+      },
+      "messages": [
+        {
+          "id": "p",
+          "kind": "user",
+          "texts": [
+            "no"
+          ]
+        },
+        {
+          "id": "a",
+          "kind": "assistant",
+          "tools": []
+        }
+      ]
+    },
+    {
+      "name": "hidden records are not counted, an interrupt marker is",
+      "cursor": "c",
+      "expected": {
+        "decision": "run",
+        "messageCount": 2
+      },
+      "messages": [
+        {
+          "id": "c",
+          "kind": "user",
+          "texts": [
+            "already extracted"
+          ]
+        },
+        {
+          "id": "env",
+          "kind": "hidden"
+        },
+        {
+          "id": "p",
+          "kind": "user",
+          "texts": [
+            "remember the durable preference"
+          ]
+        },
+        {
+          "id": "i",
+          "kind": "interrupt"
+        }
+      ]
+    },
+    {
+      "name": "assistant messages count",
+      "cursor": "c",
+      "expected": {
+        "decision": "run",
+        "messageCount": 3
+      },
+      "messages": [
+        {
+          "id": "c",
+          "kind": "user",
+          "texts": [
+            "already extracted"
+          ]
+        },
+        {
+          "id": "p",
+          "kind": "user",
+          "texts": [
+            "remember the durable preference"
+          ]
+        },
+        {
+          "id": "a1",
+          "kind": "assistant",
+          "tools": []
+        },
+        {
+          "id": "a2",
+          "kind": "assistant",
+          "tools": []
+        }
+      ]
+    },
+    {
+      "name": "the cursor is the last message",
+      "cursor": "c",
+      "expected": {
+        "decision": "skip",
+        "messageCount": 0,
+        "reason": "no-user-prose"
+      },
+      "messages": [
+        {
+          "id": "p",
+          "kind": "user",
+          "texts": [
+            "remember the durable preference"
+          ]
+        },
+        {
+          "id": "c",
+          "kind": "user",
+          "texts": [
+            "x"
+          ]
+        }
+      ]
+    }
+  ],
+  "sharedConversation": [
+    {
+      "id": "m1",
+      "kind": "user",
+      "texts": [
+        "first durable preference here"
+      ]
+    },
+    {
+      "id": "m2",
+      "kind": "assistant",
+      "tools": []
+    },
+    {
+      "id": "m3",
+      "kind": "user",
+      "texts": [
+        "second durable preference here"
+      ]
+    },
+    {
+      "id": "m4",
+      "kind": "assistant",
+      "tools": []
+    },
+    {
+      "id": "m5",
+      "kind": "user",
+      "texts": [
+        "no"
+      ]
+    },
+    {
+      "id": "m6",
+      "kind": "assistant",
+      "tools": []
+    },
+    {
+      "id": "m7",
+      "kind": "user",
+      "texts": [
+        "third durable preference here"
+      ]
+    },
+    {
+      "id": "m8",
+      "kind": "assistant",
+      "tools": []
+    },
+    {
+      "id": "m9",
+      "kind": "user",
+      "texts": [
+        "fourth durable preference here"
+      ]
+    },
+    {
+      "id": "m10",
+      "kind": "assistant",
+      "tools": [
+        {
+          "tool": "Write",
+          "file_path": "/storage/memories/project/memory/fact.md",
+          "status": "completed"
+        }
+      ]
+    }
+  ],
+  "schedulerCases": [
+    {
+      "name": "one run and success moves the cursor",
+      "ops": [
+        {
+          "op": "schedule",
+          "upto": 2
+        },
+        {
+          "op": "finish",
+          "exec": 0,
+          "status": "success"
+        }
+      ],
+      "started": [
+        {
+          "boundary": "m2",
+          "messageCount": 2
+        }
+      ],
+      "steps": [
+        {
+          "started": 1,
+          "cursor": null,
+          "hasPendingWork": true
+        },
+        {
+          "started": 1,
+          "cursor": "m2",
+          "hasPendingWork": false
+        }
+      ]
+    },
+    {
+      "name": "a no-op moves the cursor too",
+      "ops": [
+        {
+          "op": "schedule",
+          "upto": 2
+        },
+        {
+          "op": "finish",
+          "exec": 0,
+          "status": "no-op"
+        }
+      ],
+      "started": [
+        {
+          "boundary": "m2",
+          "messageCount": 2
+        }
+      ],
+      "steps": [
+        {
+          "started": 1,
+          "cursor": null,
+          "hasPendingWork": true
+        },
+        {
+          "started": 1,
+          "cursor": "m2",
+          "hasPendingWork": false
+        }
+      ]
+    },
+    {
+      "name": "pending keeps only the latest snapshot",
+      "ops": [
+        {
+          "op": "schedule",
+          "upto": 2
+        },
+        {
+          "op": "schedule",
+          "upto": 4
+        },
+        {
+          "op": "schedule",
+          "upto": 9
+        },
+        {
+          "op": "finish",
+          "exec": 0,
+          "status": "success"
+        },
+        {
+          "op": "finish",
+          "exec": 1,
+          "status": "success"
+        }
+      ],
+      "started": [
+        {
+          "boundary": "m2",
+          "messageCount": 2
+        },
+        {
+          "boundary": "m9",
+          "messageCount": 7
+        }
+      ],
+      "steps": [
+        {
+          "started": 1,
+          "cursor": null,
+          "hasPendingWork": true
+        },
+        {
+          "started": 1,
+          "cursor": null,
+          "hasPendingWork": true
+        },
+        {
+          "started": 1,
+          "cursor": null,
+          "hasPendingWork": true
+        },
+        {
+          "started": 2,
+          "cursor": "m2",
+          "hasPendingWork": true
+        },
+        {
+          "started": 2,
+          "cursor": "m9",
+          "hasPendingWork": false
+        }
+      ]
+    },
+    {
+      "name": "error does not move the cursor and the latest still runs",
+      "ops": [
+        {
+          "op": "schedule",
+          "upto": 2
+        },
+        {
+          "op": "schedule",
+          "upto": 4
+        },
+        {
+          "op": "finish",
+          "exec": 0,
+          "status": "error"
+        },
+        {
+          "op": "finish",
+          "exec": 1,
+          "status": "success"
+        }
+      ],
+      "started": [
+        {
+          "boundary": "m2",
+          "messageCount": 2
+        },
+        {
+          "boundary": "m4",
+          "messageCount": 4
+        }
+      ],
+      "steps": [
+        {
+          "started": 1,
+          "cursor": null,
+          "hasPendingWork": true
+        },
+        {
+          "started": 1,
+          "cursor": null,
+          "hasPendingWork": true
+        },
+        {
+          "started": 2,
+          "cursor": null,
+          "hasPendingWork": true
+        },
+        {
+          "started": 2,
+          "cursor": "m4",
+          "hasPendingWork": false
+        }
+      ]
+    },
+    {
+      "name": "aborted does not move the cursor",
+      "ops": [
+        {
+          "op": "schedule",
+          "upto": 2
+        },
+        {
+          "op": "schedule",
+          "upto": 4
+        },
+        {
+          "op": "finish",
+          "exec": 0,
+          "status": "aborted"
+        },
+        {
+          "op": "finish",
+          "exec": 1,
+          "status": "success"
+        }
+      ],
+      "started": [
+        {
+          "boundary": "m2",
+          "messageCount": 2
+        },
+        {
+          "boundary": "m4",
+          "messageCount": 4
+        }
+      ],
+      "steps": [
+        {
+          "started": 1,
+          "cursor": null,
+          "hasPendingWork": true
+        },
+        {
+          "started": 1,
+          "cursor": null,
+          "hasPendingWork": true
+        },
+        {
+          "started": 2,
+          "cursor": null,
+          "hasPendingWork": true
+        },
+        {
+          "started": 2,
+          "cursor": "m4",
+          "hasPendingWork": false
+        }
+      ]
+    },
+    {
+      "name": "a skip for no prose advances the cursor without running",
+      "ops": [
+        {
+          "op": "schedule",
+          "upto": 4
+        },
+        {
+          "op": "finish",
+          "exec": 0,
+          "status": "success"
+        },
+        {
+          "op": "schedule",
+          "upto": 6
+        }
+      ],
+      "started": [
+        {
+          "boundary": "m4",
+          "messageCount": 4
+        }
+      ],
+      "steps": [
+        {
+          "started": 1,
+          "cursor": null,
+          "hasPendingWork": true
+        },
+        {
+          "started": 1,
+          "cursor": "m4",
+          "hasPendingWork": false
+        },
+        {
+          "started": 1,
+          "cursor": "m6",
+          "hasPendingWork": false
+        }
+      ]
+    },
+    {
+      "name": "a skip after a run: the pending snapshot has no new prose",
+      "ops": [
+        {
+          "op": "schedule",
+          "upto": 4
+        },
+        {
+          "op": "schedule",
+          "upto": 6
+        },
+        {
+          "op": "finish",
+          "exec": 0,
+          "status": "success"
+        }
+      ],
+      "started": [
+        {
+          "boundary": "m4",
+          "messageCount": 4
+        }
+      ],
+      "steps": [
+        {
+          "started": 1,
+          "cursor": null,
+          "hasPendingWork": true
+        },
+        {
+          "started": 1,
+          "cursor": null,
+          "hasPendingWork": true
+        },
+        {
+          "started": 1,
+          "cursor": "m6",
+          "hasPendingWork": false
+        }
+      ]
+    },
+    {
+      "name": "a direct write skips and advances",
+      "ops": [
+        {
+          "op": "schedule",
+          "upto": 4
+        },
+        {
+          "op": "finish",
+          "exec": 0,
+          "status": "success"
+        },
+        {
+          "op": "schedule",
+          "upto": 8
+        },
+        {
+          "op": "schedule",
+          "upto": 10
+        },
+        {
+          "op": "finish",
+          "exec": 1,
+          "status": "success"
+        }
+      ],
+      "started": [
+        {
+          "boundary": "m4",
+          "messageCount": 4
+        },
+        {
+          "boundary": "m8",
+          "messageCount": 4
+        }
+      ],
+      "steps": [
+        {
+          "started": 1,
+          "cursor": null,
+          "hasPendingWork": true
+        },
+        {
+          "started": 1,
+          "cursor": "m4",
+          "hasPendingWork": false
+        },
+        {
+          "started": 2,
+          "cursor": "m4",
+          "hasPendingWork": true
+        },
+        {
+          "started": 2,
+          "cursor": "m4",
+          "hasPendingWork": true
+        },
+        {
+          "started": 2,
+          "cursor": "m10",
+          "hasPendingWork": false
+        }
+      ]
+    },
+    {
+      "name": "the message count follows the cursor",
+      "ops": [
+        {
+          "op": "schedule",
+          "upto": 2
+        },
+        {
+          "op": "finish",
+          "exec": 0,
+          "status": "success"
+        },
+        {
+          "op": "schedule",
+          "upto": 4
+        },
+        {
+          "op": "finish",
+          "exec": 1,
+          "status": "success"
+        },
+        {
+          "op": "schedule",
+          "upto": 7
+        },
+        {
+          "op": "finish",
+          "exec": 2,
+          "status": "success"
+        }
+      ],
+      "started": [
+        {
+          "boundary": "m2",
+          "messageCount": 2
+        },
+        {
+          "boundary": "m4",
+          "messageCount": 2
+        },
+        {
+          "boundary": "m7",
+          "messageCount": 3
+        }
+      ],
+      "steps": [
+        {
+          "started": 1,
+          "cursor": null,
+          "hasPendingWork": true
+        },
+        {
+          "started": 1,
+          "cursor": "m2",
+          "hasPendingWork": false
+        },
+        {
+          "started": 2,
+          "cursor": "m2",
+          "hasPendingWork": true
+        },
+        {
+          "started": 2,
+          "cursor": "m4",
+          "hasPendingWork": false
+        },
+        {
+          "started": 3,
+          "cursor": "m4",
+          "hasPendingWork": true
+        },
+        {
+          "started": 3,
+          "cursor": "m7",
+          "hasPendingWork": false
+        }
+      ]
+    },
+    {
+      "name": "a snapshot scheduled after the run ended runs at once",
+      "ops": [
+        {
+          "op": "schedule",
+          "upto": 2
+        },
+        {
+          "op": "finish",
+          "exec": 0,
+          "status": "success"
+        },
+        {
+          "op": "schedule",
+          "upto": 4
+        },
+        {
+          "op": "finish",
+          "exec": 1,
+          "status": "error"
+        },
+        {
+          "op": "schedule",
+          "upto": 4
+        },
+        {
+          "op": "finish",
+          "exec": 2,
+          "status": "success"
+        }
+      ],
+      "started": [
+        {
+          "boundary": "m2",
+          "messageCount": 2
+        },
+        {
+          "boundary": "m4",
+          "messageCount": 2
+        },
+        {
+          "boundary": "m4",
+          "messageCount": 2
+        }
+      ],
+      "steps": [
+        {
+          "started": 1,
+          "cursor": null,
+          "hasPendingWork": true
+        },
+        {
+          "started": 1,
+          "cursor": "m2",
+          "hasPendingWork": false
+        },
+        {
+          "started": 2,
+          "cursor": "m2",
+          "hasPendingWork": true
+        },
+        {
+          "started": 2,
+          "cursor": "m2",
+          "hasPendingWork": false
+        },
+        {
+          "started": 3,
+          "cursor": "m2",
+          "hasPendingWork": true
+        },
+        {
+          "started": 3,
+          "cursor": "m4",
+          "hasPendingWork": false
+        }
+      ]
+    },
+    {
+      "name": "shutdown drops pending, keeps the cursor and refuses later schedules",
+      "ops": [
+        {
+          "op": "schedule",
+          "upto": 2
+        },
+        {
+          "op": "schedule",
+          "upto": 4
+        },
+        {
+          "op": "shutdown"
+        },
+        {
+          "op": "finish",
+          "exec": 0,
+          "status": "success"
+        },
+        {
+          "op": "schedule",
+          "upto": 9
+        }
+      ],
+      "started": [
+        {
+          "boundary": "m2",
+          "messageCount": 2
+        }
+      ],
+      "steps": [
+        {
+          "started": 1,
+          "cursor": null,
+          "hasPendingWork": true
+        },
+        {
+          "started": 1,
+          "cursor": null,
+          "hasPendingWork": true
+        },
+        {
+          "started": 1,
+          "cursor": null,
+          "hasPendingWork": true
+        },
+        {
+          "started": 1,
+          "cursor": null,
+          "hasPendingWork": false
+        },
+        {
+          "started": 1,
+          "cursor": null,
+          "hasPendingWork": false
+        }
+      ]
+    },
+    {
+      "name": "shutdown before anything runs",
+      "ops": [
+        {
+          "op": "shutdown"
+        },
+        {
+          "op": "schedule",
+          "upto": 2
+        }
+      ],
+      "started": [],
+      "steps": [
+        {
+          "started": 0,
+          "cursor": null,
+          "hasPendingWork": false
+        },
+        {
+          "started": 0,
+          "cursor": null,
+          "hasPendingWork": false
+        }
+      ]
+    }
+  ],
+  "manifestCases": [
+    {
+      "name": "front matter variants",
+      "scanRoot": null,
+      "files": [
+        {
+          "path": "database-test-policy.md",
+          "content": "---\nname: x\ndescription: Database tests must use the real database.\nmetadata:\n  type: feedback\n---\nbody\n",
+          "mtimeMs": 1784163723456
+        },
+        {
+          "path": "nested/deep/top-level-type.md",
+          "content": "---\ndescription: top level type\ntype: project\n---\nbody\n",
+          "mtimeMs": 1784077323000
+        },
+        {
+          "path": "no-front-matter.md",
+          "content": "just text\n",
+          "mtimeMs": 1783990923000
+        },
+        {
+          "path": "quoted.md",
+          "content": "---\ndescription: \"a: b # c\"\nmetadata:\n  type: reference\n---\nbody\n",
+          "mtimeMs": 1783904523000
+        },
+        {
+          "path": "folded.md",
+          "content": "---\ndescription: >-\n  one\n  two\nmetadata:\n  type: user\n---\nbody\n",
+          "mtimeMs": 1783818123000
+        },
+        {
+          "path": "bad-yaml.md",
+          "content": "---\ndescription: a: b\ntype: user\n---\nbody\n",
+          "mtimeMs": 1783731723000
+        },
+        {
+          "path": "unknown-type.md",
+          "content": "---\ndescription: d\nmetadata:\n  type: other\n---\nbody\n",
+          "mtimeMs": 1783645323000
+        },
+        {
+          "path": "number-description.md",
+          "content": "---\ndescription: 12\ntype: user\n---\nbody\n",
+          "mtimeMs": 1783558923000
+        },
+        {
+          "path": "empty-description.md",
+          "content": "---\ndescription: \"\"\ntype: user\n---\nbody\n",
+          "mtimeMs": 1783472523000
+        },
+        {
+          "path": "bom-crlf.md",
+          "content": "﻿---\r\ndescription: with bom\r\ntype: feedback\r\n---\r\nbody\r\n",
+          "mtimeMs": 1783386123000
+        },
+        {
+          "path": "late-description.md",
+          "content": "---\nk0: v\nk1: v\nk2: v\nk3: v\nk4: v\nk5: v\nk6: v\nk7: v\nk8: v\nk9: v\nk10: v\nk11: v\nk12: v\nk13: v\nk14: v\nk15: v\nk16: v\nk17: v\nk18: v\nk19: v\nk20: v\nk21: v\nk22: v\nk23: v\nk24: v\nk25: v\nk26: v\nk27: v\nk28: v\ndescription: too late\n---\n",
+          "mtimeMs": 1783299723000
+        },
+        {
+          "path": "unclosed.md",
+          "content": "---\ndescription: never closed\ntype: user\n",
+          "mtimeMs": 1783213323000
+        },
+        {
+          "path": "dashes-not-first.md",
+          "content": "\n---\ndescription: second line\n---\n",
+          "mtimeMs": 1783126923000
+        },
+        {
+          "path": "MEMORY.md",
+          "content": "- index\n",
+          "mtimeMs": 1784509323000
+        },
+        {
+          "path": "nested/MEMORY.md",
+          "content": "- nested index\n",
+          "mtimeMs": 1784509324000
+        },
+        {
+          "path": "notes.txt",
+          "content": "text\n",
+          "mtimeMs": 1784509325000
+        },
+        {
+          "path": "UPPER.MD",
+          "content": "upper\n",
+          "mtimeMs": 1784509326000
+        },
+        {
+          "path": ".fork_dream-journal/run/old.md",
+          "content": "journal\n",
+          "mtimeMs": 1784509327000
+        },
+        {
+          "path": ".FORK_DREAM-JOURNAL/old.md",
+          "content": "journal\n",
+          "mtimeMs": 1784509328000
+        },
+        {
+          "path": "../outside.md",
+          "content": "---\ndescription: outside\ntype: user\n---\nbody\n",
+          "mtimeMs": 1783040523000
+        },
+        {
+          "path": "link.md",
+          "symlinkTo": "../outside.md",
+          "mtimeMs": 0
+        },
+        {
+          "path": "broken.md",
+          "symlinkTo": "does-not-exist.md",
+          "mtimeMs": 0
+        }
+      ],
+      "expected": [
+        {
+          "filename": "database-test-policy.md",
+          "mtimeMs": 1784163723456,
+          "description": "Database tests must use the real database.",
+          "type": "feedback"
+        },
+        {
+          "filename": "nested/deep/top-level-type.md",
+          "mtimeMs": 1784077323000,
+          "description": "top level type",
+          "type": "project"
+        },
+        {
+          "filename": "no-front-matter.md",
+          "mtimeMs": 1783990923000,
+          "description": null,
+          "type": null
+        },
+        {
+          "filename": "quoted.md",
+          "mtimeMs": 1783904523000,
+          "description": "a: b # c",
+          "type": "reference"
+        },
+        {
+          "filename": "folded.md",
+          "mtimeMs": 1783818123000,
+          "description": "one two",
+          "type": "user"
+        },
+        {
+          "filename": "bad-yaml.md",
+          "mtimeMs": 1783731723000,
+          "description": null,
+          "type": null
+        },
+        {
+          "filename": "unknown-type.md",
+          "mtimeMs": 1783645323000,
+          "description": "d",
+          "type": null
+        },
+        {
+          "filename": "number-description.md",
+          "mtimeMs": 1783558923000,
+          "description": null,
+          "type": "user"
+        },
+        {
+          "filename": "empty-description.md",
+          "mtimeMs": 1783472523000,
+          "description": null,
+          "type": "user"
+        },
+        {
+          "filename": "bom-crlf.md",
+          "mtimeMs": 1783386123000,
+          "description": "with bom",
+          "type": "feedback"
+        },
+        {
+          "filename": "late-description.md",
+          "mtimeMs": 1783299723000,
+          "description": null,
+          "type": null
+        },
+        {
+          "filename": "unclosed.md",
+          "mtimeMs": 1783213323000,
+          "description": null,
+          "type": null
+        },
+        {
+          "filename": "dashes-not-first.md",
+          "mtimeMs": 1783126923000,
+          "description": null,
+          "type": null
+        },
+        {
+          "filename": "link.md",
+          "mtimeMs": 1783040523000,
+          "description": "outside",
+          "type": "user"
+        }
+      ],
+      "formatted": "- [feedback] database-test-policy.md (2026-07-16T01:02:03.456Z): Database tests must use the real database.\n- [project] nested/deep/top-level-type.md (2026-07-15T01:02:03.000Z): top level type\n- no-front-matter.md (2026-07-14T01:02:03.000Z)\n- [reference] quoted.md (2026-07-13T01:02:03.000Z): a: b # c\n- [user] folded.md (2026-07-12T01:02:03.000Z): one two\n- bad-yaml.md (2026-07-11T01:02:03.000Z)\n- unknown-type.md (2026-07-10T01:02:03.000Z): d\n- [user] number-description.md (2026-07-09T01:02:03.000Z)\n- [user] empty-description.md (2026-07-08T01:02:03.000Z)\n- [feedback] bom-crlf.md (2026-07-07T01:02:03.000Z): with bom\n- late-description.md (2026-07-06T01:02:03.000Z)\n- unclosed.md (2026-07-05T01:02:03.000Z)\n- dashes-not-first.md (2026-07-04T01:02:03.000Z)\n- [user] link.md (2026-07-03T01:02:03.000Z): outside"
+    },
+    {
+      "name": "empty directory",
+      "scanRoot": null,
+      "files": [],
+      "expected": [],
+      "formatted": ""
+    },
+    {
+      "name": "missing directory",
+      "scanRoot": "does-not-exist",
+      "files": [],
+      "expected": [],
+      "formatted": ""
+    },
+    {
+      "name": "more than 200 files keep the newest 200",
+      "scanRoot": null,
+      "files": [
+        {
+          "path": "f000.md",
+          "content": "---\ndescription: file 0\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225600000
+        },
+        {
+          "path": "f001.md",
+          "content": "---\ndescription: file 1\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225601000
+        },
+        {
+          "path": "f002.md",
+          "content": "---\ndescription: file 2\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225602000
+        },
+        {
+          "path": "f003.md",
+          "content": "---\ndescription: file 3\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225603000
+        },
+        {
+          "path": "f004.md",
+          "content": "---\ndescription: file 4\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225604000
+        },
+        {
+          "path": "f005.md",
+          "content": "---\ndescription: file 5\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225605000
+        },
+        {
+          "path": "f006.md",
+          "content": "---\ndescription: file 6\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225606000
+        },
+        {
+          "path": "f007.md",
+          "content": "---\ndescription: file 7\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225607000
+        },
+        {
+          "path": "f008.md",
+          "content": "---\ndescription: file 8\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225608000
+        },
+        {
+          "path": "f009.md",
+          "content": "---\ndescription: file 9\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225609000
+        },
+        {
+          "path": "f010.md",
+          "content": "---\ndescription: file 10\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225610000
+        },
+        {
+          "path": "f011.md",
+          "content": "---\ndescription: file 11\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225611000
+        },
+        {
+          "path": "f012.md",
+          "content": "---\ndescription: file 12\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225612000
+        },
+        {
+          "path": "f013.md",
+          "content": "---\ndescription: file 13\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225613000
+        },
+        {
+          "path": "f014.md",
+          "content": "---\ndescription: file 14\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225614000
+        },
+        {
+          "path": "f015.md",
+          "content": "---\ndescription: file 15\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225615000
+        },
+        {
+          "path": "f016.md",
+          "content": "---\ndescription: file 16\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225616000
+        },
+        {
+          "path": "f017.md",
+          "content": "---\ndescription: file 17\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225617000
+        },
+        {
+          "path": "f018.md",
+          "content": "---\ndescription: file 18\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225618000
+        },
+        {
+          "path": "f019.md",
+          "content": "---\ndescription: file 19\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225619000
+        },
+        {
+          "path": "f020.md",
+          "content": "---\ndescription: file 20\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225620000
+        },
+        {
+          "path": "f021.md",
+          "content": "---\ndescription: file 21\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225621000
+        },
+        {
+          "path": "f022.md",
+          "content": "---\ndescription: file 22\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225622000
+        },
+        {
+          "path": "f023.md",
+          "content": "---\ndescription: file 23\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225623000
+        },
+        {
+          "path": "f024.md",
+          "content": "---\ndescription: file 24\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225624000
+        },
+        {
+          "path": "f025.md",
+          "content": "---\ndescription: file 25\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225625000
+        },
+        {
+          "path": "f026.md",
+          "content": "---\ndescription: file 26\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225626000
+        },
+        {
+          "path": "f027.md",
+          "content": "---\ndescription: file 27\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225627000
+        },
+        {
+          "path": "f028.md",
+          "content": "---\ndescription: file 28\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225628000
+        },
+        {
+          "path": "f029.md",
+          "content": "---\ndescription: file 29\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225629000
+        },
+        {
+          "path": "f030.md",
+          "content": "---\ndescription: file 30\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225630000
+        },
+        {
+          "path": "f031.md",
+          "content": "---\ndescription: file 31\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225631000
+        },
+        {
+          "path": "f032.md",
+          "content": "---\ndescription: file 32\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225632000
+        },
+        {
+          "path": "f033.md",
+          "content": "---\ndescription: file 33\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225633000
+        },
+        {
+          "path": "f034.md",
+          "content": "---\ndescription: file 34\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225634000
+        },
+        {
+          "path": "f035.md",
+          "content": "---\ndescription: file 35\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225635000
+        },
+        {
+          "path": "f036.md",
+          "content": "---\ndescription: file 36\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225636000
+        },
+        {
+          "path": "f037.md",
+          "content": "---\ndescription: file 37\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225637000
+        },
+        {
+          "path": "f038.md",
+          "content": "---\ndescription: file 38\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225638000
+        },
+        {
+          "path": "f039.md",
+          "content": "---\ndescription: file 39\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225639000
+        },
+        {
+          "path": "f040.md",
+          "content": "---\ndescription: file 40\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225640000
+        },
+        {
+          "path": "f041.md",
+          "content": "---\ndescription: file 41\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225641000
+        },
+        {
+          "path": "f042.md",
+          "content": "---\ndescription: file 42\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225642000
+        },
+        {
+          "path": "f043.md",
+          "content": "---\ndescription: file 43\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225643000
+        },
+        {
+          "path": "f044.md",
+          "content": "---\ndescription: file 44\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225644000
+        },
+        {
+          "path": "f045.md",
+          "content": "---\ndescription: file 45\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225645000
+        },
+        {
+          "path": "f046.md",
+          "content": "---\ndescription: file 46\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225646000
+        },
+        {
+          "path": "f047.md",
+          "content": "---\ndescription: file 47\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225647000
+        },
+        {
+          "path": "f048.md",
+          "content": "---\ndescription: file 48\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225648000
+        },
+        {
+          "path": "f049.md",
+          "content": "---\ndescription: file 49\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225649000
+        },
+        {
+          "path": "f050.md",
+          "content": "---\ndescription: file 50\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225650000
+        },
+        {
+          "path": "f051.md",
+          "content": "---\ndescription: file 51\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225651000
+        },
+        {
+          "path": "f052.md",
+          "content": "---\ndescription: file 52\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225652000
+        },
+        {
+          "path": "f053.md",
+          "content": "---\ndescription: file 53\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225653000
+        },
+        {
+          "path": "f054.md",
+          "content": "---\ndescription: file 54\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225654000
+        },
+        {
+          "path": "f055.md",
+          "content": "---\ndescription: file 55\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225655000
+        },
+        {
+          "path": "f056.md",
+          "content": "---\ndescription: file 56\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225656000
+        },
+        {
+          "path": "f057.md",
+          "content": "---\ndescription: file 57\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225657000
+        },
+        {
+          "path": "f058.md",
+          "content": "---\ndescription: file 58\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225658000
+        },
+        {
+          "path": "f059.md",
+          "content": "---\ndescription: file 59\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225659000
+        },
+        {
+          "path": "f060.md",
+          "content": "---\ndescription: file 60\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225660000
+        },
+        {
+          "path": "f061.md",
+          "content": "---\ndescription: file 61\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225661000
+        },
+        {
+          "path": "f062.md",
+          "content": "---\ndescription: file 62\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225662000
+        },
+        {
+          "path": "f063.md",
+          "content": "---\ndescription: file 63\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225663000
+        },
+        {
+          "path": "f064.md",
+          "content": "---\ndescription: file 64\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225664000
+        },
+        {
+          "path": "f065.md",
+          "content": "---\ndescription: file 65\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225665000
+        },
+        {
+          "path": "f066.md",
+          "content": "---\ndescription: file 66\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225666000
+        },
+        {
+          "path": "f067.md",
+          "content": "---\ndescription: file 67\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225667000
+        },
+        {
+          "path": "f068.md",
+          "content": "---\ndescription: file 68\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225668000
+        },
+        {
+          "path": "f069.md",
+          "content": "---\ndescription: file 69\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225669000
+        },
+        {
+          "path": "f070.md",
+          "content": "---\ndescription: file 70\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225670000
+        },
+        {
+          "path": "f071.md",
+          "content": "---\ndescription: file 71\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225671000
+        },
+        {
+          "path": "f072.md",
+          "content": "---\ndescription: file 72\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225672000
+        },
+        {
+          "path": "f073.md",
+          "content": "---\ndescription: file 73\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225673000
+        },
+        {
+          "path": "f074.md",
+          "content": "---\ndescription: file 74\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225674000
+        },
+        {
+          "path": "f075.md",
+          "content": "---\ndescription: file 75\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225675000
+        },
+        {
+          "path": "f076.md",
+          "content": "---\ndescription: file 76\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225676000
+        },
+        {
+          "path": "f077.md",
+          "content": "---\ndescription: file 77\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225677000
+        },
+        {
+          "path": "f078.md",
+          "content": "---\ndescription: file 78\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225678000
+        },
+        {
+          "path": "f079.md",
+          "content": "---\ndescription: file 79\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225679000
+        },
+        {
+          "path": "f080.md",
+          "content": "---\ndescription: file 80\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225680000
+        },
+        {
+          "path": "f081.md",
+          "content": "---\ndescription: file 81\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225681000
+        },
+        {
+          "path": "f082.md",
+          "content": "---\ndescription: file 82\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225682000
+        },
+        {
+          "path": "f083.md",
+          "content": "---\ndescription: file 83\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225683000
+        },
+        {
+          "path": "f084.md",
+          "content": "---\ndescription: file 84\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225684000
+        },
+        {
+          "path": "f085.md",
+          "content": "---\ndescription: file 85\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225685000
+        },
+        {
+          "path": "f086.md",
+          "content": "---\ndescription: file 86\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225686000
+        },
+        {
+          "path": "f087.md",
+          "content": "---\ndescription: file 87\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225687000
+        },
+        {
+          "path": "f088.md",
+          "content": "---\ndescription: file 88\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225688000
+        },
+        {
+          "path": "f089.md",
+          "content": "---\ndescription: file 89\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225689000
+        },
+        {
+          "path": "f090.md",
+          "content": "---\ndescription: file 90\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225690000
+        },
+        {
+          "path": "f091.md",
+          "content": "---\ndescription: file 91\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225691000
+        },
+        {
+          "path": "f092.md",
+          "content": "---\ndescription: file 92\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225692000
+        },
+        {
+          "path": "f093.md",
+          "content": "---\ndescription: file 93\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225693000
+        },
+        {
+          "path": "f094.md",
+          "content": "---\ndescription: file 94\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225694000
+        },
+        {
+          "path": "f095.md",
+          "content": "---\ndescription: file 95\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225695000
+        },
+        {
+          "path": "f096.md",
+          "content": "---\ndescription: file 96\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225696000
+        },
+        {
+          "path": "f097.md",
+          "content": "---\ndescription: file 97\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225697000
+        },
+        {
+          "path": "f098.md",
+          "content": "---\ndescription: file 98\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225698000
+        },
+        {
+          "path": "f099.md",
+          "content": "---\ndescription: file 99\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225699000
+        },
+        {
+          "path": "f100.md",
+          "content": "---\ndescription: file 100\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225700000
+        },
+        {
+          "path": "f101.md",
+          "content": "---\ndescription: file 101\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225701000
+        },
+        {
+          "path": "f102.md",
+          "content": "---\ndescription: file 102\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225702000
+        },
+        {
+          "path": "f103.md",
+          "content": "---\ndescription: file 103\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225703000
+        },
+        {
+          "path": "f104.md",
+          "content": "---\ndescription: file 104\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225704000
+        },
+        {
+          "path": "f105.md",
+          "content": "---\ndescription: file 105\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225705000
+        },
+        {
+          "path": "f106.md",
+          "content": "---\ndescription: file 106\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225706000
+        },
+        {
+          "path": "f107.md",
+          "content": "---\ndescription: file 107\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225707000
+        },
+        {
+          "path": "f108.md",
+          "content": "---\ndescription: file 108\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225708000
+        },
+        {
+          "path": "f109.md",
+          "content": "---\ndescription: file 109\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225709000
+        },
+        {
+          "path": "f110.md",
+          "content": "---\ndescription: file 110\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225710000
+        },
+        {
+          "path": "f111.md",
+          "content": "---\ndescription: file 111\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225711000
+        },
+        {
+          "path": "f112.md",
+          "content": "---\ndescription: file 112\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225712000
+        },
+        {
+          "path": "f113.md",
+          "content": "---\ndescription: file 113\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225713000
+        },
+        {
+          "path": "f114.md",
+          "content": "---\ndescription: file 114\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225714000
+        },
+        {
+          "path": "f115.md",
+          "content": "---\ndescription: file 115\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225715000
+        },
+        {
+          "path": "f116.md",
+          "content": "---\ndescription: file 116\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225716000
+        },
+        {
+          "path": "f117.md",
+          "content": "---\ndescription: file 117\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225717000
+        },
+        {
+          "path": "f118.md",
+          "content": "---\ndescription: file 118\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225718000
+        },
+        {
+          "path": "f119.md",
+          "content": "---\ndescription: file 119\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225719000
+        },
+        {
+          "path": "f120.md",
+          "content": "---\ndescription: file 120\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225720000
+        },
+        {
+          "path": "f121.md",
+          "content": "---\ndescription: file 121\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225721000
+        },
+        {
+          "path": "f122.md",
+          "content": "---\ndescription: file 122\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225722000
+        },
+        {
+          "path": "f123.md",
+          "content": "---\ndescription: file 123\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225723000
+        },
+        {
+          "path": "f124.md",
+          "content": "---\ndescription: file 124\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225724000
+        },
+        {
+          "path": "f125.md",
+          "content": "---\ndescription: file 125\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225725000
+        },
+        {
+          "path": "f126.md",
+          "content": "---\ndescription: file 126\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225726000
+        },
+        {
+          "path": "f127.md",
+          "content": "---\ndescription: file 127\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225727000
+        },
+        {
+          "path": "f128.md",
+          "content": "---\ndescription: file 128\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225728000
+        },
+        {
+          "path": "f129.md",
+          "content": "---\ndescription: file 129\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225729000
+        },
+        {
+          "path": "f130.md",
+          "content": "---\ndescription: file 130\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225730000
+        },
+        {
+          "path": "f131.md",
+          "content": "---\ndescription: file 131\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225731000
+        },
+        {
+          "path": "f132.md",
+          "content": "---\ndescription: file 132\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225732000
+        },
+        {
+          "path": "f133.md",
+          "content": "---\ndescription: file 133\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225733000
+        },
+        {
+          "path": "f134.md",
+          "content": "---\ndescription: file 134\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225734000
+        },
+        {
+          "path": "f135.md",
+          "content": "---\ndescription: file 135\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225735000
+        },
+        {
+          "path": "f136.md",
+          "content": "---\ndescription: file 136\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225736000
+        },
+        {
+          "path": "f137.md",
+          "content": "---\ndescription: file 137\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225737000
+        },
+        {
+          "path": "f138.md",
+          "content": "---\ndescription: file 138\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225738000
+        },
+        {
+          "path": "f139.md",
+          "content": "---\ndescription: file 139\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225739000
+        },
+        {
+          "path": "f140.md",
+          "content": "---\ndescription: file 140\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225740000
+        },
+        {
+          "path": "f141.md",
+          "content": "---\ndescription: file 141\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225741000
+        },
+        {
+          "path": "f142.md",
+          "content": "---\ndescription: file 142\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225742000
+        },
+        {
+          "path": "f143.md",
+          "content": "---\ndescription: file 143\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225743000
+        },
+        {
+          "path": "f144.md",
+          "content": "---\ndescription: file 144\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225744000
+        },
+        {
+          "path": "f145.md",
+          "content": "---\ndescription: file 145\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225745000
+        },
+        {
+          "path": "f146.md",
+          "content": "---\ndescription: file 146\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225746000
+        },
+        {
+          "path": "f147.md",
+          "content": "---\ndescription: file 147\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225747000
+        },
+        {
+          "path": "f148.md",
+          "content": "---\ndescription: file 148\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225748000
+        },
+        {
+          "path": "f149.md",
+          "content": "---\ndescription: file 149\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225749000
+        },
+        {
+          "path": "f150.md",
+          "content": "---\ndescription: file 150\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225750000
+        },
+        {
+          "path": "f151.md",
+          "content": "---\ndescription: file 151\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225751000
+        },
+        {
+          "path": "f152.md",
+          "content": "---\ndescription: file 152\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225752000
+        },
+        {
+          "path": "f153.md",
+          "content": "---\ndescription: file 153\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225753000
+        },
+        {
+          "path": "f154.md",
+          "content": "---\ndescription: file 154\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225754000
+        },
+        {
+          "path": "f155.md",
+          "content": "---\ndescription: file 155\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225755000
+        },
+        {
+          "path": "f156.md",
+          "content": "---\ndescription: file 156\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225756000
+        },
+        {
+          "path": "f157.md",
+          "content": "---\ndescription: file 157\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225757000
+        },
+        {
+          "path": "f158.md",
+          "content": "---\ndescription: file 158\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225758000
+        },
+        {
+          "path": "f159.md",
+          "content": "---\ndescription: file 159\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225759000
+        },
+        {
+          "path": "f160.md",
+          "content": "---\ndescription: file 160\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225760000
+        },
+        {
+          "path": "f161.md",
+          "content": "---\ndescription: file 161\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225761000
+        },
+        {
+          "path": "f162.md",
+          "content": "---\ndescription: file 162\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225762000
+        },
+        {
+          "path": "f163.md",
+          "content": "---\ndescription: file 163\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225763000
+        },
+        {
+          "path": "f164.md",
+          "content": "---\ndescription: file 164\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225764000
+        },
+        {
+          "path": "f165.md",
+          "content": "---\ndescription: file 165\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225765000
+        },
+        {
+          "path": "f166.md",
+          "content": "---\ndescription: file 166\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225766000
+        },
+        {
+          "path": "f167.md",
+          "content": "---\ndescription: file 167\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225767000
+        },
+        {
+          "path": "f168.md",
+          "content": "---\ndescription: file 168\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225768000
+        },
+        {
+          "path": "f169.md",
+          "content": "---\ndescription: file 169\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225769000
+        },
+        {
+          "path": "f170.md",
+          "content": "---\ndescription: file 170\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225770000
+        },
+        {
+          "path": "f171.md",
+          "content": "---\ndescription: file 171\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225771000
+        },
+        {
+          "path": "f172.md",
+          "content": "---\ndescription: file 172\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225772000
+        },
+        {
+          "path": "f173.md",
+          "content": "---\ndescription: file 173\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225773000
+        },
+        {
+          "path": "f174.md",
+          "content": "---\ndescription: file 174\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225774000
+        },
+        {
+          "path": "f175.md",
+          "content": "---\ndescription: file 175\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225775000
+        },
+        {
+          "path": "f176.md",
+          "content": "---\ndescription: file 176\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225776000
+        },
+        {
+          "path": "f177.md",
+          "content": "---\ndescription: file 177\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225777000
+        },
+        {
+          "path": "f178.md",
+          "content": "---\ndescription: file 178\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225778000
+        },
+        {
+          "path": "f179.md",
+          "content": "---\ndescription: file 179\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225779000
+        },
+        {
+          "path": "f180.md",
+          "content": "---\ndescription: file 180\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225780000
+        },
+        {
+          "path": "f181.md",
+          "content": "---\ndescription: file 181\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225781000
+        },
+        {
+          "path": "f182.md",
+          "content": "---\ndescription: file 182\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225782000
+        },
+        {
+          "path": "f183.md",
+          "content": "---\ndescription: file 183\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225783000
+        },
+        {
+          "path": "f184.md",
+          "content": "---\ndescription: file 184\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225784000
+        },
+        {
+          "path": "f185.md",
+          "content": "---\ndescription: file 185\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225785000
+        },
+        {
+          "path": "f186.md",
+          "content": "---\ndescription: file 186\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225786000
+        },
+        {
+          "path": "f187.md",
+          "content": "---\ndescription: file 187\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225787000
+        },
+        {
+          "path": "f188.md",
+          "content": "---\ndescription: file 188\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225788000
+        },
+        {
+          "path": "f189.md",
+          "content": "---\ndescription: file 189\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225789000
+        },
+        {
+          "path": "f190.md",
+          "content": "---\ndescription: file 190\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225790000
+        },
+        {
+          "path": "f191.md",
+          "content": "---\ndescription: file 191\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225791000
+        },
+        {
+          "path": "f192.md",
+          "content": "---\ndescription: file 192\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225792000
+        },
+        {
+          "path": "f193.md",
+          "content": "---\ndescription: file 193\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225793000
+        },
+        {
+          "path": "f194.md",
+          "content": "---\ndescription: file 194\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225794000
+        },
+        {
+          "path": "f195.md",
+          "content": "---\ndescription: file 195\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225795000
+        },
+        {
+          "path": "f196.md",
+          "content": "---\ndescription: file 196\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225796000
+        },
+        {
+          "path": "f197.md",
+          "content": "---\ndescription: file 197\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225797000
+        },
+        {
+          "path": "f198.md",
+          "content": "---\ndescription: file 198\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225798000
+        },
+        {
+          "path": "f199.md",
+          "content": "---\ndescription: file 199\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225799000
+        },
+        {
+          "path": "f200.md",
+          "content": "---\ndescription: file 200\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225800000
+        },
+        {
+          "path": "f201.md",
+          "content": "---\ndescription: file 201\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225801000
+        },
+        {
+          "path": "f202.md",
+          "content": "---\ndescription: file 202\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225802000
+        },
+        {
+          "path": "f203.md",
+          "content": "---\ndescription: file 203\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225803000
+        },
+        {
+          "path": "f204.md",
+          "content": "---\ndescription: file 204\ntype: user\n---\nbody\n",
+          "mtimeMs": 1767225804000
+        }
+      ],
+      "expected": [
+        {
+          "filename": "f204.md",
+          "mtimeMs": 1767225804000,
+          "description": "file 204",
+          "type": "user"
+        },
+        {
+          "filename": "f203.md",
+          "mtimeMs": 1767225803000,
+          "description": "file 203",
+          "type": "user"
+        },
+        {
+          "filename": "f202.md",
+          "mtimeMs": 1767225802000,
+          "description": "file 202",
+          "type": "user"
+        },
+        {
+          "filename": "f201.md",
+          "mtimeMs": 1767225801000,
+          "description": "file 201",
+          "type": "user"
+        },
+        {
+          "filename": "f200.md",
+          "mtimeMs": 1767225800000,
+          "description": "file 200",
+          "type": "user"
+        },
+        {
+          "filename": "f199.md",
+          "mtimeMs": 1767225799000,
+          "description": "file 199",
+          "type": "user"
+        },
+        {
+          "filename": "f198.md",
+          "mtimeMs": 1767225798000,
+          "description": "file 198",
+          "type": "user"
+        },
+        {
+          "filename": "f197.md",
+          "mtimeMs": 1767225797000,
+          "description": "file 197",
+          "type": "user"
+        },
+        {
+          "filename": "f196.md",
+          "mtimeMs": 1767225796000,
+          "description": "file 196",
+          "type": "user"
+        },
+        {
+          "filename": "f195.md",
+          "mtimeMs": 1767225795000,
+          "description": "file 195",
+          "type": "user"
+        },
+        {
+          "filename": "f194.md",
+          "mtimeMs": 1767225794000,
+          "description": "file 194",
+          "type": "user"
+        },
+        {
+          "filename": "f193.md",
+          "mtimeMs": 1767225793000,
+          "description": "file 193",
+          "type": "user"
+        },
+        {
+          "filename": "f192.md",
+          "mtimeMs": 1767225792000,
+          "description": "file 192",
+          "type": "user"
+        },
+        {
+          "filename": "f191.md",
+          "mtimeMs": 1767225791000,
+          "description": "file 191",
+          "type": "user"
+        },
+        {
+          "filename": "f190.md",
+          "mtimeMs": 1767225790000,
+          "description": "file 190",
+          "type": "user"
+        },
+        {
+          "filename": "f189.md",
+          "mtimeMs": 1767225789000,
+          "description": "file 189",
+          "type": "user"
+        },
+        {
+          "filename": "f188.md",
+          "mtimeMs": 1767225788000,
+          "description": "file 188",
+          "type": "user"
+        },
+        {
+          "filename": "f187.md",
+          "mtimeMs": 1767225787000,
+          "description": "file 187",
+          "type": "user"
+        },
+        {
+          "filename": "f186.md",
+          "mtimeMs": 1767225786000,
+          "description": "file 186",
+          "type": "user"
+        },
+        {
+          "filename": "f185.md",
+          "mtimeMs": 1767225785000,
+          "description": "file 185",
+          "type": "user"
+        },
+        {
+          "filename": "f184.md",
+          "mtimeMs": 1767225784000,
+          "description": "file 184",
+          "type": "user"
+        },
+        {
+          "filename": "f183.md",
+          "mtimeMs": 1767225783000,
+          "description": "file 183",
+          "type": "user"
+        },
+        {
+          "filename": "f182.md",
+          "mtimeMs": 1767225782000,
+          "description": "file 182",
+          "type": "user"
+        },
+        {
+          "filename": "f181.md",
+          "mtimeMs": 1767225781000,
+          "description": "file 181",
+          "type": "user"
+        },
+        {
+          "filename": "f180.md",
+          "mtimeMs": 1767225780000,
+          "description": "file 180",
+          "type": "user"
+        },
+        {
+          "filename": "f179.md",
+          "mtimeMs": 1767225779000,
+          "description": "file 179",
+          "type": "user"
+        },
+        {
+          "filename": "f178.md",
+          "mtimeMs": 1767225778000,
+          "description": "file 178",
+          "type": "user"
+        },
+        {
+          "filename": "f177.md",
+          "mtimeMs": 1767225777000,
+          "description": "file 177",
+          "type": "user"
+        },
+        {
+          "filename": "f176.md",
+          "mtimeMs": 1767225776000,
+          "description": "file 176",
+          "type": "user"
+        },
+        {
+          "filename": "f175.md",
+          "mtimeMs": 1767225775000,
+          "description": "file 175",
+          "type": "user"
+        },
+        {
+          "filename": "f174.md",
+          "mtimeMs": 1767225774000,
+          "description": "file 174",
+          "type": "user"
+        },
+        {
+          "filename": "f173.md",
+          "mtimeMs": 1767225773000,
+          "description": "file 173",
+          "type": "user"
+        },
+        {
+          "filename": "f172.md",
+          "mtimeMs": 1767225772000,
+          "description": "file 172",
+          "type": "user"
+        },
+        {
+          "filename": "f171.md",
+          "mtimeMs": 1767225771000,
+          "description": "file 171",
+          "type": "user"
+        },
+        {
+          "filename": "f170.md",
+          "mtimeMs": 1767225770000,
+          "description": "file 170",
+          "type": "user"
+        },
+        {
+          "filename": "f169.md",
+          "mtimeMs": 1767225769000,
+          "description": "file 169",
+          "type": "user"
+        },
+        {
+          "filename": "f168.md",
+          "mtimeMs": 1767225768000,
+          "description": "file 168",
+          "type": "user"
+        },
+        {
+          "filename": "f167.md",
+          "mtimeMs": 1767225767000,
+          "description": "file 167",
+          "type": "user"
+        },
+        {
+          "filename": "f166.md",
+          "mtimeMs": 1767225766000,
+          "description": "file 166",
+          "type": "user"
+        },
+        {
+          "filename": "f165.md",
+          "mtimeMs": 1767225765000,
+          "description": "file 165",
+          "type": "user"
+        },
+        {
+          "filename": "f164.md",
+          "mtimeMs": 1767225764000,
+          "description": "file 164",
+          "type": "user"
+        },
+        {
+          "filename": "f163.md",
+          "mtimeMs": 1767225763000,
+          "description": "file 163",
+          "type": "user"
+        },
+        {
+          "filename": "f162.md",
+          "mtimeMs": 1767225762000,
+          "description": "file 162",
+          "type": "user"
+        },
+        {
+          "filename": "f161.md",
+          "mtimeMs": 1767225761000,
+          "description": "file 161",
+          "type": "user"
+        },
+        {
+          "filename": "f160.md",
+          "mtimeMs": 1767225760000,
+          "description": "file 160",
+          "type": "user"
+        },
+        {
+          "filename": "f159.md",
+          "mtimeMs": 1767225759000,
+          "description": "file 159",
+          "type": "user"
+        },
+        {
+          "filename": "f158.md",
+          "mtimeMs": 1767225758000,
+          "description": "file 158",
+          "type": "user"
+        },
+        {
+          "filename": "f157.md",
+          "mtimeMs": 1767225757000,
+          "description": "file 157",
+          "type": "user"
+        },
+        {
+          "filename": "f156.md",
+          "mtimeMs": 1767225756000,
+          "description": "file 156",
+          "type": "user"
+        },
+        {
+          "filename": "f155.md",
+          "mtimeMs": 1767225755000,
+          "description": "file 155",
+          "type": "user"
+        },
+        {
+          "filename": "f154.md",
+          "mtimeMs": 1767225754000,
+          "description": "file 154",
+          "type": "user"
+        },
+        {
+          "filename": "f153.md",
+          "mtimeMs": 1767225753000,
+          "description": "file 153",
+          "type": "user"
+        },
+        {
+          "filename": "f152.md",
+          "mtimeMs": 1767225752000,
+          "description": "file 152",
+          "type": "user"
+        },
+        {
+          "filename": "f151.md",
+          "mtimeMs": 1767225751000,
+          "description": "file 151",
+          "type": "user"
+        },
+        {
+          "filename": "f150.md",
+          "mtimeMs": 1767225750000,
+          "description": "file 150",
+          "type": "user"
+        },
+        {
+          "filename": "f149.md",
+          "mtimeMs": 1767225749000,
+          "description": "file 149",
+          "type": "user"
+        },
+        {
+          "filename": "f148.md",
+          "mtimeMs": 1767225748000,
+          "description": "file 148",
+          "type": "user"
+        },
+        {
+          "filename": "f147.md",
+          "mtimeMs": 1767225747000,
+          "description": "file 147",
+          "type": "user"
+        },
+        {
+          "filename": "f146.md",
+          "mtimeMs": 1767225746000,
+          "description": "file 146",
+          "type": "user"
+        },
+        {
+          "filename": "f145.md",
+          "mtimeMs": 1767225745000,
+          "description": "file 145",
+          "type": "user"
+        },
+        {
+          "filename": "f144.md",
+          "mtimeMs": 1767225744000,
+          "description": "file 144",
+          "type": "user"
+        },
+        {
+          "filename": "f143.md",
+          "mtimeMs": 1767225743000,
+          "description": "file 143",
+          "type": "user"
+        },
+        {
+          "filename": "f142.md",
+          "mtimeMs": 1767225742000,
+          "description": "file 142",
+          "type": "user"
+        },
+        {
+          "filename": "f141.md",
+          "mtimeMs": 1767225741000,
+          "description": "file 141",
+          "type": "user"
+        },
+        {
+          "filename": "f140.md",
+          "mtimeMs": 1767225740000,
+          "description": "file 140",
+          "type": "user"
+        },
+        {
+          "filename": "f139.md",
+          "mtimeMs": 1767225739000,
+          "description": "file 139",
+          "type": "user"
+        },
+        {
+          "filename": "f138.md",
+          "mtimeMs": 1767225738000,
+          "description": "file 138",
+          "type": "user"
+        },
+        {
+          "filename": "f137.md",
+          "mtimeMs": 1767225737000,
+          "description": "file 137",
+          "type": "user"
+        },
+        {
+          "filename": "f136.md",
+          "mtimeMs": 1767225736000,
+          "description": "file 136",
+          "type": "user"
+        },
+        {
+          "filename": "f135.md",
+          "mtimeMs": 1767225735000,
+          "description": "file 135",
+          "type": "user"
+        },
+        {
+          "filename": "f134.md",
+          "mtimeMs": 1767225734000,
+          "description": "file 134",
+          "type": "user"
+        },
+        {
+          "filename": "f133.md",
+          "mtimeMs": 1767225733000,
+          "description": "file 133",
+          "type": "user"
+        },
+        {
+          "filename": "f132.md",
+          "mtimeMs": 1767225732000,
+          "description": "file 132",
+          "type": "user"
+        },
+        {
+          "filename": "f131.md",
+          "mtimeMs": 1767225731000,
+          "description": "file 131",
+          "type": "user"
+        },
+        {
+          "filename": "f130.md",
+          "mtimeMs": 1767225730000,
+          "description": "file 130",
+          "type": "user"
+        },
+        {
+          "filename": "f129.md",
+          "mtimeMs": 1767225729000,
+          "description": "file 129",
+          "type": "user"
+        },
+        {
+          "filename": "f128.md",
+          "mtimeMs": 1767225728000,
+          "description": "file 128",
+          "type": "user"
+        },
+        {
+          "filename": "f127.md",
+          "mtimeMs": 1767225727000,
+          "description": "file 127",
+          "type": "user"
+        },
+        {
+          "filename": "f126.md",
+          "mtimeMs": 1767225726000,
+          "description": "file 126",
+          "type": "user"
+        },
+        {
+          "filename": "f125.md",
+          "mtimeMs": 1767225725000,
+          "description": "file 125",
+          "type": "user"
+        },
+        {
+          "filename": "f124.md",
+          "mtimeMs": 1767225724000,
+          "description": "file 124",
+          "type": "user"
+        },
+        {
+          "filename": "f123.md",
+          "mtimeMs": 1767225723000,
+          "description": "file 123",
+          "type": "user"
+        },
+        {
+          "filename": "f122.md",
+          "mtimeMs": 1767225722000,
+          "description": "file 122",
+          "type": "user"
+        },
+        {
+          "filename": "f121.md",
+          "mtimeMs": 1767225721000,
+          "description": "file 121",
+          "type": "user"
+        },
+        {
+          "filename": "f120.md",
+          "mtimeMs": 1767225720000,
+          "description": "file 120",
+          "type": "user"
+        },
+        {
+          "filename": "f119.md",
+          "mtimeMs": 1767225719000,
+          "description": "file 119",
+          "type": "user"
+        },
+        {
+          "filename": "f118.md",
+          "mtimeMs": 1767225718000,
+          "description": "file 118",
+          "type": "user"
+        },
+        {
+          "filename": "f117.md",
+          "mtimeMs": 1767225717000,
+          "description": "file 117",
+          "type": "user"
+        },
+        {
+          "filename": "f116.md",
+          "mtimeMs": 1767225716000,
+          "description": "file 116",
+          "type": "user"
+        },
+        {
+          "filename": "f115.md",
+          "mtimeMs": 1767225715000,
+          "description": "file 115",
+          "type": "user"
+        },
+        {
+          "filename": "f114.md",
+          "mtimeMs": 1767225714000,
+          "description": "file 114",
+          "type": "user"
+        },
+        {
+          "filename": "f113.md",
+          "mtimeMs": 1767225713000,
+          "description": "file 113",
+          "type": "user"
+        },
+        {
+          "filename": "f112.md",
+          "mtimeMs": 1767225712000,
+          "description": "file 112",
+          "type": "user"
+        },
+        {
+          "filename": "f111.md",
+          "mtimeMs": 1767225711000,
+          "description": "file 111",
+          "type": "user"
+        },
+        {
+          "filename": "f110.md",
+          "mtimeMs": 1767225710000,
+          "description": "file 110",
+          "type": "user"
+        },
+        {
+          "filename": "f109.md",
+          "mtimeMs": 1767225709000,
+          "description": "file 109",
+          "type": "user"
+        },
+        {
+          "filename": "f108.md",
+          "mtimeMs": 1767225708000,
+          "description": "file 108",
+          "type": "user"
+        },
+        {
+          "filename": "f107.md",
+          "mtimeMs": 1767225707000,
+          "description": "file 107",
+          "type": "user"
+        },
+        {
+          "filename": "f106.md",
+          "mtimeMs": 1767225706000,
+          "description": "file 106",
+          "type": "user"
+        },
+        {
+          "filename": "f105.md",
+          "mtimeMs": 1767225705000,
+          "description": "file 105",
+          "type": "user"
+        },
+        {
+          "filename": "f104.md",
+          "mtimeMs": 1767225704000,
+          "description": "file 104",
+          "type": "user"
+        },
+        {
+          "filename": "f103.md",
+          "mtimeMs": 1767225703000,
+          "description": "file 103",
+          "type": "user"
+        },
+        {
+          "filename": "f102.md",
+          "mtimeMs": 1767225702000,
+          "description": "file 102",
+          "type": "user"
+        },
+        {
+          "filename": "f101.md",
+          "mtimeMs": 1767225701000,
+          "description": "file 101",
+          "type": "user"
+        },
+        {
+          "filename": "f100.md",
+          "mtimeMs": 1767225700000,
+          "description": "file 100",
+          "type": "user"
+        },
+        {
+          "filename": "f099.md",
+          "mtimeMs": 1767225699000,
+          "description": "file 99",
+          "type": "user"
+        },
+        {
+          "filename": "f098.md",
+          "mtimeMs": 1767225698000,
+          "description": "file 98",
+          "type": "user"
+        },
+        {
+          "filename": "f097.md",
+          "mtimeMs": 1767225697000,
+          "description": "file 97",
+          "type": "user"
+        },
+        {
+          "filename": "f096.md",
+          "mtimeMs": 1767225696000,
+          "description": "file 96",
+          "type": "user"
+        },
+        {
+          "filename": "f095.md",
+          "mtimeMs": 1767225695000,
+          "description": "file 95",
+          "type": "user"
+        },
+        {
+          "filename": "f094.md",
+          "mtimeMs": 1767225694000,
+          "description": "file 94",
+          "type": "user"
+        },
+        {
+          "filename": "f093.md",
+          "mtimeMs": 1767225693000,
+          "description": "file 93",
+          "type": "user"
+        },
+        {
+          "filename": "f092.md",
+          "mtimeMs": 1767225692000,
+          "description": "file 92",
+          "type": "user"
+        },
+        {
+          "filename": "f091.md",
+          "mtimeMs": 1767225691000,
+          "description": "file 91",
+          "type": "user"
+        },
+        {
+          "filename": "f090.md",
+          "mtimeMs": 1767225690000,
+          "description": "file 90",
+          "type": "user"
+        },
+        {
+          "filename": "f089.md",
+          "mtimeMs": 1767225689000,
+          "description": "file 89",
+          "type": "user"
+        },
+        {
+          "filename": "f088.md",
+          "mtimeMs": 1767225688000,
+          "description": "file 88",
+          "type": "user"
+        },
+        {
+          "filename": "f087.md",
+          "mtimeMs": 1767225687000,
+          "description": "file 87",
+          "type": "user"
+        },
+        {
+          "filename": "f086.md",
+          "mtimeMs": 1767225686000,
+          "description": "file 86",
+          "type": "user"
+        },
+        {
+          "filename": "f085.md",
+          "mtimeMs": 1767225685000,
+          "description": "file 85",
+          "type": "user"
+        },
+        {
+          "filename": "f084.md",
+          "mtimeMs": 1767225684000,
+          "description": "file 84",
+          "type": "user"
+        },
+        {
+          "filename": "f083.md",
+          "mtimeMs": 1767225683000,
+          "description": "file 83",
+          "type": "user"
+        },
+        {
+          "filename": "f082.md",
+          "mtimeMs": 1767225682000,
+          "description": "file 82",
+          "type": "user"
+        },
+        {
+          "filename": "f081.md",
+          "mtimeMs": 1767225681000,
+          "description": "file 81",
+          "type": "user"
+        },
+        {
+          "filename": "f080.md",
+          "mtimeMs": 1767225680000,
+          "description": "file 80",
+          "type": "user"
+        },
+        {
+          "filename": "f079.md",
+          "mtimeMs": 1767225679000,
+          "description": "file 79",
+          "type": "user"
+        },
+        {
+          "filename": "f078.md",
+          "mtimeMs": 1767225678000,
+          "description": "file 78",
+          "type": "user"
+        },
+        {
+          "filename": "f077.md",
+          "mtimeMs": 1767225677000,
+          "description": "file 77",
+          "type": "user"
+        },
+        {
+          "filename": "f076.md",
+          "mtimeMs": 1767225676000,
+          "description": "file 76",
+          "type": "user"
+        },
+        {
+          "filename": "f075.md",
+          "mtimeMs": 1767225675000,
+          "description": "file 75",
+          "type": "user"
+        },
+        {
+          "filename": "f074.md",
+          "mtimeMs": 1767225674000,
+          "description": "file 74",
+          "type": "user"
+        },
+        {
+          "filename": "f073.md",
+          "mtimeMs": 1767225673000,
+          "description": "file 73",
+          "type": "user"
+        },
+        {
+          "filename": "f072.md",
+          "mtimeMs": 1767225672000,
+          "description": "file 72",
+          "type": "user"
+        },
+        {
+          "filename": "f071.md",
+          "mtimeMs": 1767225671000,
+          "description": "file 71",
+          "type": "user"
+        },
+        {
+          "filename": "f070.md",
+          "mtimeMs": 1767225670000,
+          "description": "file 70",
+          "type": "user"
+        },
+        {
+          "filename": "f069.md",
+          "mtimeMs": 1767225669000,
+          "description": "file 69",
+          "type": "user"
+        },
+        {
+          "filename": "f068.md",
+          "mtimeMs": 1767225668000,
+          "description": "file 68",
+          "type": "user"
+        },
+        {
+          "filename": "f067.md",
+          "mtimeMs": 1767225667000,
+          "description": "file 67",
+          "type": "user"
+        },
+        {
+          "filename": "f066.md",
+          "mtimeMs": 1767225666000,
+          "description": "file 66",
+          "type": "user"
+        },
+        {
+          "filename": "f065.md",
+          "mtimeMs": 1767225665000,
+          "description": "file 65",
+          "type": "user"
+        },
+        {
+          "filename": "f064.md",
+          "mtimeMs": 1767225664000,
+          "description": "file 64",
+          "type": "user"
+        },
+        {
+          "filename": "f063.md",
+          "mtimeMs": 1767225663000,
+          "description": "file 63",
+          "type": "user"
+        },
+        {
+          "filename": "f062.md",
+          "mtimeMs": 1767225662000,
+          "description": "file 62",
+          "type": "user"
+        },
+        {
+          "filename": "f061.md",
+          "mtimeMs": 1767225661000,
+          "description": "file 61",
+          "type": "user"
+        },
+        {
+          "filename": "f060.md",
+          "mtimeMs": 1767225660000,
+          "description": "file 60",
+          "type": "user"
+        },
+        {
+          "filename": "f059.md",
+          "mtimeMs": 1767225659000,
+          "description": "file 59",
+          "type": "user"
+        },
+        {
+          "filename": "f058.md",
+          "mtimeMs": 1767225658000,
+          "description": "file 58",
+          "type": "user"
+        },
+        {
+          "filename": "f057.md",
+          "mtimeMs": 1767225657000,
+          "description": "file 57",
+          "type": "user"
+        },
+        {
+          "filename": "f056.md",
+          "mtimeMs": 1767225656000,
+          "description": "file 56",
+          "type": "user"
+        },
+        {
+          "filename": "f055.md",
+          "mtimeMs": 1767225655000,
+          "description": "file 55",
+          "type": "user"
+        },
+        {
+          "filename": "f054.md",
+          "mtimeMs": 1767225654000,
+          "description": "file 54",
+          "type": "user"
+        },
+        {
+          "filename": "f053.md",
+          "mtimeMs": 1767225653000,
+          "description": "file 53",
+          "type": "user"
+        },
+        {
+          "filename": "f052.md",
+          "mtimeMs": 1767225652000,
+          "description": "file 52",
+          "type": "user"
+        },
+        {
+          "filename": "f051.md",
+          "mtimeMs": 1767225651000,
+          "description": "file 51",
+          "type": "user"
+        },
+        {
+          "filename": "f050.md",
+          "mtimeMs": 1767225650000,
+          "description": "file 50",
+          "type": "user"
+        },
+        {
+          "filename": "f049.md",
+          "mtimeMs": 1767225649000,
+          "description": "file 49",
+          "type": "user"
+        },
+        {
+          "filename": "f048.md",
+          "mtimeMs": 1767225648000,
+          "description": "file 48",
+          "type": "user"
+        },
+        {
+          "filename": "f047.md",
+          "mtimeMs": 1767225647000,
+          "description": "file 47",
+          "type": "user"
+        },
+        {
+          "filename": "f046.md",
+          "mtimeMs": 1767225646000,
+          "description": "file 46",
+          "type": "user"
+        },
+        {
+          "filename": "f045.md",
+          "mtimeMs": 1767225645000,
+          "description": "file 45",
+          "type": "user"
+        },
+        {
+          "filename": "f044.md",
+          "mtimeMs": 1767225644000,
+          "description": "file 44",
+          "type": "user"
+        },
+        {
+          "filename": "f043.md",
+          "mtimeMs": 1767225643000,
+          "description": "file 43",
+          "type": "user"
+        },
+        {
+          "filename": "f042.md",
+          "mtimeMs": 1767225642000,
+          "description": "file 42",
+          "type": "user"
+        },
+        {
+          "filename": "f041.md",
+          "mtimeMs": 1767225641000,
+          "description": "file 41",
+          "type": "user"
+        },
+        {
+          "filename": "f040.md",
+          "mtimeMs": 1767225640000,
+          "description": "file 40",
+          "type": "user"
+        },
+        {
+          "filename": "f039.md",
+          "mtimeMs": 1767225639000,
+          "description": "file 39",
+          "type": "user"
+        },
+        {
+          "filename": "f038.md",
+          "mtimeMs": 1767225638000,
+          "description": "file 38",
+          "type": "user"
+        },
+        {
+          "filename": "f037.md",
+          "mtimeMs": 1767225637000,
+          "description": "file 37",
+          "type": "user"
+        },
+        {
+          "filename": "f036.md",
+          "mtimeMs": 1767225636000,
+          "description": "file 36",
+          "type": "user"
+        },
+        {
+          "filename": "f035.md",
+          "mtimeMs": 1767225635000,
+          "description": "file 35",
+          "type": "user"
+        },
+        {
+          "filename": "f034.md",
+          "mtimeMs": 1767225634000,
+          "description": "file 34",
+          "type": "user"
+        },
+        {
+          "filename": "f033.md",
+          "mtimeMs": 1767225633000,
+          "description": "file 33",
+          "type": "user"
+        },
+        {
+          "filename": "f032.md",
+          "mtimeMs": 1767225632000,
+          "description": "file 32",
+          "type": "user"
+        },
+        {
+          "filename": "f031.md",
+          "mtimeMs": 1767225631000,
+          "description": "file 31",
+          "type": "user"
+        },
+        {
+          "filename": "f030.md",
+          "mtimeMs": 1767225630000,
+          "description": "file 30",
+          "type": "user"
+        },
+        {
+          "filename": "f029.md",
+          "mtimeMs": 1767225629000,
+          "description": "file 29",
+          "type": "user"
+        },
+        {
+          "filename": "f028.md",
+          "mtimeMs": 1767225628000,
+          "description": "file 28",
+          "type": "user"
+        },
+        {
+          "filename": "f027.md",
+          "mtimeMs": 1767225627000,
+          "description": "file 27",
+          "type": "user"
+        },
+        {
+          "filename": "f026.md",
+          "mtimeMs": 1767225626000,
+          "description": "file 26",
+          "type": "user"
+        },
+        {
+          "filename": "f025.md",
+          "mtimeMs": 1767225625000,
+          "description": "file 25",
+          "type": "user"
+        },
+        {
+          "filename": "f024.md",
+          "mtimeMs": 1767225624000,
+          "description": "file 24",
+          "type": "user"
+        },
+        {
+          "filename": "f023.md",
+          "mtimeMs": 1767225623000,
+          "description": "file 23",
+          "type": "user"
+        },
+        {
+          "filename": "f022.md",
+          "mtimeMs": 1767225622000,
+          "description": "file 22",
+          "type": "user"
+        },
+        {
+          "filename": "f021.md",
+          "mtimeMs": 1767225621000,
+          "description": "file 21",
+          "type": "user"
+        },
+        {
+          "filename": "f020.md",
+          "mtimeMs": 1767225620000,
+          "description": "file 20",
+          "type": "user"
+        },
+        {
+          "filename": "f019.md",
+          "mtimeMs": 1767225619000,
+          "description": "file 19",
+          "type": "user"
+        },
+        {
+          "filename": "f018.md",
+          "mtimeMs": 1767225618000,
+          "description": "file 18",
+          "type": "user"
+        },
+        {
+          "filename": "f017.md",
+          "mtimeMs": 1767225617000,
+          "description": "file 17",
+          "type": "user"
+        },
+        {
+          "filename": "f016.md",
+          "mtimeMs": 1767225616000,
+          "description": "file 16",
+          "type": "user"
+        },
+        {
+          "filename": "f015.md",
+          "mtimeMs": 1767225615000,
+          "description": "file 15",
+          "type": "user"
+        },
+        {
+          "filename": "f014.md",
+          "mtimeMs": 1767225614000,
+          "description": "file 14",
+          "type": "user"
+        },
+        {
+          "filename": "f013.md",
+          "mtimeMs": 1767225613000,
+          "description": "file 13",
+          "type": "user"
+        },
+        {
+          "filename": "f012.md",
+          "mtimeMs": 1767225612000,
+          "description": "file 12",
+          "type": "user"
+        },
+        {
+          "filename": "f011.md",
+          "mtimeMs": 1767225611000,
+          "description": "file 11",
+          "type": "user"
+        },
+        {
+          "filename": "f010.md",
+          "mtimeMs": 1767225610000,
+          "description": "file 10",
+          "type": "user"
+        },
+        {
+          "filename": "f009.md",
+          "mtimeMs": 1767225609000,
+          "description": "file 9",
+          "type": "user"
+        },
+        {
+          "filename": "f008.md",
+          "mtimeMs": 1767225608000,
+          "description": "file 8",
+          "type": "user"
+        },
+        {
+          "filename": "f007.md",
+          "mtimeMs": 1767225607000,
+          "description": "file 7",
+          "type": "user"
+        },
+        {
+          "filename": "f006.md",
+          "mtimeMs": 1767225606000,
+          "description": "file 6",
+          "type": "user"
+        },
+        {
+          "filename": "f005.md",
+          "mtimeMs": 1767225605000,
+          "description": "file 5",
+          "type": "user"
+        }
+      ],
+      "formatted": "- [user] f204.md (2026-01-01T00:03:24.000Z): file 204\n- [user] f203.md (2026-01-01T00:03:23.000Z): file 203\n- [user] f202.md (2026-01-01T00:03:22.000Z): file 202\n- [user] f201.md (2026-01-01T00:03:21.000Z): file 201\n- [user] f200.md (2026-01-01T00:03:20.000Z): file 200\n- [user] f199.md (2026-01-01T00:03:19.000Z): file 199\n- [user] f198.md (2026-01-01T00:03:18.000Z): file 198\n- [user] f197.md (2026-01-01T00:03:17.000Z): file 197\n- [user] f196.md (2026-01-01T00:03:16.000Z): file 196\n- [user] f195.md (2026-01-01T00:03:15.000Z): file 195\n- [user] f194.md (2026-01-01T00:03:14.000Z): file 194\n- [user] f193.md (2026-01-01T00:03:13.000Z): file 193\n- [user] f192.md (2026-01-01T00:03:12.000Z): file 192\n- [user] f191.md (2026-01-01T00:03:11.000Z): file 191\n- [user] f190.md (2026-01-01T00:03:10.000Z): file 190\n- [user] f189.md (2026-01-01T00:03:09.000Z): file 189\n- [user] f188.md (2026-01-01T00:03:08.000Z): file 188\n- [user] f187.md (2026-01-01T00:03:07.000Z): file 187\n- [user] f186.md (2026-01-01T00:03:06.000Z): file 186\n- [user] f185.md (2026-01-01T00:03:05.000Z): file 185\n- [user] f184.md (2026-01-01T00:03:04.000Z): file 184\n- [user] f183.md (2026-01-01T00:03:03.000Z): file 183\n- [user] f182.md (2026-01-01T00:03:02.000Z): file 182\n- [user] f181.md (2026-01-01T00:03:01.000Z): file 181\n- [user] f180.md (2026-01-01T00:03:00.000Z): file 180\n- [user] f179.md (2026-01-01T00:02:59.000Z): file 179\n- [user] f178.md (2026-01-01T00:02:58.000Z): file 178\n- [user] f177.md (2026-01-01T00:02:57.000Z): file 177\n- [user] f176.md (2026-01-01T00:02:56.000Z): file 176\n- [user] f175.md (2026-01-01T00:02:55.000Z): file 175\n- [user] f174.md (2026-01-01T00:02:54.000Z): file 174\n- [user] f173.md (2026-01-01T00:02:53.000Z): file 173\n- [user] f172.md (2026-01-01T00:02:52.000Z): file 172\n- [user] f171.md (2026-01-01T00:02:51.000Z): file 171\n- [user] f170.md (2026-01-01T00:02:50.000Z): file 170\n- [user] f169.md (2026-01-01T00:02:49.000Z): file 169\n- [user] f168.md (2026-01-01T00:02:48.000Z): file 168\n- [user] f167.md (2026-01-01T00:02:47.000Z): file 167\n- [user] f166.md (2026-01-01T00:02:46.000Z): file 166\n- [user] f165.md (2026-01-01T00:02:45.000Z): file 165\n- [user] f164.md (2026-01-01T00:02:44.000Z): file 164\n- [user] f163.md (2026-01-01T00:02:43.000Z): file 163\n- [user] f162.md (2026-01-01T00:02:42.000Z): file 162\n- [user] f161.md (2026-01-01T00:02:41.000Z): file 161\n- [user] f160.md (2026-01-01T00:02:40.000Z): file 160\n- [user] f159.md (2026-01-01T00:02:39.000Z): file 159\n- [user] f158.md (2026-01-01T00:02:38.000Z): file 158\n- [user] f157.md (2026-01-01T00:02:37.000Z): file 157\n- [user] f156.md (2026-01-01T00:02:36.000Z): file 156\n- [user] f155.md (2026-01-01T00:02:35.000Z): file 155\n- [user] f154.md (2026-01-01T00:02:34.000Z): file 154\n- [user] f153.md (2026-01-01T00:02:33.000Z): file 153\n- [user] f152.md (2026-01-01T00:02:32.000Z): file 152\n- [user] f151.md (2026-01-01T00:02:31.000Z): file 151\n- [user] f150.md (2026-01-01T00:02:30.000Z): file 150\n- [user] f149.md (2026-01-01T00:02:29.000Z): file 149\n- [user] f148.md (2026-01-01T00:02:28.000Z): file 148\n- [user] f147.md (2026-01-01T00:02:27.000Z): file 147\n- [user] f146.md (2026-01-01T00:02:26.000Z): file 146\n- [user] f145.md (2026-01-01T00:02:25.000Z): file 145\n- [user] f144.md (2026-01-01T00:02:24.000Z): file 144\n- [user] f143.md (2026-01-01T00:02:23.000Z): file 143\n- [user] f142.md (2026-01-01T00:02:22.000Z): file 142\n- [user] f141.md (2026-01-01T00:02:21.000Z): file 141\n- [user] f140.md (2026-01-01T00:02:20.000Z): file 140\n- [user] f139.md (2026-01-01T00:02:19.000Z): file 139\n- [user] f138.md (2026-01-01T00:02:18.000Z): file 138\n- [user] f137.md (2026-01-01T00:02:17.000Z): file 137\n- [user] f136.md (2026-01-01T00:02:16.000Z): file 136\n- [user] f135.md (2026-01-01T00:02:15.000Z): file 135\n- [user] f134.md (2026-01-01T00:02:14.000Z): file 134\n- [user] f133.md (2026-01-01T00:02:13.000Z): file 133\n- [user] f132.md (2026-01-01T00:02:12.000Z): file 132\n- [user] f131.md (2026-01-01T00:02:11.000Z): file 131\n- [user] f130.md (2026-01-01T00:02:10.000Z): file 130\n- [user] f129.md (2026-01-01T00:02:09.000Z): file 129\n- [user] f128.md (2026-01-01T00:02:08.000Z): file 128\n- [user] f127.md (2026-01-01T00:02:07.000Z): file 127\n- [user] f126.md (2026-01-01T00:02:06.000Z): file 126\n- [user] f125.md (2026-01-01T00:02:05.000Z): file 125\n- [user] f124.md (2026-01-01T00:02:04.000Z): file 124\n- [user] f123.md (2026-01-01T00:02:03.000Z): file 123\n- [user] f122.md (2026-01-01T00:02:02.000Z): file 122\n- [user] f121.md (2026-01-01T00:02:01.000Z): file 121\n- [user] f120.md (2026-01-01T00:02:00.000Z): file 120\n- [user] f119.md (2026-01-01T00:01:59.000Z): file 119\n- [user] f118.md (2026-01-01T00:01:58.000Z): file 118\n- [user] f117.md (2026-01-01T00:01:57.000Z): file 117\n- [user] f116.md (2026-01-01T00:01:56.000Z): file 116\n- [user] f115.md (2026-01-01T00:01:55.000Z): file 115\n- [user] f114.md (2026-01-01T00:01:54.000Z): file 114\n- [user] f113.md (2026-01-01T00:01:53.000Z): file 113\n- [user] f112.md (2026-01-01T00:01:52.000Z): file 112\n- [user] f111.md (2026-01-01T00:01:51.000Z): file 111\n- [user] f110.md (2026-01-01T00:01:50.000Z): file 110\n- [user] f109.md (2026-01-01T00:01:49.000Z): file 109\n- [user] f108.md (2026-01-01T00:01:48.000Z): file 108\n- [user] f107.md (2026-01-01T00:01:47.000Z): file 107\n- [user] f106.md (2026-01-01T00:01:46.000Z): file 106\n- [user] f105.md (2026-01-01T00:01:45.000Z): file 105\n- [user] f104.md (2026-01-01T00:01:44.000Z): file 104\n- [user] f103.md (2026-01-01T00:01:43.000Z): file 103\n- [user] f102.md (2026-01-01T00:01:42.000Z): file 102\n- [user] f101.md (2026-01-01T00:01:41.000Z): file 101\n- [user] f100.md (2026-01-01T00:01:40.000Z): file 100\n- [user] f099.md (2026-01-01T00:01:39.000Z): file 99\n- [user] f098.md (2026-01-01T00:01:38.000Z): file 98\n- [user] f097.md (2026-01-01T00:01:37.000Z): file 97\n- [user] f096.md (2026-01-01T00:01:36.000Z): file 96\n- [user] f095.md (2026-01-01T00:01:35.000Z): file 95\n- [user] f094.md (2026-01-01T00:01:34.000Z): file 94\n- [user] f093.md (2026-01-01T00:01:33.000Z): file 93\n- [user] f092.md (2026-01-01T00:01:32.000Z): file 92\n- [user] f091.md (2026-01-01T00:01:31.000Z): file 91\n- [user] f090.md (2026-01-01T00:01:30.000Z): file 90\n- [user] f089.md (2026-01-01T00:01:29.000Z): file 89\n- [user] f088.md (2026-01-01T00:01:28.000Z): file 88\n- [user] f087.md (2026-01-01T00:01:27.000Z): file 87\n- [user] f086.md (2026-01-01T00:01:26.000Z): file 86\n- [user] f085.md (2026-01-01T00:01:25.000Z): file 85\n- [user] f084.md (2026-01-01T00:01:24.000Z): file 84\n- [user] f083.md (2026-01-01T00:01:23.000Z): file 83\n- [user] f082.md (2026-01-01T00:01:22.000Z): file 82\n- [user] f081.md (2026-01-01T00:01:21.000Z): file 81\n- [user] f080.md (2026-01-01T00:01:20.000Z): file 80\n- [user] f079.md (2026-01-01T00:01:19.000Z): file 79\n- [user] f078.md (2026-01-01T00:01:18.000Z): file 78\n- [user] f077.md (2026-01-01T00:01:17.000Z): file 77\n- [user] f076.md (2026-01-01T00:01:16.000Z): file 76\n- [user] f075.md (2026-01-01T00:01:15.000Z): file 75\n- [user] f074.md (2026-01-01T00:01:14.000Z): file 74\n- [user] f073.md (2026-01-01T00:01:13.000Z): file 73\n- [user] f072.md (2026-01-01T00:01:12.000Z): file 72\n- [user] f071.md (2026-01-01T00:01:11.000Z): file 71\n- [user] f070.md (2026-01-01T00:01:10.000Z): file 70\n- [user] f069.md (2026-01-01T00:01:09.000Z): file 69\n- [user] f068.md (2026-01-01T00:01:08.000Z): file 68\n- [user] f067.md (2026-01-01T00:01:07.000Z): file 67\n- [user] f066.md (2026-01-01T00:01:06.000Z): file 66\n- [user] f065.md (2026-01-01T00:01:05.000Z): file 65\n- [user] f064.md (2026-01-01T00:01:04.000Z): file 64\n- [user] f063.md (2026-01-01T00:01:03.000Z): file 63\n- [user] f062.md (2026-01-01T00:01:02.000Z): file 62\n- [user] f061.md (2026-01-01T00:01:01.000Z): file 61\n- [user] f060.md (2026-01-01T00:01:00.000Z): file 60\n- [user] f059.md (2026-01-01T00:00:59.000Z): file 59\n- [user] f058.md (2026-01-01T00:00:58.000Z): file 58\n- [user] f057.md (2026-01-01T00:00:57.000Z): file 57\n- [user] f056.md (2026-01-01T00:00:56.000Z): file 56\n- [user] f055.md (2026-01-01T00:00:55.000Z): file 55\n- [user] f054.md (2026-01-01T00:00:54.000Z): file 54\n- [user] f053.md (2026-01-01T00:00:53.000Z): file 53\n- [user] f052.md (2026-01-01T00:00:52.000Z): file 52\n- [user] f051.md (2026-01-01T00:00:51.000Z): file 51\n- [user] f050.md (2026-01-01T00:00:50.000Z): file 50\n- [user] f049.md (2026-01-01T00:00:49.000Z): file 49\n- [user] f048.md (2026-01-01T00:00:48.000Z): file 48\n- [user] f047.md (2026-01-01T00:00:47.000Z): file 47\n- [user] f046.md (2026-01-01T00:00:46.000Z): file 46\n- [user] f045.md (2026-01-01T00:00:45.000Z): file 45\n- [user] f044.md (2026-01-01T00:00:44.000Z): file 44\n- [user] f043.md (2026-01-01T00:00:43.000Z): file 43\n- [user] f042.md (2026-01-01T00:00:42.000Z): file 42\n- [user] f041.md (2026-01-01T00:00:41.000Z): file 41\n- [user] f040.md (2026-01-01T00:00:40.000Z): file 40\n- [user] f039.md (2026-01-01T00:00:39.000Z): file 39\n- [user] f038.md (2026-01-01T00:00:38.000Z): file 38\n- [user] f037.md (2026-01-01T00:00:37.000Z): file 37\n- [user] f036.md (2026-01-01T00:00:36.000Z): file 36\n- [user] f035.md (2026-01-01T00:00:35.000Z): file 35\n- [user] f034.md (2026-01-01T00:00:34.000Z): file 34\n- [user] f033.md (2026-01-01T00:00:33.000Z): file 33\n- [user] f032.md (2026-01-01T00:00:32.000Z): file 32\n- [user] f031.md (2026-01-01T00:00:31.000Z): file 31\n- [user] f030.md (2026-01-01T00:00:30.000Z): file 30\n- [user] f029.md (2026-01-01T00:00:29.000Z): file 29\n- [user] f028.md (2026-01-01T00:00:28.000Z): file 28\n- [user] f027.md (2026-01-01T00:00:27.000Z): file 27\n- [user] f026.md (2026-01-01T00:00:26.000Z): file 26\n- [user] f025.md (2026-01-01T00:00:25.000Z): file 25\n- [user] f024.md (2026-01-01T00:00:24.000Z): file 24\n- [user] f023.md (2026-01-01T00:00:23.000Z): file 23\n- [user] f022.md (2026-01-01T00:00:22.000Z): file 22\n- [user] f021.md (2026-01-01T00:00:21.000Z): file 21\n- [user] f020.md (2026-01-01T00:00:20.000Z): file 20\n- [user] f019.md (2026-01-01T00:00:19.000Z): file 19\n- [user] f018.md (2026-01-01T00:00:18.000Z): file 18\n- [user] f017.md (2026-01-01T00:00:17.000Z): file 17\n- [user] f016.md (2026-01-01T00:00:16.000Z): file 16\n- [user] f015.md (2026-01-01T00:00:15.000Z): file 15\n- [user] f014.md (2026-01-01T00:00:14.000Z): file 14\n- [user] f013.md (2026-01-01T00:00:13.000Z): file 13\n- [user] f012.md (2026-01-01T00:00:12.000Z): file 12\n- [user] f011.md (2026-01-01T00:00:11.000Z): file 11\n- [user] f010.md (2026-01-01T00:00:10.000Z): file 10\n- [user] f009.md (2026-01-01T00:00:09.000Z): file 9\n- [user] f008.md (2026-01-01T00:00:08.000Z): file 8\n- [user] f007.md (2026-01-01T00:00:07.000Z): file 7\n- [user] f006.md (2026-01-01T00:00:06.000Z): file 6\n- [user] f005.md (2026-01-01T00:00:05.000Z): file 5"
+    }
+  ],
+  "requestShapes": [
+    {
+      "maxOutputTokensLimit": 32000,
+      "reasoningLevels": [
+        "low",
+        "high"
+      ],
+      "generateTextCalls": 3,
+      "executed": [
+        [
+          "Read"
+        ],
+        [
+          "Edit"
+        ]
+      ],
+      "requests": [
+        {
+          "roles": [
+            "system",
+            "user",
+            "assistant",
+            "tool",
+            "assistant",
+            "user"
+          ],
+          "lastRole": "user",
+          "last": "EXTRACTION PROMPT",
+          "toolMessages": [
+            {
+              "id": "m1",
+              "content": "done",
+              "isError": false
+            }
+          ],
+          "options": {
+            "reasoningLevel": "low",
+            "maxOutputTokens": 5000
+          }
+        },
+        {
+          "roles": [
+            "system",
+            "user",
+            "assistant",
+            "tool",
+            "assistant",
+            "user",
+            "assistant",
+            "tool",
+            "tool"
+          ],
+          "lastRole": "tool",
+          "last": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /storage/memories/project/memory are allowed",
+          "toolMessages": [
+            {
+              "id": "m1",
+              "content": "done",
+              "isError": false
+            },
+            {
+              "id": "t1",
+              "content": "ran Read",
+              "isError": false
+            },
+            {
+              "id": "t2",
+              "content": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /storage/memories/project/memory are allowed",
+              "isError": true
+            }
+          ],
+          "options": {
+            "reasoningLevel": "low",
+            "maxOutputTokens": 5000
+          }
+        },
+        {
+          "roles": [
+            "system",
+            "user",
+            "assistant",
+            "tool",
+            "assistant",
+            "user",
+            "assistant",
+            "tool",
+            "tool",
+            "assistant",
+            "tool"
+          ],
+          "lastRole": "tool",
+          "last": "ran Edit",
+          "toolMessages": [
+            {
+              "id": "m1",
+              "content": "done",
+              "isError": false
+            },
+            {
+              "id": "t1",
+              "content": "ran Read",
+              "isError": false
+            },
+            {
+              "id": "t2",
+              "content": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /storage/memories/project/memory are allowed",
+              "isError": true
+            },
+            {
+              "id": "t3",
+              "content": "ran Edit",
+              "isError": false
+            }
+          ],
+          "options": {
+            "reasoningLevel": "low",
+            "maxOutputTokens": 5000
+          }
+        }
+      ],
+      "tools": [
+        "Read",
+        "Write",
+        "Edit",
+        "Agent"
+      ]
+    },
+    {
+      "maxOutputTokensLimit": 4000,
+      "reasoningLevels": [
+        "minimal",
+        "low",
+        "high"
+      ],
+      "generateTextCalls": 3,
+      "executed": [
+        [
+          "Read"
+        ],
+        [
+          "Edit"
+        ]
+      ],
+      "requests": [
+        {
+          "roles": [
+            "system",
+            "user",
+            "assistant",
+            "tool",
+            "assistant",
+            "user"
+          ],
+          "lastRole": "user",
+          "last": "EXTRACTION PROMPT",
+          "toolMessages": [
+            {
+              "id": "m1",
+              "content": "done",
+              "isError": false
+            }
+          ],
+          "options": {
+            "reasoningLevel": "minimal",
+            "maxOutputTokens": 4000
+          }
+        },
+        {
+          "roles": [
+            "system",
+            "user",
+            "assistant",
+            "tool",
+            "assistant",
+            "user",
+            "assistant",
+            "tool",
+            "tool"
+          ],
+          "lastRole": "tool",
+          "last": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /storage/memories/project/memory are allowed",
+          "toolMessages": [
+            {
+              "id": "m1",
+              "content": "done",
+              "isError": false
+            },
+            {
+              "id": "t1",
+              "content": "ran Read",
+              "isError": false
+            },
+            {
+              "id": "t2",
+              "content": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /storage/memories/project/memory are allowed",
+              "isError": true
+            }
+          ],
+          "options": {
+            "reasoningLevel": "minimal",
+            "maxOutputTokens": 4000
+          }
+        },
+        {
+          "roles": [
+            "system",
+            "user",
+            "assistant",
+            "tool",
+            "assistant",
+            "user",
+            "assistant",
+            "tool",
+            "tool",
+            "assistant",
+            "tool"
+          ],
+          "lastRole": "tool",
+          "last": "ran Edit",
+          "toolMessages": [
+            {
+              "id": "m1",
+              "content": "done",
+              "isError": false
+            },
+            {
+              "id": "t1",
+              "content": "ran Read",
+              "isError": false
+            },
+            {
+              "id": "t2",
+              "content": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /storage/memories/project/memory are allowed",
+              "isError": true
+            },
+            {
+              "id": "t3",
+              "content": "ran Edit",
+              "isError": false
+            }
+          ],
+          "options": {
+            "reasoningLevel": "minimal",
+            "maxOutputTokens": 4000
+          }
+        }
+      ],
+      "tools": [
+        "Read",
+        "Write",
+        "Edit",
+        "Agent"
+      ]
+    }
+  ]
+}

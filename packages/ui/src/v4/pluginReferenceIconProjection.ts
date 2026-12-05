@@ -28,19 +28,20 @@ export function hasPluginReferenceRows(
 const pluginReferenceRowsByRows = memoizeByRows(hasPluginReferenceRows);
 
 /**
- * 与 hasPluginReferenceRows(history ++ tail) 结果相同。
- * Bug 根因：SessionPane 每次渲染（流式时每帧）都逐行扫描全部历史；历史段判定按引用缓存后只扫尾轮。
+ * Same result as hasPluginReferenceRows(history ++ tail).
+ * Bug root cause: SessionPane scanned the entire history row by row on every render (every frame
+ * while streaming); with the history-segment check cached by reference, only the tail rounds are scanned.
  */
 export function hasPluginReferenceRowsInPartition(partition: ConversationRowsPartition): boolean {
   return pluginReferenceRowsByRows(partition.history) || pluginReferenceRowsByRows(partition.tail);
 }
 
 /**
- * 已发送 Plugin chip 的 display-only 投影。
+ * Display-only projection for sent Plugin chips.
  *
- * 历史消息只能从 canonical stable ID 重建展示；若误用 workspace
- * authority，会让已有 Session 在 Plugin 启停后显示不属于自身身份边界的数据。
- * 因此只有明确的 Session authority 才可建立 icon map，其余情况统一 fail closed。
+ * Historical messages can be reconstructed for display only from canonical stable IDs; using workspace
+ * authority by mistake could make an existing Session show data outside its identity boundary after Plugins are enabled/disabled.
+ * Therefore build an icon map only with explicit Session authority; fail closed in all other cases.
  */
 export function buildSessionPluginIconMap(
   authority: "session" | "workspace" | null,

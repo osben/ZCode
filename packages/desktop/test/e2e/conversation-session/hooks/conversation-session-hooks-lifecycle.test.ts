@@ -11,7 +11,7 @@ import {
   TID_V4_HOOK_DETAILS_CONTENT,
   TID_V4_HOOK_DETAILS_TRIGGER,
   testId,
-} from "@zcode/shared/test-ids";
+} from "@zcode/shared";
 import {
   clearAppData,
   clickTestIdByDom,
@@ -60,8 +60,9 @@ import { openWorkspaceDraftFromSidebar } from "#e2e/helpers/workspace-agent-warm
 
 const STOP_STEP = (index: number) => `${HOOKS_CASE_MARKERS.stopCap}_STEP_${index}`;
 
-// 工具 Hook 的 context 不进工具原文：作为批次后的提醒，每条一个 system-reminder，按顺序相邻；
-// 非 MCS 的 Messages 协议把批次后的提醒并入这批最后一个 tool result，排在工具原文之后。
+// A tool hook's context does not enter the tool text proper: as a post-batch reminder, one
+// system-reminder each, adjacent in order; on the non-MCS Messages protocol, post-batch
+// reminders are merged into the batch's last tool result, after the tool text.
 async function expectToolHookContextsAfterResult(toolCallId: string, contexts: string[]) {
   const result = await getLatestUpstreamToolResultByToolCallId(toolCallId);
   expect(result).not.toBeNull();
@@ -75,9 +76,9 @@ async function expectToolHookContextsAfterResult(toolCallId: string, contexts: s
   expect(result!.content).not.toContain("[Hook additional context]");
 }
 async function startNewV4Draft() {
-  // 全局新建会分配独立 cwd；本场景的 Hook 文件与轨迹约定属于固定项目目录。
+  // A global new task gets its own cwd; this scenario's hook files and trajectories belong to the fixed project directory.
   await openWorkspaceDraftFromSidebar(DEFAULT_WORKSPACE);
-  // Hook 用例不测试默认模型；每份新草稿显式选择，不能依赖旧 Recent 自动回填。
+  // Hook cases do not test the default model; each new draft selects explicitly and must not rely on old Recent auto-backfill.
   await selectUpstreamModel();
   await selectUpstreamThoughtLevel();
 }
@@ -90,10 +91,8 @@ describe("Hooks full-chain E2E", () => {
   before(async function () {
     this.timeout(120000);
     await installHooksLifecycleFixture();
-    // Hooks 详情断言验证中文 aria-label/摘要文案；locale 属于 case fixture，不能
-    // 依赖运行机系统语言，否则同一 Hook 证据会在英文环境下变成 "Hooks"。
-    await seedSettings({ locale: "zh-CN", localePreference: "zh-CN" });
-    // 新隔离 profile 的三步引导会覆盖工作区；先完成真实 UI，再进入 Hook 验收。
+    await seedSettings({ locale: "en-US", localePreference: "en-US" });
+    // The new isolated profile's three-step onboarding overwrites the workspace; finish the real UI first, then enter Hook acceptance.
     await skipOccupationOnboardingIfPresent();
     await prepareV4ConversationE2E();
   });
@@ -112,9 +111,9 @@ describe("Hooks full-chain E2E", () => {
     await sendV4Prompt(prompt);
     await waitForEmptyV4Composer("Full-chain Hooks prompt did not clear the composer");
     await waitForV4TimelineContaining(HOOKS_CASE_MARKERS.fullChain);
-    // Bug 根因：Hooks 验收误把 V4 虚拟时间线里的折叠 tool card 当作运行时完成
-    // barrier；card 可能已滑出窗口，但后续 provider request 与 trace 才是本 case
-    // 的权威证据。避免用无关的 UI 可见性阻塞 Hooks 全链断言。
+    // Bug root cause: Hook acceptance mistook a collapsed tool card in the V4 virtual timeline for the runtime completion
+    // barrier; the card may have slid out of the window, but the subsequent provider request and trace are this case's
+    // authoritative evidence. Avoid blocking the Hooks full-chain assertions on irrelevant UI visibility.
     await waitForV4TimelineContaining(HOOKS_FINAL_MARKERS.fullChain);
     await waitForIdle("Full-chain Hooks case did not return to idle");
 
@@ -187,9 +186,9 @@ describe("Hooks full-chain E2E", () => {
     await sendV4Prompt(prompt);
     await waitForEmptyV4Composer("Early-failure Hooks prompt did not clear the composer");
     await waitForV4TimelineContaining(HOOKS_CASE_MARKERS.earlyFailures);
-    // Bug 根因：final marker 同时写在用户 prompt 里，按整条 timeline 查文本会在
-    // provider 请求尚未开始时误判完成。先用 capture 证明主请求已完成，再只在
-    // assistant row 中等待最终回复，避免 shard 负载下提前进入 trace 断言。
+    // Bug root cause: the final marker is also written into the user prompt, so searching the whole timeline for the text
+    // could falsely report completion before the provider request even started. First prove via capture that the main
+    // request completed, then wait for the final reply only in assistant rows, so shard load cannot push trace assertions too early.
     await waitForUpstreamNetworkCapture(HOOKS_CASE_MARKERS.earlyFailures);
     await waitForV4AssistantMessageContaining(HOOKS_FINAL_MARKERS.earlyFailures);
     await waitForIdle("Early-failure Hooks case did not return to idle");
@@ -384,7 +383,7 @@ describe("Hooks full-chain E2E", () => {
       },
     );
 
-    // 截图只作为人工复盘 artifact；通过判定仍依赖上面的稳定 DOM 文本断言。
+    // The screenshot is only a manual-review artifact; pass/fail still relies on the stable DOM text assertions above.
     await mkdir(HOOK_BLOCK_SCREENSHOT_DIR, { recursive: true });
     await browser.saveScreenshot(join(HOOK_BLOCK_SCREENSHOT_DIR, "HK-UP-01-chat-error.png"));
   });
@@ -429,21 +428,21 @@ describe("Hooks full-chain E2E", () => {
   });
 
   it("HK17: keeps the SessionStart summary off a first-action /compact maintenance turn", async function () {
-    // Bug 根因：Runtime 的 runSessionStartHooks 先于 /compact 输入解析执行；首条
-    // 输入即 /compact 时 SessionStart Hook 真实执行且事件携带 compact turnId，投影
-    // 层把摘要挂到了 model-only 维护 turn 上，UI 因此在 compact marker 轮露出
-    // Hook 图标。回归断言三层：compact 轮无图标、摘要归位下一条真实 turn、真实
-    // turn 的详情里能看到 SessionStart。
+    // Bug root cause: the Runtime's runSessionStartHooks executes before /compact input parsing; when the first
+    // input is /compact, the SessionStart Hook really executes and its event carries the compact turnId, the projection
+    // layer attached the summary to the model-only maintenance turn, and the UI therefore showed the Hook icon in the
+    // compact marker round. The regression asserts three layers: no icon in the compact round, the summary attached to
+    // the next real turn, and SessionStart visible in that real turn's details.
     this.timeout(180000);
     await startNewV4Draft();
 
     await sendV4Prompt("/compact");
-    // 新会话历史为空时 manual compact 走 noop（上下文已是最新，无需压缩）；
-    // 维护 turn 语义不变：TurnStarted 仍为 model-only，SessionStart Hook 仍已执行。
+    // With empty history a manual compact is a noop (context is already current, nothing to compress);
+    // maintenance turn semantics unchanged: TurnStarted stays model-only and the SessionStart Hook still executed.
     await waitForCompactMarkerStatuses(["completed", "skipped"], "manual");
     await waitForIdle("Compact-first Hooks case did not return to idle");
 
-    // 维护 turn 不渲染 Hook Anchor：compact marker 所在 turn 内没有任何 Hook 入口。
+    // The maintenance turn renders no Hook Anchor: the turn containing the compact marker has no Hook entry.
     const compactTurnHasHookTrigger = await browser.execute((triggerPrefix: string) => {
       const marker = document.querySelector<HTMLElement>(
         '[data-row-kind="timelineMarker"][data-marker-type="compact"]',
@@ -453,14 +452,14 @@ describe("Hooks full-chain E2E", () => {
     }, TID_V4_HOOK_DETAILS_TRIGGER);
     expect(compactTurnHasHookTrigger).toBe(false);
 
-    // 下一条真实 prompt 才承载 SessionStart 摘要。
+    // Only the next real prompt carries the SessionStart summary.
     const followUpMarker = "E2E_HOOKS_COMPACT_FIRST_FOLLOW_UP_OK";
     await sendV4Prompt(`Reply with exactly ${followUpMarker} and nothing else.`);
     await waitForV4TimelineContaining(followUpMarker);
     await waitForIdle("Follow-up prompt did not return to idle");
 
-    // 虚拟时间线下用 Hook 入口自身做锚：存在的 Hook trigger 必须落在含 marker 文本
-    // 的真实 turn，而不是 compact 维护 turn。
+    // Under the virtual timeline, anchor on the Hook entry itself: any Hook trigger present must land in the real
+    // turn containing the marker text, not the compact maintenance turn.
     const readHookTriggerOwner = () =>
       browser.execute(
         (marker: string, triggerPrefix: string) => {
@@ -493,8 +492,8 @@ describe("Hooks full-chain E2E", () => {
     );
 
     await assertHookTurnDetails(followUpMarker, {
-      // follow-up 是纯文本回复，没有 tool Hook；SessionStart（compact 前后各一次）
-      // 与 UserPromptSubmit、Stop 才是本 turn 的权威摘要内容。
+      // The follow-up is a plain text reply with no tool Hook; SessionStart (once before and once after compact)
+      // plus UserPromptSubmit and Stop are the authoritative summary content for this turn.
       expectedEvents: ["SessionStart", "UserPromptSubmit", "Stop"],
       expectedUserRowCount: 5,
       expectedCountByEvent: { SessionStart: 2, UserPromptSubmit: 2, Stop: 1 },
@@ -587,7 +586,7 @@ async function assertHookTurnDetails(
   const triggerTestId = await readTriggerTestId();
   if (!triggerTestId) throw new Error("Missing full-chain Hook details trigger");
   const triggerSelector = `[data-testid="${triggerTestId}"]`;
-  // 冲突合并曾同时渲染普通 action bar 与 Hook-only 兜底栏；仅取首个入口会漏掉回归。
+  // Conflict merging once rendered both the ordinary action bar and the Hook-only fallback bar; taking only the first entry would miss the regression.
   expect(await $$(triggerSelector).length).toBe(1);
   const trigger = await $(triggerSelector);
   await trigger.scrollIntoView({ block: "center", inline: "nearest" });
@@ -596,7 +595,7 @@ async function assertHookTurnDetails(
   await browser.saveScreenshot(
     join(HOOK_BLOCK_SCREENSHOT_DIR, `${finalAssistantMarker}-single-hook-action.png`),
   );
-  expect(await trigger.getAttribute("aria-label")).toBe("钩子");
+  expect(await trigger.getAttribute("aria-label")).toBe("Hooks");
   await trigger.click();
 
   const detailsSelector = `[data-testid^="${TID_V4_HOOK_DETAILS_CONTENT}-"]`;
@@ -609,11 +608,11 @@ async function assertHookTurnDetails(
     join(HOOK_BLOCK_SCREENSHOT_DIR, `${finalAssistantMarker}-hook-details.png`),
   );
   const text = await details.getText();
-  expect(text).toContain("钩子");
+  expect(text).toContain("Hooks");
   for (const event of expectedEvents) {
     expect(text).toContain(event);
   }
-  expect(text).toContain("用户");
+  expect(text).toContain("User");
   expect(text).not.toContain("node");
   expect(text).not.toContain(".mjs");
   expect(text).not.toContain("Write");
@@ -624,15 +623,17 @@ async function assertHookTurnDetails(
   const detailRows = await details.$$("li");
   const detailRowTexts = await detailRows.map((row) => row.getText());
   // 内置插件也会产生 SessionStart 摘要；只统计夹具的用户来源，避免把插件误判为重复执行。
-  const userRowTexts = detailRowTexts.filter((row) => row.split("\n").includes("用户"));
+  // 修复原因：按本地化的「用户」文字过滤在 en-US 界面下一行都匹配不到（行渲染英文来源标签）；
+  // 行现在携带 data-source-kind，按属性过滤与界面语言无关。
+  const userRowTexts = await details.$$(`li[data-source-kind="user"]`).map((row) => row.getText());
   expect(userRowTexts).toHaveLength(expectedUserRowCount);
   for (const [event, count] of Object.entries(expectedCountByEvent)) {
     expect(userRowTexts.filter((row) => row.includes(event))).toHaveLength(count);
   }
   const listSelector = `${detailsSelector} ul`;
   if (options.skipOverflowAssertions === true) {
-    // 行数不足以溢出（如 HK17 的 5 行摘要）时跳过 HK15 遗留的滚动视觉断言，
-    // 只保留视口边界检查。
+    // When the row count is too small to overflow (e.g. HK17's 5-row summary), skip the HK15 scroll visual assertion
+    // and keep only the viewport bounds check.
     const bounds = await browser.execute((selector) => {
       const content = document.querySelector<HTMLElement>(selector);
       if (!content) throw new Error("Missing Hook details content");
@@ -866,13 +867,13 @@ async function waitForIdle(timeoutMsg: string): Promise<void> {
 async function waitForEmptyV4Composer(timeoutMsg: string): Promise<void> {
   try {
     await browser.waitUntil(async () => (await getV4ComposerText()) === "", {
-      // 该 fixture 的单个 Hook 自身允许 10 秒；不能用同样的总时限判定跨进程 admission 失败。
-      // 仍等待真实清空，不 sleep，也不在超时后替产品清除文本。
+      // A single Hook in this fixture is itself allowed 10 seconds; the same total limit must not be used to judge cross-process admission failure.
+      // Still wait for a real clear — no sleep, and never clear the text on behalf of the product after a timeout.
       timeout: 60000,
       timeoutMsg,
     });
   } catch (error) {
-    // 首发失败不是 Hook 失败；附上产品错误详情，避免只记录“草稿未清空”掩盖前置错误。
+    // A failed first send is not a Hook failure; attach the product error details so the bare "draft not cleared" record does not mask the upstream error.
     const details = await $(sel(TID_CHAT_ERROR_DETAILS_BUTTON));
     if (await details.isExisting()) {
       await details.click();

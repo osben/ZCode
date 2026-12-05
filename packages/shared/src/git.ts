@@ -38,7 +38,7 @@ export interface GitRepositorySummary {
   workspacePath: string;
   repoRoot: string;
   workspaceInRepoPath: string;
-  /** Git 元数据 watcher 边界；workspace 内容 watcher 由 UI 按 workspace Host 平台决定。 */
+  /** Git metadata watcher boundary; the UI selects the workspace content watcher based on the workspace Host platform. */
   autoRefreshWatchPaths: GitRepositoryAutoRefreshWatchPath[];
   branchName: string | null;
   trackingBranchName: string | null;
@@ -97,6 +97,108 @@ export interface GitRepositoryRequest {
   workspacePath: string;
 }
 
+export interface GitWorktreePathIdentityRequest {
+  /** Local absolute paths to compare with paths returned by listWorktrees. */
+  paths: string[];
+}
+
+export type GitBranchMergeState = "merged" | "not_merged" | "unknown";
+
+/**
+ * Local-git observation of the workspace branch (not a session event).
+ *
+ * headRef is the workspace's current branch: the data model has no per-session
+ * branches, so the observation granularity is workspace + its current branch.
+ * state=unknown is returned for detached HEAD, missing origin/HEAD, a branch
+ * missing locally, and git errors — the UI hides the badge in that case.
+ */
+export interface GitBranchMergeStatus {
+  state: GitBranchMergeState;
+  /** Default branch resolved from origin/HEAD, e.g. "origin/main"; null when unknown. */
+  baseRef: string | null;
+  /** Workspace current branch at probe time; null for detached/unknown. */
+  headRef: string | null;
+  /** ISO timestamp of the branch tip commit; null when unknown. */
+  lastCommitAt: string | null;
+}
+
+export interface GitBranchMergeStatusRequest extends GitRepositoryRequest {
+  workspaceIdentity?: string;
+}
+
+export type PullRequestStage = "draft" | "open" | "merged" | "closed";
+
+export type PullRequestChecks = "passing" | "running" | "failing" | "optional_failing" | "none";
+
+export type SessionPullRequestReviewDecision = "approved" | "changes_requested" | "review_required";
+
+/** One GitHub pull request linked to a worktree session branch (specs/sidebar-pr-status.md). */
+export interface SessionPullRequest {
+  number: number;
+  url: string;
+  title: string;
+  /** "owner/name" display label of the base repository the pull request lives in. */
+  repository: string;
+  headRefName: string;
+  stage: PullRequestStage;
+  checks: PullRequestChecks;
+  failingCheckCount: number;
+  totalCheckCount: number;
+  /** mergeable === "CONFLICTING". */
+  hasConflict: boolean;
+  reviewDecision: SessionPullRequestReviewDecision | null;
+  additions: number;
+  deletions: number;
+  /** ISO timestamp of the last update. */
+  updatedAt: string;
+  /** ISO timestamp; null while unmerged. */
+  mergedAt: string | null;
+}
+
+/**
+ * Derived health of a task's open/draft pull requests (specs/sidebar-pr-status.md):
+ * the worst value wins, severity conflict > failing > optional_failing > running > passing > none.
+ */
+export type SessionPullRequestHealth =
+  | "conflict"
+  | "failing"
+  | "optional_failing"
+  | "running"
+  | "passing"
+  | "none";
+
+export interface SessionPullRequestStatus {
+  state: "ready" | "unavailable" | "rate_limited";
+  unavailableReason: "no_gh" | "auth" | "not_github" | "error" | null;
+  /** v1 links pull requests by branch; a later pinned source adds "pinned". */
+  source: "branch";
+  /** Sorted, primary first. */
+  pullRequests: SessionPullRequest[];
+  primaryNumber: number | null;
+  /** ISO timestamp of the last successful fetch; null when never fetched. */
+  fetchedAt: string | null;
+  /** true when serving the last in-memory value after a failed or rate-limited refresh. */
+  stale: boolean;
+}
+
+export interface SessionPullRequestsTaskInput {
+  taskId: string;
+  /** Persisted executionWorktree.branchName; null when absent. */
+  branchName: string | null;
+  /** executionWorktree.path; null when absent. */
+  worktreePath: string | null;
+}
+
+export interface SessionPullRequestsRequest extends GitRepositoryRequest {
+  workspaceIdentity?: string;
+  tasks: SessionPullRequestsTaskInput[];
+  /** Bypass the TTL for these tasks (turn end, git refresh, explicit Refresh). */
+  forceTaskIds?: string[];
+}
+
+/** One status entry per requested task; tasks never requested are absent. */
+export type SessionPullRequestsResult = Record<string, SessionPullRequestStatus>;
+
 export type GitCommitGraphRefKind = "branch" | "remote" | "tag" | "head";
 
 export interface GitCommitGraphRef {
@@ -136,38 +238,154 @@ export interface GitWorkspaceRepositoryInfo {
   isGitAvailable: boolean;
 }
 
-// ── 受管 worktree（docs/git/worktree.md）──
-// 唯一事实源是 `git worktree list` + 受管目录布局；这里只描述读出的结果，不保存副本。
+/** One configured git remote (`git remote -v`, fetch URL preferred over push). */
+export interface GitRepositoryRemote {
+  name: string;
+  url: string;
+}
+
+export interface GitRepositoryRemotesResult {
+  workspacePath: string;
+  isGitAvailable: boolean;
+  isRepository: boolean;
+  /** Empty when git is unavailable or the workspace is not inside a repository. */
+  remotes: GitRepositoryRemote[];
+}
+
+/** Modeled after `git worktree list --porcelain`: one entry per worktree of the repository. */
+export interface GitWorktreeEntry {
+  /** Absolute worktree path (from the porcelain `worktree` line). */
+  path: string;
+  headCommitHash: string | null;
+  /** Short branch name from refs/heads/<name>; null for detached HEAD and bare repositories. */
+  branchName: string | null;
+  /** The main worktree; porcelain always lists it first. */
+  isMain: boolean;
+  isBare: boolean;
+  isDetached: boolean;
+  /** True when this entry is the worktree that contains the requested workspacePath. */
+  isCurrent: boolean;
+}
+
+export interface GitWorktreeListResult {
+  isGitAvailable: boolean;
+  isRepository: boolean;
+  worktrees: GitWorktreeEntry[];
+}
+
+export interface GitWorktreeVerifyRequest extends GitRepositoryRequest {
+  /** Registered worktree path whose real directory should be verified on this Host. */
+  targetPath: string;
+}
+
+/**
+ * Real-directory verification for a registered worktree: `git worktree list` can keep a stale
+ * registration after the directory was removed by hand. Read-only; never prunes or deletes.
+ */
+export type GitWorktreeVerifyResult =
+  | { ok: true }
+  | { ok: false; reason: "missing-directory" | "missing-git-link" };
+
+export interface GitWorktreeExcludeRequest extends GitRepositoryRequest {
+  /** Absolute path of the worktree that was just created or reused. */
+  targetPath: string;
+}
+
+/**
+ * Best-effort local exclusion of `.worktrees/` for inside-placement worktrees. Failure is
+ * informational only; it never fails the worktree creation or reuse that triggered it.
+ */
+export type GitWorktreeExcludeResult = { ok: true } | { ok: false };
+
+/** Invalid-branch-name / branch-already-exists / target-branch-not-found / branch-in-other-worktree / unknown reuse the literals of GitBranchMutationIssueCode; the rest are worktree-specific. */
+export type GitWorktreeMutationIssueCode =
+  | "invalid-branch-name"
+  | "branch-already-exists"
+  | "target-branch-not-found"
+  | "branch-in-other-worktree"
+  | "target-path-invalid"
+  | "target-path-exists"
+  | "not-a-repository"
+  | "git-unavailable"
+  | "worktree-not-found"
+  | "worktree-dirty"
+  | "worktree-locked"
+  | "unknown";
+
+export interface GitWorktreeMutationIssue {
+  code: GitWorktreeMutationIssueCode;
+  message: string;
+  paths?: string[];
+  detail?: string | null;
+}
+
+export interface GitCreateWorktreeRequest extends GitRepositoryRequest {
+  branchName: string;
+  /** Start point of the newly created branch; defaults to HEAD. Ignored when branchName already exists locally. */
+  baseBranch?: string;
+  /** Absolute path of the worktree directory to create; must not exist yet. */
+  targetPath: string;
+}
+
+export interface GitWorktreeCreateResult {
+  ok: boolean;
+  /** The created worktree path on success; null on failure. */
+  worktreePath: string | null;
+  branchName: string | null;
+  issues: GitWorktreeMutationIssue[];
+}
+
+export interface GitRemoveWorktreeRequest extends GitRepositoryRequest {
+  /** Absolute path of the linked worktree directory to remove; must not be the main worktree. */
+  targetPath: string;
+  /** true skips the dirty and locked checks (git worktree remove --force). */
+  force?: boolean;
+}
+
+export interface GitWorktreeRemoveResult {
+  ok: boolean;
+  issues: GitWorktreeMutationIssue[];
+}
+
+export interface GitWorktreePruneResult {
+  ok: boolean;
+  /** Number of stale administrative records reported by `git worktree prune --verbose`; parse failure counts as 0. */
+  prunedCount: number;
+  issues: GitWorktreeMutationIssue[];
+}
+
+// ── Managed worktree (docs/git/worktree.md) ──
+// The single source of truth is `git worktree list` plus the managed directory layout; this only describes what is read and keeps no copy.
 
 export type ManagedWorktreeState = "ok" | "missing";
 
 export interface ManagedWorktreeInfo {
-  /** worktree 根目录。 */
+  /** Worktree root directory. */
   path: string;
-  /** 受管根目录下的 4 位 hex bucket。 */
+  /** 4-digit hex bucket under the managed root directory. */
   bucket: string;
-  /** 源仓库 toplevel。 */
+  /** Source repository toplevel. */
   sourceRoot: string;
-  /** HEAD SHA；目录缺失时为 null。 */
+  /** HEAD SHA; null when the directory is missing. */
   head: string | null;
-  /** detached 时为 null。 */
+  /** null when detached. */
   branchName: string | null;
-  /** missing = git 仍登记但目录已不存在（prunable）。 */
+  /** missing = git still registers it but the directory no longer exists (prunable). */
   state: ManagedWorktreeState;
-  /** 有未提交改动或未跟踪文件；目录缺失时为 null。 */
+  /** Has uncommitted changes or untracked files; null when the directory is missing. */
   dirty: boolean | null;
 }
 
-/** 管理弹窗中一行 worktree：git 事实 + 使用它的任务（docs/git/worktree.md §3.10）。 */
+/** One worktree row in the management dialog: git facts plus the tasks using it (docs/git/worktree.md §3.10). */
 export interface ManagedWorktreeEntry extends ManagedWorktreeInfo {
-  /** 正在被一条创建记录占用；此时不显示删除按钮。 */
+  /** Held by an in-progress creation record; the delete button is hidden in this state. */
   creating: boolean;
   tasks: ManagedWorktreeTaskRef[];
 }
 
 export interface ManagedWorktreeTaskRef {
   taskId: string;
-  /** 任务所属 workspace（项目主目录），打开任务时使用。 */
+  /** Workspace the task belongs to (project main directory); used when opening the task. */
   workspacePath: string;
   workspaceIdentity?: string;
   title: string;
@@ -192,12 +410,12 @@ export type ManagedWorktreeErrorCode =
 
 export interface ManagedWorktreeError {
   code: ManagedWorktreeErrorCode;
-  /** git stderr 摘要等诊断信息，只用于展示，不参与流程判断。 */
+  /** Diagnostics such as a git stderr summary; for display only, never used for flow decisions. */
   detail?: string;
 }
 
 export interface ListManagedWorktreesRequest {
-  /** 任意位于源仓库内的目录；服务会解析到 toplevel。 */
+  /** Any directory inside the source repository; the service resolves it to the toplevel. */
   sourcePath: string;
 }
 
@@ -207,13 +425,13 @@ export interface ListManagedWorktreesResult {
 }
 
 export interface CreateManagedWorktreeRequest {
-  /** 项目主目录；可以是仓库子目录（monorepo）。 */
+  /** Project main directory; may be a repository subdirectory (monorepo). */
   sourcePath: string;
-  /** 起点 ref；缺省为 sourcePath 当前 HEAD。 */
+  /** Start ref; defaults to the current HEAD of sourcePath. */
   startRef?: string;
   /**
-   * 带入 sourcePath 所在 checkout 的未提交改动（已暂存、未暂存、未被忽略的未跟踪文件），
-   * 只用于 fork（docs/git/worktree.md §3.6）；与 startRef 互斥，起点固定为当前 HEAD。
+   * Carries uncommitted changes of the checkout containing sourcePath (staged, unstaged, and untracked files that are not ignored)
+   * Used only by fork (docs/git/worktree.md §3.6); mutually exclusive with startRef, and the start point is fixed to the current HEAD.
    */
   carryChanges?: boolean;
 }
@@ -222,14 +440,14 @@ export type CreateManagedWorktreeResult =
   | {
       ok: true;
       worktree: ManagedWorktreeInfo;
-      /** 任务 cwd = worktree 根 + sourcePath 相对 toplevel 的路径。 */
+      /** Task cwd = worktree root + the path of sourcePath relative to the toplevel. */
       cwd: string;
     }
   | { ok: false; error: ManagedWorktreeError };
 
 export interface RemoveManagedWorktreeRequest {
   path: string;
-  /** 丢弃未提交改动（`git worktree remove --force`）；只用于没有任务使用的残留 worktree（§3.11）。 */
+  /** Discard uncommitted changes (`git worktree remove --force`); only for leftover worktrees no task uses (§3.11). */
   force?: boolean;
 }
 
@@ -243,43 +461,43 @@ export type ManagedWorktreeCreationKind = "new-task" | "fork";
 export type ManagedWorktreeCreationPhase = "creating" | "starting-session" | "failed";
 
 /**
- * 一次正在进行的 worktree 创建（docs/git/worktree.md §6.2）。只存在于 Host 内存，
- * 是创建阶段的唯一数据源；会话创建成功、放弃或"不使用 worktree"完成后删除。
+ * An in-progress worktree creation (docs/git/worktree.md §6.2). It exists only in Host memory
+ * and is the single data source for the creation phase; it is deleted once the session is created, abandoned, or completed with "do not use a worktree".
  */
 export interface ManagedWorktreeCreation {
   id: string;
   kind: ManagedWorktreeCreationKind;
   projectId: string;
-  /** 所属 workspace（项目主目录）；任务创建在这个 workspace 下。 */
+  /** Owning workspace (project main directory); the task is created under this workspace. */
   workspacePath: string;
   phase: ManagedWorktreeCreationPhase;
-  /** 起点；null = 源目录当前 HEAD。fork 时为父任务 cwd 的 HEAD。 */
+  /** Start point; null = current HEAD of the source directory. For fork, the HEAD of the parent task's cwd. */
   ref: string | null;
-  /** bucket 预留后写入的 worktree 根目录。 */
+  /** Worktree root directory written after the bucket is reserved. */
   worktreePath: string | null;
-  /** git 与拷贝输出，只保留末尾（MANAGED_WORKTREE_OUTPUT_LIMIT）。 */
+  /** git and copy output; only the tail is kept (MANAGED_WORKTREE_OUTPUT_LIMIT). */
   output: string;
   error: ManagedWorktreeError | null;
-  /** 新建任务：首条消息正文，用于用户气泡与"放弃"后恢复草稿。fork 时为 null。 */
+  /** New task: body of the first message, used for the user bubble and to restore the draft after "abandon". null for fork. */
   promptText: string | null;
-  /** fork 的父任务；新建任务为 null。 */
+  /** Parent task of a fork; null for a new task. */
   parentSessionId: string | null;
   createdAt: number;
 }
 
-/** 创建结束时发布一次；renderer 据此切换到真实会话或恢复草稿。 */
+/** Published once when creation ends; the renderer uses it to switch to the real session or restore the draft. */
 export type ManagedWorktreeCreationSettlement =
   | { creationId: string; outcome: "session-started"; workspacePath: string; sessionId: string }
   | { creationId: string; outcome: "dismissed"; workspacePath: string; promptText: string | null };
 
 export const MANAGED_WORKTREE_OUTPUT_LIMIT = 32 * 1024;
 
-/** 新 worktree 起点候选（docs/git/worktree.md §3.2）；不执行 fetch，远端分支来自本地 remote-tracking ref。 */
+/** Candidate start refs for a new worktree (docs/git/worktree.md §3.2); no fetch is run, and remote branches come from local remote-tracking refs. */
 export interface ManagedWorktreeStartRefs {
-  /** 当前 HEAD；detached 时 branchName 为 null。仓库无提交时为 null。 */
+  /** Current HEAD; branchName is null when detached. null when the repository has no commits. */
   head: { sha: string; branchName: string | null } | null;
   localBranches: string[];
-  /** 形如 origin/main；不含 <remote>/HEAD 符号引用。 */
+  /** Such as origin/main; excludes <remote>/HEAD symbolic refs. */
   remoteBranches: string[];
 }
 
@@ -298,6 +516,17 @@ export interface GitChangesRequest extends GitRepositoryRequest {
 
 export interface GitIgnoredPathsRequest extends GitRepositoryRequest {
   paths: string[];
+}
+
+/** One status entry a forced worktree removal would discard; `status` is a short code such as `M`, `UU` or `??`. */
+export interface GitWorktreeRemovalPreviewFile {
+  path: string;
+  status: string;
+}
+
+/** Every staged, unstaged, conflicted and untracked entry of a worktree (specs/session-deletion-cascade.md). */
+export interface GitWorktreeRemovalPreview {
+  files: GitWorktreeRemovalPreviewFile[];
 }
 
 export interface GitDiffQuery extends GitRepositoryRequest, GitDiffRequest {}
@@ -400,6 +629,8 @@ export interface GitRefreshResult {
   unstagedChanges: GitFileChange[];
   stagedChanges: GitFileChange[];
   branchComparison: GitBranchComparison | null;
+  /** Auxiliary comparison failure; summary, changes and identity are still current. */
+  branchComparisonError?: string | null;
 }
 
 export type GitCheckpointScope = "workspace";

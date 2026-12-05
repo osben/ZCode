@@ -27,7 +27,7 @@ import {
   createFeishuConfig,
 } from "../bots/helpers/bots-service-harness.js";
 
-/** 真实 Host/CLI，只有模型 HTTP、飞书 HTTP 和 Bot 配置存储使用隔离夹具。 */
+/** Real Host/CLI; only the model HTTP, Feishu HTTP and bot config storage use isolated fixtures. */
 export async function createBotWorkerIntegration(baseUrl: string, dropTextContaining?: string) {
   const home = await mkdtemp(join(getE2EAppDataPaths().homeDir, "bot-worker-"));
   const workspacePath = join(home, "workspace");
@@ -114,10 +114,6 @@ export async function createBotWorkerIntegration(baseUrl: string, dropTextContai
         }),
       );
     }
-    const repo = new TaskIndexRepo();
-    cleanup.push(() => repo.close());
-    const projects = await repo.getProjectRepository();
-    const project = projects.saveProject({ name: "Bot fixture", roots: [workspacePath] });
     const bot = createBotsServiceHarness({
       config: createFeishuConfig("feishu", "bot-worker"),
       modelSelectionService,
@@ -134,24 +130,11 @@ export async function createBotWorkerIntegration(baseUrl: string, dropTextContai
           },
         },
       },
-      projectWorkspaces: [{ kind: "local", workspacePath, projectId: project.id }],
+      lastWorkspaceSession: [{ kind: "local", workspacePath }],
     });
     const reverseReplies: unknown[] = [];
     const reverseResources: unknown[] = [];
     const agent = createZCodeAgentService({
-      // 项目化创建要求先预留 task 归属；旧夹具漏接此 Host 端口，在调用 CLI 前即失败。
-      prepareSessionCreation: async (target) => {
-        const prepared = projects.reserveCreatedTask({
-          task: { ...target, taskId: target.sessionId },
-          projectId: target.projectId,
-          creationCommand: target.creationCommand,
-          additionalDirectories: target.additionalDirectories,
-        });
-        return {
-          sessionId: prepared.taskId,
-          additionalDirectories: prepared.additionalDirectories,
-        };
-      },
       commandResolver: () => ({
         command: process.execPath,
         args: [
@@ -189,7 +172,7 @@ export async function createBotWorkerIntegration(baseUrl: string, dropTextContai
     const permissionRequests: unknown[] = [];
     {
       const subscribe = agent.onDynamicSessionEvent;
-      // 在真实 CLI 与 legacy 投影边界注入丢帧；终态与持久正文保持真实，不能伪造补齐结果。
+      // Inject frame drops at the real CLI and legacy projection boundary; the terminal state and persisted body stay real and must not be backfilled.
       agent.onDynamicSessionEvent =
         (params) =>
         (listener, ...rest) =>
@@ -216,6 +199,8 @@ export async function createBotWorkerIntegration(baseUrl: string, dropTextContai
             ...rest,
           );
     }
+    const repo = new TaskIndexRepo();
+    cleanup.push(() => repo.close());
     const syncer = createZCodeTaskIndexSyncer({ agentService: agent, taskIndexRepo: repo });
     cleanup.push(() => syncer.disposeAll());
     cleanup.push(() => bot.service.disposeAllAndWait());

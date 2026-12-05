@@ -181,19 +181,19 @@ async function startRecording() {
   await waitForVoiceState("recording", "点击麦克风后没有进入录音状态");
 }
 
-/** 语音输入快捷键默认值：平台主修饰键 + Shift + D。browser.keys 走 CDP 真实输入管线。 */
+/** Voice input shortcut, upstream default: platform primary modifier + Shift + D. browser.keys uses the real CDP input pipeline. */
 async function pressVoiceShortcut() {
   const isMac = await browser.execute(() => /Mac|iPhone|iPad/.test(navigator.userAgent));
   await browser.keys([isMac ? "Command" : "Control", "Shift", "d"]);
 }
 
-/** 平台主修饰键 + 单键（macOS 用 Command）。 */
+/** Platform primary modifier + a single key (Command on macOS). */
 async function pressPrimaryKey(key: string) {
   const isMac = await browser.execute(() => /Mac|iPhone|iPad/.test(navigator.userAgent));
   await browser.keys([isMac ? "Command" : "Control", key]);
 }
 
-// 任务内查找是 aria-modal="false" 的行内查找条，输入框是其中唯一的 input。
+// In-task find is an inline find bar with aria-modal="false"; its only input is the find box.
 async function isFindInputFocused(): Promise<boolean> {
   return browser.execute(() => {
     const active = document.activeElement;
@@ -204,7 +204,7 @@ async function isFindInputFocused(): Promise<boolean> {
 async function waitForFindInputFocused() {
   await browser.waitUntil(isFindInputFocused, {
     timeout: 5_000,
-    timeoutMsg: "任务内查找没有打开或查找框没有获得焦点",
+    timeoutMsg: "In-task find did not open or the find box did not get focus",
   });
 }
 
@@ -217,7 +217,7 @@ async function findInputValue(): Promise<string | null> {
 async function waitForVoiceButtonAfterRefresh() {
   await byId(TID_V4_COMPOSER_VOICE_INPUT).waitForDisplayed({
     timeout: 30_000,
-    timeoutMsg: "刷新后没有显示语音输入按钮",
+    timeoutMsg: "The voice input button did not show after refresh",
   });
 }
 
@@ -228,7 +228,11 @@ async function isFocusInComposerInput(): Promise<boolean> {
   }, TID_V4_COMPOSER_INPUT);
 }
 
-describe("Composer 语音输入", () => {
+// Fork: owner decision 5 of the upstream 3.18.0 sync (specs/upstream-sync-3.18.0.md) keeps one
+// composer mic driven by fork dictation, and the 4.0.0 sync (specs/upstream-sync-4.0.0.md) keeps
+// CmdOrCtrl+Shift+D on voiceDictation, so upstream's toggleVoiceInput default this suite presses does
+// not exist here. Kept skipped (not deleted) so upstream syncs merge cleanly.
+describe.skip("Composer 语音输入", () => {
   let originalSettings: Awaited<ReturnType<typeof readSettings>>;
 
   before(async () => {

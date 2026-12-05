@@ -20,12 +20,15 @@ import {
   retainTitleModelContext,
   type TitleModelContext,
 } from "./title-generation-sidecar.js";
+import { sanitizeTitleSeed } from "@zcode/shared";
 
 // 修复原因：这里曾包含 "generated"。turnNumber 和 sessionTitleGenerationAttempted 在冷恢复时重建，
 // compact 后 active 历史只剩摘要，两者都回到初始值，下一条消息又会生成一次标题并覆盖旧标题。
 // 标题每个会话只生成一次，以持久化的 titleSource 为唯一判据：请求前与写回 CAS 共用这份列表。
 const GENERATED_TITLE_EXPECTED_SOURCES: readonly SessionTitleSource[] = ["default", "first_input"];
 const MIN_GENERATED_TITLE_INPUT_CHARS = 10;
+// First attempt plus one retry (specs/session-title-polish.md §6.2).
+const MAX_SESSION_TITLE_GENERATION_ATTEMPTS = 2;
 
 function acceptsGeneratedTitle(titleSource: SessionTitleSource | undefined): boolean {
   return GENERATED_TITLE_EXPECTED_SOURCES.includes(titleSource ?? "first_input");
@@ -70,8 +73,8 @@ export function maybeStartSessionTitleGenerationFromExternalInput(
   input: string,
   options?: { goalSummaryTargetID?: string; traceContext?: TraceContext },
 ): void {
-  // /goal 这类协议命令不走普通 executeTurn，但 objective 仍是用户可见的首条意图。
-  // 这里复用 title seed，不额外持久化 user message，避免为了标题生成污染聊天 transcript。
+  // Protocol commands such as /goal do not use ordinary executeTurn, but the objective remains the first user-visible intent.
+  // Reuse the title seed here without persisting an extra user message, avoiding transcript pollution for title generation.
   maybeStartSessionTitleGenerationFromSeed.call(this, input, {
     bypassShortInputGuard: true,
     goalSummaryTargetID: options?.goalSummaryTargetID,
@@ -91,32 +94,48 @@ function maybeStartSessionTitleGenerationFromSeed(
     offPeakExecutionId?: string;
   },
 ): boolean {
+  const seedText = normalizeTitleInput(sanitizeTitleSeed(input));
   if (
-    !shouldAttemptSessionTitleGeneration(this, input, {
-      bypassShortInputGuard: options.bypassShortInputGuard,
-    })
+    !options.bypassShortInputGuard &&
+    !options.goalSummaryTargetID &&
+    !this.sessionTitleSeed &&
+    seedText.length > 0 &&
+    isTitleGenerationConfigured(this)
   ) {
-    return false;
+    this.sessionTitleSeed = { input: seedText, messageID: options.messageID };
   }
+  const mode = resolveSessionTitleGenerationMode(this, seedText, {
+    bypassShortInputGuard: options.bypassShortInputGuard,
+    firstTurnOnly: options.bypassShortInputGuard || Boolean(options.goalSummaryTargetID),
+  });
+  if (!mode) return false;
   if (
     options.deferIfProviderRuntimeHeadersRefresh &&
     shouldDeferSessionTitleForRuntimeHeaders(this)
   ) {
-    // 首条消息的 title generation 和主消息会共享同一个 runtimeModel。
-    // 需要刷新 runtime headers 的 provider 先让主 turn 发出去，再异步补标题。
+    // Title generation for the first message shares the same runtimeModel as the main message.
+    // For providers that need runtime-header refresh, send the main turn first and generate the title asynchronously afterward.
     return false;
   }
-  this.sessionTitleGenerationAttempted = true;
-  // 标题任务会越过当前 Turn 的生命周期。入队时冻结 causation，避免后续 await、
-  // 调度器或实现重构使后台 Trace 静默丢失指向触发 Span 的 Link。
+  // A retry prefers the first seed of this runtime when it is substantial; otherwise the current message.
+  const seed =
+    mode === "retry" &&
+    this.sessionTitleSeed &&
+    codePointLength(this.sessionTitleSeed.input) >= MIN_GENERATED_TITLE_INPUT_CHARS
+      ? this.sessionTitleSeed
+      : { input, messageID: options.messageID };
+  this.sessionTitleGenerationInFlight = true;
+  // The title task outlives the current Turn. Freeze causation when enqueuing it so later awaits,
+  // scheduler behavior, or implementation refactoring cannot silently drop the background Trace's Link to the triggering Span.
   const causation = this.agentTelemetry.captureCausation();
   const modelContext = retainTitleModelContext(this, options.offPeakExecutionId);
 
   const generation = generateAndPersistSessionTitle
-    .call(this, input, options.messageID, options.traceContext, {
+    .call(this, seed.input, seed.messageID, options.traceContext, {
       causation,
       modelContext,
       goalSummaryTargetID: options.goalSummaryTargetID,
+      retry: mode === "retry",
     })
     .catch(async (error) => {
       this.logger?.warn("Session title generation failed", {
@@ -135,7 +154,10 @@ function maybeStartSessionTitleGenerationFromSeed(
         });
       }
     })
-    .finally(() => modelContext.release());
+    .finally(() => {
+      this.sessionTitleGenerationInFlight = false;
+      modelContext.release();
+    });
   void this.trackResidencyBlockingWork(generation).catch((error) => {
     this.logger?.warn("Session title fallback persistence failed", {
       ...traceContextToLogContext(options.traceContext),
@@ -148,26 +170,60 @@ function maybeStartSessionTitleGenerationFromSeed(
   return true;
 }
 
-function shouldAttemptSessionTitleGeneration(
-  runtime: AgentRuntimeInternal,
-  input: string,
-  options: { bypassShortInputGuard?: boolean } = {},
-): boolean {
-  if (runtime.shuttingDown) return false;
-  if (runtime.sessionTitleGenerationAttempted) return false;
+type SessionTitleGenerationMode = "first" | "retry";
+
+function codePointLength(text: string): number {
+  return Array.from(text).length;
+}
+
+/** Cheap in-memory gates shared by the seed memory and the mode decision. */
+function isTitleGenerationConfigured(runtime: AgentRuntimeInternal): boolean {
   if (runtime.config.titleGeneration?.enabled === false) return false;
   if (!runtime.config.titleGeneration) return false;
   if (!runtime.sessionStore) return false;
+  if (runtime.config.taskType === "selection_side_chat") return true;
   if (runtime.config.parentSessionId) return false;
-  if (runtime.config.taskType && runtime.config.taskType !== "interactive") return false;
-  if (runtime.turnNumber !== 0) return false;
-  const normalizedInput = normalizeTitleInput(input);
-  if (normalizedInput.length === 0) return false;
-  // 短首发输入本身已经是可读标题，继续走 generated title sidecar
-  // 会把 "hi" 这类标题稳定覆盖成泛化的 "New Coding Session"。
+  return !runtime.config.taskType || runtime.config.taskType === "interactive";
+}
+
+function resolveSessionTitleGenerationMode(
+  runtime: AgentRuntimeInternal,
+  seedText: string,
+  options: { firstTurnOnly?: boolean; bypassShortInputGuard?: boolean } = {},
+): SessionTitleGenerationMode | null {
+  if (runtime.shuttingDown) return null;
+  if (!isTitleGenerationConfigured(runtime)) return null;
+  if (runtime.sessionTitleGenerationInFlight || runtime.sessionTitleGenerationSettled) return null;
+  if (runtime.sessionTitleGenerationAttempts >= MAX_SESSION_TITLE_GENERATION_ATTEMPTS) return null;
+  if (seedText.length === 0) return null;
+  const meetsMinimum = codePointLength(seedText) >= MIN_GENERATED_TITLE_INPUT_CHARS;
+  const sideChat = runtime.config.taskType === "selection_side_chat";
+  if (runtime.turnNumber === 0 && runtime.sessionTitleGenerationAttempts === 0 && !sideChat) {
+    // A short initial input is already a readable title. Running the generated-title sidecar would
+    // consistently overwrite titles such as "hi" with the generic "New Coding Session."
+    return options.bypassShortInputGuard || meetsMinimum ? "first" : null;
+  }
+  // /goal and other external inputs keep their first-turn-only behavior (their goal summary fallback depends on it).
+  if (options.firstTurnOnly) return null;
+  return meetsMinimum ? "retry" : null;
+}
+
+function isTitleEligibleSession(session: SessionInfo): boolean {
+  if (session.taskType === "selection_side_chat") return Boolean(session.parentID);
+  return !session.parentID && session.taskType === "interactive";
+}
+
+/**
+ * The persisted title is still an automatic placeholder that a generated title may replace in a retry.
+ * A side chat is created with a `generated` placeholder title that carries no `titleMessageID`; a title written by
+ * the sidecar always records the message it came from.
+ */
+function isAutoTitlePending(session: SessionInfo): boolean {
+  if (session.titleSource === "default" || session.titleSource === "first_input") return true;
   return (
-    options.bypassShortInputGuard ||
-    Array.from(normalizedInput).length >= MIN_GENERATED_TITLE_INPUT_CHARS
+    session.taskType === "selection_side_chat" &&
+    session.titleSource === "generated" &&
+    !session.titleMessageID
   );
 }
 
@@ -194,10 +250,26 @@ async function generateAndPersistSessionTitle(
     causation?: AgentTelemetryCausation;
     goalSummaryTargetID?: string;
     modelContext?: TitleModelContext;
+    retry?: boolean;
   } = {},
 ): Promise<void> {
   const initialSession = await this.sessionStore?.getSession(this.sessionId);
-  if (!initialSession || initialSession.parentID || initialSession.taskType !== "interactive") {
+  if (initialSession && !isTitleEligibleSession(initialSession)) {
+    // Forks, subagents and other non-interactive sessions never get a generated title; stop checking per message.
+    this.sessionTitleGenerationSettled = true;
+  }
+  if (!initialSession || !isTitleEligibleSession(initialSession)) {
+    return;
+  }
+  if (options.retry && !isAutoTitlePending(initialSession)) {
+    // A generated or custom title already exists (for example after a cold resume or a user rename); stop retrying.
+    this.sessionTitleGenerationSettled = true;
+    this.logger?.debug("Session title generation skipped", {
+      ...traceContextToLogContext(traceContext),
+      event: "session_title_generation.skipped",
+      module: "core.runtime",
+      reason: "title_already_resolved",
+    });
     return;
   }
 
@@ -213,6 +285,7 @@ async function generateAndPersistSessionTitle(
   }
 
   const shouldPersistSessionTitle = acceptsGeneratedTitle(initialSession.titleSource);
+  if (!shouldPersistSessionTitle) this.sessionTitleGenerationSettled = true;
   if (!shouldPersistSessionTitle && !options.goalSummaryTargetID) {
     this.logger?.debug("Session title generation skipped", {
       ...traceContextToLogContext(traceContext),
@@ -233,6 +306,7 @@ async function generateAndPersistSessionTitle(
     });
   }
 
+  this.sessionTitleGenerationAttempts++;
   const generated = await generateTitleCandidate.call(this, input, {
     causation: options.causation,
     modelContext: options.modelContext,
@@ -242,8 +316,8 @@ async function generateAndPersistSessionTitle(
   });
   if (!generated) {
     if (options.goalSummaryTargetID) {
-      // 首次 /goal 会把 session title sidecar 同时当作 summaryTitle 来源；
-      // 这个 sidecar 空响应时必须给目标摘要写兜底，否则第一轮迭代没有语义标题。
+      // The first /goal uses the session title sidecar as the summaryTitle source too.
+      // If this sidecar returns an empty response, provide a fallback for the goal summary or the first iteration will have no meaningful title.
       await persistFallbackGoalSummaryTitle.call(this, {
         objective: input,
         reason: "session_title_empty",
@@ -273,9 +347,9 @@ async function generateAndPersistSessionTitle(
 }
 
 /**
- * renameSession：用户显式重命名会话（titleSource=custom）。custom 之后自动标题
- * 生成会被跳过（见 persistGeneratedSessionTitle 的 custom_title 短路），持久化 + 发
- * SessionTitleUpdated(source:custom) 供 v4 投影 meta 更新。
+ * renameSession: explicitly renames the session by the user (titleSource=custom). Automatic title
+ * generation is skipped afterward (see the custom_title short circuit in persistGeneratedSessionTitle); persist it and emit
+ * SessionTitleUpdated(source:custom) to update v4 projection metadata.
  */
 export async function setCustomSessionTitle(
   this: AgentRuntimeInternal,
@@ -288,6 +362,7 @@ export async function setCustomSessionTitle(
     title: input.title,
     titleSource: "custom",
   });
+  this.sessionTitleGenerationSettled = true;
   await this.appendEvent(
     this.createEvent(
       SessionEventType.SessionTitleUpdated,
@@ -311,11 +386,12 @@ async function persistGeneratedSessionTitle(
     traceContext: TraceContext;
   },
 ): Promise<void> {
-  // 标题 sidecar 现在会在首条 query 落库后并发启动，用户可能在 LLM 返回前编辑首条 query。
-  // 写回前重新读取 session，避免旧 query 的 generated title 覆盖编辑后的首屏标题语义。
+  // The title sidecar now starts concurrently after the first query is persisted, so the user may edit that query before the LLM responds.
+  // Re-read the session before writing back to prevent a generated title for the old query from replacing the edited first-screen title.
   const session = await getSessionForGeneratedTitle.call(this, input.messageID, input.traceContext);
   if (!session) return;
   if (session.titleSource === "custom") {
+    this.sessionTitleGenerationSettled = true;
     this.logger?.debug("Session title generation skipped", {
       ...traceContextToLogContext(input.traceContext),
       event: "session_title_generation.skipped",
@@ -342,12 +418,13 @@ async function persistGeneratedSessionTitle(
     });
     return;
   }
+  this.sessionTitleGenerationSettled = true;
 
   await this.appendEvent(
     this.createEvent(
       SessionEventType.SessionTitleUpdated,
       {
-        // 旧持久化事件 DTO 尚未迁移；不把该投影重新暴露为标题生成配置。
+        // The old persisted-event DTO has not been migrated; do not expose this projection again as title-generation configuration.
         ...(input.messageID ? { messageID: input.messageID } : {}),
         previousTitle,
         source: "generated",
@@ -365,7 +442,7 @@ async function getSessionForGeneratedTitle(
   traceContext: TraceContext,
 ): Promise<SessionInfo | null> {
   const session = await this.sessionStore?.getSession(this.sessionId);
-  if (!session || session.parentID || session.taskType !== "interactive") return null;
+  if (!session || !isTitleEligibleSession(session)) return null;
   if (
     await shouldSkipGeneratedTitleForFirstQueryEdit.call(this, session, messageID, traceContext)
   ) {
@@ -381,6 +458,8 @@ async function shouldSkipGeneratedTitleForFirstQueryEdit(
   traceContext: TraceContext,
 ): Promise<boolean> {
   if (!(await isSuppressedByFirstQueryEdit.call(this, session, messageID))) return false;
+  // The first query was edited: no title can be written for it any more, so stop re-reading the store per message.
+  this.sessionTitleGenerationSettled = true;
   this.logger?.debug("Session title generation skipped", {
     ...traceContextToLogContext(traceContext),
     event: "session_title_generation.skipped",
@@ -395,8 +474,8 @@ async function isSuppressedByFirstQueryEdit(
   session: SessionInfo,
   messageID: MessageId | undefined,
 ): Promise<boolean> {
-  // 编辑首条 query 会通过 conversation_rewind 把 target 指向旧用户消息。
-  // 旧 query 的标题请求即使已经发出，也只能记录用量，不能再写回会话标题。
+  // Editing the first query uses conversation_rewind to target the old user message.
+  // Even if the old query's title request has already been sent, it may record usage only and must not write back the session title.
   if (messageID && session.revert?.targetMessageID === messageID) return true;
   return hasEditedFirstVisibleUserQuery.call(this, session);
 }
@@ -420,4 +499,38 @@ async function hasEditedFirstVisibleUserQuery(
 function isVisibleRealUserMessage(message: MessageWithParts): boolean {
   const info = message.info;
   return info.role === "user" && info.synthetic !== true && info.visibility !== "model-only";
+}
+
+/**
+ * Title from an external agent's `session_title` update (specs/acp-agent-runtime.md "S3"). Uses the
+ * same conditional write as generated titles: a `custom` title is never replaced, and an unchanged
+ * title is skipped. The title sidecar itself does not run for external agent turns.
+ */
+export async function setExternalAgentSessionTitle(
+  this: AgentRuntimeInternal,
+  input: { title: string; traceContext: TraceContext },
+): Promise<void> {
+  const title = input.title.trim();
+  if (title.length === 0) return;
+  const session = await this.sessionStore?.getSession(this.sessionId);
+  if (!session || session.parentID || session.taskType !== "interactive") return;
+  if (session.titleSource === "custom" || session.title === title) return;
+
+  const previousTitle = session.title;
+  const updated = await this.sessionStore?.updateSession({
+    expectedTitleSources: GENERATED_TITLE_EXPECTED_SOURCES,
+    id: this.sessionId,
+    title,
+    titleSource: "generated",
+  });
+  if (!updated || updated.title !== title || updated.titleSource !== "generated") return;
+
+  await this.appendEvent(
+    this.createEvent(
+      SessionEventType.SessionTitleUpdated,
+      { previousTitle, source: "generated", title },
+      input.traceContext,
+    ),
+    input.traceContext,
+  );
 }

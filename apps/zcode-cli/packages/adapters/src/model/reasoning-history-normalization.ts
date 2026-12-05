@@ -27,9 +27,10 @@ const REJECTION_PROVIDER_MESSAGE_MAX_CHARS = 2000;
 // provider 在 thinking 前缀不一致时返回的响应头，写明出错块的位置；只用于日志诊断。
 const THINKING_PREFIX_MISMATCH_HEADER = "anthropic-thinking-prefix-mismatch";
 
-// 旧历史保留 builtin 身份，当前选型已迁到 account 身份；Individual/Team
-// 也会使用不同 ID。只在 reasoning 回放时识别同服务的这些明确身份，不改变选型或鉴权。
-// 不能复用套餐展示分组：Start/Off-Peak/API 接入不在这份签名兼容范围内。
+// Older history retains the builtin identity, while current selections have moved to account
+// identities; Individual/Team may also use different IDs. Recognize only these explicit identities
+// for the same service during reasoning replay; do not change model selection or authentication.
+// Do not reuse plan display groups: Start/Off-Peak/API access are outside this signature compatibility scope.
 const REASONING_PROVIDER_GROUPS: readonly (readonly string[])[] = [
   [
     "builtin:zai-coding-plan",
@@ -123,8 +124,9 @@ export function repairReasoningHistoryAfterRejection(
   error: unknown,
   providerKind: AiSdkProviderKind,
 ): ModelInputMessage[] | undefined {
-  // 调用方传入的已经是逻辑请求入口完成结构归一化后的副本。这里仅执行拒绝清理，
-  // 不再次运行结构 passes（规格：结构归一化每个逻辑请求只做一次）。
+  // The caller passes a copy already structurally normalized at the logical request entry point.
+  // Only rejection cleanup runs here; do not run structural passes again, which would remove
+  // the assistant placeholder just added and change turn boundaries.
   let repaired: ModelInputMessage[];
   if (providerKind === "anthropic" && isThinkingSignatureRejection(error)) {
     repaired = removeRejectedReasoning(projectedMessages);
@@ -162,12 +164,8 @@ export function isThinkingSignatureRejection(error: unknown): boolean {
   const unwrapped = unwrapRetryError(error);
   if (getStatusCode(unwrapped) !== 400) return false;
 
-  // Provider 没有为该 400 提供独立错误码；这里只匹配已确认的窄化文案，
-  // 避免把其他 invalid_request 误当成可修改历史并重试。
-  // 修复原因：网关转发的原文是 "Invalid `signature` in `thinking` block … bound to a different
-  // conversation"，反引号把 "invalid signature" 隔开，原来的子串匹配认不出，剥离重试没有触发，
-  // 会话之后的每个请求都失败。现在原文和去掉反引号的文本都检查（`thinking` 这种写法要用原文判断），
-  // 并认出 thinking block 绑定到其他对话的两种说法。
+  // The provider has no dedicated error code for this 400. Match only the confirmed narrow message
+  // patterns so other invalid_request errors are not mistaken for fixable history that should retry.
   const message = errorMessage(unwrapped).toLowerCase();
   const plain = message.replaceAll("`", "");
   if (plain.includes("signature in thinking block")) return true;
@@ -271,7 +269,8 @@ function filterReasoningBlocks(
     if (content.length === message.content.length) continue;
 
     result ??= messages.slice();
-    // 此处只过滤 reasoning block，保留消息顺序与结构；结构修复由独立阶段处理。
+    // Filter only reasoning blocks here, preserving message order and structure; a separate stage
+    // handles structural repairs.
     result[index] = { ...message, content };
   }
 

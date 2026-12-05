@@ -6,6 +6,7 @@ import {
 import { resolvePath, type ConfigResult } from "@zcode/adapters/config";
 import { discoverWorkspaceHookConfigPathsAsync } from "@zcode/shared/workspace-hook-discovery";
 import type { AgentRuntimeConfig } from "@zcode/core";
+import { incognitoExcludes } from "@zcode/shared";
 import type { Logger, McpServerConfig, PluginLoadOutcome } from "@zcode/contracts";
 import type { ZCodeAppOptions } from "./types.js";
 import { getPluginStorageRoot } from "./paths.js";
@@ -28,6 +29,13 @@ export async function createAppMcpConfigurationSource(input: {
   logger: Logger;
 }) {
   const { options, workingDirectory, configResult } = input;
+  // Fork incognito profile (docs/design/v2/incognito-session.md): excluding "mcp" drops the user's own and
+  // explicit MCP servers; plugin and built-in servers stay. An empty explicit server map wins over the
+  // configured ones in resolveEffectiveMcpConfiguration.
+  const excludeUserMcp = incognitoExcludes(options.runtimeConfig?.incognito, "mcp");
+  const explicitMcp = excludeUserMcp
+    ? { ...options.runtimeConfig?.mcp, servers: {} }
+    : options.runtimeConfig?.mcp;
   // app（包括 fork）拥有自己的连接；借用 child 由 runtime 工厂装配，不经过此入口。
   const projectPaths = await discoverWorkspaceHookConfigPathsAsync({
     workingDirectory,
@@ -51,7 +59,7 @@ export async function createAppMcpConfigurationSource(input: {
     },
     pluginStorageRoot: options.pluginStorageRoot ?? getPluginStorageRoot(input.cliStorageRoot),
     pluginRoots: input.pluginOutcome.plugins,
-    explicitServers: options.runtimeConfig?.mcp?.servers,
+    explicitServers: excludeUserMcp ? {} : options.runtimeConfig?.mcp?.servers,
     workingDirectory,
     env: options.env,
     defaultEnabledPlugins: new Set(DEFAULT_ENABLED_OFFICIAL_PLUGIN_IDS),
@@ -61,7 +69,7 @@ export async function createAppMcpConfigurationSource(input: {
         enabled,
         servers,
         pluginServers,
-        explicit: options.runtimeConfig?.mcp,
+        explicit: explicitMcp,
         builtInServers: input.builtInMcpServers,
         computerUse: input.runtimeFeatures?.computerUse === true,
       });

@@ -1,26 +1,32 @@
 import type { Dirent } from "node:fs";
 // ============================================================
-// 技能根扫描规则（共享实现）
+// Skill-root scanning rules (shared implementation)
 // ============================================================
 
-// manifest 的 skills 项既可指向单个技能目录，也可指向一层技能集合。
-// 插件根目录含 SKILL.md 时只加载根技能，否则扫描一层子目录；
-// 用户级、项目级根仍同时识别根技能与一层子技能。
-// 插件发现与技能 adapter 共用同一异步实现，保持扫描深度与符号链接规则一致。
+// A manifest's skills entry may point to one skill directory or a one-level collection of skills.
+// If the root contains SKILL.md, recognize it as a skill first, then scan one level of
+// subdirectories. This matches desktop discovery and avoids silently missing a single skill by
+// mistaking it for a collection.
+// Plugin discovery paths (countSkillFiles / collectSkillComponents) are synchronous, while the
+// skill adapter uses fs/promises. Provide sync and async variants so the rules are written once and
+// followed by both implementations.
 //
-// 错误契约：只吞「常态缺失」——路径不存在（ENOENT）或不是目录时返回空数组；其余错误
-// （如 EACCES 权限、EMFILE）必须向上抛，由调用方决定发 skill_scan_failed 诊断还是
-// 优雅降级。外层 catch 不能吞掉一切错误：权限错误会退化为静默空、skill_scan_failed
-// 诊断成为死代码，重新引入了静默失败路径。
+// Error contract: swallow only expected absence—return an empty array when the path does not exist
+// (ENOENT) or is not a directory. Rethrow other errors (such as EACCES or EMFILE) so the caller can
+// decide whether to emit a skill_scan_failed diagnostic or degrade gracefully. An outer catch
+// must not swallow every error: permission errors would become silent empties and make the
+// skill_scan_failed diagnostic dead code, reintroducing a silent failure path.
 //
-// 信任边界：plugin-scope 内容不可信，符号链接（含 Windows
-// junction——Dirent.isSymbolicLink/lstat 对两者均返回 true）可指向插件根外的任意
-// 目录或文件（目录级 skills/evil-link -> ../../outside、文件级 SKILL.md -> ~/.aws/
-// credentials）。曾尝试 realpath containment，但边界作为可选参数沿数据流散布，每个
-// 文件接触点都要记得校验（文件级链接、跨盘符 relative 谓词、manifest 失败回退均成
-// 缺口）。收敛为单一规则：插件扫描一律不跟随符号链接——根自身、子目录候选、
-// SKILL.md 文件三个粒度全部拒绝链接（拒绝即无逃逸，无需判定链接指向何处）。
-// 用户级技能根（~/.zcode/skills 的 symlink 导入是受支持功能）保持默认跟随。
+// Trust boundary: plugin-scope content is untrusted. Symlinks (including Windows junctions—both
+// return true for Dirent.isSymbolicLink/lstat) can point to any directory or file outside the
+// plugin root (directory-level skills/evil-link -> ../../outside, or file-level SKILL.md ->
+// ~/.aws/credentials). A prior attempt used realpath containment, but the optional boundary
+// parameter spread across the data flow, requiring checks at every file access (leaving gaps for
+// file-level links, cross-drive relative predicates, and manifest-failure fallback). Use one rule
+// instead: plugin scans never follow symlinks; reject links at all three levels—the root itself,
+// child-directory candidates, and SKILL.md files. Rejecting links prevents escape without needing
+// to determine their targets. User-level skill roots keep following links by default (symlink
+// imports from ~/.zcode/skills are supported).
 
 import { lstat, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -28,27 +34,34 @@ import { SKILL_FILE_NAME, shouldWalkSkillDirectoryEntry } from "@zcode/shared";
 
 export interface ScanSkillFilesOptions {
   /**
-   * 是否跟随符号链接（目录级与文件级），默认 true（用户级技能根的 symlink 导入
-   * 是受支持功能）。plugin-scope 扫描必须传 false：链接可指向插件根外，拒绝
-   * 链接即拒绝逃逸，无需 realpath 判定指向。
+   * Whether to follow symlinks at directory and file level; defaults to true (symlink imports from
+   * user-level skill roots are supported). Plugin-scope scans must pass false: links may point
+   * outside the plugin root, and rejecting them prevents escape without realpath target checks.
    */
   followSymbolicLinks?: boolean;
   /** 插件入口自身是技能时停止，不探测其附属目录。 */
   stopAtSkill?: boolean;
+  /**
+   * Called when probing one child entry fails (for example EACCES). The scan records it and
+   * continues with the next entry. Without this callback the error is rethrown. Failures on the
+   * root itself are always rethrown.
+   */
+  onEntryError?: (entryPath: string, error: unknown) => void;
   readDirectory?: (path: string) => Promise<Dirent[]>;
   observe?: (path: string) => Promise<"file" | "directory" | "other" | "missing">;
 }
 
 /**
- * 根目录下所有真实存在的 SKILL.md 绝对路径（含根自身）。
- * 根目录不存在或不是目录返回空数组；扫描过程中的其他错误（EACCES 等）向上抛。
+ * All absolute paths to existing SKILL.md files under the root, including the root itself.
+ * Return an empty array if the root does not exist or is not a directory; rethrow other scan
+ * errors (such as EACCES).
  */
 export async function scanSkillFilesUnderRoot(
   rootPath: string,
   options: ScanSkillFilesOptions = {},
 ): Promise<string[]> {
   const followSymlinks = options.followSymbolicLinks ?? true;
-  // 根自身是链接（含 junction）时，插件扫描直接判空。
+  // In plugin scans, return empty when the root itself is a link (including a junction).
   if (!followSymlinks && (await isSymbolicLink(rootPath))) return [];
 
   if ((await pathKind(rootPath, options.observe)) !== "directory") return [];
@@ -68,19 +81,28 @@ export async function scanSkillFilesUnderRoot(
     const walkable = entry.isDirectory() || (followSymlinks && entry.isSymbolicLink());
     if (!walkable) continue;
     if (!shouldWalkSkillDirectoryEntry(entry.name)) continue;
-    // 子目录命中的路径必须校验文件真实存在：分类目录（如 skills/engineering/）
-    // 不是技能目录，拼出来的路径不存在；parseSkill 本会静默跳过，但计数与
-    // 组件枚举都消费该结果，不校验会把「不存在的技能」算进来。
+    // Verify that the file exists for each child-directory match: category directories (such as
+    // skills/engineering/) are not skill directories, so the constructed path does not exist.
+    // parseSkill would silently skip it, but counts and component enumeration also consume this
+    // result; without validation, they would include a nonexistent skill.
     const candidate = join(rootPath, entry.name, SKILL_FILE_NAME);
-    if (await isLoadableSkillFile(candidate, followSymlinks, options.observe))
-      files.push(candidate);
+    let loadable: boolean;
+    try {
+      loadable = await isLoadableSkillFile(candidate, followSymlinks, options.observe);
+    } catch (error) {
+      if (!options.onEntryError) throw error;
+      options.onEntryError(join(rootPath, entry.name), error);
+      continue;
+    }
+    if (loadable) files.push(candidate);
   }
   return files;
 }
 
 /**
- * SKILL.md 候选的可加载判定：真实文件才收录。不跟随链接时符号链接文件
- * （含 junction）一律拒绝——这是文件级逃逸（SKILL.md -> 外部任意文件）的防线。
+ * Determine whether an SKILL.md candidate is loadable: include only real files. When not following
+ * links, reject all symlink files (including junctions) as a defense against file-level escape
+ * (SKILL.md -> any external file).
  */
 async function isLoadableSkillFile(
   path: string,

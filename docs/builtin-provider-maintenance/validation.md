@@ -1,86 +1,86 @@
-# 配置验证与人工协作
+# Configuration Validation and Manual Collaboration
 
-模型自动回归见[自动回归设计](./regression-testing.md)：维护测试 Provider 配置、测试清单和用例库，根据模型的 property、option 自动选择用例，执行后生成报告。执行方式与首轮真实验证范围见该文档；以下是完整维护验证规范。
+## Validation layers
 
-## 验证分层
+| Layer                            | What it can prove                                                        | What it cannot prove                                                               |
+| -------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| Official material                | Declared models, protocols, parameters and lifecycle                     | That a given account/region/plan can actually use it                               |
+| Decoder/Schema                   | File structure, fields and value ranges are legal                        | That every model is finally complete, or that the remote supports these parameters |
+| Resolver/Map tests               | Override order, complete execution configuration, parameter mapping      | That the vendor actually accepts the request                                       |
+| Local HTTP/replay                | Request encoding, stream consumption, tool loop and configuration wiring | The current public endpoint, key permissions and real model behavior               |
+| Real API                         | The measured result for this entry, model, protocol and account          | Other plans, regions, protocols, or being always available in the future           |
+| Product E2E / package validation | UI configuration to the target execution chain and actual resources      | That all vendors and platforms pass                                                |
 
-| 层                | 能证明什么                           | 不能证明什么                         |
-| ----------------- | ------------------------------------ | ------------------------------------ |
-| 官方资料          | 声明的型号、协议、参数和生命周期     | 指定账号/地区/套餐实际可用           |
-| Decoder/Schema    | 文件结构、字段和值域合法             | 每个模型最终完整、远端支持这些参数   |
-| Resolver/Map 测试 | 覆盖顺序、完整执行配置、参数映射     | 供应商实际接受请求                   |
-| 本地 HTTP/replay  | 请求编码、流消费、工具闭环与配置接线 | 当前公网端点、Key 权限和真实模型行为 |
-| 真实 API          | 本次入口、模型、协议和账号的实测结果 | 其他套餐、地区、协议或未来始终可用   |
-| 产品 E2E/包验证   | UI 配置到目标执行链及实际资源        | 所有供应商和平台全部通过             |
+Every layer records its scope and date. A successful `GET /models`, an SDK that can be created, or one successful connection test must not be written as full Agent support.
 
-任何层都记录范围和日期。不能把 `GET /models` 成功、SDK 可创建或一次连接测试成功写成完整 Agent 支持。
+## Real validation priority
 
-## 真实验证的优先级
+Confirmed 2026-11-04: real API validation resources go first to the Providers with the highest actual traffic, and within those entries first to the current main models and this change. The maintainer supplies the traffic scope and the test list records the actual choice; do not guess traffic from brand fame and do not walk the whole built-in catalog automatically.
 
-2026-11-04 确认：当前真实 API 验证资源优先用于实际流量靠前的 Provider，并在这些入口内优先覆盖当前主力模型及本次变更。维护者提供流量范围，测试清单记录本轮实际选择；不按品牌知名度猜测流量，也不自动遍历全部内置目录。
+Other entries still get official-source verification, two-environment configuration, rule parsing and parameter-mapping checks, plus a pending list that records "real API not executed". A missing credential or an out-of-scope entry is not a call failure and does not require a new model to be default disabled; additions that follow the maintenance principles can still be submitted. OpenAI Luna/Terra is in the pending-test scope this round and is not mixed into the priority list automatically.
 
-其他入口继续完成官方资料核验、两环境配置、规则解析和参数映射检查，并准备待执行清单，明确记录“真实 API 未执行”。缺凭据或未进入当前验证范围，不等于调用失败，也不要求新模型默认关闭；符合维护原则的新增仍可提交。OpenAI Luna/Terra 本轮属于待实测范围，不自动混入优先清单。
+When conditions allow later, rerun through the existing ZCode execution chain, 1 pass per item by default; one pass covers only that entry and model. Report "static checks passed", "real calls passed" and "delivered" separately, and never extend one Provider's result to full validation.
 
-后续具备验证条件时，复用现有 ZCode 执行链补测，每项默认 1 pass；一次通过只代表该入口和型号。对外区分“静态检查通过”“真实调用通过”和“已交付”，不得将部分 Provider 的结果扩展为全量验证。
+## Manual handoff for obtaining an API key
 
-## 获取 API Key 的人工交接
+First finish the credential-independent material, spec, tests and candidate diff, then give collaborators an executable request: vendor, concrete product/region, model list, ordinary API or plan key, required permissions, expected number of requests, maximum cost and the purpose of test data. A new subscription, a top-up and a quota increase are confirmed by a person; spending must not be expanded on one's own for "full validation".
 
-先完成不依赖凭据的资料、spec、测试和候选 diff，再向协作者给出可执行请求：供应商、具体产品/地区、模型名单、普通 API 或套餐 Key、所需权限、预计请求次数、最高费用及测试数据用途。新购订阅、充值和提高额度由人确认；不得为“全面验证”擅自扩大消费。
+The collaborator enables the corresponding product in the official console, confirms model permissions and balance, and delivers via an approved Secret manager/restricted local configuration. When environment variables are needed only the variable names are recorded and the process reads them; keys are not written into command arguments, chat, Git, MRs, screenshots or logs. A temporary key should have minimum permission and be revocable, and after validation it is revoked or returned to management as agreed with the collaborator.
 
-协作者在官方控制台开通相应产品、确认模型权限和余额，通过批准的 Secret 管理/受限本地配置交付。需要环境变量时只记录变量名，由进程读取；不把 Key 写入命令参数、聊天、Git、MR、截图或日志。临时 Key 优先最小权限和可撤销，验证结束按协作者约定撤销或归还管理。
+The test environment does not provide free keys automatically: ordinary templates in the current test JSON still use the production vendor address. An API key, a Coding Plan/Token Plan key and web-login entitlement cannot be mixed; even for the same brand confirm each separately. Insufficient permission, insufficient balance, unsupported region, rate limiting, service fault and parameter error are recorded separately and not uniformly attributed to model incompatibility.
 
-测试环境不会自动提供免费 Key：当前测试 JSON 的普通模板仍用正式供应商地址。API Key、Coding Plan/Token Plan Key、网页登录权益不可混用；同品牌也要分别确认。权限不足、余额不足、地区不支持、限流、服务故障和参数错误分别记录，不能统一归因为模型不兼容。
+This documentation cleanup requested or obtained none of these keys; each new observation still needs this handoff. When a key cannot be obtained, an MR with an explicit blocker may be prepared; fabricating pass records, widening existing validation scope or going live dynamically on one's own is not allowed.
 
-具体入口的凭据状态与实测结果记录在[回归规范](./regression-testing.md)，不从已有某品牌 Key 推定其他产品入口已验证；每个新观察项仍需这一交接。无法取得 Key 时，单列真实 API 待验证项；符合范围和现有接入能力的模型仍可按默认启用原则准备配置 MR，无须为缺 Key 额外申请例外。不得编造通过记录、扩大已有验证范围或自行动态上线。
+## Minimum real-request matrix
 
-## 真实请求最小矩阵
+Trim by change scope. For added/changed members, confirm each ID is callable; cover parameter and protocol differences one by one, and one flagship model cannot represent a whole brand.
 
-取得凭据后按变更范围裁剪以下真实请求矩阵。新增/变更成员逐个确认 ID 可调用；参数和协议差异逐个覆盖，不能用一个旗舰型号代表整个品牌。未取得凭据时如实标记未执行；这不自动要求模型默认关闭。
+| Scenario                    | What to verify                                                                                                                              |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Connection and basic stream | Actual URL/protocol/Header, model identity; the stream ends normally, usage and finish reason; a mid-stream error cannot count as success   |
+| Tool loop                   | Declare tool → streamed argument assembly → return tool result → continue answering; tool IDs/message order correct                         |
+| Thinking levels             | The final Body of the Map for each public value, especially off/lowest/highest levels and models that cannot be turned off                  |
+| Output limit                | Cap and explicit budget verified separately; illegal values fail explicitly; no silent truncation or secretly retrying with an added budget |
+| Media and structured        | Verify separately the image, video, audio, PDF and JSON Schema declared/adjusted this time; mark untested items                             |
+| System and history          | For MCS, reasoning history, encrypted content or new protocols, check multi-turn replay, post-tool turns and system message handling        |
+| Adjacent variants           | Base model/Flash/FlashX/vision/aggregator prefix and suffix; confirm rules do not cross-apply                                               |
+| User configuration          | Inherited value refresh, explicit personal override retained, default enablement, existing instance address/name and saved selection        |
 
-| 场景         | 核验内容                                                                         |
-| ------------ | -------------------------------------------------------------------------------- |
-| 连接与基础流 | 实际 URL/协议/Header、模型身份；流正常结束、usage 与结束原因；中途错误不能算成功 |
-| 工具闭环     | 声明工具 → 流式参数组装 → 回传工具结果 → 继续回答；工具 ID/消息顺序正确          |
-| 思考档位     | 每个公开 values 对应 Map 的最终 Body，尤其关闭/最低/最高档及不支持关闭的型号     |
-| 输出限制     | 上限与显式预算分别验证，非法值明确失败；不静默截断或偷偷加预算重试               |
-| 媒体与结构化 | 对本次声明/调整的图片、视频、音频、PDF、JSON Schema 分别验证；未测项标明         |
-| 系统与历史   | 涉及 MCS、推理历史、加密内容或新协议时，检查多轮回放、工具后续轮及系统消息处理   |
-| 相邻变体     | 基础型号/Flash/FlashX/视觉/聚合前后缀；确认规则不串用                            |
-| 用户配置     | 继承值刷新、显式个人覆盖保留、默认启停、已有实例地址/名称和保存选择              |
+Use minimal prompts and test attachments without personal information. A million-context or max-output stress test needs its own budget, and a configuration value must not be validated by default with a full-capacity request. A normal smoke does not claim to cover the capacity upper bound. Real-time latency and rate-limit fluctuation are recorded as observations, avoiding arbitrary sleeps that hide configuration problems.
 
-使用无个人信息的最小提示与测试附件。百万上下文、最大输出压力测试需要单独预算，不能为验证配置数值默认发满容量请求。普通 smoke 不宣称覆盖容量上界。实时延迟和限流波动记录为观察，避免用随意 sleep 掩盖配置问题。
+The product connection probe proves only the connection steps it actually ran and cannot be automatically equated with the matrix above. When the probe budget needs adjusting, first check the value, request path and success criterion against the current code, record the intended behavior change in this directory and add a regression; a historical suggested value must not be treated as a current fact.
 
-产品连接探测只证明其实际执行过的连接步骤，不能自动等同于上述矩阵。需要调整探测预算时，先从当前代码核对取值、请求路径和成功判据，在本目录记录拟改变的行为并补回归；不能把历史建议值当成当前事实。
+## Repository check entries
 
-## 仓库检查入口
-
-App 业务单测已退役，Provider 配置和下载器也在此范围内；不恢复原 `packages/provider*/test/`、services 或 UI 业务测试。历史通过记录只证明当时版本，不表示当前仍有该覆盖。CLI 回归工具、桌面 E2E 和工程检查继续维护。
-
-以下命令从仓库根目录执行，按变更选择验证范围：
+Run the following commands from the repository root. Pick files by this change and do not run an unauthorized full unit suite:
 
 ```bash
 pnpm provider:config:check-test
-pnpm typecheck
-pnpm lint
-pnpm architecture:check --changed
+pnpm exec vitest run packages/provider-node/test/zcode-builtin-integrity.test.ts
+pnpm exec vitest run packages/provider/test/model-config-rules.test.ts packages/provider/test/provider-template.test.ts
+pnpm exec vitest run packages/provider-node/test/zcode-builtin-reasoning-map.test.ts
 ```
 
-通过现有产品 Decoder/Resolver 和自动回归工具加载正式、测试两份 Release，检查完整执行配置、参数映射及用户显式覆盖。模型回归使用本目录的测试清单，桌面继承与选择使用已有 E2E；不把生成同步检查当作模型能力验证，也不另造产品实现。
+Reference tests also include `packages/provider-node/test/new-model-catalog*.test.ts`, `opencode-go.test.ts`, `openrouter-reasoning-contract.test.ts`, `zhipu-api-templates.test.ts`; add per this change's new boundary and do not merely edit snapshots to make failures disappear.
 
-普通代码变更执行 `pnpm typecheck`、`pnpm lint`、`pnpm architecture:check --changed` 和 `pnpm test:engineering:affected --base <起点commit>`。CLI 代码另执行 `pnpm --dir apps/zcode-cli typecheck`、`pnpm --dir apps/zcode-cli lint`，并使用其包脚本/Turbo 选择受影响包及调用方的测试；根工程检查不能代替 CLI 测试。CLI 范围无法可靠确定或改动公共测试基础设施时，执行 `pnpm --dir apps/zcode-cli test`。
+The final-file integrity test supports `ZCODE_BUILTIN_RELEASE_TEST_FILE` to point at the actual file; validate the production and the generated test configuration separately. POSIX shell example:
 
-APP 交互变化先补桌面 E2E 场景，再实现；覆盖新增实例、已有实例继承、显式覆盖保留、模型选择及真实执行链，按影响补手机路径。场景、spec 和测试 case 保持一致；验证使用 `pnpm test:e2e` 并按实际受影响 spec 选择范围，不把一次本地 HTTP fixture 的通过当作供应商公网验证。视觉变化还需桌面/手机、深浅主题及相关语言检查。缺环境时列出未验证组合，不写成全部通过。
+```bash
+ZCODE_BUILTIN_RELEASE_TEST_FILE="$PWD/config/provider/zcode-builtin.test.json" pnpm exec vitest run packages/provider-node/test/zcode-builtin-integrity.test.ts
+```
 
-双环境构建或生成策略变化还应执行 `scripts/test/` 下对应构建与生成脚本的工程测试。用不同内容的临时 Release 验证环境优先级、缺失/坏文件、同环境内容更新、已有 JS 时刷新资源、SEA 和最终嵌入内容。两份真实 JSON 分别解码，不要求为构建验证调用计费模型。
+Other shells use the corresponding way of setting environment variables, and the value is still the actual absolute path. This test contains business assertions of the current directory and is not a general compatibility test for any old Release; assertions must not be loosened to accept a historical file.
 
-纯文档只检查链接、命令、引用和一致性。供应商模板与模型的纯配置改动以两环境配置、规则解析、请求参数、个人覆盖和旧配置保护为核心验收，不默认要求整套桌面 E2E。APP 交互有变化时仍执行上面的对应 E2E。
+Ordinary code changes run `pnpm typecheck`, `pnpm lint`, `pnpm architecture:check --changed` and `pnpm test:unit:affected --base <start commit>`. CLI code additionally runs `pnpm --dir apps/zcode-cli typecheck`, `pnpm --dir apps/zcode-cli lint`, and uses its package scripts/Turbo to select affected packages and callers' tests; the root affected unit tests cannot replace CLI tests. When the CLI scope cannot be determined reliably or shared test infrastructure changes, run `pnpm --dir apps/zcode-cli test`.
 
-提交判断区分本次引入的问题与集成基线已有的问题。本次改动引入的失败须修复；已在同一 staging 基线独立复现、确认与本次无关且已反馈的失败，记录范围、证据和跟进状态后继续提交/MR，不因这些失败扩大任务或阻塞交付。无法归因的失败继续调查，不能直接写成无关；不得把失败或未执行写成通过。
+An APP interaction change adds the desktop E2E scenario first and then implements; cover new instance, existing-instance inheritance, explicit-override retention, model selection and the real execution chain, plus the mobile path as impact requires. Scenario, spec and test case stay consistent; verify with `pnpm test:e2e` choosing the range by the specs actually affected, and a pass of one local HTTP fixture is not public-network vendor validation. A visual change also needs desktop/mobile, light/dark themes and the related languages. When the environment is missing, list the unvalidated combinations and do not write all as passed.
 
-Push 保留 `pnpm verify:pre-push` 门禁，不绕过 hook。门禁检查工作区、Lint、schema、架构与受影响工程测试；使用实际推送基线，不恢复已退役的 App 单测入口。未经明确要求不运行全量工程或 CLI 测试。
+A change of dual-environment build or generation strategy should also cover `packages/provider-node/test/builtin-provider-build.test.ts`, `builtin-provider-test-config-sync.test.ts` and the corresponding script tests under `scripts/test/`. Use temporary Releases with different content to verify environment priority, missing/bad files, same-environment content update, resource refresh when JS already exists, SEA and the final embedded content. The two real JSONs are decoded separately, and billable model calls are not required for build validation.
 
-## 证据留存
+Pure docs check only links, commands, references and consistency. When a necessary check fails or the environment blocks, keep the change and evidence without auto-committing; after passing, self-check the diff and commit this content. Push keeps the `pnpm verify:pre-push` gate and does not bypass hooks; the root full unit suite is not run without an explicit request.
 
-记录时间、commit、正式/测试、配置 revision/hash、templateId/modelId/协议、账号产品与地区（不含个人身份）、用例及通过/失败/未执行。请求/响应证据保留脱敏的参数、状态码、结束原因和必要日志；清除 Authorization、Cookie、Key、签名 URL query、私人提示和推理正文。需要 replay 时先检查采集器实际保存的字段，再脱敏、人工复查并验证可回放，禁止直接提交原始网络抓包。
+## Evidence retention
 
-一个入口的验证记录不得复用为另一个套餐或聚合站点的通过结论。失败先保留最小复现和运行日志，区分规则、Adapter、权限和上游问题，再决定是配置修复还是需要设计变更。
+Record time, commit, production/test, configuration revision/hash, templateId/modelId/protocol, account product and region (without personal identity), the cases and pass/fail/not run. Request/response evidence keeps redacted parameters, status codes, finish reasons and necessary logs; remove Authorization, Cookie, keys, signed URL queries, private prompts and reasoning bodies. When a replay is needed, first check the fields the collector actually saves, then redact, review manually and verify replayability; submitting raw network captures directly is forbidden.
+
+A validation record of one entry must not be reused as a pass conclusion for another plan or aggregating site. On failure first keep the minimal reproduction and runtime logs, distinguish rule, Adapter, permission and upstream problems, then decide whether it is a configuration fix or needs a design change.

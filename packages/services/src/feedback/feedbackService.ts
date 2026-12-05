@@ -11,7 +11,7 @@ import {
   buildRuntimeZCodeApiUrl,
   ZCODE_BUILD_TIME,
   ZCODE_COMMIT,
-  ZCODE_VERSION,
+  ZCODE_UPSTREAM_BASE_VERSION,
 } from "@zcode/shared";
 import { Emitter } from "@zcode/rpc";
 import { arch, platform, release, type as osType } from "node:os";
@@ -46,7 +46,7 @@ export interface CreateFeedbackServiceOptions {
 
 interface FeedbackRequestAuth {
   headers: Record<string, string>;
-  /** 匿名请求使用的 access token；登录请求没有。 */
+  /** Access token used for anonymous requests; logged-in requests do not have one. */
   accessToken?: string;
 }
 
@@ -68,14 +68,14 @@ function resolveApiBaseUrl(explicit?: string): string {
 
 function buildDeviceSnapshot(): FeedbackDeviceInfo {
   return {
-    appVersion: ZCODE_VERSION,
+    appVersion: ZCODE_UPSTREAM_BASE_VERSION,
     buildCommitId: ZCODE_COMMIT,
     buildTime: ZCODE_BUILD_TIME,
     nodeVersion: process.version,
     osType: osType(),
     osPlatform: platform(),
     osRelease: release(),
-    // node:os.version() 在 macOS 上是完整 Darwin kernel 字符串，超过后端 os_version VARCHAR(64) 会写库失败。
+    // On macOS, node:os.version() returns the full Darwin kernel string, which can exceed the backend os_version VARCHAR(64) and fail the write.
     osVersion: release(),
     osArch: arch(),
   };
@@ -94,8 +94,8 @@ export function createFeedbackService(options: CreateFeedbackServiceOptions): IF
     return (await options.credentialService.load(key))?.trim() || undefined;
   }
 
-  // 已登录只带 JWT，未登录只带 access token。两者都没有时调用方不能发请求：
-  // 服务端会把不带凭证的请求按通参里的 X-Device-Mid 当成旧版身份。
+  // Logged-in requests carry only the JWT, anonymous requests only the access token. When neither exists the caller must not send a request:
+  // the server would otherwise treat a credential-less request as a legacy identity via the X-Device-Mid common parameter.
   async function loadRequestAuth(): Promise<FeedbackRequestAuth | undefined> {
     const jwtToken = await loadCredential(ZCODE_JWT_TOKEN_KEY);
     if (jwtToken) {
@@ -113,9 +113,9 @@ export function createFeedbackService(options: CreateFeedbackServiceOptions): IF
     return auth;
   }
 
-  // 只在匿名提交时申请。签发属于本次创建，随它一起超时和取消，不在进程内合并成共享请求：
-  // 共享请求曾导致签发悬挂时取消创建等不到结束，之后的提交也复用同一个悬挂请求。
-  // 同进程或多个 Host 进程并发申请，都由凭据文件锁内的“没有才写入”收敛到同一个 access token。
+  // Requested only on anonymous submission. Issuing belongs to this creation and shares its timeout and cancellation; it is not merged into a process-wide shared request:
+  // a shared request once left cancellation of a hung issuance waiting forever, and later submissions reused the same hung request.
+  // Concurrent requests from the same process or several Host processes converge on one access token via a "write only if absent" under the credential file lock.
   async function ensureAccessToken(signal: AbortSignal): Promise<string> {
     const stored = await loadCredential(FEEDBACK_ACCESS_TOKEN_KEY);
     if (stored) return stored;
@@ -123,7 +123,7 @@ export function createFeedbackService(options: CreateFeedbackServiceOptions): IF
     return options.credentialService.saveIfAbsent(FEEDBACK_ACCESS_TOKEN_KEY, issued);
   }
 
-  // 只有服务端明确判定 access token 无效时才丢弃；网络错误等不能丢，否则会无故丢失匿名身份。
+  // Discard only when the server explicitly rules the access token invalid; network errors must not discard it, or the anonymous identity would be lost for no reason.
   async function discardRejectedAccessToken(
     auth: FeedbackRequestAuth,
     error: unknown,
@@ -160,7 +160,7 @@ export function createFeedbackService(options: CreateFeedbackServiceOptions): IF
       if (!isFeedbackAccessTokenInvalidError(error)) {
         throw error;
       }
-      // 服务端在鉴权阶段拒绝，工单尚未创建；丢弃失效值后重新申请一次再重试，不会重复建单。
+      // The server rejected the request at authentication and the ticket was not created; discard the stale value, request once more and retry without duplicating the ticket.
       await discardRejectedAccessToken(auth, error);
       return sendWithAuth(anonymousRequestAuth(await ensureAccessToken(signal)), (authHeaders) =>
         httpClient.create(input, authHeaders, { signal }),
@@ -187,8 +187,8 @@ export function createFeedbackService(options: CreateFeedbackServiceOptions): IF
       const operationId = createOptions?.operationId?.trim();
       const controller = new AbortController();
       if (operationId) {
-        // UI 取消创建工单时不能只关闭弹窗；host 需要能按 operationId
-        // 找到当前 HTTP 请求并 abort，避免“正在连接反馈服务”永久悬挂。
+        // When the UI cancels ticket creation, closing the dialog is not enough; the Host must find the current HTTP request by operationId
+        // and abort it, so "connecting to the feedback service" does not hang forever.
         activeCreateControllers.get(operationId)?.abort();
         activeCreateControllers.set(operationId, controller);
       }
@@ -208,7 +208,7 @@ export function createFeedbackService(options: CreateFeedbackServiceOptions): IF
     list: async (query) => {
       const auth = await loadRequestAuth();
       if (!auth) {
-        // 未登录且从未匿名提交：没有可查询的身份，不为看列表申请 access token。
+        // Not logged in and never submitted anonymously: there is no identity to query, so do not request an access token just to list.
         return { items: [], total: 0 };
       }
       return sendWithAuth(auth, (authHeaders) => httpClient.list(query ?? {}, authHeaders));
@@ -282,7 +282,7 @@ export function createFeedbackService(options: CreateFeedbackServiceOptions): IF
       const attachmentRootDir = getFeedbackAttachmentDir();
       await mkdir(attachmentRootDir, { recursive: true });
       const tempDir = await mkdtemp(join(attachmentRootDir, "attachment-"));
-      // 附件名来自 renderer，不能作为本地相对路径使用。
+      // Attachment names come from the renderer and must not be used as local relative paths.
       const filename = basename(file.filename.replaceAll("\\", "/")) || "attachment";
       const tempPath = join(tempDir, "content");
       try {

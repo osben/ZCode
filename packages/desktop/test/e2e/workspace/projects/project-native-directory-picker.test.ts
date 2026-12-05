@@ -19,11 +19,11 @@ type ThemeWindow = typeof window & {
     getTheme(): string;
     setTheme(theme: string): void;
     getLocale(): "zh-CN" | "en-US";
-    setLocale(locale: "zh-CN" | "en-US"): void;
+    setLocale(locale: "en-US" | "uk-UA" | "zh-CN"): void;
   };
 };
 
-describe("本地项目原生多目录选择", () => {
+describe("Local project native multi-folder selection", () => {
   const root = join(DEFAULT_WORKSPACE, ".zcode-e2e", "native-project-picker");
   const paths = ["one", "two", "three"].map((name) => join(root, name));
   const project = '[data-project-name="E2E_NATIVE_PROJECT_PICKER"]';
@@ -40,7 +40,7 @@ describe("本地项目原生多目录选择", () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  it("NDP01/NDP02/PRO01: 多目录新项目排首位，刷新与重开后保留", async () => {
+  it("NDP01/NDP02/PRO01: a new multi-folder project ranks first and persists across refresh and reopen", async () => {
     const readProjectOrder = () =>
       browser.execute(() =>
         [...document.querySelectorAll('[data-testid="project-section"] [data-project-name]')].map(
@@ -66,7 +66,7 @@ describe("本地项目原生多目录选择", () => {
         .$('[data-testid="virtual-project-primary"]')
         .isExisting(),
     ).toBe(true);
-    // PCFT01/02/03：确认前读取真实 Host，取消不能留下项目或改写草稿。
+    // PCFT01/02/03: read the real Host before confirming; cancel must not leave a project behind or rewrite the draft.
     const readSaved = () =>
       callHandoffHost<VirtualProject[]>(ServiceChannels.Project, "readProjects");
     const before = await readSaved();
@@ -104,7 +104,7 @@ describe("本地项目原生多目录选择", () => {
     }
     await $('[data-testid="virtual-project-save"]').click();
     await $('[data-testid="project-folder-trust-dialog"]').waitForDisplayed();
-    // Electron 没有 Browser.getWindowForTarget，窗口尺寸通过真实 BrowserWindow 调整。
+    // Electron has no Browser.getWindowForTarget; window size is adjusted through a real BrowserWindow.
     const windowSize = await browser.electron.execute((electron) => {
       const appWindow = electron.BrowserWindow.getAllWindows()[0]!;
       return { bounds: appWindow.getBounds(), minimum: appWindow.getMinimumSize() };
@@ -155,7 +155,7 @@ describe("本地项目原生多目录选择", () => {
           });
           expect(geometry).toEqual({ visible: true, hit: true });
           expect(await $('[data-testid="project-folder-trust-dialog"]').getText()).toContain(
-            width === 1200 ? "This computer" : "此电脑",
+            width === 1200 ? "This computer" : "This computer",
           );
           await browser.saveScreenshot(
             join(process.env.ZCODE_E2E_ARTIFACT_DIR!, `PCFT-trust-${width}-${theme}.png`),
@@ -177,7 +177,7 @@ describe("本地项目原生多目录选择", () => {
         trustLocale,
       );
     }
-    // 原生 resize 返回时弹窗尺寸过渡仍会移动按钮；等待实际布局收口，避免单次点击落空。
+    // When the native resize returns, the dialog's size transition may still be moving buttons; wait for the layout to settle so a single click does not miss.
     await waitForTrustLayout(trustViewport);
     expect(
       await browser.execute(() =>
@@ -205,14 +205,14 @@ describe("本地项目原生多目录选择", () => {
         .find((item) => item.name === "E2E_NATIVE_PROJECT_PICKER")
         ?.roots.map((item) => item.rootPath),
     ).toEqual(paths);
-    // 窄屏布局会自动收起侧栏；还原尺寸后通过真实入口展开，再检查项目顺序。
+    // The narrow layout auto-collapses the sidebar; after restoring the size, expand it via the real entry, then check project order.
     if (!(await $('[data-testid="project-section"]').isDisplayed())) {
-      await $('button[aria-label="Toggle sidebar"], button[aria-label="切换侧边栏"]').click();
+      await $('button[aria-label="Toggle sidebar"], button[aria-label="Toggle sidebar"]').click();
     }
     await $(project).waitForDisplayed();
     expect(await readProjectOrder()).toEqual(["E2E_NATIVE_PROJECT_PICKER", ...previousOrder]);
     await browser.refresh();
-    // 创建项目已激活所选主要目录；刷新仍等待旧夹具目录会把正确恢复误报成导航失败。
+    // Creating the project already activated the chosen primary directory; waiting for the old fixture directory after refresh would misreport a correct restore as a navigation failure.
     await waitForWorkspaceApp(paths[1]!, 30_000);
     await $(project).waitForDisplayed();
     expect(await readProjectOrder()).toEqual(["E2E_NATIVE_PROJECT_PICKER", ...previousOrder]);
@@ -255,6 +255,9 @@ describe("本地项目原生多目录选择", () => {
     await $('[data-testid="virtual-project-name"]').waitForExist({ reverse: true });
     await $(project).$('[data-testid="virtual-project-menu"]').click();
     await $('[data-testid="virtual-project-delete"]').click();
+    // Project deletion is confirmed first (ISSUE-028).
+    await $('[data-testid="confirm-dialog-confirm"]').waitForDisplayed();
+    await $('[data-testid="confirm-dialog-confirm"]').click();
     await $(project).waitForExist({ reverse: true });
   });
 });

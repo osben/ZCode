@@ -1,17 +1,17 @@
 // ============================================================
-// workflow actor 的工具面（AgentRuntime 工具配置）
+// Tool surface for workflow actors (AgentRuntime tool configuration).
 // ============================================================
 //
-// 子代理的工具面必须落到 child runtime 的工具注册上，否则实盘 transcript
-// 里裁判 actor 也拿到了整套交互工具。两类风险：
-//   1. 悬挂与越级：EnterPlanMode 在 headless child 里没有人可审批；AskUserQuestion 让子代理绕过
-//      主代理直接问用户（见减法表注释）；
-//   2. 越权与递归：CreateWorkflow 让 actor 能再提交一条工作流，ReadTopicResource 越界读父会话的话题资源。
-// 本模块是那个缺失的映射，由 driver 侧的 runtime 工厂在造 AgentRuntime 时展开。
+// The child runtime's tool registry must enforce the subagent tool surface; otherwise the judge actor in a real transcript also receives the full set of interactive tools. Two risks:
+//   1. Hanging: AskUserQuestion / EnterPlanMode have nobody to ask in a headless child, so the turn never ends;
+//   1. Hanging and escalation: EnterPlanMode has nobody to approve it in a headless child;
+//      AskUserQuestion would let the subagent bypass the main agent and ask the user directly
+//      (see the subtraction-table comment).
+//   2. Privilege escalation and recursion: CreateWorkflow lets an actor submit another workflow, and ReadSessionContext can read the parent session.
+// This module provides the missing mapping, expanded by the driver-side runtime factory when creating AgentRuntime.
 //
-// persona 无工具档位：每个 actor 都拿完整工作工具集减去下面这份减法表；
-// 「裁判不要改文件」由 ask 文本说清——普通子代理也是这么做的（Explore 保留 Bash，
-// 只读靠提示）。
+// Personas have no tool tiers: every actor gets the full work-tool set minus the exclusion list below.
+// "The judge must not edit files" is stated in the ask text, as for ordinary subagents (Explore retains Bash and relies on the prompt for read-only behavior).
 
 import {
   ASK_USER_QUESTION_TOOL_NAME,
@@ -20,28 +20,32 @@ import {
   RESOLVE_WORKFLOW_QUESTION_TOOL_NAME,
 } from "@zcode/contracts";
 
-/** AgentRuntimeConfig 的工具面切片。 */
+/** Tool-surface slice of AgentRuntimeConfig. */
 interface WorkflowActorToolPolicy {
   toolDisallowlist: readonly string[];
 }
 
 /**
- * 从全集里减掉的工具：plan 两件套——子代理不做待批准的计划；CreateWorkflow 会让 actor 递归
- * 提交工作流；ReadTopicResource 越界读父会话的话题资源（原 ReadSessionContext 已删除，2026-11-03）。其余（Bash / Edit / Write / 搜索 / web）照常
- * 保留——actor 就是要干活的。
+  * Tools excluded from the full set: the plan pair—subagents do not produce plans awaiting
+  * approval; CreateWorkflow lets an actor recursively submit workflows; ReadSessionContext reads
+  * outside the parent session. All others (Bash / Edit / Write / search / web) remain enabled—the
+  * actor is meant to do work.
  */
 const ACTOR_DISALLOWED_TOOLS: readonly string[] = [
-  // 子代理不问人（2026-10-19 起再次移除；2026-09-23 曾经父会话送达确认窗还给子代理）。
-  // 问题：系统提示（core/src/context/sections/workflow-actor.ts）一直写着「没有向人提问的工具」，
-  // 工具面却有 AskUserQuestion，模型行为取决于它信哪一边；并行的 N 个子代理还会各自弹窗，
-  // 用户收到的是一串互不相干的问题，主代理也不知道发生过什么。
-  // 修法：以提示为准，只留一条通道——子代理用 `escalate` 把问题交给主代理，由主代理决定是否
-  // 问用户（docs/dynamic-workflow/launch.md「Permissions inside a run」）。
+  // Subagents do not ask people (removed again as of 2026-10-19; on 2026-09-23 the parent
+  // session's delivery-confirmation window had briefly given it back to subagents).
+  // Problem: the system prompt (core/src/context/sections/workflow-actor.ts) has always said
+  // "no tool for asking people", yet the tool surface had AskUserQuestion, so model behavior
+  // depended on which side it trusted; N parallel subagents each opened their own dialog, the
+  // user got a string of unrelated questions, and the main agent never knew they happened.
+  // Fix: the prompt is authoritative with a single channel — the subagent hands the question to
+  // the main agent via `escalate`, and the main agent decides whether to ask the user
+  // (docs/dynamic-workflow/launch.md, "Permissions inside a run").
   ASK_USER_QUESTION_TOOL_NAME,
   ENTER_PLAN_MODE_TOOL_NAME,
   EXIT_PLAN_MODE_TOOL_NAME,
   "CreateWorkflow",
-  // 修订入口与 CreateWorkflow 同一种嵌套编排，同一个根因入列。
+  // The amend entry point has the same nested-orchestration root cause as CreateWorkflow.
   "AmendWorkflow",
   // 话题资源只属于主会话已接纳的机器人输入（会话工具设计 0.8）。
   "ReadTopicResource",
@@ -53,10 +57,11 @@ const ACTOR_DISALLOWED_TOOLS: readonly string[] = [
 ];
 
 /**
- * workflow actor 的 AgentRuntime 工具配置。纯函数，供 driver 侧 runtime 工厂展开进
- * AgentRuntimeConfig：不收窄，只减掉 plan 与越权的元工具。
+ * AgentRuntime tool configuration for workflow actors. Pure function expanded into
+ * AgentRuntimeConfig by the driver-side runtime factory: it does not narrow the set, only removes
+ * the plan and out-of-authority meta tools.
  *
- * 只覆盖内建工具；MCP / plugin 工具的过滤留待生产接线时处理（同一个工厂 seam）。
+ * Covers built-in tools only; MCP / plugin filtering is handled in production wiring (at the same factory seam).
  */
 export function workflowActorToolPolicy(): WorkflowActorToolPolicy {
   return { toolDisallowlist: ACTOR_DISALLOWED_TOOLS };

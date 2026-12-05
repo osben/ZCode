@@ -30,11 +30,11 @@ export interface RemoteUploadOptions {
 }
 
 export interface IRemoteBackend extends IDisposable {
-  /** WSL 可选的运行时网络解析；其它远端类型保持未注入。 */
+  /** Optional runtime network resolution for WSL; other remote types leave it unset. */
   resolveRuntimeProxy?(proxyUrl: string): Promise<string>;
-  /** 等待当前 backend 自己创建的底层进程/连接完成回收；不允许扩大到共享运行时。 */
+  /** Wait for processes/connections created by this backend to be cleaned up; do not expand this to shared runtimes. */
   disposeAndWait?(options?: { graceTimeoutMs?: number; killWaitTimeoutMs?: number }): Promise<void>;
-  /** 远端底层连接断开事件；用于补偿 stdio channel 没有及时 close 的半开连接。 */
+  /** Remote underlying connection close event; handles half-open connections when the stdio channel does not close promptly. */
   onDidDisconnect?: Event<RemoteDisconnectEvent>;
   /** Detect remote environment (no Node.js required) */
   detect(): Promise<RemoteEnvironment>;
@@ -43,8 +43,8 @@ export interface IRemoteBackend extends IDisposable {
   /** Execute a command on the remote machine, returning stdio streams */
   exec(command: string): Promise<StdioStream>;
   /**
-   * exec 的命令非零退出后调用：失败来自 backend 自身的传输（如 Docker daemon 不可用）时，
-   * 抛出带公开码的传输错误；传输正常时直接返回，由调用方按命令失败处理。
+   * Re-check the backend's own availability after a failed command, so a daemon-level cause (for example Docker not running)
+   * throws its diagnosis instead of the caller's generic exit status. Backends without such a check leave it unset.
    */
   diagnoseExecFailure?(): Promise<void>;
   /** Check if a remote file exists */

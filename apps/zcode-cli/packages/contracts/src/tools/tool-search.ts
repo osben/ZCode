@@ -2,13 +2,17 @@ import { z } from "zod";
 import { toToolJsonSchema } from "./json-schema.js";
 
 export const TOOL_SEARCH_NAME = "ToolSearch";
+// Local mode exposes the same search handler under this model-facing name; the registry keeps TOOL_SEARCH_NAME.
 export const LOCAL_TOOL_SEARCH_NAME = "LocalToolSearch";
 export const ToolSearchModeSchema = z.enum(["auto", "native", "local", "off"]);
 export type ToolSearchMode = z.infer<typeof ToolSearchModeSchema>;
 export type ResolvedToolSearchMode = Exclude<ToolSearchMode, "auto">;
-export function toolSearchNameForMode(mode: ResolvedToolSearchMode): string {
+
+export function toolSearchNameForMode(mode: ToolSearchMode | ResolvedToolSearchMode): string {
   return mode === "local" ? LOCAL_TOOL_SEARCH_NAME : TOOL_SEARCH_NAME;
 }
+
+// History rows written under either mode's name belong to the same search tool.
 export function isToolSearchName(name: string | undefined): boolean {
   return name === TOOL_SEARCH_NAME || name === LOCAL_TOOL_SEARCH_NAME;
 }

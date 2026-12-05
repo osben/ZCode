@@ -1,5 +1,9 @@
+import { useOpenExistingSession } from "@/hooks/useOpenExistingSession.js";
 import { useInterfaceModeTelemetry } from "@/lib/appTelemetry.js";
-import { ProjectDirectoryProvider } from "@/project-sidebar/ProjectDirectoryProvider.js";
+import {
+  ProjectDirectoryProvider,
+  useOptionalProjectDirectory,
+} from "@/project-sidebar/ProjectDirectoryProvider.js";
 import { DataSyncDialogProvider } from "@/data-sync/index.js";
 import { RemoteProjectPicker } from "@/project-sidebar/RemoteProjectPicker.js";
 import {
@@ -93,7 +97,11 @@ import { useRootOAuthEffects } from "@/root/useRootOAuthEffects.js";
 import { consumeZcodeJwtInvalidRestartMarker } from "@/root/zcodeJwtInvalidRestartMarker.js";
 import { useDesktopNativeThemeSync } from "@/root/useDesktopNativeThemeSync.js";
 import { useRootPlatformEffects } from "@/root/useRootPlatformEffects.js";
-import { useRootWorkspaceActions } from "@/root/useRootWorkspaceActions.js";
+import {
+  restoreDraftProjectScope,
+  useRootWorkspaceActions,
+  useSettledProjectDirectory,
+} from "@/root/useRootWorkspaceActions.js";
 import { useBotBroadcastEffects } from "@/root/useBotBroadcastEffects.js";
 import { registerBaseWorkspaceServices } from "@/store/remoteWorkspaceSessionStore.js";
 import type { RootProps } from "@/root/types.js";
@@ -129,6 +137,8 @@ import {
   reconcileConversationTelemetryWorkspaceScopes,
 } from "@/v4/telemetry/ConversationTelemetryAttachment.js";
 import { installConversationTelemetryParityE2EBridge } from "@/v4/telemetry/conversationTelemetryParityE2E.js";
+import { willRestorePersistedPaneSession } from "@/v4/usePaneSessionPersistence.js";
+import { isRendererReloadNavigation } from "@/lib/rendererNavigation.js";
 import { useSourceServerUpdateNotifications } from "@/root/sourceServerUpdateNotifications.js";
 import type {
   DeviceAdditionResult,
@@ -631,6 +641,12 @@ function RootInner({
     providerStartupSyncPending,
     providerAvailabilityStartupCheckCompleted,
   });
+  // Root is the single writer of the startup-settled flag read by composer model verdicts (ISSUE-026).
+  const providerStartupSettled =
+    !providerStartupSyncPending && providerAvailabilityStartupCheckCompleted;
+  useEffect(() => {
+    useZCodeSessionStore.getState().setProviderStartupSettled(providerStartupSettled);
+  }, [providerStartupSettled]);
   const isStartupProviderLoginEntryOpen = welcomeScreenOpenReason === "startup-provider-required";
   // 首次安装时 provider 登录入口判定晚于 workspace 注入，ChatView 会先 mount 并触发草稿预热。
   // 这里把 provider 启动检查纳入 workspace 恢复门禁，避免未连接账号前启动 ZCode session。
@@ -903,24 +919,66 @@ function RootInner({
   }, [activeWorkspacePath, setWorkspaceActionError]);
 
   const composerClientNamespace = useComposerClientNamespace();
+  const projectDirectory = useOptionalProjectDirectory();
+  const waitForProjectDirectory = useSettledProjectDirectory(projectDirectory);
   const restorePersistedSession = useCallback(
     async (...args: Parameters<typeof restoreWorkspaceTabs>) => {
       const restored = await restoreWorkspaceTabs(...args);
-      const restoreDraftIntents = () => {
+      const restoreDraftIntents = async () => {
         // 桌面刷新通过历史 tab 恢复，不经过 initialWorkspace 入口。先恢复项目意图，
         // 再打开首屏门禁，避免 Composer 按未归类范围读取并预热同目录的项目草稿。
-        for (const tab of tabStoreApi.getState().tabs) {
+        // 持久化的 projectId 只能对照已落定的项目目录后再写入 startDraft；目录未加载时等待。
+        const hasPersistedProject = tabStoreApi
+          .getState()
+          .tabs.some(
+            (tab) =>
+              isWorkspaceTab(tab) &&
+              readComposerWorkspaceScope(
+                tab.workspacePath,
+                tab.workspaceIdentity,
+                composerClientNamespace,
+              )?.projectId != null,
+          );
+        const directory = hasPersistedProject ? await waitForProjectDirectory() : null;
+        // 目录读取失败时无法判定项目是否存在，保留持久化意图并记录，不能把全部项目当作已删除。
+        const projectIds =
+          directory && !directory.error
+            ? new Set(directory.projects.map((project) => project.id))
+            : null;
+        const { tabs: restoredTabs, activeTabId } = tabStoreApi.getState();
+        const rendererReload = isRendererReloadNavigation();
+        for (const tab of restoredTabs) {
           if (!isWorkspaceTab(tab)) continue;
           const workspace = useZCodeSessionStore
             .getState()
             .getWorkspaceState(tab.workspacePath, tab.workspaceIdentity);
           if (workspace.activeTaskId || workspace.draftProjectId !== undefined) continue;
-          const scope = readComposerWorkspaceScope(
+          // The pane restores its persisted session; a stale draft intent must not preempt it.
+          if (
+            willRestorePersistedPaneSession({
+              workspacePath: tab.workspacePath,
+              workspaceIdentity: tab.workspaceIdentity,
+              active: tab.id === activeTabId,
+              rendererReload,
+              restoreOnStartup: isDesktop === true && tab.restorePaneSession === true,
+            })
+          )
+            continue;
+          const persistedScope = readComposerWorkspaceScope(
             tab.workspacePath,
             tab.workspaceIdentity,
             composerClientNamespace,
           );
-          if (!scope) continue;
+          if (!persistedScope) continue;
+          const scope = projectIds
+            ? restoreDraftProjectScope({
+                workspacePath: tab.workspacePath,
+                workspaceIdentity: tab.workspaceIdentity,
+                clientNamespace: composerClientNamespace,
+                scope: persistedScope,
+                projectIds,
+              })
+            : persistedScope;
           const draft = readV4ComposerDraft(
             tab.workspacePath,
             tab.workspaceIdentity,
@@ -940,20 +998,28 @@ function RootInner({
           });
         }
       };
-      restoreDraftIntents();
+      await restoreDraftIntents();
       return {
         ...restored,
         ...(restored.deferredRestore
           ? {
               deferredRestore: () => {
                 restored.deferredRestore!();
-                restoreDraftIntents();
+                void restoreDraftIntents().catch((error: unknown) =>
+                  logger.error("[Root] 补齐新建草稿归属失败", error),
+                );
               },
             }
           : {}),
       };
     },
-    [restoreWorkspaceTabs, composerClientNamespace, tabStoreApi],
+    [
+      restoreWorkspaceTabs,
+      composerClientNamespace,
+      tabStoreApi,
+      waitForProjectDirectory,
+      isDesktop,
+    ],
   );
 
   const { isRestoring, hasCompletedInitialRestore, hasCompletedFullRestore } = useTabPersistence({
@@ -1497,9 +1563,12 @@ function RootInner({
     }
     previousRemoteConnectionInProgressRef.current = remoteConnectionInProgress;
   }, [remoteConnectionInProgress, resetRemoteConnectionLogs]);
+  const handleOpenExistingSession = useOpenExistingSession(
+    webRemoteControlWorkspaceSwitcher?.openWorkspace,
+  );
 
-  // 修复原因：没有打开的项目时 Root 只渲染独立设置页，迁移向导没有挂载，数据同步页「迁移」点了没有反应。
-  // 两个分支共用同一个迁移向导节点；没有项目时 workspacePath 为空，用户级的项照常导入（见 useSettingsSync）。
+  // Bug cause: with no open project, Root rendered only the standalone settings page and the migration wizard was not mounted, so "Migrate" on the data sync page did nothing.
+  // Both branches share one migration wizard node; with no project workspacePath is empty and user-level items still import (see useSettingsSync).
   const onboardingDialog = (
     <ScopedErrorBoundary
       scope="onboarding-dialog"
@@ -1515,6 +1584,7 @@ function RootInner({
   );
 
   const settingsLayerProps = {
+    onOpenSession: handleOpenExistingSession,
     isDesktop,
     isMacDesktop,
     isWindowsDesktop,
@@ -1644,6 +1714,7 @@ function RootInner({
               }
             >
               <RootWorkspaceContent
+                onOpenSession={handleOpenExistingSession}
                 workspaceScopedServices={workspaceScopedServices}
                 baseFeedbackService={services.feedbackService}
                 workspaceShellPath={workspaceShellPath}

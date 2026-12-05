@@ -1,13 +1,12 @@
-# Bash Shell Provider 当前实现
+# Bash Shell Provider (current implementation)
 
-更新日期：2026-11-17
+Updated: 2026-11-17. This file records current behavior, not a pending plan. The Bash execution
+work has shipped and has since expanded to Windows, runtime shell selection, startup sources and
+the embedded search prelude.
 
-本文最初是 Bash 执行形态的实现计划。实现已经完成并继续扩展到 Windows、runtime shell selection、
-startup source 和 embedded search prelude；下面记录当前事实，不再是待执行 plan。
+## Current contract
 
-## 当前契约
-
-Bash tool 创建：
+The Bash tool creates:
 
 ```ts
 command: {
@@ -17,65 +16,77 @@ command: {
 }
 ```
 
-`shellProfile` 是 execution port 的内部 profile：只有 Bash tool 设置，generic shell、hook 和配置 runner
-不得继承。adapter 对这个 profile 解析真实 shell 并尽量用 `shell: false` 直接 spawn；POSIX 找不到 bash/zsh
-时显式返回 `legacy-shell` selection，并降级到旧系统 shell（`/bin/sh`）。Windows 不再产出 `legacy-shell`。
+`shellProfile` is an internal execution-port profile: only the Bash tool sets it; generic shell,
+hooks and configured runners must not inherit it. The adapter resolves a real shell for this
+profile and spawns directly with `shell: false` where possible. On POSIX, when it finds neither
+bash nor zsh, it returns an explicit `legacy-shell` selection and degrades to the legacy system
+shell (`/bin/sh`). Windows no longer produces `legacy-shell`.
 
-## Shell 选择
+## Shell selection
 
 ```text
-user-config selection（新 session 与 cold resume 都读取当前设置）
+user-config selection (new sessions and cold resume both read the current setting)
   -> platform auto-detect
   -> POSIX：legacy system shell fallback；Windows：ComSpec 上的 CMD
 ```
 
-POSIX：
+POSIX:
 
-- `$SHELL` 是 bash/zsh 且可执行时优先；
-- 否则按用户 shell 偏好在 PATH 和 `/bin`、`/usr/bin`、`/usr/local/bin`、`/opt/homebrew/bin`
-  查找 bash/zsh；
-- provider 设置 `SHELL=<resolved path>`、`GIT_EDITOR=true`，并直接执行该 binary。
+- Prefer `$SHELL` when it is bash/zsh and executable.
+- Otherwise search bash/zsh in PATH and `/bin`, `/usr/bin`, `/usr/local/bin`,
+  `/opt/homebrew/bin`, following the user shell preference.
+- The provider sets `SHELL=<resolved path>` and `GIT_EDITOR=true`, and spawns that binary
+  directly.
 
-Windows：
+Windows:
 
-- 用户显式选择可用 Git Bash 或 CMD；
-- 未显式选择时查找默认 Program Files Git Bash，再从 `git.exe` 位置反推；
-- Git Bash 使用 `dialect=git-bash`、`shell=false`；CMD 使用 `dialect=cmd` 和 cmd shell；
-- 手选 CMD 与下面的回落，显示名都是 `cmd.exe`；
-- 没有可用选择时返回 `dialect=cmd`、`path=ComSpec ?? "cmd.exe"` 的 auto-detected selection。执行形态与原
-  ComSpec 回落相同；原因见 `docs/runtime-tools/bash-effective-shell-snapshot.md`。
+- An explicit user selection may be Git Bash or CMD.
+- Without an explicit selection, look up the default Program Files Git Bash, then infer it from
+  the `git.exe` location.
+- Git Bash uses `dialect=git-bash`, `shell=false`; CMD uses `dialect=cmd` and the cmd shell.
+- A manually selected CMD and the fallback below both show the display name `cmd.exe`.
+- With no usable selection, return an auto-detected selection with `dialect=cmd` and
+  `path=ComSpec ?? "cmd.exe"`. The execution shape is the same as the old ComSpec fallback; the
+  reason is in `docs/runtime-tools/bash-effective-shell-snapshot.md`.
 
-provider 只注入上面列出的通用变量和 ZCode 自己命名的变量，不引入其他产品命名的环境变量。
+The provider injects only the generic variables listed above plus ZCode-named variables; it does
+not introduce environment variables named for other products.
 
 ## Runtime selection
 
-shell 是 runtime 初始化时读取的设置，而不是每个 Bash call 重新读取的全局设置：
+The shell is a setting read when the runtime initializes, not a global setting re-read per Bash call:
 
-- 首次真实用户执行前初始化 `bashShellSelection`；deferred draft 可在首发前刷新 Environment context；
-- cold resume 同样读取当前设置，不恢复 session 创建时的 shell；selection 不落库；
-- runtime 存活期间不热更新；shell 设置变化对新 session 立即生效，对已有 session 在下次 cold resume 时生效；
-- shell 变化由 environment 公告告诉模型：` - Shell: <new> (was <old>)`，随请求写库，冷恢复原位还原，
-  不重复追加。
+- `bashShellSelection` is initialized before the first real user execution; a deferred draft may
+  refresh the Environment context before that first run.
+- Cold resume also reads the current setting; it does not restore the shell of the session's creation.
+  The selection is not persisted.
+- No hot update while the runtime is alive: a shell setting change applies to new sessions at once and
+  to existing sessions at their next cold resume.
+- A shell change is announced to the model in the environment notice: ` - Shell: <new> (was <old>)`.
+  It is written to the store with the request, restored in place on cold resume, and not appended again.
 
-workspace path/identity 不参与 shell identity；实际 executable 可用性由 Agent 运行环境判断。远程 session
-因此使用远程机器的 shell，而不是 desktop 本机 `$SHELL`。
+workspace path/identity does not participate in shell identity; actual executable availability is
+judged by the Agent runtime environment. Remote sessions therefore use the remote machine's
+shell, not the desktop host's `$SHELL`.
 
-## Startup source 与 embedded search
+## Startup source and embedded search
 
-`bash-startup-script.ts` 只对 `posix-bash` profile 生效：
+`bash-startup-script.ts` applies only to the `posix-bash` profile:
 
-- 在 ZCode storage 的 session `bash-startup/` 目录物化 0600 source script；
-- Git Bash 路径转换为其可读格式；
-- 可选 leading sources 与 embedded search prelude 按顺序 `. <quoted path>`；
-- CMD/legacy dialect 不注入 POSIX source；
-- script 文件名包含内容 hash，相同内容复用。
+- Materializes a 0600 source script in the session `bash-startup/` directory under ZCode storage.
+- Converts Git Bash paths to its readable form.
+- Optional leading sources and the embedded search prelude are sourced in order as
+  `. <quoted path>`.
+- CMD/legacy dialects do not inject POSIX sources.
+- The script file name contains a content hash; identical content is reused.
 
-这条链路用于把 bundled bfs/ugrep 等 search prelude 放进实际 Bash 环境，不改变 model-visible command，
-也不把 generic execution 变成 Bash。
+This chain puts bundled search preludes such as bfs/ugrep into the real Bash environment. It does
+not change the model-visible command, nor turn generic execution into Bash.
 
 ## cwd persistence
 
-foreground Bash 的 `captureCwdAfterSuccess` 继续由 execution adapter 的 cwd capture plan 实现：
+Foreground Bash `captureCwdAfterSuccess` remains implemented by the execution adapter's cwd
+capture plan:
 
 ```text
 prepare command
@@ -83,14 +94,14 @@ prepare command
   -> wrap cwd capture
   -> resolve shell provider
   -> spawn
-  -> exit 0 时读取 resolvedCwd
+  -> on exit 0 read resolvedCwd
   -> runtime.setWorkingDirectory
 ```
 
-background Bash 在 start 时清掉 cwd capture，不更新 session cwd。shell provider 不能建立第二套 cwd file 或
-把 cwd persistence 搬到 core handler。
+Background Bash clears cwd capture at start and does not update the session cwd. The shell
+provider must not build a second cwd file or move cwd persistence into the core handler.
 
-## 当前代码与测试
+## Code and tests
 
 - `packages/contracts/src/interfaces/execution.port.ts`
 - `packages/core/src/tool/handlers/bash.ts`
@@ -102,12 +113,14 @@ background Bash 在 start 时清掉 cwd capture，不更新 session cwd。shell 
 - `packages/adapters/tests/bash-startup-script.test.ts`
 - `packages/core/tests/bash-handler.test.ts`
 
-测试覆盖 POSIX bash/zsh 语法、Windows Git Bash/CMD、固定目录和 PATH fallback、legacy fallback、env
-overlay、cwd capture、background behavior、startup source、cold resume 读取当前 shell 并公告变化，以及 generic
-shell 不读取 Bash profile。
+Tests cover POSIX bash/zsh syntax, Windows Git Bash/CMD, fixed directories and PATH fallback,
+legacy fallback, env overlay, cwd capture, background behavior, startup sources, cold
+resume reading the current shell and announcing the change, and generic shell not reading the Bash profile.
 
-## 边界
+## Boundaries
 
-- shell provider 不承诺用户 rc/profile 的全部交互式行为；启动参数和 source 策略以 adapter 测试为准。
-- Bash tool 的 provider-visible 行为契约以 `apps/zcode-cli/docs/design/v2/tool/04-bash.md` 为准；本文件只描述
-  selection/execution architecture。
+- The shell provider does not promise full interactive rc/profile behavior; startup arguments and
+  source policy are defined by the adapter tests.
+- The Bash tool's provider-visible behavior contract is
+  `apps/zcode-cli/docs/design/v2/tool/04-bash.md`; this file only describes selection/execution
+  architecture.

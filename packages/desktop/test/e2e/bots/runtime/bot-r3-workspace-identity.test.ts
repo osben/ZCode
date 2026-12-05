@@ -64,8 +64,7 @@ it("BOT-E2E-RW-02 legacy 与 stable Bot 通过同一 Source 身份完成任务�
       settings = appSettingsSchema.parse({ ...settings, ...patch });
     },
     updateDataBaseDir: async () => {},
-    getUserInstructions: async () => ({ content: "", filePath: "" }),
-    saveUserInstructions: async () => ({ filePath: "" }),
+    ensureDefaultProject: async () => ({ path: "/e2e/zcode-default-project", created: false }),
   };
   const credentials = {
     load: async () => null,
@@ -202,7 +201,7 @@ it("BOT-E2E-RW-02 legacy 与 stable Bot 通过同一 Source 身份完成任务�
           bots: {
             "webhook-e2e": {
               botId: "webhook-e2e",
-              // hostId 是已迁移上下文的标记；旧身份夹具不能同时伪造新版字段而跳过迁移。
+              // hostId marks a migrated context; the legacy identity fixture must not fake the new fields and skip migration.
               ...(identity === legacy ? {} : { projectId: "e2e-project-0", hostId }),
               workspacePath: path,
               workspaceIdentity: identity,
@@ -245,7 +244,7 @@ it("BOT-E2E-RW-02 legacy 与 stable Bot 通过同一 Source 身份完成任务�
         expect(harness.sendPromptCalls).toEqual([]);
         expect(harness.createTaskCalls).toEqual([]);
         expect(harness.readState().bots["webhook-e2e"]?.workspaceIdentity).toBe(stable);
-        // 授权键属于项目选择，workspaceIdentity 才是规范化后的执行身份。
+        // The authorization key belongs to the project selection; workspaceIdentity is the normalized execution identity.
         expect((await harness.service.getConfig()).bots[0]!.allowedWorkspaces).toEqual([
           projectSelection,
         ]);

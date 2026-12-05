@@ -2,9 +2,15 @@ import { IZCodeAgentService, type IBotsService, type ServiceCollection } from "@
 import { createTopicResourceRelayChannel } from "@zcode/services/node";
 import type { WindowHostAttachmentScope, ZCodeTopicResourceRelayRequest } from "@zcode/shared";
 
-/** 反向请求必须属于发起它的物理连接，并仍绑定当前 logical session，不能只比较文件路径。 */
+/**
+ * A reverse request must belong to the physical connection that issued it and stay bound to the
+ * current logical session; file paths alone must not be compared.
+ * Two pin modes: the fork pins the connection's ServiceCollection identity (getPeerServices); the Source
+ * server connection, which only exposes its accessor, pins the agent service instead (getPeerAgentService).
+ */
 export function createWindowTopicResourceRelay(deps: {
-  getPeerAgentService(): IZCodeAgentService | undefined;
+  getPeerServices?(): ServiceCollection | undefined;
+  getPeerAgentService?(): IZCodeAgentService | undefined;
   resolveServices(scope: WindowHostAttachmentScope): ServiceCollection;
   getBots(): IBotsService | undefined;
 }) {
@@ -14,26 +20,32 @@ export function createWindowTopicResourceRelay(deps: {
       "remoteSessionId" | "workspaceIdentity" | "workspacePath"
     >,
   ) => {
-    const peer = deps.getPeerAgentService();
-    if (
-      !peer ||
-      deps
-        .resolveServices({
-          kind: "remote",
-          remoteSessionId: request.remoteSessionId,
-          workspaceIdentity: request.workspaceIdentity,
-          workspacePath: request.workspacePath,
-        })
-        .get(IZCodeAgentService) !== peer
-    )
-      throw new Error("Topic resource source connection mismatch");
+    const scopeServices = () =>
+      deps.resolveServices({
+        kind: "remote",
+        remoteSessionId: request.remoteSessionId,
+        workspaceIdentity: request.workspaceIdentity,
+        workspacePath: request.workspacePath,
+      });
+    const matchesPeer = deps.getPeerAgentService
+      ? (() => {
+          const peerAgent = deps.getPeerAgentService!();
+          return (
+            peerAgent !== undefined && scopeServices().getOptional(IZCodeAgentService) === peerAgent
+          );
+        })()
+      : (() => {
+          const peer = deps.getPeerServices?.();
+          return peer !== undefined && scopeServices() === peer;
+        })();
+    if (!matchesPeer) throw new Error("Topic resource source connection mismatch");
     const bots = deps.getBots();
     if (!bots?.readTopicResource || !bots.validateTopicResource)
       throw new Error("Desktop topic resource service unavailable");
     return bots;
   };
   return createTopicResourceRelayChannel({
-    // 渠道工具等待插件入口接入，仅停用默认发送接线，保留完整实现。
+    // Channel tools await the plugin entry integration; only the default send wiring is disabled, the full implementation is kept.
     // reply: (request) => {
     //   if (!request.remoteSessionId || !request.workspaceIdentity)
     //     throw new Error("Remote channel reply scope missing");

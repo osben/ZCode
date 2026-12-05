@@ -101,11 +101,11 @@ export interface ConfigResult {
       uiThemePath: string | undefined;
       workspaceHookSnapshot?: WorkspaceHookBundleSnapshot;
       /**
-       * 审核请求与「审核中 toggle」曾各自推导 runtimeRoot（前者遍历
-       * default/user/project/env/cli 全部层，后者只读单层 runtimeConfig.hooks），
-       * 两者只要有一处不同就产生不同 bundleDigest，toggle 会被误判为
-       * workspace_hooks_snapshot_mismatch。这里导出快照实际使用的 runtimeRoot，
-       * 让下游复用同一个值，把一致性变成结构性约束而不是巧合。
+       * The review request and “toggle while reviewing” previously derived runtimeRoot separately (the former
+       * traversed all default/user/project/env/cli layers, while the latter read only runtimeConfig.hooks at one
+       * layer). Any difference produced a different bundleDigest and falsely reported
+       * workspace_hooks_snapshot_mismatch. Export the runtimeRoot used by the snapshot so downstream code reuses
+       * the same value and consistency is structural rather than accidental.
        */
       workspaceHookRuntimeRoot?: WorkspaceHookRuntimeRoot;
     };
@@ -267,8 +267,9 @@ function assembleConfig(
   const projectConfigFiles = discoveredProjectConfigs.files;
   const projectSummary = discoveredProjectConfigs;
   const projectDiagnostics = discoveredProjectConfigs.diagnostics;
-  // 配置 diagnostics 过去只返回给调用方，用户导出日志时看不到加载失败或被跳过的 MCP server。
-  // 在汇总入口统一写 warn，保留具体文件路径和 JSON path，方便定位迁移配置问题。
+  // Configuration diagnostics were only returned to callers, so exported logs omitted MCP servers that failed
+  // to load or were skipped. Log them as warnings at the aggregation entry point, preserving file paths and JSON
+  // paths to help diagnose configuration migration issues.
   logConfigDiagnostics({
     env: options.env,
     loggerFactory: options.loggerFactory,

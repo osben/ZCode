@@ -146,7 +146,7 @@ export async function compactActiveConversation(
     traceContext: turnTraceContext,
   });
   if (options.compactContextTelemetry) {
-    // Auto 复用策略决策，Reactive 复用 overflow 路径 activeMessages；其他 trigger 不额外投影。
+    // Auto reuses the policy decision, Reactive reuses the overflow path's activeMessages; other triggers do no extra projection.
     compactTelemetry.setInputTokens(options.compactContextTelemetry.inputTokens);
   }
   return compactTelemetry.run(async () => {
@@ -211,9 +211,10 @@ async function compactActiveConversationImpl(
     createRuntimeModel(this, {
       selection: this.getSessionModelSelection(),
     });
-  // Active compact 会跨多个 await 保留这份成员浅快照；它依赖 RuntimeMessageEntry
-  // 不可变约定。selection、provider render 和最终 replace 会创建各自拥有的副本，
-  // 禁止在 compact 期间原地修改 activeEntries 内共享的 entry/message/content。
+  // Active compact holds this shallow member snapshot across multiple awaits; it relies on the
+  // RuntimeMessageEntry immutability contract. Selection, provider render, and the final replace
+  // create their own copies; never mutate the shared entry/message/content inside activeEntries
+  // in place during compact.
   const activeEntries = [
     ...(options.activeEntries ?? this.messageHistory.borrowReadOnlyRuntimeEntries()),
   ];
@@ -252,8 +253,8 @@ async function compactActiveConversationImpl(
       replace: true,
       status: CompactTimelineStatus.Skipped,
     });
-    // 刚压缩过或历史太少时，/compact 是健康 no-op，不能暴露成系统故障。
-    // 上层快速回填 tracker 只能记录真实 boundary，因此必须显式返回 skipped。
+    // After a recent compaction or with too little history, /compact is a healthy no-op, not a system fault.
+    // The fast-backfill tracker upstream records only real boundaries, so an explicit skipped must be returned.
     await persistCompactTimelineEvent(
       this,
       SessionEventType.CompactCompleted,
@@ -263,6 +264,26 @@ async function compactActiveConversationImpl(
     );
     return {
       displayText: "Context is up to date; no compression needed",
+      entries: activeEntries,
+      outcome: "skipped",
+      tokenCount: preCompactTokenCount,
+    };
+  }
+
+  const preCompactHookResult = await this.runPreCompactHooks(
+    trigger,
+    customInstructions,
+    preCompactTokenCount,
+    turnTraceContext,
+    options.abortSignal,
+  );
+  if (preCompactHookResult.blockRequested) {
+    // A blocked PreCompact skips only this compaction call; the next trigger (for example the
+    // next auto-compact check) dispatches the hook again.
+    return {
+      displayText: preCompactHookResult.stopReason
+        ? `Compaction blocked by hook: ${preCompactHookResult.stopReason.slice(0, 500)}`
+        : "Compaction blocked by hook",
       entries: activeEntries,
       outcome: "skipped",
       tokenCount: preCompactTokenCount,
@@ -283,9 +304,10 @@ async function compactActiveConversationImpl(
   // 自动/超窗压缩重发已有输入，不能消费后台已更新的能力快照。
   if (trigger === CompactTrigger.Manual) await this.initializeMcp(turnTraceContext);
   throwIfTurnAborted(options.abortSignal);
-  // 与主循环同一份工具目录（含本轮禁用规则），由同一个请求准备入口投影。
-  // 修复原因：摘要请求另选工具（只带 ToolSearch 相关工具，或超过 100 个时发空列表）时，
-  // tools 段与主循环不同，整个摘要请求不命中主循环的前缀缓存。
+  // Same tool catalog as the main loop (including this turn's disable rules), projected by the same request-preparation entry.
+  // Fix reason: when the summary request picked different tools (only ToolSearch-related ones, or an
+  // empty list beyond 100), the tools segment differed from the main loop and the whole summary
+  // request missed the main loop's prefix cache.
   const compactCandidates = options.getContinuationTools?.() ?? this.getTools(compactModel);
   const registry = this.getToolRegistry();
 
@@ -343,15 +365,16 @@ async function compactActiveConversationImpl(
           model: compactModel,
           tools: compactCandidates,
           registry,
-          // 已发现工具按本次请求的消息计算：只在保留段里发现的工具不发送。
+          // Discovered tools are computed from this request's messages: tools discovered only in the kept tail are not sent.
           entries: entriesForSummary,
           prompt: compactPrompt,
           applyCacheControl: true,
           skipCacheWrite: true,
         });
         const requestMessages = prepared.request.messages;
-        // Compact 曾只执行 capability projection，漏掉普通 turn 共用的聚合
-        // 媒体预算；统一走模型媒体策略，避免 summary 请求绕过全局请求上限。
+        // Compact used to run only capability projection, missing the aggregate media budget shared
+        // with plain turns; route uniformly through the model media policy so the summary request
+        // cannot bypass the global request cap.
         const mediaPolicyProjection = projectMessagesForModelMediaPolicy(
           requestMessages,
           compactModel.properties.inputFormat,
@@ -377,7 +400,7 @@ async function compactActiveConversationImpl(
         );
         let projectedRequestMessages = mediaPolicyProjection.messages;
         if (stripMediaForSummary) {
-          // 复用通用 media budget 文案会污染 summary 的 provider-visible 内容。
+          // Reusing the generic media-budget wording would pollute the summary's provider-visible content.
           const mediaProjection = projectCompactMediaForRetry(projectedRequestMessages);
           projectedRequestMessages = mediaProjection.messages;
           logCompactMediaRetryProjection(this.logger, modelTraceContext, mediaProjection);
@@ -488,8 +511,9 @@ async function compactActiveConversationImpl(
         });
         const contextError = createCompactContextExceededFinishError(result);
         if (contextError) {
-          // compact summary 也可能以 finishReason 返回超窗而不是 throw；
-          // 必须先进入同一套 recent preserve 重选逻辑，避免 finishReason 路径丢上下文。
+          // A compact summary can also report an over-window via finishReason instead of throwing;
+          // it must first enter the same recent-preserve reselection logic so the finishReason path
+          // does not lose context.
           if (reselectEntriesAfterPromptTooLong(contextError)) continue;
           if (truncateEntriesAfterPromptTooLong(contextError)) continue;
           throw createCompactPromptTooLongError({
@@ -527,8 +551,10 @@ async function compactActiveConversationImpl(
         }),
         rereadInstructionSources(this, modelTraceContext, options.abortSignal),
       ]);
-      // Bug 根因：compact 丢弃旧公告后曾依赖下一次请求补齐，纯 Continue 无正常收集机会。
-      // 在取消检查后按保留历史重建，使用继续执行的作用域，不使用摘要候选工具。
+      // Bug root cause: after compact dropped old announcements it relied on the next request to
+      // rebuild them, but a plain Continue never runs normal collection. Rebuild here from the kept
+      // history after the cancellation check, using the continuation scope — not the summary's
+      // candidate tools.
       throwIfTurnAborted(options.abortSignal);
       // 重读的指令内容只用于 summary 之前的完整公告；compact 落库后才交给 runtime。
       const rereadInstructionContext = instructionReread
@@ -539,7 +565,7 @@ async function compactActiveConversationImpl(
         boundaryId: createCompactBoundaryId(),
         preCompactDiscoveredTools: [...preCompactDiscoveredTools],
       });
-      // 新检查点尚未提交；公告使用同一候选分类，避免把即将提升的工具重新公告为待加载。
+      // The new discovery checkpoint is not committed yet; the announcement uses the same candidate classification so tools about to be promoted are not re-announced as to-load.
       const toolSearchDelivery = compactToolSearchDelivery(
         activeEntries,
         preservedEntries,
@@ -570,8 +596,10 @@ async function compactActiveConversationImpl(
         preservedEntries,
         options.agentListingTools ?? this.getTools(options.model ?? compactModel),
       );
-      // 保留段非空时，请求前公告放在 summary 之前（去掉保留段已有的来源），Git 按当前目录重读；
-      // 保留段为空时由下一次请求的请求前公告追加在末尾，Git 也在那时读取。
+      // With a non-empty kept tail, the request-time announcement goes before the summary (minus
+      // sources already in the kept tail) and Git is re-read for the current directory; with an
+      // empty kept tail, the next request's request-time announcement appends at the end, and Git
+      // is read then.
       const leadingReminderEntries =
         preservedEntries.length > 0
           ? buildCompactLeadingAnnouncements(
@@ -587,11 +615,13 @@ async function compactActiveConversationImpl(
               rereadInstructionContext,
             )
           : [];
-      // 计划模式下 compaction 重发完整的 plan 提醒。
-      // 修复原因：输入附件与 auto/reactive compaction 在同一次循环中，且先于 compaction 收集；
-      // 保留段可能已带本次收集的完整提醒，无条件重发会出现两条完整提醒，周期也多算一次。
-      // 保留段只有简短提醒时，完整说明已被摘要，仍要重发。
-      // 修复原因：这里曾不区分子会话，子会话 compact 后又收到主会话的五阶段提醒；与轮内收集共用选择逻辑。
+      // In plan mode, compaction resends the full plan reminder.
+      // Fix reason: input attachments and auto/reactive compaction share one loop pass, and
+      // collection runs before compaction; the kept tail may already carry this pass's full
+      // reminder, and resending unconditionally produced two full reminders and double-counted the
+      // cycle. When the kept tail has only the short reminder, the full wording was summarized
+      // away and must still be resent.
+      // Fix reason: this used to ignore subagents, so a subagent received the main session's five-phase reminder after compaction; it now shares the in-turn selection logic.
       const planModeReminderBody = hasFullRuntimeModeReminder(preservedEntries)
         ? null
         : buildRuntimeModeReminderBodyForTask([], {
@@ -654,7 +684,7 @@ async function compactActiveConversationImpl(
 
       const summaryMessageId = createMessageId();
       const summaryMessageContent = buildCompactSummaryMessage(persistedSummary, {
-        // 与 summary 之前的请求前公告用同一判定：保留段非空。
+        // Same criterion as the pre-summary request-time announcement: the kept tail is non-empty.
         preservedMessagesKept: preservedEntries.length > 0,
         suppressFollowup: true,
       });
@@ -714,7 +744,7 @@ async function compactActiveConversationImpl(
             : undefined,
       });
 
-      // 发现检查点跟随 summary 原子保存；持久化成功后才替换 Runtime 历史。
+      // The discovery checkpoint is saved atomically with the summary; the Runtime history is replaced only after persistence succeeds.
       await this.persistCompactSummary(
         summaryMessageId,
         summaryMessageContent,
@@ -791,6 +821,16 @@ async function compactActiveConversationImpl(
         : postCompactEntries;
       supersedeContextComposition(this, "compact");
 
+      // Diagnostic-only: runs after the history replacement is committed and never alters the
+      // compaction result (per docs/hooks-runtime-contract.md).
+      await this.runPostCompactHooks(
+        trigger,
+        preCompactTokenCount,
+        providerPostCompactTokenCount,
+        turnTraceContext,
+        options.abortSignal,
+      );
+
       return {
         displayText: "Compacted",
         entries,
@@ -811,8 +851,8 @@ async function compactActiveConversationImpl(
           reason: compactFailureReasonFromError(error),
           status: CompactTimelineStatus.Retrying,
         });
-        // 自动 compact 的中间失败不能提前落成 failed 横线。
-        // 这里在同一个 operation 上发 retrying，直到第 3 次仍失败才写最终 failed。
+        // An intermediate auto-compact failure must not become a failed bar prematurely.
+        // Emit retrying on the same operation and write the final failed only after the 3rd attempt fails.
         await persistCompactTimelineEvent(
           this,
           SessionEventType.CompactStarted,
@@ -882,8 +922,8 @@ function selectInitialCompactEntriesForActiveConversation(input: {
 }
 
 function capCompactSummaryMaxOutputTokens(runtime: AgentRuntimeInternal, model: Model): number {
-  // 修复原因：摘要曾固定封顶 20K，推理和 <analysis> 也挤在里面，大窗口会话常被 length 截断。
-  // 现在直接取 Auto Compact reserve：触发时这部分窗口正好留给摘要，大窗口按窗口比例加大。
-  // 不按 usage 估算剩余窗口：截断旧轮或剥离媒体后重试时，留下的旧 usage 已过期，会算错上限。
+  // Fix reason: the summary used to be capped at a fixed 20K with reasoning and <analysis> squeezed into it, so large-window sessions were often cut off by length.
+  // It now takes the Auto Compact reserve directly: when compaction triggers, that part of the window is left for the summary, and large windows grow it by window ratio.
+  // The remaining window is not estimated from usage: after truncating old turns or stripping media and retrying, the leftover old usage is stale and would give a wrong cap.
   return getAutoCompactOutputReserveTokens(resolveAutoCompactPolicyConfig(runtime, model));
 }

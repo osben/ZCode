@@ -29,6 +29,23 @@ describe("Z.ai 业务登录 Token 刷新", () => {
     await expect(f.resolve()).resolves.toBe("pat-3");
     expect(f.logins()).toBe(3);
   });
+  it("metadata getCustomerInfo 401 re-exchanges the business JWT (raw-token header form)", async () => {
+    const f = fixture({ customerInfoFailures: [401] });
+    await expect(f.resolve()).resolves.toBe("pat-1");
+    expect(f.logins()).toBe(2);
+    const customerAuth = f.request.mock.calls
+      .map(([{ url, headers }]) => {
+        if (!url.endsWith("/getCustomerInfo")) return undefined;
+        const record = (headers ?? {}) as Record<string, string>;
+        return record.Authorization ?? record.authorization;
+      })
+      .filter((value): value is string => value !== undefined);
+    // 3.15.2 header parity: the metadata call carries the raw business token, no Bearer prefix.
+    expect(customerAuth.length).toBeGreaterThanOrEqual(2);
+    expect(customerAuth[0]).not.toMatch(/^Bearer /);
+    expect(customerAuth[0]!.split(".")).toHaveLength(3);
+    expect(customerAuth[1]).not.toBe(customerAuth[0]);
+  });
   it.each([403])("%s 不触发重新交换", async (status) => {
     const f = fixture({ failures: [status] });
     await expect(f.resolve()).rejects.toThrow();

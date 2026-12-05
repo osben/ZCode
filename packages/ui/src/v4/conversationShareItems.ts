@@ -5,13 +5,13 @@ import {
 } from "@/v4/conversationTurnNavigatorHelpers.js";
 import type { ConversationTurnRenderUnit } from "@/v4/conversationTurnRenderUnits.js";
 
-/** 分享选择是完整 product turn；提问导航只列 realUser，不能拿它代替分享目录。 */
+/** Share selection is a full product turn; the question navigator only lists realUser turns and cannot substitute for the share catalog. */
 export function buildConversationShareItems(
   units: readonly ConversationTurnRenderUnit[],
   options: BuildConversationTurnNavigatorItemsOptions,
 ): ConversationTurnNavigatorItem[] {
   const queries = buildConversationTurnNavigatorItems(units, options);
-  // 长会话中逐回合 filter 全部 query 会形成平方级开销；一次分组仍保留原 query 顺序。
+  // Filtering all queries per turn is quadratic in long conversations; one grouping pass preserves the original query order.
   const queriesByUnit = new Map<number, ConversationTurnNavigatorItem[]>();
   for (const query of queries) {
     const group = queriesByUnit.get(query.unitIndex);
@@ -44,6 +44,8 @@ export function buildConversationShareItems(
             .slice(0, 320) || options.assistantEmptyPreview,
         assistantPreviewKind: "text" as const,
         isRunning: unit.isRunning,
+        // Mirrors the navigator helper: a turn counts as pinned when any assistant text row is pinned.
+        isPinned: unit.assistantTextRows.some((row) => row.pinnedAt !== undefined),
       },
     ];
   });

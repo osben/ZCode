@@ -34,11 +34,11 @@ export function analysisContainsGitAndDirectoryChange(
     hasDirectoryChange ||= name === "cd" || name === "pushd" || name === "popd";
   }
 
-  // 因为 git 可能在目标目录加载 hooks/config；普通 `cd && grep/find` 仍可只读放行。
+  // Git may load hooks/config from the target directory; ordinary `cd && grep/find` commands can still be allowed as read-only.
   return hasGit && hasDirectoryChange;
 }
 
-/** 任一简单命令会改 shell 的目录（cd / pushd / popd / chdir）。 */
+/** Whether any simple command changes the shell directory (cd / pushd / popd / chdir). */
 export function analysisContainsDirectoryChange(
   commands: readonly { argv: readonly string[]; name: string }[],
 ): boolean {
@@ -185,7 +185,7 @@ function hasBareGitIndicators(directory: string): boolean {
     const head = lstatSync(headPath);
     if (head.isFile() || head.isSymbolicLink()) return true;
   } catch {
-    // 缺少 HEAD 不是裸仓库信号，继续检查 objects/refs。
+    // A missing HEAD does not mean this is a bare repository; continue checking objects/refs.
   }
   return ["objects", "refs"].some((child) => pathExists(join(directory, child)));
 }

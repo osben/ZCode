@@ -2,6 +2,7 @@
 // WebSearch Tool
 // ============================================================
 
+import { assertNotExternalAgentModel } from "@zcode/contracts";
 import {
   CoreErrorType,
   WEBSEARCH_PROVIDER_NATIVE_SPEC,
@@ -38,7 +39,7 @@ const DEFAULT_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_USES = 8;
 const WEBSEARCH_DOMAIN_FILTER_CONFLICT_ERROR_CODE = 2;
 
-// 当前月份不写进描述：模型从会话里的当前日期得知月份，描述保持逐字节稳定，跨月不让 tools 缓存失效。
+// The current month is deliberately not in the description: the model learns the month from the session's current date, keeping the description byte-stable so the tools cache does not invalidate across months.
 const WEBSEARCH_PROVIDER_DESCRIPTION = [
   "Search the web. Returns result blocks with titles and URLs. US-only.",
   "",
@@ -99,8 +100,8 @@ const webSearchHandler: ToolHandler<WebSearchInput, WebSearchOutput | ToolHandle
       },
     ],
     tools: [createProviderNativeWebSearchContract(input)],
-    // BigModel 的 Anthropic 兼容端点会拒绝 named forced web_search tool_choice（1210）。
-    // 这里保持自动选择，依靠单工具请求和 prompt 触发 provider-native 搜索。
+    // BigModel's Anthropic-compatible endpoint rejects a named forced web_search tool_choice (1210).
+    // Keep auto selection here; the single-tool request plus the prompt triggers provider-native search.
     options: {
       ...auxiliaryModelOptions(model),
       maxOutputTokens: Math.min(4096, model.optionSpecs.maxOutputTokens.max),
@@ -108,9 +109,9 @@ const webSearchHandler: ToolHandler<WebSearchInput, WebSearchOutput | ToolHandle
     abortSignal: context.abortSignal,
   };
 
-  // BigModel Anthropic 兼容端点的非流式 JSON 会把 provider 内部
-  // web_search 结果返回为 assistant-side 裸 tool_result，AI SDK 会在 schema
-  // 校验阶段抛 Invalid JSON response。走流式可复用现有 SSE compat。
+  // BigModel's Anthropic-compatible endpoint, in non-streaming JSON, returns provider-internal
+  // web_search results as an assistant-side bare tool_result, and the AI SDK then throws
+  // Invalid JSON response at schema validation. Streaming reuses the existing SSE compat.
   const result = await collectWebSearchStreamResult({
     events: runWithModelInvocationContext(
       {
@@ -123,10 +124,10 @@ const webSearchHandler: ToolHandler<WebSearchInput, WebSearchOutput | ToolHandle
           querySource: "web_search_tool",
         },
         modelCall: { operation: "web_search" },
-        // statusSink 不在这里设：执行器交出的 context.model 已带默认会话事件出口。
+        // statusSink is not set here: the executor-provided context.model already carries the default session event sink.
         traceContext: webSearchTraceFromContext(context),
       },
-      () => model.streamText(request),
+      () => assertNotExternalAgentModel(model, "web search").streamText(request),
     ),
   });
 

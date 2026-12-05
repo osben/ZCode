@@ -1,6 +1,7 @@
 import type {
-  ToolSearchExecutionContext,
+  ErrorAttribution,
   ModelCallWrapper,
+  ToolSearchExecutionContext,
   WaitForMcpServersOutput,
   InputPreemptionControl,
   InputPreemptionHandling,
@@ -13,6 +14,7 @@ import type { McpToolUiDescriptor } from "@zcode/shared/mcp-apps";
 
 import type {
   CollaborationMode,
+  FileMutationSink,
   AutomationPort,
   BrowserControlPort,
   CoordinatorResponsePort,
@@ -69,6 +71,7 @@ import type {
   WorkflowSubmitPort,
 } from "@zcode/contracts";
 import type { RuntimeTaskRegistry } from "../runtime-task/registry.js";
+import type { LspService } from "../lsp/service.js";
 import type { SystemReminderSource } from "../system-reminder/source.js";
 import type {
   PersistedReadFileStateMetadata,
@@ -98,21 +101,21 @@ export interface ToolMetadata {
   needsApproval: boolean;
   providerVisible?: boolean;
   /**
-   * 声明该工具是“成功即终止 turn”的终态工具：一旦返回成功结果，executor 就在该结果上挂
-   * turnControl 终止当前 turn。这是工具的内在能力声明（像 concurrentSafe/destructive），
-   * 由 executor 读取，而不是在调用点按工具名猜测。submit_result 用它实现 actor 的终态提交。
+   * Declares that this is a terminal tool whose success ends the turn: once it returns a successful result, the executor attaches
+   * turnControl to that result and ends the current turn. This is an intrinsic tool capability (like concurrentSafe/destructive),
+   * read by the executor instead of guessed from the tool name at the call site. submit_result uses it for terminal actor submissions.
    */
   stopTurnOnSuccess?: boolean;
-  /** MCP discovery 的可信展示来源；只参与 UI 投影，不参与权限判定。 */
+  /** Trusted display source for MCP discovery; used only for UI projection, not permission decisions. */
   mcpPresentation?: {
     serverName: string;
     toolName: string;
     description?: string;
-    /** 来自声明 zcode_official 鉴权的 MCP server；仅用于信任其结果里的结构化标识。 */
+    /** MCP server authenticated through the declared zcode_official mechanism; used only to trust structured identifiers in its results. */
     official?: boolean;
-    /** 该 server 所属插件的稳定 id（`${name}@${marketplace}`）；非插件 MCP 为空。 */
+    /** Stable ID of the plugin that owns this server (`${name}@${marketplace}`); empty for non-plugin MCP servers. */
     pluginId?: string;
-    /** 工具 `_meta` 归一化后的 MCP App 描述；存在即投影 display.ui（pluginId 缺省时用 serverName 顶替）。 */
+    /** Normalized MCP App description from the tool's `_meta`; when present, project it to display.ui (use serverName if pluginId is absent). */
     ui?: McpToolUiDescriptor;
   };
 }
@@ -132,7 +135,7 @@ export interface SubagentToolPartFacts extends SubagentIdentity {
 }
 
 export interface BackgroundTaskControlStopOptions {
-  /** 谁在停：TaskStop 填 "model"，终态通知据此措辞。 */
+  /** Who stopped it: TaskStop sets "model", and the terminal notification uses this to choose its wording. */
   initiator?: "user" | "model";
   strict: true;
   traceContext?: TraceContext;
@@ -176,7 +179,7 @@ export interface ToolExecutionContext {
   toolSearch?: ToolSearchExecutionContext;
   toolCallId: string;
   /**
-   * 当前 Tool 的实时观测写入器。Handler 只能通过窄接口写事实，不能接触原始 OTel Span。
+   * Live observability writer for the current Tool. Handlers can write facts only through this narrow interface, not access raw OTel spans.
    */
   telemetry?: ToolExecutionSpanWriter;
   /**
@@ -186,9 +189,9 @@ export interface ToolExecutionContext {
   logger?: Logger;
   /** 当前工具调用是否属于 automation 派发轮；写工具 handler 用它做最终权限校验。 */
   automationTurn?: boolean;
-  /** Host 准入注入的本轮 automationId；CronPauseSelf 唯一的暂停目标，不来自模型输入。 */
+  /** The automationId of this turn injected by Host admission; the only pause target of CronPauseSelf, never taken from model input. */
   automationId?: string;
-  /** 当前工具调用是否属于闲时任务派发轮；OffPeakCreate handler 用它做最终拒绝。 */
+  /** Whether this tool call belongs to an off-peak task dispatch turn; OffPeakCreate uses it for the final denial check. */
   offPeakTurn?: boolean;
   traceContext?: TraceContext;
   traceId: TraceId;
@@ -204,23 +207,29 @@ export interface ToolExecutionContext {
   backgroundTaskControlPort?: BackgroundTaskControlPort;
   emitEvent?: (event: SessionEvent) => Promise<void>;
   executionPort?: ExecutionPort;
-  /** browser-use 控制端口；node_repl 的 agent.browsers.* 经此执行。缺省则 browser 不可用。 */
+  /** Browser-use control port; node_repl agent.browsers.* calls execute through it. Browser is unavailable when omitted. */
   browserControlPort?: BrowserControlPort;
-  /** 官方 browser-use plugin docs 资产目录；只在 browser-use 启用时用于 agent.browsers.documentation()。 */
+  /** Official browser-use plugin docs asset directory, used by agent.browsers.documentation() only when browser-use is enabled. */
   browserDocumentationRoot?: string;
   fileSystemPort?: FileSystemPort;
+  /** Publishes FileMutated after a successful Write or Edit; the LSP document sync consumes it. */
+  fileMutationSink?: FileMutationSink;
+  /** Starts the language server for a file being read (acquire only, never waits). */
+  lspPrewarm?: (filePath: string) => void;
+  /** Language-server service for the LSP tool and edit diagnostics; absent when code intelligence is unavailable. */
+  lsp?: LspService;
   httpClientPort?: HttpClientPort;
   imageProcessorPort?: ImageProcessorPort;
   pdfDocumentPort?: PdfDocumentPort;
   model?: Model;
-  /** Core Server 对前台 child 的 Selection override。 */
+  /** Selection override from Core Server for a foreground child. */
   subagentModelOverride?: SubagentRunOptions["modelOverride"];
   skillPort?: SkillPort;
   subagentPort?: SubagentPort;
   coordinatorResponsePort?: CoordinatorResponsePort;
-  /** 工作流 actor 提交终态结果并等待引擎裁决的端口；仅在 workflow actor 会话注入。 */
+  /** Port for a workflow actor to submit a terminal result and await the engine's decision; injected only into workflow-actor sessions. */
   workflowSubmitPort?: WorkflowSubmitPort;
-  /** 工作流 actor 升级阻塞问题并等待主代理作答的端口；仅在 workflow actor 会话注入。 */
+  /** Port for a workflow actor to escalate a blocking question and await the main agent's response; injected only into workflow-actor sessions. */
   workflowEscalatePort?: WorkflowEscalatePort;
   /** 工作流 actor 每个 ask 的 WebSearch 预算；仅在 workflow actor 会话注入，缺席即无上限。 */
   webSearchBudget?: WorkflowWebSearchBudgetPort;
@@ -234,20 +243,20 @@ export interface ToolExecutionContext {
   sessionStore?: SessionStorePort;
   sessionModePort?: SessionModePort;
   workflowPort?: WorkflowPort;
-  /** workflow run 提交端口；缺席则 CreateWorkflow 回占位诊断而不启动。 */
+  /** Workflow-run submission port; if absent, CreateWorkflow returns a placeholder diagnostic without starting. */
   dynamicWorkflowRunPort?: DynamicWorkflowRunPort;
-  /** dwf snippet 同步执行端口；缺席则 EvalWorkflowSnippet 报能力缺席的业务失败。 */
+  /** Synchronous DWF snippet execution port; if absent, EvalWorkflowSnippet returns a business failure for unavailable capability. */
   dynamicWorkflowSnippetPort?: DynamicWorkflowSnippetPort;
-  /** 模型目录端口；缺席则 ListModels 报能力缺席，CreateWorkflow 的 subagent_model 被拒。 */
+  /** Model-catalog port; if absent, ListModels reports unavailable capability and CreateWorkflow rejects subagent_model. */
   modelCatalogPort?: ModelCatalogPort;
   /** WaitForMcpServers 的端口；缺席则该工具报能力缺席。 */
   mcpServerWaitPort?: McpServerWaitPort;
   runtimeTaskRegistry?: RuntimeTaskRegistry;
   readFileState?: ReadFileStateMap;
   recordReadFileStateMetadata?: (metadata: PersistedReadFileStateMetadata) => void;
-  /** 记录这次调用派生的子代理事实；执行器挂上最后一次记录（成功、失败结果都挂），结算写进 tool part。 */
+  /** Records the subagent facts derived by this call; the executor attaches the last record (for both success and failure results), and settlement writes it into the tool part. */
   recordSubagent?: (facts: SubagentToolPartFacts) => void;
-  /** 记录 Skill resolved metadata；仅用于 telemetry，不改变模型可见结果。 */
+  /** Record resolved Skill metadata for telemetry only; does not change model-visible results. */
   recordSkillTelemetryMetadata?: (metadata: SkillTelemetryMetadata) => void;
   /**
    * 「本会话的工作流工具面此刻是不是按需且尚未激活、是哪一种」的同步只读探针（handlers/skill.ts 的
@@ -258,6 +267,8 @@ export interface ToolExecutionContext {
   getDynamicWorkflowToolSurfaceDeferral?: () => DynamicWorkflowToolSurfaceDeferral;
   bashShellSelection?: ExecutionShellSelection;
   embeddedSearch?: ToolEmbeddedSearchContext;
+  /** Live session cwd from its owner; `workingDirectory` is the snapshot this call started from. */
+  getWorkingDirectory?: () => string;
   setWorkingDirectory?: (cwd: string) => Promise<void> | void;
   workingDirectory: string;
   workspaceRoot: string;
@@ -275,8 +286,8 @@ export interface ToolExecutionContext {
   sessionId: SessionId;
   turnId?: TurnId;
   /**
-   * 用户在确认窗里调整过、且已应用到本次入参的字段（{@link ToolEntry.applyInputAdjustments} 的
-   * `applied`）。handler 据它告诉模型「实际跑的不是你传的那个值」；缺席即没有调整。
+   * Fields adjusted by the user in the confirmation dialog and applied to this input ({@link ToolEntry.applyInputAdjustments}'s
+   * `applied`). The handler uses them to tell the model that execution used different values from those it supplied; absent means no adjustment.
    */
   inputAdjustments?: Readonly<Record<string, unknown>>;
 }
@@ -303,20 +314,21 @@ export interface ReadFileStateEntry {
   readAt: Date;
   sourceTool?: PersistedReadFileStateTool;
   /**
-   * 工具输入里 `file_path` 的原始写法，和 path 不同时才有。读权限规则按原始字符串匹配，
-   * compaction 补回用它和 path 各判定一次 deny（见 rewind-compact.md 的文件恢复）。
+   * The original spelling of `file_path` in the tool input; present only when it differs from path. Read permission
+   * rules match against the original string, so compaction restore evaluates deny once with it and once with path
+   * (see file restore in rewind-compact.md).
    */
   requestedPath?: string;
   revisionId?: string;
   mtimeMs?: number;
   sizeBytes?: number;
-  /** 会话开始由 context 写入（MEMORY.md 索引）；只在进程内使用，不进 tool part metadata。 */
+  /** Written by context at session start (MEMORY.md index); in-process only, never put into tool part metadata. */
   seededFromContext?: true;
-  /** 冷恢复从 tool part 快照写入；只在进程内使用。compaction 选择补回文件时按读取时间排序。 */
+  /** Written from a tool part snapshot on cold resume; in-process only. Compaction orders files to restore by read time. */
   restoredFromSession?: true;
 }
 
-/** 键是 `createReadFileStatePathKey(path)`：每个文件一条。 */
+/** The key is `createReadFileStatePathKey(path)`: one entry per file. */
 export type ReadFileStateMap = Map<string, ReadFileStateEntry>;
 
 // -----------------------------------------------
@@ -324,8 +336,8 @@ export type ReadFileStateMap = Map<string, ReadFileStateEntry>;
 // -----------------------------------------------
 
 /**
- * WaitForMcpServers 的运行时端口。会话视图是唯一状态来源：端口只按名称选目标、等待离开连接状态并分类，
- * 不发起连接或授权。servers 缺省时等全部 pending；没有 pending 时报告失败的 server。
+ * Runtime port for WaitForMcpServers. The session view is the only source of state: the port only selects targets by name, waits for them to leave
+ * the connecting state and classifies them, and never starts a connection or authorization. When servers is omitted it waits for all pending ones; with none pending it reports the failed servers.
  */
 export interface McpServerWaitPort {
   waitForServers(
@@ -334,7 +346,7 @@ export interface McpServerWaitPort {
   ): Promise<WaitForMcpServersOutput>;
 }
 
-// tool handler 用该返回值表达可预期业务失败；成功 output 不使用此保留形状。
+// Tool handlers use this return value for expected business failures; successful output does not use this reserved shape.
 export interface ToolHandlerFailure {
   result: false;
   errorCode: number;
@@ -352,30 +364,28 @@ export interface ToolInputValidationContext {
 export type ToolInputValidationResult = { result: true } | ToolHandlerFailure;
 
 /**
- * {@link ToolEntry.resolveInput} 的上下文。窄到只有解析真正需要的东西——工作目录是「项目内
- * 的东西住在哪」的唯一入口，再多给就会把一个归一化钩子变成第二个执行入口。
+ * Context for {@link ToolEntry.resolveInput}. Keep it limited to what parsing needs—the working directory is the only entry point
+ * for locating project files. Adding more would turn a normalization hook into a second execution entry point.
  */
 export interface ToolInputResolutionContext {
   workingDirectory?: string;
   runtimeTaskRegistry?: RuntimeTaskRegistry;
   /**
-   * workflow run 端口与本会话 id：AmendWorkflow 用它们把 `run_id` 解析成「前驱是不是本会话的、
-   * 还在不在跑」的事实块。仍然只读——
-   * 归一化钩子不因此变成第二个执行入口。
+   * Workflow-run port and this session's ID: AmendWorkflow uses them to resolve `run_id` into facts about whether the predecessor belongs
+   * to this session and is still running. This remains read-only—the normalization hook does not become a second execution entry point.
    */
   dynamicWorkflowRunPort?: DynamicWorkflowRunPort;
   /**
-   * 模型目录端口：CreateWorkflow / AmendWorkflow 用它把 `subagent_model` 解析成规范形，解不出来
-   * 在确认窗**之前**就作为业务失败退回。
-   * 同步、只读，与 `dynamicWorkflowRunPort` 同一条理由待在这里。缺席时给了字段即被拒——
-   * 不静默放行一个宿主解不了的字符串。
+   * Model-catalog port: CreateWorkflow / AmendWorkflow use it to resolve `subagent_model` into canonical form; if it cannot be resolved,
+   * return a business failure **before** the confirmation dialog.
+   * It is synchronous and read-only, so it belongs here for the same reason as `dynamicWorkflowRunPort`. If it is absent, reject any supplied field—
+   * do not silently allow a string the host cannot resolve.
    */
   modelCatalogPort?: ModelCatalogPort;
   sessionId?: string;
   /**
-   * 「这个会话此刻加载着某个技能吗」的探针（handlers/workflow-skill-gate.ts）。由 runtime 用
-   * provider 可见历史回答（agent/loaded-skills.ts），所以 compaction 之后答案随历史一起变回
-   * 否。缺席 = 本会话没有 Skill 工具或调用方不参与（单元测试直接造的 context），门不生效。
+   * Probe for “is a skill loaded in this session now?” (handlers/workflow-skill-gate.ts). Runtime answers from provider-visible history
+   * (agent/loaded-skills.ts), so after compaction the answer becomes false along with the history. Absent means this session has no Skill tool or the caller does not participate (for example, a test-created context), so the gate does not apply.
    */
   hasLoadedSkill?: (skillName: string) => boolean;
 }
@@ -383,8 +393,8 @@ export interface ToolInputResolutionContext {
 export type ToolInputResolutionResult = { result: true; input: unknown } | ToolHandlerFailure;
 
 /**
- * {@link ToolEntry.applyInputAdjustments} 的结果：调整后的入参，与**实际生效**的那部分调整
- * （键同入参字段名；与入参原值相同的改动不算）。`applied` 缺席即什么都没变。
+ * Result of {@link ToolEntry.applyInputAdjustments}: adjusted input and the subset of changes that **actually took effect**
+ * (keys match input field names; changes identical to original values do not count). Missing `applied` means nothing changed.
  */
 export type ToolInputAdjustmentResult =
   | { result: true; input: unknown; applied?: Readonly<Record<string, unknown>> }
@@ -400,7 +410,7 @@ export type ToolHandler<TInput = unknown, TOutput = unknown> = (
 // -----------------------------------------------
 
 export interface ToolEntry extends ToolContractDeclaration {
-  /** 宿主资源在审批之前固定归属；所有返回路径均释放，撤销信号进入现有取消链。 */
+  /** Bind host resources before approval; release them on every return path and route revocation through the existing cancellation chain. */
   retainExecution?: (callId: string) => { signal: AbortSignal; release(): void };
   aliases?: readonly string[];
   /**
@@ -421,7 +431,7 @@ export interface ToolEntry extends ToolContractDeclaration {
   resultArtifactContentType?: string;
   metadata: ToolMetadata;
   /**
-   * 只由宿主验证后的可信来源写入；不能从模型可见的 MCP 名称或 descriptor 推导。
+   * Written only by a host-validated trusted source; never infer it from a model-visible MCP name or descriptor.
    */
   permissionCapabilityGroup?: PermissionCapabilityGroup;
   /**
@@ -457,29 +467,29 @@ export interface ToolEntry extends ToolContractDeclaration {
     context: ToolInputValidationContext,
   ) => ToolInputValidationResult;
   /**
-   * 把模型发出的入参**归一化成将要发生的执行事实**。executor 在 `validateInput` 之后、
-   * PreToolUse hook 之前调用，返回值直接替换 `executionInput`。
+   * **Normalize model-supplied input into the execution facts that will take place.** The executor calls this after `validateInput`
+   * and before the PreToolUse hook; its return value directly replaces `executionInput`.
    *
-   * 位置就是全部的意义。此后 hook、项目权限规则、权限事件载荷、`prepareApproval`、handler
-   * 读到的都是同一份归一化输入，于是三件事一次到位：
-   *   1. 策略不被绕开——一条扫描脚本的 PreToolUse hook 在 saved run 上也能看到真正的脚本；
-   *   2. 跨版本可见——入参通道对每个客户端版本都是无 schema 的透传，而 display 通道不是；
-   *   3. 确认与执行同字节——只解析一次，那份字节一路带到 handler，不存在批准 A 跑 B。
+   * Its position is essential. Hooks, project permission rules, permission-event payloads, `prepareApproval`, and the handler
+   * all read the same normalized input, accomplishing three things:
+   *   1. Policies cannot be bypassed—a PreToolUse hook that scans scripts sees the actual script in saved runs too.
+   *   2. It is visible across versions—the input channel passes through without a schema for every client version, unlike the display channel.
+   *   3. Approval and execution use the same bytes—parse once and pass that value to the handler, so A cannot be approved while B runs.
    *
-   * 因此返回值必须仍然满足 `inputSchema` / `runtimeInputSchema`（hook 改写后 executor 会
-   * 再校验一次）。解析失败回 {@link ToolHandlerFailure}，executor 在 hook 之前收口——那是
-   * 业务失败，不是基础设施故障，不该先打断用户一次确认。
+   * The return value must still satisfy `inputSchema` / `runtimeInputSchema` (the executor validates again after hook rewrites).
+   * Return {@link ToolHandlerFailure} for parse failures; the executor handles them before hooks. This is a business failure, not an infrastructure fault,
+   * and should not interrupt the user for confirmation first.
    */
   resolveInput?: (
     input: unknown,
     context: ToolInputResolutionContext,
   ) => Promise<ToolInputResolutionResult> | ToolInputResolutionResult;
   /**
-   * 应用用户在确认窗里对入参做的调整（docs/dynamic-workflow/launch.md「Adjusting the settings in
-   * the window」）。executor 在授权之后、handler 之前调用，`adjustments` 是 broker 结果的
-   * `inputAdjustments`。返回的入参必须仍是 `resolveInput` 产出的那种形状——handler 不为调整另开
-   * 一条路；失败即工具失败，handler 不跑。同步：只读上下文里已有的端口，不做 I/O。
-   * 不声明的工具忽略一切调整。
+   * Apply user changes to input from the confirmation dialog (docs/dynamic-workflow/launch.md, “Adjusting the settings in
+   * the window”). The executor calls this after authorization and before the handler; `adjustments` is the broker result's
+   * `inputAdjustments`. Returned input must retain the shape produced by `resolveInput`—handlers have no separate adjustment path;
+   * on failure, fail the tool and do not run the handler. Synchronous: read only ports already in context; perform no I/O.
+   * Tools without this method ignore all adjustments.
    */
   applyInputAdjustments?: (
     input: unknown,
@@ -488,11 +498,12 @@ export interface ToolEntry extends ToolContractDeclaration {
   ) => ToolInputAdjustmentResult;
   formatModelContent?: (output: unknown) => ModelMessageContent;
   /**
-   * formatModelContent 已对该输出自行限长时返回 true（例如 Bash 失败结果按字符保留头尾）；
-   * serializer 对这类输出不再按 resultBudget 落盘或截断。
+   * Returns true when formatModelContent has already bounded the length of this output itself (for example, a failed
+   * Bash result keeps its head and tail by character count); the serializer then no longer persists or truncates
+   * such output according to resultBudget.
    */
   isModelContentBounded?: (output: unknown) => boolean;
-  /** 工具批次结算后紧跟在这批结果之后的提示，不进 tool_result（例如 Read 部分视图的截断说明）。 */
+  /** A notice placed right after this batch of results once the tool batch settles; not part of tool_result (for example, the truncation note for a Read partial view). */
   formatBatchNotice?: (output: unknown) => ToolBatchNotice | undefined;
   formatPersistedModelContent?: (
     input: ToolPersistedModelContentInput,
@@ -549,6 +560,8 @@ export interface ToolPersistedModelContentInput {
 export interface ToolRuntimePermissionCapability {
   userApprovalRule?: string;
   allowedInPlanMode?: boolean;
+  /** Input-aware override of `metadata.concurrentSafe`, consumed by tool scheduling. */
+  concurrentSafe?: boolean;
   destructive?: boolean;
   needsApproval?: boolean;
   readOnly?: boolean;
@@ -589,17 +602,20 @@ export interface ToolExecutionResult {
   display?: ToolResultDisplayPayload;
   modelContent?: ModelMessageContent;
   /**
-   * 工具 Hook 给模型的附加上下文，每条已写成 `<Event>:<ToolName> hook additional context: …`。
-   * 不进 tool result；结算把每条写成这批 tool result 之后的 `tool_hook_context` 附件。
+   * Additional context a tool Hook gives the model; each entry is already written as
+   * `<Event>:<ToolName> hook additional context: …`. It is not part of the tool result; settlement writes each entry
+   * as a `tool_hook_context` attachment after this batch of tool results.
    */
   hookAdditionalContexts?: string[];
   readFileStateMetadata?: PersistedReadFileStateMetadata;
   /** Agent 调用派生的子代理事实（child session 就绪后才有）；成功与失败结果都带。 */
   subagent?: SubagentToolPartFacts;
   serialization?: ToolResultSerialization;
-  /** Executor 汇总后的内部性能事实；不进入模型可见 Tool Output。 */
+  /** Internal performance facts aggregated by the executor; not part of model-visible Tool Output. */
   performance?: ToolExecutionTelemetry;
   error?: {
+    /** Safe provider facts only; never ids, URLs or credentials. */
+    attribution?: ToolErrorAttribution;
     code?: string;
     detail?: string;
     type: string;
@@ -611,6 +627,11 @@ export interface ToolExecutionResult {
   startedAt: Date;
   completedAt: Date;
 }
+
+export type ToolErrorAttribution = Pick<
+  ErrorAttribution,
+  "providerErrorCode" | "retryable" | "source" | "statusCode"
+>;
 
 export interface ToolExecutionFollowUpUserInput {
   input: string;
@@ -627,10 +648,10 @@ export interface ToolResultSerialization {
   modelContent?: ModelMessageContent;
   originalBytes: number;
   /**
-   * 实际进入模型请求的字节。对受保护 CUA 结构化帧，序列化文本里 image 块
-   * 只渲染为短占位符，但真实 base64 栅格原样发送——因此这里 = 序列化文本
-   * 字节 + 真实媒体载荷，成本/用量观测（setOutputBytes、turn-tool-usage、
-   * usage-observability）不得少计图片。该 aggregate 是唯一公开计量状态。
+   * Bytes actually included in the model request. In protected structured CUA frames, image blocks in serialized text
+   * render as short placeholders, but the real base64 raster is sent unchanged. Therefore this value is serialized text
+   * bytes plus actual media payload; cost/usage telemetry (setOutputBytes, turn-tool-usage,
+   * usage-observability) must count images. This aggregate is the only public metering state.
    */
   returnedBytes: number;
   truncated: boolean;

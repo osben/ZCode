@@ -24,7 +24,7 @@ const runtimePackageNames = [
   "hono",
   "yaml",
   "yazl",
-  // HTTP bundle 将 yauzl 外置；发行包必须携带它，否则脱离仓库就无法启动后端。
+  // The HTTP bundle externalizes yauzl; the distribution package must include it or the backend cannot start outside the repository.
   "yauzl",
   "node-forge",
 ];
@@ -164,7 +164,7 @@ export async function copyRuntimeNodeModules(packageRoot) {
       seen,
     });
   }
-  // CLI 的浏览器运行时同样是外部依赖，不能依赖开发仓库的 hoisted node_modules。
+  // The CLI browser runtime is also an external dependency; it cannot rely on the development repository's hoisted node_modules.
   await copyRuntimePackageTree({
     packageName: "playwright-core",
     packageRoot: resolve(packageRoot, "agent"),
@@ -192,10 +192,12 @@ export async function patchNodePtyPrebuilds(packageRoot) {
     }
     for (const platformKey of await readdir(sourcePrebuildRoot)) {
       const targetPrebuildDir = resolve(nodePtyPrebuildRoot, platformKey);
-      // Bug 原因：平台包是 1.2.0-beta.10（resize 要 5 个参数），旧逻辑整目录 force 覆盖，
-      // 把官方 node-pty 自带的同版本 darwin native 换掉，官方 JS 只传 3 个参数，macOS 终端
-      // resize 必然失败。官方包已自带的平台 prebuild 与其 JS 同版本，不能被覆盖；
-      // 平台包只补官方包缺失的平台。
+      // Bug cause: the platform package is 1.2.0-beta.10 (resize takes 5 args); the old logic
+      // force-overwrote the whole directory, replacing the official node-pty's same-version
+      // darwin native even though the official JS passes only 3 args, so macOS terminal resize
+      // always failed. Platform prebuilds already shipped by the official package match its JS
+      // version and must not be overwritten; the platform package only fills platforms the
+      // official package lacks.
       if (await pathExists(targetPrebuildDir)) {
         continue;
       }

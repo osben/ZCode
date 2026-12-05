@@ -85,10 +85,10 @@ export function loadProjectConfigFile(
           hookCandidate: createWorkspaceHookSourceInput({
             path: result.path,
             workingDirectory: resolve(options.workingDirectory ?? baseDir),
-            // hooks 字段已由 loadFileConfig 经 ZCodeConfigFileSchema（shared 单源
-            // schema）完成运行时校验；这里的 parse 仅做类型桥接——HooksRuntimeConfigPatch
-            // 与 WorkspaceHooksConfig 是两个领域类型（执行 side vs 配置 side，字段语义有
-            // 微差），不共享 TS 结构。禁止改成 as 断言绕过校验。
+            // The hooks field was already validated at runtime by loadFileConfig through ZCodeConfigFileSchema (the shared
+            // source of truth). This parse only bridges types: HooksRuntimeConfigPatch and WorkspaceHooksConfig are distinct
+            // domain types (execution side vs. configuration side, with slightly different field semantics) and do not share
+            // a TypeScript structure. Do not replace this with an `as` assertion that bypasses validation.
             hooks: workspaceHooksConfigSchema.parse(hooks),
             discoveryOrder: options.discoveryOrder ?? 0,
             explicitProjectConfig: options.explicitProjectConfig,
@@ -141,8 +141,9 @@ export function normalizeProjectConfig(
     : { ...config };
 
   if (normalized.plugins?.dirs) {
-    // 工作区目录插件曾绕过用户安装直接注册 Hook/MCP；项目目录只作为待信任候选
-    // （ProjectConfigFile.pluginDirCandidates），可执行配置里永远没有项目插件根目录。
+    // Workspace directory plugins once registered Hook/MCP directly, bypassing user install; a project directory
+    // is only a candidate awaiting trust (ProjectConfigFile.pluginDirCandidates), and the executable config never
+    // contains a project plugin root directory.
     const { dirs: _dirs, ...plugins } = normalized.plugins;
     normalized.plugins = plugins;
   }

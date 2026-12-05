@@ -214,6 +214,30 @@ describe("ZCodeProtocolAgentServer", () => {
     }
   });
 
+  it("advertises incognito session support in runtime capabilities", async () => {
+    const server = new ZCodeProtocolAgentServer({
+      createZCodeApp: (options) => createFakeApp(options),
+      cwd: workspace.workspacePath,
+      version: "test-version",
+    });
+
+    await expect(
+      server.handleMessage({
+        id: "runtime-capabilities",
+        method: "runtime/capabilities",
+        params: {},
+      } as ZCodeProtocolMessage),
+    ).resolves.toMatchObject({
+      id: "runtime-capabilities",
+      result: {
+        independentPlanState: true,
+        incognitoSession: true,
+        incognitoPromptToggles: true,
+        providerRegistryRefresh: true,
+      },
+    });
+  });
+
   it("uses the Host managed policy for no-session Settings pretrust", async () => {
     const policyProvider = new InMemoryWorkspaceHookPolicyProvider({
       mode: "deny",
@@ -1064,10 +1088,52 @@ describe("ZCodeProtocolAgentServer", () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
+  it("sends ChatGPT usage to the host without a legacy delivery subscription", () => {
+    const notify = vi.fn();
+    const ingest = vi.fn();
+    const record = {
+      app: { sessionId: "sess_siwc_v4" },
+      updatedAt: 1_700,
+      workspace,
+    } as unknown as Parameters<typeof onSessionEvent>[1];
+    const context = {
+      notify,
+      v4Gateway: { ingest },
+    } as unknown as Parameters<typeof onSessionEvent>[0];
+    const event = {
+      id: "evt_siwc_v4" as SessionEvent["id"],
+      payload: {
+        usage: {
+          providerRateLimits: { primary: { usedPercent: 12 } },
+          providerRateLimitProviderId: "account:chatgpt-plan:a1b2c3d4e5f60718",
+        },
+      },
+      sequenceNumber: 1,
+      sessionId: "sess_siwc_v4" as SessionId,
+      timestamp: new Date(1_800),
+      traceId: "trace_siwc_v4" as SessionEvent["traceId"],
+      type: SessionEventType.TurnComplete,
+    } as unknown as SessionEvent;
+
+    onSessionEvent(context, record, event);
+
+    expect(ingest).toHaveBeenCalledWith("sess_siwc_v4", event);
+    expect(notify).toHaveBeenCalledWith({
+      method: "chatgpt-plan/usage-updated",
+      params: {
+        eventId: "evt_siwc_v4",
+        sessionId: "sess_siwc_v4",
+        providerId: "account:chatgpt-plan:a1b2c3d4e5f60718",
+        usage: { primary: { usedPercent: 12 } },
+      },
+    });
+  });
+
   it("promotes a deferred record to immediate once the runtime reports the session persisted", () => {
-    // 2026-09-14 实机：中枢直接启动的会话由 runtime 落行（controlOnly 启动轮，没有首发），record 一直
-    // 是 deferred，sessions-index 视其为 draft 而跳过——侧栏永远不出现。record.persistence 是 runtime
-    // 事实的镜像，在事件入口对齐一次即覆盖所有持久化路径。
+    // 2026-09-14 live finding: hub-directly-started sessions are persisted by the runtime
+    // (controlOnly launch round, no first send), the record stayed deferred, and sessions-index
+    // treated it as a draft and skipped it — it never appeared in the sidebar. record.persistence
+    // mirrors runtime facts; aligning once at the event entry covers every persistence path.
     const ingest = vi.fn();
     let persisted = false;
     const record = {
@@ -1089,11 +1155,11 @@ describe("ZCodeProtocolAgentServer", () => {
       type: SessionEventType.SessionTitleUpdated,
     } satisfies SessionEvent;
 
-    // runtime 尚未持久化：仍是 draft。
+    // Runtime has not persisted yet: still a draft.
     onSessionEvent(context, record, event);
     expect(record.persistence).toBe("deferred");
 
-    // runtime 持久化之后的第一条事件：离开 draft，且对齐发生在 ingest 之前（同一条事件就能进列表）。
+    // First event after the runtime persists: leaves draft, and alignment happens before ingest (that same event can enter the list).
     persisted = true;
     ingest.mockImplementation(() => {
       expect(record.persistence).toBe("immediate");
@@ -1157,7 +1223,7 @@ describe("ZCodeProtocolAgentServer", () => {
 
     expect(record.updatedAt).toBe(1_700);
     expect(ingest).toHaveBeenCalledTimes(1);
-    // 保留 source detached child publisher 生命周期：路由 child 时同时登记 parent 归属。
+    // Preserve the source detached child publisher lifecycle: routing a child also registers the parent attribution.
     expect(ingest).toHaveBeenCalledWith("sess_child", event, "sess_parent");
   });
 
@@ -1227,27 +1293,6 @@ describe("ZCodeProtocolAgentServer", () => {
     });
   });
 
-  it("does not expose internal streaming tool ledger updates to the app protocol", () => {
-    const events = mapSessionEvents([
-      {
-        id: "evt_tool_ledger" as SessionEvent["id"],
-        payload: {
-          input: { content: "large generated file" },
-          status: "tool_started",
-          toolCallId: "call_1",
-          toolName: "Write",
-        },
-        sequenceNumber: 8,
-        sessionId: "sess_1" as SessionId,
-        timestamp: new Date(9),
-        traceId: "trace_tool_ledger" as SessionEvent["traceId"],
-        type: SessionEventType.StreamingToolLedgerUpdated,
-      },
-    ]);
-
-    expect(events).toEqual([]);
-  });
-
   it("logs snapshot phase timings for session create diagnostics", async () => {
     const logs: RecordedLog[] = [];
     const server = new ZCodeProtocolAgentServer({
@@ -1277,8 +1322,9 @@ describe("ZCodeProtocolAgentServer", () => {
     });
   });
 
-  // M5 ③-3：usage query 的 v4 名字空间分派（L2）。数据访问层与旧 usage/stats、
-  // session/usage 共用（usage store 聚合），这里锁定 v4 方法名可达且结果过 v4 schema。
+  // M5 step ③-3: v4 namespace dispatch for usage queries (L2). The data access layer is shared
+  // with legacy usage/stats and session/usage (usage store aggregation); this locks in that the
+  // v4 method name is reachable and the result passes the v4 schema.
   it("serves v4/usage/stats through the usage data access layer", async () => {
     const server = new ZCodeProtocolAgentServer({
       createZCodeApp: (options) => createFakeApp(options),
@@ -1294,7 +1340,7 @@ describe("ZCodeProtocolAgentServer", () => {
       }),
     );
 
-    // 无 usage store 的兜底路径：返回空快照而非抛错（与旧 op 语义一致）。
+    // Fallback path without a usage store: returns an empty snapshot instead of throwing (matching the legacy op semantics).
     expect(result.range).toBe("7d");
     expect(result.timeZone).toBe("UTC");
     expect(result.source).toBe("agent-db");
@@ -1351,8 +1397,9 @@ describe("ZCodeProtocolAgentServer", () => {
           clientMode: "desktop-continuous",
         },
       });
-      // staging 已在 ACK 内加入可选 openTiming 诊断；这里守住 response 仍只承载 ACK，
-      // 初始 frame 仍必须进入 request-scoped outbox，不把诊断字段误判成 initial payload。
+      // staging already adds optional openTiming diagnostics inside the ACK; guard that the
+      // response still carries only the ACK and the initial frame still goes to the
+      // request-scoped outbox — the diagnostic field must not be misread as initial payload.
       expect(response).toMatchObject({
         id,
         result: {
@@ -1360,8 +1407,8 @@ describe("ZCodeProtocolAgentServer", () => {
             subscriptionId: expect.any(String),
             mode: "snapshot",
             logEpoch: expect.any(String),
-            // 会话主题的 ACK 额外携带 session open 计时遥测（staging 的 ARMS 面）；
-            // 列表/配置主题没有会话可计时，不带这个键。
+            // Session-topic ACKs additionally carry session-open timing telemetry (staging's ARMS side);
+            // list/config topics have no session to time and omit this key.
             ...(index === 0 ? { openTiming: expect.any(Object) } : {}),
           },
         },
@@ -1629,7 +1676,7 @@ describe("ZCodeProtocolAgentServer", () => {
       throw new Error("Expected subscribe response");
     }
     const subscribed = v4ConversationSubscribeResultSchema.parse(subscribedResponse.result);
-    // 初始 batch admission 后才开始 same-sub recovery。
+    // same-sub recovery starts only after the initial batch admission.
     expect(server.takePostResponseMessages("subscribe-before-resync").length).toBeGreaterThan(0);
 
     const input = new PassThrough();
@@ -1756,7 +1803,7 @@ describe("ZCodeProtocolAgentServer", () => {
       });
 
       expect(connectedConfigs).toHaveLength(1);
-      // 旧夹具仍期待项目配置自动加载插件、启动 MCP；当前合同要求用户安装与工作区信任。
+    // Old fixtures still expected project config to auto-load plugins and start MCP; the current contract requires user install and workspace trust.
       expect(connectedConfigs[0]?.["plugin:status-plugin:plugin-live"]).toBeUndefined();
       expect(connectedConfigs[0]?.["project-only"]).toBeUndefined();
       expect(result).toMatchObject({
@@ -1906,7 +1953,7 @@ describe("ZCodeProtocolAgentServer", () => {
 
       expect(connectedConfigs).toHaveLength(0);
       expect(disconnectedNames).toHaveLength(0);
-      // 没有为此 workspace 取得设置 lease 时，不能把原始端口中其他 owner 的连接态投过来。
+      // Without a settings lease for this workspace, connection state of other owners from the raw port must not be projected over.
       expect((result as { statuses: Record<string, unknown> }).statuses.everything).toBeUndefined();
       expect(result).toMatchObject({
         statuses: {
@@ -3283,47 +3330,6 @@ describe("ZCodeProtocolAgentServer", () => {
     });
   });
 
-  it("returns direct session snapshots for create/read and wrapped subscribe results", async () => {
-    const server = new ZCodeProtocolAgentServer({
-      createZCodeApp: (options) => createFakeApp(options),
-      cwd: workspace.workspacePath,
-      version: "test-version",
-    });
-
-    const created = zcodeSessionStateSnapshotSchema.parse(
-      await requestResult(server, {
-        id: 1,
-        method: zcodeProtocolMethods.sessionCreate,
-        params: { workspace },
-      }),
-    );
-    expect(created.protocol).toEqual({ name: "ZCode Protocol", version: 1 });
-    expect(created.session.workspace.workspaceKey).toBe(workspace.workspaceKey);
-
-    const read = zcodeSessionStateSnapshotSchema.parse(
-      await requestResult(server, {
-        id: 2,
-        method: zcodeProtocolMethods.sessionRead,
-        params: { sessionId: created.session.sessionId },
-      }),
-    );
-    expect(read.session.sessionId).toBe(created.session.sessionId);
-
-    const subscribed = zcodeSessionSubscribeResultSchema.parse(
-      await requestResult(server, {
-        id: 3,
-        method: zcodeProtocolMethods.sessionSubscribe,
-        params: {
-          sessionId: created.session.sessionId,
-          deliveryKind: "desktop-continuous",
-          includeSnapshot: true,
-        },
-      }),
-    );
-    expect(subscribed.sessionId).toBe(created.session.sessionId);
-    expect(subscribed.snapshot?.session.sessionId).toBe(created.session.sessionId);
-  });
-
   it("session/read contentProfile=index 剥离大载荷，缺省仍返回完整历史", async () => {
     const store = await createSqliteSessionStore({ dbPath: ":memory:" });
     const big = "y".repeat(512 * 1024);
@@ -3478,7 +3484,7 @@ describe("ZCodeProtocolAgentServer", () => {
         .flatMap((message) => message.parts)
         .find((part) => part.type === "tool");
       expect(indexTool).toMatchObject({ state: { status: "completed", input: {}, output: "" } });
-      // index 读取不能污染后续 full 读取（CLI 侧不得原地改写缓存消息）。
+      // An index read must not pollute a later full read (the CLI must not rewrite cached messages in place).
       const fullAgain = await readWith(4, { contentProfile: "full" });
       expect(JSON.stringify(fullAgain.messages)).toBe(JSON.stringify(full.messages));
     } finally {
@@ -3933,7 +3939,7 @@ describe("ZCodeProtocolAgentServer", () => {
     expect(createdAppOptions[0]?.runtimeConfig?.modelContextBudgetStrategy).toBe("preflight-v1");
     expect(createdAppOptions[1]?.runtimeConfig?.nativeSearchEnhancementsEnabled).toBe(true);
     expect(createdAppOptions[1]?.runtimeConfig?.modelContextBudgetStrategy).toBe("preflight-v1");
-    // 开启 Settings 只解除总开关，不覆盖底层 features.memory/use 配置。
+    // Opening Settings lifts only the master switch; it does not override the underlying features.memory/use config.
     expect(createdAppOptions[1]?.runtimeConfig?.memory?.enabled).toBeUndefined();
   });
 
@@ -3988,7 +3994,7 @@ describe("ZCodeProtocolAgentServer", () => {
     }
   });
 
-  // 远端 Host 同样持有子智能体快照：是否接入只看 Host 声明的能力，不按 workspace 身份排除远程。
+  // Remote Hosts also hold subagent snapshots: whether to wire in depends only on the Host-declared capability; remote is not excluded by workspace identity.
   it.each([
     undefined,
     "remote:ssh:example.test:22:dev:/workspace/app",
@@ -4025,7 +4031,7 @@ describe("ZCodeProtocolAgentServer", () => {
             id: message.id,
             result: {
               kind: "ready",
-              // Host 返回已解析快照；磁盘文档及启停状态不再跨这个协议边界。
+              // The Host returns resolved snapshots; on-disk documents and enabled state no longer cross this protocol boundary.
               profiles: [
                 {
                   name: "reviewer",
@@ -4172,7 +4178,7 @@ describe("ZCodeProtocolAgentServer", () => {
       version: "test-version",
     });
     server.setNotificationSink(() => {
-      // 保持 Host 连接但故意不响应，覆盖 transport 不断开时的生命周期收口。
+      // Keep the Host connected but deliberately unresponsive, covering lifecycle closure when the transport does not disconnect.
     });
 
     try {
@@ -4705,7 +4711,7 @@ describe("ZCodeProtocolAgentServer", () => {
 
     expect(updated.settings.model.current).toEqual({ providerId: "glm", modelId: "glm-4-air" });
     expect(updated.runtime.stateRevision).toBe(created.runtime.stateRevision + 1);
-    // 新生命周期合同在 create 时发布 starting/ready；模型状态断言只读取自己的通知域。
+    // The new lifecycle contract publishes starting/ready at create; the model-state assertion reads only its own notification domain.
     expect(
       notifications.filter((notification) => notification.method === "state.updated"),
     ).toMatchObject([
@@ -4813,9 +4819,9 @@ describe("ZCodeProtocolAgentServer", () => {
       );
 
       expect(appOptions[0]?.runtimeConfig).toMatchObject({ mode: "plan" });
-      // 当前结构只能来自 Session 当前选择 entry；Protocol 不再把历史消息伪装成当前选择。
+      // The current structure can only come from the Session's current selection entry; the Protocol no longer disguises history messages as the current selection.
       expect(appOptions[0]?.runtimeConfig?.modelSelection).toBeUndefined();
-      // Process Registry 在协议入口启动时已经就绪，冷恢复不再创建旧 deferred adapter。
+      // The Process Registry is already ready when the protocol entry starts; cold recovery no longer creates the old deferred adapter.
       expect(appOptions[0]?.modelAdapter).toBeUndefined();
       expect(resumed.settings).toMatchObject({
         mode: { current: "plan" },
@@ -4855,10 +4861,12 @@ describe("ZCodeProtocolAgentServer", () => {
   });
 
   it("resume 回填持久化 taskType：workflow_child 绝不落回缺省 interactive", async () => {
-    // Bug 根因（2026-08-24 实测）：resume 物化 record 时丢掉了持久化的 taskType（fork 路径
-    // 一直带着，resume 路径没带），createRecord 落回缺省 "interactive"。于是被 resume 的
-    // dwf actor 会话通过 isTaskListSessionType 的筛，经 getSessionWorkspaceId 漏进
-    // sessions-index，desktop 任务列表里长出 25 条「workflow actor actor#N@k」假任务。
+    // Bug root cause (found live 2026-08-24): resume dropped the persisted taskType when
+    // materializing the record (the fork path always carried it, resume did not), so
+    // createRecord fell back to the default "interactive". The resumed dwf actor sessions then
+    // passed the isTaskListSessionType filter, leaked into sessions-index via
+    // getSessionWorkspaceId, and the desktop task list grew 25 fake "workflow actor
+    // actor#N@k" tasks.
     const store = await createSqliteSessionStore({ dbPath: ":memory:" });
     const sessionId = "sess_dwf_actor_tasktype" as SessionId;
     try {
@@ -5930,9 +5938,10 @@ describe("ZCodeProtocolAgentServer", () => {
     }
   });
 
-  // M5 ③-4：session/rewind、session/rewindCascade 旧协议词已删除（v4 fork/edit/retry
-  // 经原生 handler 直发 `/rewind conversation <messageId>` slash command，见
-  // zcode-protocol-v4/commands/handlers/fork-edit-retry.ts）；本用例收敛为 compact 单验证。
+  // M5 step ③-4: the session/rewind and session/rewindCascade legacy protocol words were
+  // removed (v4 fork/edit/retry sends the `/rewind conversation <messageId>` slash command
+  // directly via a native handler, see
+  // zcode-protocol-v4/commands/handlers/fork-edit-retry.ts); this case narrows to compact-only verification.
   it("runs compact through the explicit session protocol method", async () => {
     const submittedPrompts: string[] = [];
     const server = new ZCodeProtocolAgentServer({
@@ -6161,57 +6170,6 @@ describe("ZCodeProtocolAgentServer", () => {
 
     expect(testModelConnectivity).toHaveBeenCalledOnce();
     expect(close).toHaveBeenCalledOnce();
-  });
-
-  it("cancels an active workspace text generation by operation id", async () => {
-    let generatedSignal: AbortSignal | undefined;
-    let resolveStarted: (() => void) | undefined;
-    const started = new Promise<void>((resolve) => {
-      resolveStarted = resolve;
-    });
-    const generateWorkspaceText = vi.fn(
-      async (...[, options]: Parameters<ZCodeApp["generateWorkspaceText"]>) => {
-        generatedSignal = options?.abortSignal;
-        resolveStarted?.();
-        await new Promise<never>((_resolve, reject) => {
-          generatedSignal?.addEventListener("abort", () => reject(generatedSignal?.reason), {
-            once: true,
-          });
-        });
-      },
-    );
-    const server = new ZCodeProtocolAgentServer({
-      createZCodeApp: (options) => createFakeApp(options, { generateWorkspaceText }),
-      cwd: workspace.workspacePath,
-    });
-
-    const generateResponse = server.handleMessage({
-      id: 1,
-      method: zcodeProtocolMethods.workspaceGenerateText,
-      params: {
-        workspace,
-        selection: { providerId: "glm", modelId: "glm-4.6" },
-        prompt: "generate text",
-        querySource: "test_sidecar",
-        operationId: "workspace_model_1",
-      },
-    });
-    await started;
-
-    const cancelResult = zcodeWorkspaceCancelGenerateTextResultSchema.parse(
-      await requestResult(server, {
-        id: 2,
-        method: zcodeProtocolMethods.workspaceCancelGenerateText,
-        params: { operationId: "workspace_model_1" },
-      }),
-    );
-
-    expect(cancelResult).toEqual({ operationId: "workspace_model_1", cancelled: true });
-    expect(generatedSignal?.aborted).toBe(true);
-    await expect(generateResponse).resolves.toMatchObject({
-      id: 1,
-      error: expect.objectContaining({ message: expect.any(String) }),
-    });
   });
 
   it("rejects a duplicate active workspace text operation id without replacing its controller", async () => {
@@ -7889,10 +7847,11 @@ describe("ZCodeProtocolAgentServer", () => {
                 targetCheckpointId: target?.targetCheckpointId,
                 targetMessageId: target?.targetMessageId,
               });
-              // 两次 fork 必须像真实 core 一样生成不同身份，否则第二次会命中已初始化实例。
+              // The two forks must generate distinct identities like real core, or the second one hits the already-initialized instance.
               const forkedSessionId = `sess_forked_${forkTargets.length}` as SessionId;
-              // fake 必须遵守 core fork 契约：返回前 child 已落 store。旧夹具只返回 id，
-              // registerForkedSession 按生产语义回读时必然报 Persisted child not found。
+              // The fake must honor core's fork contract: the child is in the store before
+              // returning. Old fixtures returned only the id, and registerForkedSession,
+              // reading back with production semantics, reliably reported Persisted child not found.
               if (!(await store.getSession(forkedSessionId))) {
                 await store.createSession({
                   id: forkedSessionId,

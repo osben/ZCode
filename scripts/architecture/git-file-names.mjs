@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 
 export function gitAddedFilesSince(cwd, { since, ref = "HEAD" }) {
-  // Git 会给纯日期补上当前时刻和宿主时区，导致相同 ref 的准入集合随执行时间漂移。
-  // 纯日期统一取 UTC 零点；显式时间戳沿用调用方给定的边界。
+  // Git appends the current time and host timezone to a bare date, so the admitted set for the same ref
+  // drifts with execution time. Bare dates are pinned to UTC midnight; explicit timestamps keep the
+  // caller-provided boundary.
   const boundary = /^\d{4}-\d{2}-\d{2}$/.test(since) ? `${since}T00:00:00Z` : since;
   return gitFileNames(cwd, [
     "log",
@@ -21,7 +22,7 @@ export function gitFileNames(cwd, args) {
     const files = [];
     let pending = "";
     let stderr = "";
-    // CI 持久缓存曾让 execFile 的 1 MiB 输出缓冲区溢出；流式消费路径，NUL 分隔避免转义和空白损坏。
+    // Persistent CI caches once overflowed execFile's 1 MiB output buffer. Stream the output and use NUL separators to avoid escaping or whitespace corruption.
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
       const names = (pending + chunk).split("\0");

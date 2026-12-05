@@ -1,8 +1,9 @@
 // ============================================================
-// EvalWorkflowSnippet Tool - 同步编译并运行一段动态工作流片段（scratch facade）
+// EvalWorkflowSnippet Tool - compile and run a dynamic workflow snippet synchronously (scratch facade)
 // ============================================================
-// 工作流创作的实验通道：
-// 同一条编译 / lowering / 沙箱 / world-read 执行面，内存 journal，完全瞬态。
+// Experimental path for workflow authoring:
+// uses the same compile / lowering / sandbox / world-read execution path, with an in-memory
+// journal and fully transient state.
 
 import { z } from "zod";
 import { CreateWorkflowDiagnosticSchema, WORKFLOW_SOURCE_MISSING_HINT } from "./create-workflow.js";
@@ -10,16 +11,16 @@ import { toToolJsonSchema } from "./json-schema.js";
 
 export const EVAL_WORKFLOW_SNIPPET_TOOL_NAME = "EvalWorkflowSnippet";
 
-/** snippet 墙钟缺省 60s；上限 600s（测真实构建类检查需要余量）。 */
+/** Snippet wall-clock default is 60s; maximum is 600s (to allow time for real build checks). */
 export const EVAL_WORKFLOW_SNIPPET_DEFAULT_TIMEOUT_MS = 60_000;
 export const EVAL_WORKFLOW_SNIPPET_MAX_TIMEOUT_MS = 600_000;
 export const EVAL_WORKFLOW_SNIPPET_MIN_TIMEOUT_MS = 1_000;
 
-/** 两条来源都给了（与另外三个工具同一种语气）。 */
+/** Both sources were given (same tone as the other three tools). */
 export const EVAL_WORKFLOW_SNIPPET_SOURCE_CONFLICT_ERROR =
   "Provide exactly one snippet source: `code` for the snippet inline, or `path` for a file holding it. Passing both is ambiguous.";
 
-/** 一条都没有：多半是参数没解析出来，原因见 {@link WORKFLOW_SOURCE_MISSING_HINT}。 */
+/** Neither source arrived: usually the arguments failed to parse; see {@link WORKFLOW_SOURCE_MISSING_HINT} for the reason. */
 export const EVAL_WORKFLOW_SNIPPET_SOURCE_MISSING_ERROR = `No snippet source arrived. Pass \`code\` for the snippet inline, or \`path\` for a file holding it. ${WORKFLOW_SOURCE_MISSING_HINT}`;
 
 const EvalWorkflowSnippetModelInputSchema = z
@@ -30,8 +31,9 @@ const EvalWorkflowSnippetModelInputSchema = z
       .optional()
       .describe("The snippet, inline. This OR `path`, never both."),
     /**
-     * 片段的第二条来源。**整个文件就是代码**：
-     * 片段没有保存定义那套语义，一段恰好以 `/* zcode-workflow` 开头的文件也不该被当成声明块剥掉。
+     * Second source for a snippet. **The entire file is code**:
+     * snippets do not use saved-definition semantics, so a file that happens to start with
+     * `/* zcode-workflow` must not have that block stripped as metadata.
      */
     path: z
       .string()
@@ -49,13 +51,14 @@ const EvalWorkflowSnippetModelInputSchema = z
   .strict();
 
 /**
- * 运行时入参：模型面那些字段 + `resolveInput` 回填的 `script`。
+ * Runtime input: the model-facing fields plus `script`, backfilled by `resolveInput`.
  *
- * `script` 恒等于归一化后的 `code`。另外三个提交脚本的工具（CreateWorkflow / AmendWorkflow /
- * FillWorkflowHole）字段都叫 `script`，只读 `tool_input.script` 的 PreToolUse hook 原先在片段上
- * 读不到任何东西、静默放行（2026-10 用户回归实测）。`code` 保留：UI 渲染与已有 hook 读它。
- * 与 `CreateWorkflow.script_line_offset` 同一个姿态——解析结果，模型的 JSON schema 不列它；
- * 模型若硬填，归一化会无条件覆盖。
+ * `script` is always the normalized `code`. The other three script-submitting tools (CreateWorkflow /
+ * AmendWorkflow / FillWorkflowHole) all name the field `script`, so a PreToolUse hook reading only
+ * `tool_input.script` used to find nothing on snippets and silently pass them through (confirmed in the
+ * 2026-10 user regression). `code` is kept: UI rendering and existing hooks read it.
+ * Same posture as `CreateWorkflow.script_line_offset` — a parse result that the model's JSON schema omits;
+ * if the model forces it in anyway, normalization overwrites it unconditionally.
  */
 export const EvalWorkflowSnippetInputSchema = EvalWorkflowSnippetModelInputSchema.extend({
   script: z.string().min(1).optional(),
@@ -63,25 +66,26 @@ export const EvalWorkflowSnippetInputSchema = EvalWorkflowSnippetModelInputSchem
 
 export type EvalWorkflowSnippetInput = z.infer<typeof EvalWorkflowSnippetInputSchema>;
 
-/** 交给模型的 JSON schema：不含 `script`。 */
+/** JSON schema handed to the model: does not include `script`. */
 export const EvalWorkflowSnippetInputJsonSchema = toToolJsonSchema(
   EvalWorkflowSnippetModelInputSchema,
 );
 
-// logs 的界（协议边界上的所有载荷有界）：条数 × 单条长度，超出在 service 侧截断并标注。
+// Log limits (all payloads at the protocol boundary are bounded): item count × item length;
+// the service truncates and marks excess items.
 export const EVAL_WORKFLOW_SNIPPET_MAX_LOGS = 100;
 export const EVAL_WORKFLOW_SNIPPET_MAX_LOG_CHARS = 2_048;
-/** 顶层返回值序列化上限（harness 不量 artifact 体积——这道界属于 service/工具层）。 */
+/** Serialization limit for the top-level return value (the harness does not measure artifact size; this belongs in the service/tool layer). */
 export const EVAL_WORKFLOW_SNIPPET_MAX_ARTIFACT_BYTES = 256 * 1024;
 
 export const EvalWorkflowSnippetOutputSchema = z
   .object({
-    /** 编译干净且脚本正常 return 为 true；诊断在场或运行失败（超时 / 抛错 / cap）为 false。 */
+    /** True when compilation is clean and the script returns normally; false when diagnostics are present or execution fails (timeout / exception / cap). */
     ok: z.boolean(),
     diagnostics: z.array(CreateWorkflowDiagnosticSchema),
-    /** 引擎 `log()` 事件按到达序捕获（有界；截断时最后一条是标注）。 */
+    /** Engine `log()` events captured in arrival order (bounded; the last item marks truncation). */
     logs: z.array(z.string().max(EVAL_WORKFLOW_SNIPPET_MAX_LOG_CHARS)),
-    /** 面向模型的文本：产物序列化 / 诊断列表 / 结构化失败（错误码 + message）。 */
+    /** Model-facing text: serialized artifact / diagnostic list / structured failure (error code + message). */
     response: z.string(),
     durationMs: z.number().int().nonnegative(),
   })

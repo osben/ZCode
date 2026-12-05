@@ -10,12 +10,14 @@ export interface AggregatePersistedOutputBudget {
 }
 
 /**
- * 一路输出最后 maxBytes 字节的有界尾部（请求级 `outputLimit.tailBytes`）。
+ * A bounded tail holding the last maxBytes bytes of one output stream (request-level `outputLimit.tailBytes`).
  *
- * 刻意不复用 `appendTail` 的进度尾部：那块 buffer 按适配器配置的 progressTailBytes 定尺寸
- * （默认很小），每个进度事件都整块解码一次，每个 chunk 都 `Buffer.concat` 一次——放大到
- * 请求级的 MiB 量级，就是每个 chunk 复制整个尾部（总输出 × 尾部大小）、每个进度 tick 解码
- * 整个尾部。这里按块存、整块出队，摊还 O(总输出)，只在结算时拼一次。
+ * Deliberately does not reuse `appendTail`'s progress tail: that buffer is sized by the
+ * adapter-configured progressTailBytes (small by default), decoding the whole block on every
+ * progress event and `Buffer.concat`-ing on every chunk — scaled up to request-level MiB, that
+ * means copying the entire tail per chunk (total output × tail size) and decoding the entire
+ * tail per progress tick. Here chunks are stored whole and dequeued whole, amortized O(total
+ * output), concatenated once at settlement.
  */
 class ByteTail {
   private readonly chunks: Buffer[] = [];
@@ -29,7 +31,7 @@ class ByteTail {
       chunk.byteLength > this.maxBytes ? chunk.subarray(chunk.byteLength - this.maxBytes) : chunk;
     this.chunks.push(kept);
     this.bytes += kept.byteLength;
-    // 去掉队首整块之后仍够 maxBytes，队首就不可能再出现在尾部里。
+    // If maxBytes is still satisfied after dropping the leading whole chunk, the head can never appear in the tail again.
     while (this.chunks.length > 1 && this.bytes - this.chunks[0]!.byteLength >= this.maxBytes) {
       this.bytes -= this.chunks.shift()!.byteLength;
     }
@@ -70,7 +72,7 @@ export class OutputCollector {
     outputPath?: string;
     persistOutput: OutputPersistenceMode;
     aggregatePersistedBudget?: AggregatePersistedOutputBudget;
-    /** 请求级尾部字节数（`outputLimit.tailBytes`）；缺席或 <= 0 即不保留、result 不带 tail。 */
+    /** Request-level tail byte budget (`outputLimit.tailBytes`); absent or <= 0 means no retention and no tail in the result. */
     requestedTailBytes?: number;
   }) {
     this.maxInlineBytes = Math.max(0, options.maxInlineBytes);
@@ -189,7 +191,8 @@ export class OutputCollector {
       return;
     }
 
-    // 通用 pipe 执行仍在写盘前限制单路和共享预算；Bash 文件软阈值不经过这里。
+    // Generic pipe execution still enforces per-stream and shared budgets before writing to disk;
+    // Bash file soft limits do not pass through here.
     const streamRemaining = this.maxPersistedBytes - this.artifactBytes;
     const aggregateRemaining = this.aggregatePersistedBudget
       ? this.aggregatePersistedBudget.maxBytes - this.aggregatePersistedBudget.bytes

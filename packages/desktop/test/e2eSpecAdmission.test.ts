@@ -263,7 +263,7 @@ describe("desktop E2E environment-gated formal spec admission", () => {
     async (domain) => {
       const fixture = await mkdtemp(join(tmpdir(), "e2e-spec-discovery-"));
       try {
-        // 转正后领域可以没有候选；发现规则必须使用独立 fixture，不能依赖仓库一直留有 pending。
+        // After promotion a domain may have no candidates; discovery rules must use an isolated fixture instead of relying on a pending spec remaining in the repo.
         const directory = join(fixture, "test/e2e", domain, "manual-review/pending");
         await mkdir(directory, { recursive: true });
         await writeFile(join(directory, "example.test.ts"), "");
@@ -281,7 +281,7 @@ describe("desktop E2E environment-gated formal spec admission", () => {
 
   it("applies environment gates to formal globs but keeps exact-file runs fail-closed", () => {
     const glob = ["./test/e2e/conversation-session/*.test.ts"];
-    // 此处验证 canonical 正式目标；实际候选可以暂留 pending，不能随目录回退改掉门禁输入。
+    // This verifies the canonical formal target; real candidates may stay pending, and a directory fallback must not change the gate input.
     const file = [
       "./test/e2e/conversation-session/remote/configuration/conversation-session-r3-model-switch.test.ts",
     ];
@@ -408,7 +408,7 @@ describe("desktop E2E environment-gated formal spec admission", () => {
   });
 
   it("requires the harness container for queued remote targets", () => {
-    // 远程队列按 case 准备干净目标；只有共享 SSH 凭据的 runner 不能运行这些用例。
+    // The remote queue prepares a clean target per case; a runner with only shared SSH credentials cannot run these cases.
     const credentials = {
       ZCODE_E2E_SSH_HOST: "ssh.example.test",
       ZCODE_E2E_SSH_USERNAME: "root",
@@ -418,7 +418,7 @@ describe("desktop E2E environment-gated formal spec admission", () => {
       "./test/e2e/conversation-session/remote/configuration/conversation-session-r3-model-switch.test.ts";
     const queuedSshRemote =
       "./test/e2e/conversation-session/remote/connection/conversation-session-ssh-remote-development-p0.test.ts";
-    // 尚未排进队列的 ssh-remote 用例只依赖真实服务器凭据。
+    // An ssh-remote case that is not queued yet depends only on real server credentials.
     const unqueuedSshRemote =
       "./test/e2e/conversation-session/conversation-session-ssh-remote-example.test.ts";
     const excludes = resolveEnvironmentGatedFormalSpecExcludes({

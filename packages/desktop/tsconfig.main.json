@@ -16,11 +16,11 @@
     "src/preinstalled-tools",
     "src/preinstalled-tools/catalog.json"
   ],
-  // main 直接依赖 shared 和 services；把引用补齐后，desktop 子工程也能稳定复用上游声明产物。
+  // Main depends directly on shared and services; these references let the Desktop subproject consistently reuse their generated declarations.
   "references": [
     { "path": "../shared" },
     { "path": "../services" },
-    // 扩展进程源码随 main 一起类型检查（根 typecheck 只覆盖 main/host/e2e 三个工程）。
+    // The extension-process source is type-checked together with main (the root typecheck only covers the main, host and e2e projects).
     { "path": "../rpc" },
     { "path": "./tsconfig.app-navigation.json" }
   ]

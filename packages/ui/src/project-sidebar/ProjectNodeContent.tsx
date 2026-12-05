@@ -5,7 +5,9 @@ import { memo } from "react";
 import type { useSortable } from "@dnd-kit/sortable";
 import {
   Ellipsis,
+  ExternalLink,
   FolderMinus,
+  MessagesSquare,
   Folders,
   ListTree,
   Pin,
@@ -15,6 +17,8 @@ import {
   Trash2,
   MessageCirclePlus,
 } from "lucide-react";
+import { buildProjectDisplayKey, useWorkspaceDisplayStore } from "@/store/workspaceDisplayStore.js";
+import { WORKSPACE_ICON_COLOR_CLASS } from "@/lib/workspaceDisplayColors.js";
 import { ProjectFolderIcon } from "@/project-sidebar/ProjectFolderIcon.js";
 import { sourceServerConnectionStateSchema } from "@zcode/shared";
 import type {
@@ -25,6 +29,7 @@ import type {
   ProjectRowAction,
   RemoteProjectHost,
 } from "@/project-sidebar/contract.js";
+import { ProjectMenuItems } from "@/project-sidebar/ProjectMenuItems.js";
 import { Button } from "@/components/ui/button.js";
 import { cn } from "@/components/lib/utils.js";
 import { CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.js";
@@ -32,18 +37,14 @@ import { TaskRowActionButton } from "@/workspace-grouped-tasks/task-row-action-b
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu.js";
 import {
   ContextMenu,
   ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu.js";
-import { ProjectTaskRows } from "@/project-sidebar/ProjectTaskRows.js";
+import { DeferredRowsSlot, useRowsReveal } from "@/project-sidebar/DeferredRows.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { resolveRemoteConnectionPresentation } from "@/lib/remoteConnectionPresentation.js";
 import { RemoteConnectionStateIcon } from "@/remote-connection/RemoteConnectionStateIcon.js";
@@ -76,7 +77,12 @@ export type ProjectNodeProps = {
   onRemoveEntry?(): void;
   /** 仅桌面端远程项目提供：从菜单或待处理详情跳到“设置 › 远程设备”。 */
   onOpenDeviceSettings?(): void;
-  /** 仅桌面端提供：跳到“设置 › 项目”批量管理。 */
+  /** Lazy per-menu data (GitHub remote) is requested when a project menu opens, never on mount. */
+  onMenuOpen?(): void;
+  /** Set only when the project's primary root has a GitHub remote. */
+  onOpenGitHub?(): void;
+  onManageSessions?(): void;
+  /** Desktop only: jumps to Settings > Projects for bulk management. */
   onManageProjects?(): void;
 };
 
@@ -100,6 +106,9 @@ export const ProjectNodeContent = memo(function ProjectNodeContent({
   availability = DEFAULT_AVAILABILITY,
   onRemoveEntry,
   onOpenDeviceSettings,
+  onMenuOpen,
+  onOpenGitHub,
+  onManageSessions,
   onManageProjects,
   additionalActions = EMPTY_ADDITIONAL_ACTIONS,
   editable,
@@ -117,6 +126,11 @@ export const ProjectNodeContent = memo(function ProjectNodeContent({
   }) {
   const { intl } = useZCodeIntl();
   const msg = (id: string) => intl.formatMessage({ id: `project.${id}` });
+  const rows = useRowsReveal(isOpen, tasks);
+  // Fork-only local preference (specs/workspace-sidebar-customization.md): the color is stored
+  // under the project id, never in the project database or setting.json.
+  const displayKey = buildProjectDisplayKey(project);
+  const displayEntry = useWorkspaceDisplayStore((state) => state.entries[displayKey]);
   // 修复原因：新项目行曾无条件显示本地文件夹；远程图标只读 Host 现有投影，复用统一五态。
   const remotePresentation = remoteHost
     ? resolveRemoteConnectionPresentation({
@@ -138,7 +152,7 @@ export const ProjectNodeContent = memo(function ProjectNodeContent({
   const more = intl.formatMessage({ id: "common.more" });
   // 原因：右键是快捷入口的补充；与更多菜单共用操作定义，避免再次删掉 hover 功能。
   const management: ProjectRowAction[] = [
-    ...additionalActions,
+    ...additionalActions.map((action) => ({ group: "sync", ...action })),
     ...(onOpenDeviceSettings
       ? [
           {
@@ -146,24 +160,63 @@ export const ProjectNodeContent = memo(function ProjectNodeContent({
             label: msg("deviceSettings"),
             icon: Settings,
             run: onOpenDeviceSettings,
+            group: "navigate",
+          },
+        ]
+      : []),
+    ...(onOpenGitHub
+      ? [
+          {
+            id: "open-on-github",
+            label: intl.formatMessage({ id: "workspaceSidebar.openOnGitHub" }),
+            icon: ExternalLink,
+            run: onOpenGitHub,
+            group: "navigate",
+          },
+        ]
+      : []),
+    ...(onManageSessions
+      ? [
+          {
+            id: "manage-sessions",
+            label: intl.formatMessage({ id: "quickPick.command.manageSessions" }),
+            icon: MessagesSquare,
+            run: onManageSessions,
+            group: "navigate",
           },
         ]
       : []),
     ...(editable
       ? [
-          { id: "edit", label: msg("edit"), icon: Pencil, run: onEdit },
+          { id: "edit", label: msg("edit"), icon: Pencil, run: onEdit, group: "edit" },
           {
             id: "pin",
             label: project.pinned ? msg("unpin") : msg("pin"),
             icon: project.pinned ? PinOff : Pin,
             run: onPin,
+            group: "edit",
           },
-          { id: "delete", label: msg("delete"), icon: Trash2, run: onDelete, destructive: true },
+          {
+            id: "delete",
+            label: msg("delete"),
+            icon: Trash2,
+            run: onDelete,
+            destructive: true,
+            group: "danger",
+          },
         ]
       : []),
     // 可编辑的远程项目菜单与本地项目一致；从本机移除只在不能删除项目时（离线、legacy 单 root）兜底。
     ...(!editable && availability.entryId && onRemoveEntry
-      ? [{ id: "remove-entry", label: msg("removeEntry"), icon: FolderMinus, run: onRemoveEntry }]
+      ? [
+          {
+            id: "remove-entry",
+            label: msg("removeEntry"),
+            icon: FolderMinus,
+            run: onRemoveEntry,
+            group: "danger",
+          },
+        ]
       : []),
     ...(onManageProjects
       ? [
@@ -172,7 +225,7 @@ export const ProjectNodeContent = memo(function ProjectNodeContent({
             label: intl.formatMessage({ id: "projectManagement.manage" }),
             icon: Folders,
             run: onManageProjects,
-            separatorBefore: true,
+            group: "projects",
           },
         ]
       : []),
@@ -183,6 +236,7 @@ export const ProjectNodeContent = memo(function ProjectNodeContent({
     label: `${showFiles} · ${root.rootPath}`,
     icon: ListTree,
     run: () => onViewFiles?.(root.rootPath),
+    group: "create",
     disabled: Boolean(primaryRootDisabledReason) || !onViewFiles,
   }));
   const contextActions = [
@@ -194,6 +248,7 @@ export const ProjectNodeContent = memo(function ProjectNodeContent({
             icon: MessageCirclePlus,
             run: onCreate,
             disabled: Boolean(primaryRootDisabledReason),
+            group: "create",
           },
           ...files,
         ]
@@ -202,7 +257,7 @@ export const ProjectNodeContent = memo(function ProjectNodeContent({
   ];
   return (
     <>
-      <ContextMenu modal={false}>
+      <ContextMenu modal={false} onOpenChange={(open) => open && onMenuOpen?.()}>
         {/* 标题区域不含行尾按钮，作为锚点时浮层会遮住操作；以整行边界定位，保留更多/新建入口可点击。 */}
         <ProjectIdentityHoverCard
           host={remoteHost}
@@ -265,7 +320,12 @@ export const ProjectNodeContent = memo(function ProjectNodeContent({
                           <ProjectFolderIcon
                             rootCount={project.roots.length}
                             open={isOpen}
-                            className="size-4 shrink-0 text-foreground-subtle"
+                            className={cn(
+                              "size-4 shrink-0",
+                              displayEntry?.color
+                                ? WORKSPACE_ICON_COLOR_CLASS[displayEntry.color]
+                                : "text-foreground-subtle",
+                            )}
                           />
                         )}
                       </span>
@@ -332,7 +392,7 @@ export const ProjectNodeContent = memo(function ProjectNodeContent({
                 data-testid="virtual-project-actions"
                 className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover/project-row:opacity-100 group-focus-within/project-row:opacity-100 [&:has([data-state=open])]:opacity-100 [@media(hover:none)]:opacity-100"
               >
-                <DropdownMenu modal={false}>
+                <DropdownMenu modal={false} onOpenChange={(open) => open && onMenuOpen?.()}>
                   <ControlHintTooltip title={more}>
                     <DropdownMenuTrigger asChild>
                       <Button
@@ -415,40 +475,13 @@ export const ProjectNodeContent = memo(function ProjectNodeContent({
       </ContextMenu>
       {/* 直接条件卸载曾跳过收起动画；复用旧侧栏的受控高度/透明度生命周期。 */}
       <CollapsibleContent data-testid="virtual-project-tasks">
-        {/* 原因：旧任务文字的 34px 缩进外只需 8px 留白，空态与项目名称保持对齐。 */}
+        {/* Reason: beyond the 34px indent of the old task text only 8px of padding is needed, keeping the empty state aligned with the project name. */}
         <div className="pl-2 pt-1">
-          {/* 正在新 worktree 中启动的任务排在真实任务前面（docs/git/worktree.md §3.3）。 */}
+          {/* A task starting in a new worktree is listed before the real tasks (docs/git/worktree.md §3.3). */}
           <ManagedWorktreeCreatingRows projectId={project.id} />
-          <ProjectTaskRows tasks={tasks} onSelect={onSelect} refresh={refresh} />
+          <DeferredRowsSlot rows={rows} tasks={tasks} onSelect={onSelect} refresh={refresh} />
         </div>
       </CollapsibleContent>
     </>
   );
 });
-
-function ProjectMenuItems({
-  actions,
-  context = false,
-}: {
-  actions: ProjectRowAction[];
-  context?: boolean;
-}) {
-  const Item = context ? ContextMenuItem : DropdownMenuItem;
-  const Separator = context ? ContextMenuSeparator : DropdownMenuSeparator;
-  return actions.map((action, index) => [
-    action.separatorBefore && index > 0 ? <Separator key={`${action.id}-separator`} /> : null,
-    <Item
-      key={action.id}
-      disabled={action.disabled}
-      data-testid={`virtual-project-${context && (action.id.startsWith("files-") || action.id === "create-task") ? "context-" : ""}${action.id}`}
-      className={cn(
-        action.destructive && "text-destructive",
-        action.id.startsWith("files-") && "break-all",
-      )}
-      onSelect={action.run}
-    >
-      {action.icon ? <action.icon className="size-4 shrink-0" aria-hidden="true" /> : null}
-      {action.label}
-    </Item>,
-  ]);
-}

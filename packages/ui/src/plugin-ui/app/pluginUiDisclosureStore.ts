@@ -1,7 +1,9 @@
 /**
- * 用户对插件卡片的手动固定 / 收起（renderer 视图态，不持久化）。
- * 键为 sessionKey + toolCallId；true = 固定常驻（不进折叠区），false = 收起（进折叠区），未记录按默认规则
- * （强制常驻 / 最近三回合自动展开）。资源级 `showInline` 在句柄到达时也写成 true（只在没有手动记录时）。
+ * User's manual pin / collapse of plugin cards (renderer view state, not persisted).
+ * Key is sessionKey + toolCallId; true = pinned (kept out of the collapsed area), false = collapsed
+ * (moved into the collapsed area), no record means the default rule (forced inline / auto-expand for
+ * the last three turns). Resource-level `showInline` is also written as true when the handle arrives
+ * (only when no manual record exists).
  */
 const pinsBySession = new Map<string, ReadonlyMap<string, boolean>>();
 const emptyPins: ReadonlyMap<string, boolean> = new Map();
@@ -26,7 +28,7 @@ export function setPluginUiManualPin(
   for (const listener of listeners) listener();
 }
 
-/** 原全局版本把其他会话的固定操作传播到当前时间线；快照只随所属会话变化。 */
+/** The former global version propagated other sessions' pin actions into the current timeline; the snapshot now changes only with its owning session. */
 export function getPluginUiDisclosureSnapshot(sessionKey: string): ReadonlyMap<string, boolean> {
   return pinsBySession.get(sessionKey) ?? emptyPins;
 }
@@ -36,7 +38,7 @@ export function subscribePluginUiDisclosure(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/** 测试用：清空全部记录。 */
+/** For tests: clear all records. */
 export function resetPluginUiDisclosureForTest(): void {
   pinsBySession.clear();
   listeners.clear();

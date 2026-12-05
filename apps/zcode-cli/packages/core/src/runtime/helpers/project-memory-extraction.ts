@@ -8,10 +8,12 @@ import {
 import { runMemoryAgentLoop } from "../../memory/memory-agent-loop.js";
 import { scanMemoryManifest } from "../../memory/recall/index.js";
 import type { AgentRuntimeInternal } from "../internal.js";
+import { resolveMainAgentSystemPromptOverrides } from "../methods/context.js";
 import {
   captureProjectMemoryAgentContext,
   createProjectMemoryAgentToolRunner,
   projectMemoryAgentEntries,
+  recordProjectMemoryAgentModelUsageFact,
   renderProjectMemoryAgentRequest,
   type ProjectMemoryAgentContext,
 } from "./project-memory-agent.js";
@@ -35,9 +37,9 @@ export function scheduleProjectMemoryExtraction(
   input: { model: ProjectMemoryAgentContext["model"]; traceContext: TraceContext },
 ): void {
   if (runtime.shuttingDown) return;
-  // 原因：headless 只关闭自动 Extraction，必须在读取快照或访问文件前返回，避免后台副作用。
+  // Headless mode disables only automatic Extraction; return before reading snapshots or accessing files to avoid background side effects.
   if (runtime.config.memory?.extractionEnabled === false) return;
-  // Bash cd 只改变执行 cwd，project Memory 身份必须继续使用会话 workspace root。
+  // Bash cd changes only the execution cwd; project Memory identity must continue to use the session workspace root.
   const memoryRoot = resolveEnabledProjectMemoryRoot(runtime.config, runtime.workspaceRoot);
   if (!memoryRoot) return;
   // 原因：这里曾按 remote workspace 跳过提取，把“本进程只是瘦客户端”和“工作区在远端”混为一谈。
@@ -89,7 +91,7 @@ export async function drainMemoryExtractions(
 ): Promise<void> {
   const scheduler = this.memoryExtractionScheduler;
   if (!scheduler) return;
-  // Runtime 关闭与 benchmark 等待真实收尾；对外关闭期限由 App 管理，不在这里提前放行。
+  // Runtime shutdown and benchmarks wait for the real finish; the external close deadline is owned by the App, so do not release early here.
   if (timeoutMs === null) {
     await scheduler.drain();
     return;
@@ -100,7 +102,7 @@ export async function drainMemoryExtractions(
     await Promise.race([
       scheduler.drain(),
       new Promise<void>((_resolve, reject) => {
-        // 到期只是停止等待；不能向 session 生命周期谎报资源已经释放。
+        // Expiry only stops waiting; it must not tell the session lifecycle the resources were released.
         timeout = setTimeout(
           () => reject(new Error("Memory extraction drain timed out")),
           timeoutMs,
@@ -144,6 +146,7 @@ async function executeProjectMemoryExtraction(
       const prompt = buildMemoryExtractionPrompt({
         manifest,
         messageCount: input.messageCount,
+        override: resolveMainAgentSystemPromptOverrides(runtime.config)?.["memory-extraction"],
       });
       await runMemoryAgentLoop({
         abortSignal: input.abortSignal,
@@ -151,6 +154,13 @@ async function executeProjectMemoryExtraction(
         entries: projectMemoryAgentEntries(input.snapshot, prompt),
         executeToolCalls: createProjectMemoryAgentToolRunner(runtime, input.snapshot),
         maxTurns: EXTRACTION_MAX_TURNS,
+        onRequestSettled: (request) =>
+          recordProjectMemoryAgentModelUsageFact(
+            runtime,
+            input.snapshot,
+            request,
+            "project_memory_extract",
+          ),
         registry: runtime.registry,
         renderRequest: (entries) => renderProjectMemoryAgentRequest(input.snapshot, entries),
         model: input.snapshot.model,

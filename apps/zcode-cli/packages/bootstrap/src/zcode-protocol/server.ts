@@ -67,6 +67,7 @@ import {
   stopSession,
   subscribeSession,
 } from "./server-operations.js";
+import { countSessionTrees, eraseSessionTrees } from "./session-tree.js";
 import { listChildProcesses } from "./process-child-processes.js";
 import { ProtocolRuntimeResources } from "./runtime-resources.js";
 import {
@@ -129,6 +130,7 @@ import {
   unsubscribeMcpUiResource,
 } from "./mcp-ui/index.js";
 import { listPluginUiSurfaces } from "./plugin-ui-surfaces.js";
+import { getLspPreferences, getLspStatus, setLspPreferences } from "./lsp.js";
 import { updateInteractionPreferences } from "./interaction-preferences.js";
 import { refreshProviderRegistry, updateAccountProviderConfig } from "./account-provider-config.js";
 import { updateModelIoPreferences } from "./model-io-preferences.js";
@@ -159,10 +161,12 @@ import {
 import { createProtocolBrowserControlBroker } from "./browser-control-broker.js";
 import {
   createProtocolLogger,
+  getPluginOperationId,
   isErrorResponse,
   isNotification,
   isRequest,
   isResponse,
+  PLUGIN_PREPARATION_MUTATION_METHODS,
   PROTOCOL_CLIENT_REQUEST_ERROR_CODES,
   ProtocolRequestError,
   type ParamsSchema,
@@ -178,18 +182,6 @@ import { createInMemorySessionEventStore } from "@zcode/contracts";
 export type { ZCodeProtocolAgentDependencies, ZCodeProtocolSessionRecord };
 
 import { closeMcpUiInstance, openMcpUiInstance, validateMcpUiInstance } from "./mcp-ui/index.js";
-const PLUGIN_PREPARATION_MUTATION_METHODS = new Set<string>([
-  zcodeProtocolMethods.pluginsSetEnabled,
-  zcodeProtocolMethods.pluginsInstall,
-  zcodeProtocolMethods.pluginsUninstall,
-  zcodeProtocolMethods.pluginsUpdate,
-  zcodeProtocolMethods.pluginsRestoreBuiltin,
-  zcodeProtocolMethods.pluginsConfigure,
-  zcodeProtocolMethods.pluginsMarketplaceAdd,
-  zcodeProtocolMethods.pluginsMarketplaceRemove,
-  zcodeProtocolMethods.pluginsMarketplaceUpdate,
-]);
-
 const MAX_CLIENT_REQUEST_REANNOUNCE_INTERVAL_MS = 10_000;
 
 type ZCodeProtocolOutboundMessage = ZCodeProtocolNotification | ZCodeProtocolRequest;
@@ -249,14 +241,6 @@ function collectResidencySessionIds(params: unknown): string[] {
     }
   }
   return [...sessionIds];
-}
-
-function getPluginOperationId(params: unknown): string | undefined {
-  if (!params || typeof params !== "object") return undefined;
-  const operationId = (params as { operationId?: unknown }).operationId;
-  return typeof operationId === "string" && operationId.trim().length > 0
-    ? operationId.trim()
-    : undefined;
 }
 
 function getOperationId(params: unknown): string | undefined {
@@ -355,6 +339,7 @@ export class ZCodeProtocolAgentServer {
     this.context = {
       assertServing: () => this.runtimeResources.assertServing(),
       deps: resolvedDeps,
+      ...(deps.lsp ? { lsp: deps.lsp } : {}),
       logger: this.logger,
       appRuntimePreferences: {
         askUserQuestionAutoResolutionEnabled: true,
@@ -368,7 +353,9 @@ export class ZCodeProtocolAgentServer {
       requestClient: (method, params, resultSchema, options) =>
         this.requestClient(method, params, resultSchema, options),
       sessions: new Map<string, ZCodeProtocolSessionRecord>(),
-      // 交互应答登记表（broker 反向请求 × v4 resolveInteraction 命令的汇合点）。
+      preparedWorktreeSessions: new Map(),
+      // Interaction response registry (the join point for broker reverse requests and v4
+      // resolveInteraction commands).
       v4Interactions: new V4InteractionRegistry(
         resolveV4InteractionRegistryOptionsFromEnv(deps.env ?? process.env),
       ),
@@ -500,7 +487,8 @@ export class ZCodeProtocolAgentServer {
   /** 进程资源关闭，不使用会删除产品会话/发布 session.removed 的 session/close。 */
   shutdown(): Promise<void> {
     if (this.shutdownPromise) return this.shutdownPromise;
-    // abort listener 可以同步重入；在通知任何 owner 前先占有同一个关闭结果。
+    // An abort listener can re-enter synchronously; claim the shared close result before notifying
+    // any owner.
     const shutdown = Promise.withResolvers<void>();
     this.shutdownPromise = shutdown.promise;
     const closingResources = this.runtimeResources.close();
@@ -709,7 +697,8 @@ export class ZCodeProtocolAgentServer {
       // ── 行分页 query（独立分支，便于与帧分派改动合并）──
       case V4_METHODS.conversationRowsRange:
         return await this.requireV4Gateway().rowsRange(request.params);
-      // 手机输入预测：只读、无状态；同会话新请求替代旧请求。
+      // Mobile input prediction: read-only and stateless; a new request for a session supersedes
+      // the old one.
       case V4_METHODS.conversationInputPrediction:
         return await this.inputPrediction.handle(request.params);
       case V4_METHODS.conversationPlans:
@@ -850,6 +839,10 @@ export class ZCodeProtocolAgentServer {
         return await setMode(this.context, request.params);
       case zcodeProtocolMethods.sessionClose:
         return await closeSession(this.context, request.params);
+      case zcodeProtocolMethods.sessionTreeCounts:
+        return await countSessionTrees(this.context, request.params);
+      case zcodeProtocolMethods.sessionEraseTree:
+        return await eraseSessionTrees(this.context, request.params);
       case zcodeProtocolMethods.sessionReleaseUnderDirectory:
         return await releaseSessionsUnderDirectory(this.context, request.params);
       case zcodeProtocolMethods.workspaceReadPresentation:
@@ -970,17 +963,23 @@ export class ZCodeProtocolAgentServer {
         return listChildProcesses(this.context.deps.mcpTelemetry?.listProcesses() ?? []);
       case zcodeProtocolMethods.runtimeCapabilities: {
         const params = zcodeRuntimeCapabilitiesParamsSchema.parse(request.params ?? {});
-        // 旧 Host 的严格 schema 不接收新增字段；先协商，再发布目录来源。
+        // An older Host's strict schema rejects new fields; negotiate first, then publish the
+        // directory source.
         this.context.sessionDirectorySourceEnabled ||=
           params.hostCapabilities?.sessionDirectorySource === true;
         this.context.sessionWorkspaceRoutingEnabled ||=
           params.hostCapabilities?.sessionWorkspaceRouting === true;
+        // incognitoSession: see docs/design/v2/incognito-session.md.
         return {
           sessionLifecycleWorkspace: true,
           sessionWorkspaceRouting: true,
           independentPlanState: true,
           highspeedCardOwner: true,
           historyFirst: true,
+          durableFirstSubmission: true,
+          incognitoSession: true,
+          incognitoPromptToggles: true,
+          providerRegistryRefresh: true,
           pluginDiscoveryUi: true,
           sessionDirectorySource: true,
           residentRowsRange: true,
@@ -1028,6 +1027,12 @@ export class ZCodeProtocolAgentServer {
         return await validatePlugin(this.context, request.params);
       case zcodeProtocolMethods.pluginsDescribe:
         return await describePlugin(this.context, request.params);
+      case zcodeProtocolMethods.lspPreferencesGet:
+        return await getLspPreferences(this.context, request.params);
+      case zcodeProtocolMethods.lspPreferencesSet:
+        return await setLspPreferences(this.context, request.params);
+      case zcodeProtocolMethods.lspStatus:
+        return await getLspStatus(this.context, request.params);
       case zcodeProtocolMethods.pluginsReadUserOptions:
         return await readPluginUserOptions(this.context, request.params);
       case zcodeProtocolMethods.pluginsMentionItems:

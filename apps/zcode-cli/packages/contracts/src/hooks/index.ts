@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ModelToolSideEffectScope } from "../model/index.js";
 import type { CollaborationMode, RiskLevel } from "../interfaces/session.port.js";
 import type { PermissionUpdate } from "../interfaces/permission.port.js";
+import type { CompactTrigger } from "../compact/index.js";
 import type { SessionId, ToolCallId, TraceId, TurnId } from "../interfaces/shared.js";
 
 export const HookEventName = {
@@ -12,6 +13,9 @@ export const HookEventName = {
   PostToolUse: "PostToolUse",
   PostToolUseFailure: "PostToolUseFailure",
   Stop: "Stop",
+  PreCompact: "PreCompact",
+  PostCompact: "PostCompact",
+  SessionEnd: "SessionEnd",
 } as const;
 
 export type HookEventName = (typeof HookEventName)[keyof typeof HookEventName];
@@ -27,9 +31,10 @@ export const HookOutcome = {
 export type HookOutcome = (typeof HookOutcome)[keyof typeof HookOutcome];
 
 /**
- * hook 自身出错（非 0 且非 2 退出、超时、输出 JSON 不合 schema）时怎么办。缺省 `allow`：
- * 放行，与引入本字段之前相同。`deny`：只对 PreToolUse 生效，这次出错等同于 hook 以退出码 2
- * 拦截了工具调用。用户中断、未受信任而未运行的工作区 hook、async hook 不受它影响。
+ * What to do when the hook itself errors (non-0 and non-2 exit, timeout, output JSON failing
+ * schema). Default `allow`: pass through, same as before this field existed. `deny`: applies to
+ * PreToolUse only; the error is treated as the hook having blocked the tool call with exit code 2.
+ * User interruptions, untrusted workspace hooks that never ran, and async hooks are unaffected.
  */
 export const HookOnError = {
   Allow: "allow",
@@ -152,6 +157,26 @@ export interface StopHookInput extends BaseHookInput {
   toolCallCount: number;
 }
 
+export interface PreCompactHookInput extends BaseHookInput {
+  customInstructions?: string;
+  hookEventName: typeof HookEventName.PreCompact;
+  preCompactTokenCount: number;
+  trigger: CompactTrigger;
+}
+
+export interface PostCompactHookInput extends BaseHookInput {
+  hookEventName: typeof HookEventName.PostCompact;
+  postCompactTokenCount: number;
+  preCompactTokenCount: number;
+  trigger: CompactTrigger;
+}
+
+export interface SessionEndHookInput extends BaseHookInput {
+  hookEventName: typeof HookEventName.SessionEnd;
+  /** Only "close" today; reserved for distinguishing exit causes later. */
+  reason: "close";
+}
+
 export type HookInput =
   | PreToolUseHookInput
   | PermissionRequestHookInput
@@ -159,7 +184,10 @@ export type HookInput =
   | PostToolUseFailureHookInput
   | UserPromptSubmitHookInput
   | SessionStartHookInput
-  | StopHookInput;
+  | StopHookInput
+  | PreCompactHookInput
+  | PostCompactHookInput
+  | SessionEndHookInput;
 
 export type PermissionRequestHookDecision =
   | {
@@ -435,6 +463,9 @@ export const HooksRuntimeConfigPatchSchema = z.object({
       PostToolUse: z.array(HookMatcherConfigSchema).optional(),
       PostToolUseFailure: z.array(HookMatcherConfigSchema).optional(),
       Stop: z.array(HookMatcherConfigSchema).optional(),
+      PreCompact: z.array(HookMatcherConfigSchema).optional(),
+      PostCompact: z.array(HookMatcherConfigSchema).optional(),
+      SessionEnd: z.array(HookMatcherConfigSchema).optional(),
     })
     .strict()
     .optional(),

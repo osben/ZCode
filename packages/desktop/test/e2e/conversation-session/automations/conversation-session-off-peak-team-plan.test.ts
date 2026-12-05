@@ -61,10 +61,21 @@ describe("Team Coding Plan 闲时任务 E2E", () => {
     await prepareV4ConversationE2E({ skipProvider: true });
     await selectTeamPlanConnection();
     await installHandoffRpcProbe();
-    console.log(
-      "E2E_OFFPEAK_TEAM_SUPPORT",
-      await callHandoffHost(ServiceChannels.OffPeakTask, "getCodingPlanSupport"),
+    // The Host registry re-resolves asynchronously after the connection switch, so the first probe
+    // right after leaving Settings can still see the previous (personal) selection. Wait for it.
+    let support: unknown;
+    await browser.waitUntil(
+      async () => {
+        support = await callHandoffHost(ServiceChannels.OffPeakTask, "getCodingPlanSupport");
+        return (support as { supported?: boolean } | undefined)?.supported === true;
+      },
+      {
+        timeout: 15000,
+        interval: 500,
+        timeoutMsg: `Team 连接切换后闲时支持状态没有就绪: ${JSON.stringify(support)}`,
+      },
     );
+    console.log("E2E_OFFPEAK_TEAM_SUPPORT", support);
     await createOffPeakTask();
 
     const request = (await waitForOffPeakRequest()).at(-1);

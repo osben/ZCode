@@ -1,26 +1,77 @@
-import { SUPPORTED_LOCALES, type Locale, type LocalePreference } from "./protocol.js";
+import {
+  DEFAULT_LOCALE,
+  SUPPORTED_LOCALES,
+  type Locale,
+  type LocalePreference,
+} from "./protocol.js";
 
-/** 各语言的本名，用于语言选择 UI；不进 i18n 文案表，任何界面语言下都显示本名。 */
+/** Native name of each language, used by the language picker; not part of the i18n string table, so it shows in any UI language. */
 export const LOCALE_NATIVE_NAMES: Record<Locale, string> = {
   "zh-CN": "中文简体",
   "en-US": "English",
   "ja-JP": "日本語",
   "ru-RU": "Русский",
   "ko-KR": "한국어",
+  "uk-UA": "Українська",
 };
 
+/** External services (website, feedback, community links, Bot copy) support only English and Chinese. */
+export type ServiceLocale = "zh-CN" | "en-US";
+
+/** UI language used when the system language cannot be matched or a language resource is missing. */
+export const FALLBACK_UI_LOCALE: Locale = "en-US";
+
+interface LocaleMeta {
+  languagePrefix: string;
+  serviceLocale: ServiceLocale;
+}
+
+// Record<Locale, …>: the compiler requires a matching entry whenever Locale is extended.
+const LOCALE_META = {
+  "zh-CN": { languagePrefix: "zh", serviceLocale: "zh-CN" },
+  "en-US": { languagePrefix: "en", serviceLocale: "en-US" },
+  "ja-JP": { languagePrefix: "ja", serviceLocale: "en-US" },
+  "ru-RU": { languagePrefix: "ru", serviceLocale: "en-US" },
+  "ko-KR": { languagePrefix: "ko", serviceLocale: "en-US" },
+  "uk-UA": { languagePrefix: "uk", serviceLocale: "en-US" },
+} satisfies Record<Locale, LocaleMeta>;
+
 export function isLocale(value: unknown): value is Locale {
-  return typeof value === "string" && (SUPPORTED_LOCALES as readonly string[]).includes(value);
+  return typeof value === "string" && Object.hasOwn(LOCALE_META, value);
 }
 
 export function isLocalePreference(value: unknown): value is LocalePreference {
   return value === "system" || isLocale(value);
 }
 
+/** BCP-47 / POSIX language tag → supported UI language; returns null when there is no match. */
+export function matchSupportedLocale(tag: string | null | undefined): Locale | null {
+  const normalized = tag?.trim().split(".")[0]?.replaceAll("_", "-").toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  const languagePrefix = normalized.split("-")[0];
+  return (
+    SUPPORTED_LOCALES.find((locale) => LOCALE_META[locale].languagePrefix === languagePrefix) ??
+    null
+  );
+}
+
+/** System language tag → UI language; unknown languages fall back to English, and empty tags fall back to emptyFallback. */
+export function resolveSystemLocale(
+  tag: string | null | undefined,
+  emptyFallback: Locale = DEFAULT_LOCALE,
+): Locale {
+  if (!tag) {
+    return emptyFallback;
+  }
+  return matchSupportedLocale(tag) ?? FALLBACK_UI_LOCALE;
+}
+
 /**
- * 把系统/浏览器语言标签（如 navigator.language、app.getLocale()、Intl locale）映射到支持的界面语言。
- * 「跟随系统」统一走这里：zh*→zh-CN、ja*→ja-JP、ru*→ru-RU、ko*→ko-KR，其它和空值→en-US。
- * 以前各处各自写 `startsWith("zh") ? "zh-CN" : "en-US"`，新增语言时容易漏改。
+ * Maps a system/browser language tag (such as navigator.language, app.getLocale(), or an Intl locale) to a supported UI language.
+ * "Follow system" goes through here: zh*→zh-CN, ja*→ja-JP, ru*→ru-RU, ko*→ko-KR, uk*→uk-UA; anything else and empty values→en-US.
+ * Each call site used to write `startsWith("zh") ? "zh-CN" : "en-US"` on its own, which made it easy to miss a language when adding one.
  */
 export function resolveLocaleFromLanguageTag(tag: string | null | undefined): Locale {
   const lower = tag?.trim().toLowerCase().replaceAll("_", "-") ?? "";
@@ -34,17 +85,23 @@ export function resolveLocaleFromLanguageTag(tag: string | null | undefined): Lo
       return "ru-RU";
     case "ko":
       return "ko-KR";
+    case "uk":
+      return "uk-UA";
     default:
       return "en-US";
   }
 }
 
 /**
- * 只有中英两套内容的场景（官网/文档链接、服务端只回中英内容的契约、机器人消息等）使用：
- * 中文走中文，其它语言一律走英文。注意 X-Client-Language 不用这个，header 必须是真实界面语言。
+ * Use only for scenarios that have just Chinese and English content (official site and doc links, server contracts that return only
+ * Chinese or English content, bot messages, and so on): Chinese maps to Chinese, and every other language maps to English. Note that X-Client-Language does not use this; its header must carry the real UI language.
  */
 export function toZhOrEnLocale(locale: Locale | null | undefined): "zh-CN" | "en-US" {
   return locale === "zh-CN" ? "zh-CN" : "en-US";
+}
+
+export function toServiceLocale(locale: Locale): ServiceLocale {
+  return LOCALE_META[locale].serviceLocale;
 }
 
 /*
@@ -62,7 +119,6 @@ export function toZhOrEnLocale(locale: Locale | null | undefined): "zh-CN" | "en
  * localePreference 始终是真实语言，所以 X-Client-Language 等消费方不需要感知这层转换。
  * 详见 docs/i18n/ui-locales.md「setting.json 存储格式与降级兼容」。
  */
-
 /** 旧版本（v3.17.x 及更早）设置 schema 能识别的 locale 值。 */
 export type LegacyPersistedLocale = "zh-CN" | "en-US";
 /** 旧版本设置 schema 能识别的 localePreference 值。 */

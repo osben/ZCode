@@ -152,8 +152,9 @@ export type AskUserQuestionInput = z.infer<typeof AskUserQuestionInputSchema>;
 
 export const AskUserQuestionAnsweredInputSchema = AskUserQuestionInputSchema.superRefine(
   (input, context) => {
-    // 问题用于可选澄清，用户可以完整、部分或零回答；只有 answers 字段
-    // 完全缺失才表示 permission 阶段尚未完成，必须阻止 handler 提前执行。
+    // Questions provide optional clarification; users may answer all, some, or none. Only a
+    // completely missing answers field means the permission phase is unfinished, in which
+    // case the handler must not execute early.
     if (input.answers === undefined) {
       context.addIssue({
         code: z.ZodIssueCode.custom,

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { incognitoExcludes } from "@zcode/shared";
 
 import { CONTEXT_SOURCE_INSTRUCTIONS_READ_FAILED } from "@zcode/contracts";
 import {
@@ -17,6 +18,7 @@ import type {
   ContextBuilderConfig,
   ContextBuildResult,
 } from "../deps.js";
+import type { AgentRuntimeConfig } from "../types.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import { ensureMemoryDirectoryExists } from "../../memory/directory.js";
 import {
@@ -53,9 +55,10 @@ export async function ensureContextInitialized(
   if (this.contextInitialized) return;
 
   const shellDisplayName = getContextSourceShellDisplayName(this);
-  // child 的快照只由父级传下的配置组成（envInfo、日期、指令快照），端口只留给 cd 之后的环境探测。
-  // 修复原因：child 持有父级端口后在这里走完整解析，会重新查找 project root、探测 Project Context，
-  // 而 child 的 context builder 不使用这些结果，每次启动都白读一次磁盘。
+  // A child's snapshot consists only of configuration passed down by the parent (envInfo, date, instruction snapshot);
+  // the port is kept only for environment probing after cd. Fix reason: holding the parent's port, the child ran a full
+  // resolution here, looking up the project root and probing Project Context again, while the child's context builder
+  // uses none of it, so every start wasted a disk read.
   const contextSourcePort = this.config.subagentContext ? undefined : this.contextSourcePort;
   const snapshot = contextSourcePort
     ? await contextSourcePort.resolveContextSources(
@@ -64,13 +67,16 @@ export async function ensureContextInitialized(
           currentDate: this.config.currentDate,
           effectiveShellDisplayName: shellDisplayName,
           envInfo: this.config.envInfo,
-          userInstructions: this.config.userInstructions
-            ? {
-                ...this.config.userInstructions,
-                workingDirectory:
-                  this.config.userInstructions.workingDirectory ?? this.workingDirectory,
-              }
-            : undefined,
+          // Incognito without project instructions resolves no user or project AGENTS.md.
+          userInstructions:
+            this.config.userInstructions &&
+            !incognitoExcludes(this.config.incognito, "projectInstructions")
+              ? {
+                  ...this.config.userInstructions,
+                  workingDirectory:
+                    this.config.userInstructions.workingDirectory ?? this.workingDirectory,
+                }
+              : undefined,
           projectContext: this.config.projectContext,
           trace: traceContext,
         },
@@ -79,7 +85,7 @@ export async function ensureContextInitialized(
     : this.createConfigOnlyContextSnapshot(this.workingDirectory);
 
   this.workingDirectory = snapshot.workingDirectory;
-  // Bash cd 之后 workingDirectory 会变化，但 workspaceRoot 仍表示会话初始工作区边界。
+  // workingDirectory changes after Bash cd, but workspaceRoot continues to represent the session's initial workspace boundary.
   this.workspaceRoot = snapshot.workingDirectory;
   this.contextSourceSnapshot = snapshot;
   this.sessionStartGitPrefetch = true;
@@ -122,8 +128,8 @@ export async function getSkillCatalog(
   this: AgentRuntimeInternal,
   traceContext: TraceContext,
 ): Promise<SkillLoadOutcome> {
-  // Composer 曾独立扫描磁盘，与 Session 实际可用的 Skill 不一致。先经过 runtime 唯一的
-  // context 初始化门，再返回与列表公告、Skill tool 同一份目录的防御性副本。
+  // Composer previously scanned disk independently, which did not match the Skills actually available to the Session. Pass through the runtime's sole
+  // context-initialization gate first, then return a defensive copy of the same catalog used by the listing announcement and the Skill tool.
   await this.ensureContextInitialized(traceContext);
   const outcome = currentSkillCatalog(this) ?? {
     skills: [],
@@ -137,6 +143,26 @@ export async function getSkillCatalog(
   };
 }
 
+/**
+ * Main-agent-only boundary for system-prompt overrides: workflow and subagent child runtimes
+ * (legacy script-workflow children spread the parent AgentRuntimeConfig without setting
+ * workflowActor, so the builder's workflow-actor gate never sees them) must keep the code
+ * defaults for the shared prompt fragments regardless of what the parent carries.
+ */
+export function resolveMainAgentSystemPromptOverrides(
+  config: Pick<AgentRuntimeConfig, "taskType" | "systemPromptOverrides">,
+): AgentRuntimeConfig["systemPromptOverrides"] {
+  const taskType = config.taskType;
+  if (
+    taskType === "workflow_child" ||
+    taskType === "nested_workflow_child" ||
+    taskType === "subagent_child"
+  ) {
+    return undefined;
+  }
+  return config.systemPromptOverrides;
+}
+
 export function createContextBuilderFromSnapshot(
   this: AgentRuntimeInternal,
   snapshot: ContextSourceSnapshot,
@@ -144,13 +170,17 @@ export function createContextBuilderFromSnapshot(
   options: { memoryIndexContent?: string; model?: Model; persistEnvInfo?: boolean } = {},
 ): ContextBuilder {
   const envInfo = snapshot.envInfo;
-  // 同步 preview / config-only fallback 会构造 unknown envInfo。
-  // 这类临时值不能写回 config，否则首轮真实 context source 会把它当作显式 envInfo，
-  // 从而跳过 Node env/git 探测。
+  // Synchronous preview/config-only fallback constructs unknown envInfo.
+  // Do not write this temporary value back to config, or the first real context source will treat it as explicit envInfo
+  // and skip Node environment/git detection.
   if (options.persistEnvInfo !== false) {
-    // 执行模型属于 model step，不写回可复用的 Context Source。
+    // The execution model belongs to the model step; do not write it back to the reusable Context Source.
     this.config.envInfo = envInfo;
   }
+  // Incognito without skills drops only the listing; discovery, the catalog and the Skill tool stay.
+  const skillListing = incognitoExcludes(this.config.incognito, "skills")
+    ? undefined
+    : this.skillLoadOutcome;
   const totalTokensReminder = this.config.totalTokensReminder?.enabled === true;
   if (this.config.subagentContext) {
     return createSubagentContextBuilder({
@@ -158,7 +188,10 @@ export function createContextBuilderFromSnapshot(
       currentDate: snapshot.currentDate,
       envInfo,
       model: options.model,
+      // Subagents run in the same (worktree) cwd and must carry the same isolation notice.
+      executionWorktree: this.config.executionWorktree,
       userInstructions: this.config.subagentContext.userInstructions,
+      incognito: this.config.incognito,
       totalTokensReminder,
     });
   }
@@ -168,6 +201,7 @@ export function createContextBuilderFromSnapshot(
     additionalDirectories: this.config.additionalDirectories,
     envInfo,
     model: options.model,
+    executionWorktree: this.config.executionWorktree,
     ...(options.model
       ? { midConversationSystem: shouldUseMidConversationSystem(this.config, options.model) }
       : {}),
@@ -178,14 +212,17 @@ export function createContextBuilderFromSnapshot(
     projectContext: snapshot.projectContext,
     memoryIndexContent: options.memoryIndexContent,
     memoryRoot,
-    skills: this.skillLoadOutcome,
+    memoryIndexAsContext: this.config.memory?.indexAsContext === true,
+    skills: skillListing,
     agentProfiles: this.config.subagents?.profiles,
     embeddedSearchEnabled: resolveRuntimeEmbeddedSearchEnabled(this),
     customSystemPrompt: this.config.systemPrompt,
     workflowActor: this.config.workflowActor,
     outputStyle: this.config.outputStyle,
+    systemPromptOverrides: resolveMainAgentSystemPromptOverrides(this.config),
     compact: this.config.compact,
     guidanceToolNames: this.getTools(options.model).map((tool) => tool.name),
+    incognito: this.config.incognito,
     totalTokensReminder,
   };
 

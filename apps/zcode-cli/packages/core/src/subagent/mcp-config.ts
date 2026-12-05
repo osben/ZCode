@@ -31,7 +31,7 @@ export function parseAgentMcpServers(
     for (const [serverName, config] of Object.entries(spec)) {
       const normalizedServerName = serverName.trim();
       if (normalizedServerName.length === 0) continue;
-      // 内联声明来自 Agent 文档，不能伪造 Host 来源绕过工作区 MCP 信任；具名引用保留权威来源。
+      // Inline declarations come from Agent docs and must not fake a Host source to bypass workspace MCP trust; named references keep their authoritative source.
       if (!isMcpServerConfig(config) || "source" in config || "official" in config) {
         invalidServerNames.push(normalizedServerName);
         continue;
@@ -53,9 +53,9 @@ export function matchesRequiredMcpServer(
   return Object.entries(statuses).some(
     ([serverName, status]) =>
       status.status === "connected" &&
-      // MCP tool name 会把 plugin:android-emulator:android-emulator
-      // 规范化成 plugin_android-emulator_android-emulator；required-server 检查
-      // 必须使用同一套模型可见命名规则，否则已连接的 plugin MCP 会被误判为 missing。
+      // MCP tool names normalize plugin:android-emulator:android-emulator
+      // to plugin_android-emulator_android-emulator. required-server checks must use the same model-visible naming rule,
+      // or an already-connected plugin MCP will be incorrectly treated as missing.
       matchesModelVisibleMcpServerName(expected, serverName),
   );
 }

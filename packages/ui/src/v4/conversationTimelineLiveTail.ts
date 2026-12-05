@@ -7,8 +7,9 @@ import {
 } from "@/v4/conversationTurnRenderUnits.js";
 import { withTopicPreparationMessages } from "@/v4/topicPreparationRenderUnits.js";
 
-// 准备消息挂在历史末项上时（尾轮为空）的结果，按 history 数组缓存：同一份材料复用同一个数组，
-// 下游按 history 引用缓存的派生不会每次失效。
+// Cached by the history array for the case where preparation messages hang on the last history
+// item (empty tail): the same material reuses the same array, so downstream derivations cached
+// by the history reference are not invalidated every time.
 const topicPreparationHistories = new WeakMap<
   readonly ConversationTurnRenderUnit[],
   {
@@ -18,9 +19,11 @@ const topicPreparationHistories = new WeakMap<
 >();
 
 /**
- * bot 话题准备消息挂在全部 unit 的最后一个上，结果与对 history ++ tail 调用
- * withTopicPreparationMessages 相同。没有准备中的材料时结果必为空，直接返回、不扫描 rows
- * （流式帧的常见情况）；有材料时只在 bot 话题准备期间按整窗计算。
+ * Bot topic-preparation messages hang on the last of all units; the result is the same as
+ * calling withTopicPreparationMessages on history ++ tail. With no pending material the result
+ * is necessarily empty — return directly without scanning rows (the common case for streaming
+ * frames); with material present, compute over the whole window only during bot topic
+ * preparation.
  */
 export function withTopicPreparationUnits(
   units: ConversationTurnRenderUnitsPartition,
@@ -54,8 +57,9 @@ export interface ConversationTimelineLiveTailSplit {
  * Bugfix：曾按 isRunning 切换父容器，Stop 后整轮重挂，过程区从透明重新淡入。
  * 以轮次位置决定容器，让终态沿用已有组件；新一轮出现时旧轮才进入虚拟历史。
  *
- * 输入按「历史 + 尾轮」分区：运行中的最后一轮通常是唯一的尾轮 unit，此时虚拟列表直接用
- * 历史数组，引用在流式帧之间不变，virtualizer 与目录不会随每个 token 重建。
+ * The input is partitioned into "history + tail": the last running turn is usually the only
+ * tail unit, so the virtual list uses the history array directly — its reference is stable
+ * across streaming frames and the virtualizer and TOC are not rebuilt on every token.
  */
 export function splitConversationTimelineLiveTail(
   units: ConversationTurnRenderUnitsPartition,
@@ -82,17 +86,19 @@ export function splitConversationTimelineLiveTail(
 }
 
 /**
- * 时间线最后一个回合的摘要（spec：docs/ui/side-pane-full-view.md）。
- * 运行状态、运行时长和最终回答取自同一个 render unit，供完整视图浮窗一次性使用，
- * 避免运行状态与回答来自两个数据源时先后不一致。
+ * Summary of the timeline's last turn (spec: docs/ui/side-pane-full-view.md).
+ * Running state, elapsed time, and the final answer come from the same render unit, consumed
+ * in one shot by the full-view popover, so running state and answer can never disagree by
+ * coming from two sources.
  */
 export interface ConversationLatestTurnSummary {
-  /** 最后一个回合的 turnId；同一轮运行中和结束后不变。 */
+  /** turnId of the last turn; stable while the turn runs and after it ends. */
   readonly turnKey: string | null;
   readonly running: boolean;
-  /** 运行中最后一个 work segment 的时长，与流式消息「工作中 N 秒」同值。 */
+  /** Duration of the last work segment while running; same value as the streaming message's
+   *   "working Ns". */
   readonly workDurationMs: number | undefined;
-  /** 已结束回合的最终回答；运行中或回答未完成时为 null。 */
+  /** Final answer of a finished turn; null while running or before the answer completes. */
   readonly answer: { readonly rowId: number; readonly text: string } | null;
 }
 

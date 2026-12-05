@@ -1,4 +1,4 @@
-/* eslint-disable max-lines -- Server lifecycle、首装、迁移与卸载命令共享同一 CLI 解析和安全边界。 */
+/* eslint-disable max-lines -- The CLI entry point centrally orchestrates subcommand dispatch and process management; splitting its flow across files would fragment it. */
 import { fork } from "node:child_process";
 import { access, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -68,7 +68,7 @@ export interface ServerCliRuntimeOptions {
   bundledAgentWiring?: BundledAgentWiring | null;
   proxyStdioStreams?: { input: Readable; output: Writable };
   workspaceAliasRepo?: Pick<SourceServerWorkspaceAliasRepo, "retryFailedWorkspace">;
-  /** process/service manager 是更新协调器的外部边界；测试可注入受控实现。 */
+  /** The process/service manager is the external boundary of the update coordinator; tests can inject controlled implementations. */
   updateDaemonHandoff?: UpdateDaemonHandoff;
 }
 
@@ -124,8 +124,8 @@ export async function runServerCli(
     const parsed = parseServerCliArguments(argv);
     const command = parsed.argv[0];
     if (command === "version" || command === "--version") {
-      // Bug 原因：Server --version 过去落入 legacy delegate，实际输出取决于旁边的 Agent
-      // zcode.cjs，Desktop probe 无法稳定判断 Server compatibility。
+      // Bug cause: Server --version used to fall through to the legacy delegate, so its output depended on the adjacent Agent
+      // zcode.cjs, and the Desktop probe could not reliably judge Server compatibility.
       stdout(io, json ? { product: "zcode-server", version: ZCODE_VERSION } : ZCODE_VERSION);
       return 0;
     }
@@ -135,8 +135,8 @@ export async function runServerCli(
     if (!command) {
       return await (io.legacyDelegate?.(parsed.argv) ?? delegateLegacyCli(parsed.argv, io));
     }
-    // 同一物理 data-root 的符号链接别名会派生不同 control endpoint 和 OS service
-    // identity。生命周期命令统一在 IO 前收敛 root，避免第二个 Supervisor 绕过探测重复注册。
+    // Symlink aliases of the same physical data-root derive different control endpoints and OS service
+    // identities. Lifecycle commands canonicalize the root before any IO so a second Supervisor cannot bypass probing and register again.
     const layout =
       ["serve", "status", "stop", "restart", "update", "uninstall"].includes(command) ||
       proxyStdioRequested ||
@@ -183,13 +183,13 @@ export async function runServerCli(
       case "serve":
         return await runServe(parsed.argv.slice(1), io, json, layout, runtimeOptions);
       case "stop":
-        // Bug 原因：runControl 不接收 argv，`stop --wait` 曾被当成 ack 型 stop 立即返回，
-        // 桌面端会在远端仍持锁时报告“已停止”。--wait 必须走统一的停止等待。
+        // Bug cause: runControl does not receive argv, so `stop --wait` used to be treated as an ack-style stop and returned at once;
+        // the Desktop reported "stopped" while the remote still held the lock. --wait must go through the unified stop wait.
         if (parsed.argv.includes("--wait")) return await runStopAndWait(io, layout);
         return await runControl(command, io, json, {}, layout);
       case "restart": {
-        // 与 update / uninstall 同一把生命周期命令锁：多台电脑或终端并发时，重启不能停掉正在被更新
-        // 或卸载接管的服务。锁被占用时直接失败（不等待、不停止现有服务），沿用 uninstall 的冲突输出。
+        // Same lifecycle command lock as update / uninstall: with several computers or terminals running concurrently, a restart must not stop a service
+        // that is being updated or taken over by uninstall. When the lock is held, fail immediately (no waiting, no stopping the running service), reusing uninstall's conflict output.
         const restartLock = await acquireLifecycleCommandLock(
           layout,
           "A ZCode Server update is already running",
@@ -306,8 +306,8 @@ async function runServe(
     if (startupMode === "service") {
       const { isServiceManagerAvailable } = await import("./platform/serviceManager.js");
       if (!(await isServiceManagerAvailable(platform))) {
-        // Bug 原因：SSH 过去把 transport 类型等同于“必有 systemd --user/launchd”。
-        // 容器、最小系统和无 user bus 的非交互会话因此在安装完成后必然连接失败。
+        // Bug cause: SSH used to treat the transport type as "systemd --user/launchd is always present".
+        // Containers, minimal systems and non-interactive sessions without a user bus therefore always failed to connect after installation.
         startupMode = "fallback";
       }
     }
@@ -315,12 +315,12 @@ async function runServe(
       startupMode === "service" && (await hasLegacyServiceRegistration(layout));
     const existing = await readControlStatus(layout, 500);
     if (existing && (existing.state === "ready" || existing.state === "starting")) {
-      // Bug 原因：fallback 现在可能是 systemd 装载失败的正常结果。旧逻辑在服务管理器可用时停掉空闲
-      // fallback 再注册，重连时只会再次注册失败并重新拉起；有运行任务时还直接报错，连接被阻断。
-      // 存活的 daemon 一律复用，只有同 root 的旧 identity service 仍需迁移。
+      // Bug cause: fallback can now be the normal result of a systemd load failure. The old logic stopped an idle fallback
+      // before registering again when the service manager was available; reconnects then failed to register again and relaunched, and with running tasks it errored outright and blocked the connection.
+      // A live daemon is always reused; only an old identity service under the same root still needs migration.
       if (!legacyIdentityMigration) {
-        // Bug 原因：复用 starting 的 Supervisor 时曾立即以 exit 0 返回 port:null，Desktop 只认带端口的
-        // 成功结果，于是报 "did not report a valid ingress port"，daemon 随后照常 ready。
+        // Bug cause: reusing a starting Supervisor used to return exit 0 with port:null immediately; the Desktop only accepts a success result that carries a port,
+        // so it reported "did not report a valid ingress port" while the daemon went ready normally right afterwards.
         const reused = existing.state === "ready" ? existing : await waitForControlReady(layout);
         if (json) stdout(io, reused);
         else
@@ -332,13 +332,13 @@ async function runServe(
           `Cannot replace legacy service daemon while ${existing.runningTaskCount} task(s) are running; stop the server first`,
         );
       }
-      // 旧 identity 的 daemon 会持有 data-root lock，直接注册并启动新 identity 只能
-      // 拉起一个立即锁冲突的 Supervisor。空闲时先收口旧 daemon，再注册新 identity。
+      // An old-identity daemon holds the data-root lock, so registering and starting a new identity directly only
+      // launches a Supervisor that immediately conflicts on the lock. When idle, shut the old daemon down first, then register the new identity.
       await stopSupervisorAndWait(layout, "legacy service migration");
     } else if (existing?.state === "stop-failed" && existing.pid === null) {
-      // Bug 原因：stop-failed 的 Supervisor 观察到迟到的 Core 终态后仍持有锁和 control socket，
-      // 直接启动只会让新 Supervisor 锁冲突，设备在手工 stop 前无法恢复。已无存活 Core 时由
-      // 原 owner 按 stop 契约收口；pid 仍存在则不发 stop，继续由锁 fail-closed。
+      // Bug cause: a stop-failed Supervisor still holds the lock and control socket after observing a late Core terminal state;
+      // starting directly only makes the new Supervisor conflict on the lock, and the device cannot recover before a manual stop. When no live Core remains,
+      // the original owner closes out per the stop contract; if the pid still exists, no stop is sent and the lock keeps failing closed.
       await stopSupervisorAndWait(layout, "stop-failed restart");
     }
     // 没有复用、也没有被停止的现有 Supervisor（如 crash-loop-stopped）仍在运行并持有锁；
@@ -377,11 +377,11 @@ async function runServe(
         serviceStarted = true;
         registeredServiceDescriptor = descriptor;
       } catch (error) {
-        // Bug 原因：能力探测只证明 user manager 的 bus 能连上。enable 由 manager 用它自己的组列表和
-        // 挂载视图读取 unit；manager 启动后才加入的组、manager 的私有 /tmp 都让它读不到 server root，
-        // 旧规则把这次失败直接返回，SSH 每次重连都失败，而同一 root 的 detached fallback 能正常运行。
-        // 装载阶段失败时本次没有启动任何 unit，改用 fallback 并带回原因；启动阶段失败时 unit 已启用，
-        // 未标记阶段的错误（launchd / Task Scheduler）也不能确认现场，仍原样返回。
+        // Bug cause: the capability probe only proves that the user manager's bus is reachable. enable is run by the manager, which reads the unit with its own group list and
+        // mount view; groups joined after the manager started, or the manager's private /tmp, can hide the server root from it. The old rule returned this failure directly,
+        // so every SSH reconnect failed even though a detached fallback on the same root would run fine. On a load-stage failure no unit has been started in this run, so
+        // fall back to detached mode and carry the reason; on a start-stage failure the unit is already enabled. Unmarked errors (launchd / Task Scheduler) also cannot
+        // confirm the stage, so they are still returned unchanged.
         if (!isServiceLoadFailure(error)) throw error;
         serviceFallbackReason = (error as Error).message.trim();
         if (!json)
@@ -389,8 +389,8 @@ async function runServe(
       }
     }
     if (!serviceStarted) {
-      // Bug 原因：archive bootstrap 协调更新时 import.meta.url 指向临时解压目录；handoff
-      // 后该目录会被清理。fallback 必须复用本次目标 release 的真实 argv 入口。
+      // Bug cause: when archive bootstrap coordinates an update, import.meta.url points at the temporary extraction directory, which is cleaned up after the
+      // handoff. The fallback must reuse the real argv entry of this update's target release.
       const supervisorEntry = process.argv[1] ?? fileURLToPath(import.meta.url);
       const child = fork(
         supervisorEntry,
@@ -406,11 +406,11 @@ async function runServe(
         },
       );
       child.unref();
-      // Supervisor 是独立 daemon，不需要保留 CLI↔Supervisor 的 IPC 通道；关闭该通道
-      // 才能让一次性的 `serve --daemon` CLI 在返回 ready 后真正退出。
+      // The Supervisor is an independent daemon and does not need to keep the CLI<->Supervisor IPC channel; closing it
+      // lets the one-shot `serve --daemon` CLI actually exit after returning ready.
       child.disconnect();
-      // 子 Supervisor 以 detached + stdio ignore 启动，锁冲突等启动失败时静默退出；
-      // 记录早退信息让等待循环立即报告真实原因。
+      // The child Supervisor starts detached with stdio ignored, so on a lock conflict or other startup failure it exits silently;
+      // recording the early-exit info lets the wait loop report the real cause immediately.
       const childExited = new Promise<void>((resolve) => {
         child.once("exit", (code, signal) => {
           childEarlyExit = { code, signal };
@@ -418,7 +418,7 @@ async function runServe(
         });
       });
       reapForkedSupervisor = async () => {
-        // 已 unref 的 child 不再撑住事件循环；不重新 ref 的话，CLI 会在 exit 到达前无输出地退出。
+        // An unref'd child no longer keeps the event loop alive; without ref() again the CLI would exit silently before the exit event arrives.
         child.ref();
         child.kill("SIGKILL");
         await childExited;
@@ -457,14 +457,14 @@ async function runServe(
         readStartupFailureFacts,
       );
     } catch (error) {
-      // Bug 原因：CLI 放弃等待后，冷启动过慢的 fallback Supervisor 仍会取锁并 ready，调用方拿到的
-      // 失败与远端事实相反，update 回滚的 stop 还可能因它尚未监听 control 而够不着、随后争锁。
-      // fallback Supervisor 由本 CLI fork，CLI 是唯一 owner：先强杀并等到 exit 再报失败
-      // （Core 经 IPC 断连自行收口，残留锁按 stale 由下一任接管）。OS service 由服务管理器持有，不越权停止。
+      // Bug cause: after the CLI gave up waiting, a slow cold-started fallback Supervisor still took the lock and became ready; the caller got a failure
+      // that contradicted the remote facts, and an update rollback's stop could fail to reach it (it had not yet listened on control) and then raced for the lock.
+      // The fallback Supervisor is forked by this CLI, which is its only owner: force-kill it and wait for exit before reporting failure
+      // (Core disconnects over IPC and closes itself out; a leftover lock is taken over by the next owner as stale). The OS service is held by the service manager and is not stopped here.
       await reapForkedSupervisor?.();
       throw error;
     }
-    // 回退原因只属于本次启动结果，不写入 status.json。
+    // The fallback reason belongs only to this startup result and is not written into status.json.
     if (json) stdout(io, serviceFallbackReason ? { ...started, serviceFallbackReason } : started);
     else stdout(io, `ZCode Server ${started.state} at ${started.host ?? ""}:${started.port ?? ""}`);
     process.stdin.pause();
@@ -531,10 +531,10 @@ async function runServe(
       foregroundStopped?.();
       if (supervisorProcess) process.disconnect?.();
     },
-    // 失去 server root 后 control server 仍在监听，不能靠 return 结束进程；关闭它又会按路径删掉新 owner 的 socket。
-    // 锁文件不存在属于异常退出：OS service 按 Restart=on-failure / KeepAlive 重新拉起真正的 owner。
-    // Bug 原因：锁已被其他 owner 接管时也以 1 退出。共享 home 的两台主机都把对方活着的锁判为 stale，
-    // 两边的服务管理器轮流重启、互相接管，每轮都停掉 Core。新 owner 已在运行，以 0 退出，服务管理器不再重启。
+    // After losing the server root, the control server still listens, so the process cannot end by returning; closing it would delete the new owner's socket by path.
+    // A missing lock file is an abnormal exit: the OS service restarts the real owner per Restart=on-failure / KeepAlive.
+    // Bug cause: exiting with 1 also happened when the lock had been taken over by another owner. Two hosts sharing one home each judged the other's live lock as stale,
+    // and their service managers restarted in turn, taking over from each other and stopping the Core every round. The new owner is already running, so exit 0 and the service manager does not restart.
     onServerRootLost: (loss) => process.exit(loss === "missing" ? 1 : 0),
   });
   await supervisor.start().catch(recordStartupFailure);
@@ -542,10 +542,10 @@ async function runServe(
   try {
     status = await waitForSupervisorReady(supervisor);
   } catch (error) {
-    // Core 进入 crash-loop 时不能把错误直接抛给 CLI 顶层返回：control
-    // socket 仍持有事件循环导致前台进程假死；用户 Ctrl+C（此时信号 handler 尚未注册，
-    // 走默认强杀）后锁文件与 socket 残留，后续 serve 永远报 "already running"。
-    // 启动失败必须先停 Supervisor 收口锁与 socket，再上抛错误。
+    // When Core enters crash-loop, the error must not be thrown straight to the CLI top-level handler: the control
+    // socket still holds the event loop, leaving the foreground process hung. If the user presses Ctrl+C (the signal handler is not yet registered at this point,
+    // so the default force-kill runs), the lock file and socket remain and later serve commands report "already running" forever.
+    // On startup failure, stop the Supervisor first to close out the lock and socket, then rethrow the error.
     await supervisor.stop("startup-failed").catch(() => undefined);
     throw error;
   }
@@ -564,10 +564,10 @@ async function runServe(
   return 0;
 }
 
-// apply-update 服务端最坏路径包含旧 Core 停止、新 Core ready 等待、新 Core 回滚停止、
-// 旧 Core ready 等待以及旧 Core ready 超时后的再次停止，即三次停止预算加两次 ready 预算，
-// 另需为 current/pending 文件操作和 IPC 调度留出余量。客户端超时必须覆盖完整回滚路径，
-// 否则 CLI 会在 update 仍在后台执行时误报超时（R2-CLI-08）。
+// The worst-case path of apply-update on the server includes: stopping the old Core, waiting for the new Core to become ready, stopping the new Core on rollback,
+// waiting for the old Core to become ready, and stopping again after the old Core's ready timeout: three stop budgets plus two ready budgets,
+// plus headroom for current/pending file operations and IPC scheduling. The client timeout must cover the complete rollback path,
+// otherwise the CLI reports a timeout while the update is still running in the background (R2-CLI-08).
 export const APPLY_UPDATE_TIMEOUT_MS =
   3 * (CORE_STOP_GRACE_TIMEOUT_MS + CORE_KILL_TIMEOUT_MS) + 2 * CORE_READY_TIMEOUT_MS + 30_000;
 
@@ -602,7 +602,7 @@ async function runControl(
       const persisted = await readPersistedStatusDetailed(layout);
       result = persisted.status ?? createStoppedServerStatus(ZCODE_VERSION);
     } else if (command === "stop") {
-      // 快照缺失表示 daemon 从未写出过状态，按已停止输出。
+      // A missing snapshot means the daemon never wrote its status; report it as stopped.
       result =
         (await readStatusForStopWithoutControl(layout, error)) ??
         createStoppedServerStatus(ZCODE_VERSION);
@@ -616,8 +616,8 @@ async function runControl(
 }
 
 /**
- * `stop --wait`：data-root 锁释放且 status 为比基线新的 stopped 后才输出最终 ServerStatus（R2 §8.1）。
- * daemon 未运行（锁缺失或 stale）时立即成功；stop-failed 与 control 超时以公开错误码失败。
+ * `stop --wait`: outputs the final ServerStatus only after the data-root lock is released and the status is a stopped newer than the baseline (R2 §8.1).
+ * When the daemon is not running (lock missing or stale), succeeds immediately; stop-failed and control timeouts fail with public error codes.
  */
 async function runStopAndWait(
   io: CliIO,
@@ -626,7 +626,7 @@ async function runStopAndWait(
   await stopSupervisorAndWait(layout, "stop");
   const persisted = await readPersistedStatusDetailed(layout);
   const status = persisted.status;
-  // Supervisor 已死时快照可能仍停在死前的 ready；输出只表达“已停止”这一最终事实。
+  // After the Supervisor has died, the snapshot may still show the ready state from before its death; the output only states the final fact "stopped".
   stdout(
     io,
     isStoppedServerStatus(status)
@@ -639,13 +639,13 @@ async function runStopAndWait(
 }
 
 /**
- * 整棵进程树重启（R2 §8.1），由发起命令的 CLI 协调，不在持锁的 Supervisor 内自举。
+ * Full process-tree restart (R2 §8.1), coordinated by the CLI that issued the command rather than self-bootstrapped inside the lock-holding Supervisor.
+ * Bug cause: the old `restart` only swapped the Core inside the Supervisor through control, so the Supervisor and its crash budget stayed unchanged;
+ * when the daemon was not running, or the Supervisor was dead but its socket remained, it errored outright, and `crash-loop-stopped` could not recover itself.
+ * Now it first drains the existing Supervisor with the unified stop wait (a missing or stale lock counts as not running and skips the stop; a new
+ * `stop-failed` fails with a public code and starts no new instance), then starts it with `serve --daemon` and waits for ready. This process is run from the
+ * current release by the stable launcher, and the startup mode follows the same environment decision (OS service / detached fallback).
  *
- * Bug 原因：旧 `restart` 只经 control 让 Supervisor 在进程内换 Core，Supervisor 与崩溃预算不变；
- * daemon 未运行或 Supervisor 已死但残留 socket 时直接报错，`crash-loop-stopped` 也无法自救。
- * 现在先用统一停止等待收口现有 Supervisor（锁缺失或 stale 即视为未运行，跳过停止；新的
- * `stop-failed` 以公开码失败且不启动新实例），再按 `serve --daemon` 启动并等 ready。本进程由
- * stable launcher 从 current release 执行，启动方式沿用同一环境判定（OS service / detached fallback）。
  */
 async function runRestart(
   io: CliIO,
@@ -667,8 +667,8 @@ async function runUninstall(
   if (first !== "DELETE") throw new Error("Uninstall cancelled");
   const second = await (io.confirm?.("Type DELETE again to confirm: ") ?? Promise.resolve(""));
   if (second !== "DELETE") throw new Error("Uninstall cancelled");
-  // 不能把同一个 --server-root 同时作为 allowlist 根和删除目标：包含关系
-  // 恒成立，任何绝对目录都能被卸载流程递归删除。停止服务前必须先验证安装归属。
+  // The same --server-root must not be used both as the allowlist root and as the deletion target: containment
+  // always holds, so any absolute directory could be recursively deleted by the uninstall flow. Install ownership must be verified before the service is stopped.
   const ownership = await validateServerInstallOwnership(layout);
   try {
     await runControl("confirm-uninstall", io, json, { confirmation: "DELETE" }, layout);
@@ -701,8 +701,8 @@ async function finishUninstall(
 ): Promise<number> {
   await unregisterInstalledService(layout);
   const uninstallLock = await acquireUninstallLock(layout);
-  // 根因：删除 install.json 会在数据仍保留时生成新设备身份，App 因此归档原连接并拆出新设备。
-  // 正式卸载只移除运行资产；身份随用户数据保留，卸载状态仍由 uninstalled.json 保护。
+  // Root cause: deleting install.json creates a new device identity while the data is still retained, so the App archives the original connection and splits off a new device.
+  // Formal uninstall removes only runtime assets; the identity is kept with user data, and the uninstall state stays protected by uninstalled.json.
   const uninstallEntries = [
     "releases",
     "run",
@@ -738,9 +738,9 @@ async function finishUninstall(
     const preservedPaths = (await readdir(ownership.canonicalServerRoot))
       .filter((entry) => entry !== "run")
       .sort();
-    // server root 允许用户显式指定，不能递归删除未知内容。卸载只清理上面的
-    // ZCode allowlist，并把保留项写入结果供用户审计。先落盘 marker，再释放 lock，
-    // 让并发 Supervisor 在删除 run 目录的最后窗口也会 fail-closed。
+    // A server root the user explicitly specified must not be recursively deleted with unknown contents. Uninstall cleans up only the ZCode allowlist above,
+    // and writes the retained items into the result for the user to audit. The marker is written to disk first, then the lock is released,
+    // so a concurrent Supervisor also fails closed in the final window while the run directory is being deleted.
     await writeFile(
       layout.uninstalledFile,
       `${JSON.stringify({ uninstalled: true, uninstalledAt: Date.now(), version: ZCODE_VERSION, preservedPaths }, null, 2)}\n`,
@@ -757,16 +757,16 @@ async function finishUninstall(
   }
 }
 
-// Bug 原因：Core 启动失败时 Supervisor 已把原因写进 status，CLI 等待失败却只报
-// "Timed out waiting for Server ready"，3.16.2 远端超时工单因此查不到 Core 为什么起不来。
-// 失败时追加本次启动写过的 state 与 lastExitReason；启动前的旧快照不能冒充本次原因。
+// Bug cause: when Core startup failed, the Supervisor had already written the reason into status, but the CLI wait failure only reported
+// "Timed out waiting for Server ready", so the 3.16.2 remote-timeout ticket could not tell why Core never came up.
+// On failure, append the state and lastExitReason written during this startup; a stale pre-startup snapshot must not pass as this startup's cause.
 function describeStartupStatus(status: ServerStatus | null, minUpdatedAt: number): string {
   if (!status || status.updatedAt <= minUpdatedAt) return "";
   return ` (state=${status.state}${status.lastExitReason ? `, last exit: ${status.lastExitReason}` : ""})`;
 }
 
-// 追加的 Core 原因可能含 permission denied、ECONNREFUSED、timeout 等文本；Desktop 按文本猜类别时
-// 会因此改换 UI 标题。按原首句的类别显式带码（与追加详情前 Desktop 的判定一致），详情只用于展示。
+// The appended Core reason may contain text such as permission denied, ECONNREFUSED or timeout; when the Desktop guesses the category from that text,
+// the UI title would change because of it. The category of the original first sentence is carried explicitly as a code (consistent with the Desktop's judgment before the detail was appended); the detail is for display only.
 function startupWaitError(
   message: string,
   code: "remote-connection-timeout" | "remote-connection-unknown",
@@ -778,7 +778,7 @@ async function waitForPersistedStatus(
   layout: ReturnType<typeof resolveServerLayout>,
   expectedState: "ready" | "stopped",
   minUpdatedAt = 0,
-  /** 返回值非空表示等待对象已失败，值为错误首句；状态详情由本函数追加。 */
+  /** A non-empty return value means the awaited operation has failed; the value is the first sentence of the error, and the status detail is appended by this function. */
   readEarlyFailure?: () => string | undefined,
   expectedServiceRegistered?: boolean,
   /** 本次启动没有写过状态时，失败详情改用这些事实（R2 §7.1）；只在失败时调用。 */
@@ -802,7 +802,7 @@ async function waitForPersistedStatus(
     lastStatus = status ?? lastStatus;
     const earlyFailure = readEarlyFailure?.();
     if (earlyFailure) {
-      // Supervisor 退出前写下的最终状态可能晚于本轮读取，报告前再读一次。
+      // The final status the Supervisor wrote before exiting may land after this round's read, so read it again before reporting.
       const detail =
         describeStartupStatus((await readPersistedStatus(layout)) ?? lastStatus, minUpdatedAt) ||
         (await describeFailureFacts());
@@ -820,8 +820,8 @@ async function waitForPersistedStatus(
   );
 }
 
-// Supervisor 写出第一份状态前失败时的诊断记录（R2 §7.1）。失败的实例不持有锁，不能写 status.json；
-// 记录只供发起 serve --daemon 的 CLI 带进错误详情，任何状态判断都不读它，写入失败不改变原错误。
+// Diagnostic record for a failure before the Supervisor writes its first status (R2 §7.1). A failed instance does not hold the lock and must not write status.json.
+// The record is only for the CLI that started serve --daemon to include in error details; no status decision reads it, and a write failure does not change the original error.
 async function recordSupervisorStartupFailure(
   layout: ReturnType<typeof resolveServerLayout>,
   error: unknown,
@@ -841,7 +841,7 @@ async function recordSupervisorStartupFailure(
   }
 }
 
-/** 读取 at 不早于 since 的失败记录；本次启动之前留下的记录不能冒充本次原因。 */
+/** Read a failure record whose "at" is not earlier than since; a record left before this start cannot pass as this start's cause. */
 async function readSupervisorStartupFailure(
   layout: ReturnType<typeof resolveServerLayout>,
   since: number,
@@ -860,8 +860,8 @@ async function readSupervisorStartupFailure(
   }
 }
 
-// 复用的 Supervisor 已在运行，control 是它的实时状态；status.json 可能是旧 Supervisor 留下的
-// ready 快照（端口已失效），不能作为复用时的就绪依据。
+// The reused Supervisor is already running and control is its live state; status.json may be a ready snapshot left by an old Supervisor
+// (its port is no longer valid), and cannot serve as the readiness basis when reusing.
 async function waitForControlReady(
   layout: ReturnType<typeof resolveServerLayout>,
 ): Promise<ServerStatus> {
@@ -873,7 +873,7 @@ async function waitForControlReady(
     lastStatus = status ?? lastStatus;
     await new Promise<void>((resolve) => setTimeout(resolve, 100));
   }
-  // 复用的是正在运行的 Supervisor，control 返回的就是它当前的状态，不需要按启动基线过滤。
+  // The reused object is the running Supervisor and control returns its current state, so no startup-baseline filtering is needed.
   throw startupWaitError(
     `Timed out waiting for Server ready${describeStartupStatus(lastStatus, 0)}`,
     "remote-connection-timeout",

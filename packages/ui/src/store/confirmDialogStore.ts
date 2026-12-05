@@ -5,16 +5,20 @@ export interface ConfirmDialogRequest {
   title: string;
   testId?: string;
   description?: string;
-  /** 已由调用方脱敏的只读代码，与说明分区展示。 */
+  /** Read-only code already redacted by the caller, shown in its own section beside the
+   *   description. */
   codeBlock?: { code: string; language: string };
   /**
-   * 说明可能很长（如停止远端服务前的运行中任务清单）：说明区限高滚动、长路径换行，标题与按钮保持可见。
-   * 只对默认确认框生效，未声明的调用方不受影响。
+   * The description can be long (e.g. the running-task list before stopping a remote service):
+   * the description area scrolls within a height cap and wraps long paths, keeping the title
+   * and buttons visible. Applies only to the default confirm dialog; callers that do not
+   * declare it are unaffected.
    */
   scrollableDescription?: boolean;
-  /** E2E/可访问性使用的稳定业务语义，不依赖本地化标题文本。 */
+  /** Stable business semantics for E2E/accessibility; independent of localized title text. */
   intent?: string;
-  /** 特定业务弹框的稳定视觉规范；默认确认框不受影响。 */
+  /** Stable visual spec for specific business dialogs; the default confirm dialog is
+   *   unaffected. */
   presentation?:
     | "automation-confirmation"
     | "source-server-boundary"
@@ -34,7 +38,8 @@ export interface ConfirmDialogRequest {
   cancelLabel?: string;
   confirmVariant?: "default" | "destructive";
   showCloseButton?: boolean;
-  /** 需要用户显式确认的告知弹窗：隐藏取消，并忽略遮罩/Escape 关闭。 */
+  /** Notice dialog requiring explicit user confirmation: hides cancel and ignores mask/Escape
+   *   dismissal. */
   requiredAcknowledgement?: boolean;
   showKeyboardHints?: boolean;
   compact?: boolean;
@@ -83,7 +88,7 @@ export const useConfirmDialogStore = create<ConfirmDialogState>((set, get) => ({
           resolve(choice);
         },
       };
-      // 目标失效只能关闭自己的请求，不能结算后来打开的其他确认框。
+      // A stale target may only close its own request; it must not settle a different confirmation opened later.
       const abort = () => {
         if (get().pendingRequest?.resolve === pendingRequest.resolve) get().settleChoice("dismiss");
       };

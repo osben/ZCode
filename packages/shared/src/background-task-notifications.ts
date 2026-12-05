@@ -21,12 +21,13 @@ export interface ZCodeParsedBackgroundTaskNotification {
 }
 
 /**
- * 一条消息可能是多条通知合并而成；按 `<task-notification>` 块逐条解析，每块只读块内的标签。
- * 修复原因：在整段文本里取第一个匹配会跨块读取——失败任务没有 `<result>` 时读到下一条通知的
- * `<result>`，被当成失败原因；后面的任务也得不到终态。
- * `originMeta` 是通知所在轮的 originMeta（未校验）。后台 Agent 的终态与失败原文以其中的
- * `subagentResult` 为准，通知正文不带 <error>；它只描述单条通知，所以只在只有一个块时使用。
- * 旧会话和合并轮没有它，读块内的 <status> / <error>。不解析 summary 文本：产品数据不依赖模型可见文案。
+ * One message may merge several notifications; parse each `<task-notification>` block and read only tags inside that block.
+ * Root cause: taking the first match over the whole text read across blocks — a failed task without `<result>` picked up the next
+ * notification's `<result>` as its failure reason, and later tasks never got a terminal state.
+ * `originMeta` is the originMeta of the turn the notification sits in (unvalidated). The background Agent's terminal state and
+ * raw failure text come from its `subagentResult`; the notification body carries no <error>. It describes a single
+ * notification only, so it is used only when there is exactly one block.
+ * Legacy sessions and merged turns lack it; they read in-block <status> / <error>. The summary text is not parsed: product data must not depend on model-visible wording.
  */
 export function parseZCodeBackgroundTaskNotifications(
   text: string | undefined,
@@ -97,8 +98,8 @@ export function collectZCodeBackgroundTaskNotificationsByToolUseId(
 }
 
 /**
- * 失败通知在 App 上展示的原因：优先用结构化结果或 <error> 原文；合并轮两者都没有时，
- * 用这条通知自己的 result / summary 整句（与 V4 投影相同），不从 summary 里截取原因。
+ * Failure reason shown in the App: prefer the structured result or the raw <error> text; when a merged turn has neither,
+ * use this notification's own full result / summary sentence (same as the V4 projection), without extracting a reason from the summary.
  */
 export function zcodeBackgroundTaskNotificationFailureText(
   notification: ZCodeBackgroundTaskNotificationInfo,
@@ -115,7 +116,7 @@ export function zcodeBackgroundTaskNotificationToolUpdateStatus(
   if (status === "failed" || status === "lost") {
     return "failed";
   }
-  // task-notification 的 killed/stopped 都表示被停止，不能折成 completed。
+  // Both killed and stopped in task-notification mean the task was stopped; do not map either to completed.
   if (status === "stopped" || status === "killed") {
     return "stopped";
   }

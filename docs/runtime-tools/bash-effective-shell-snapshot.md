@@ -1,130 +1,114 @@
 # Bash Effective Shell Snapshot
 
-## 背景
+## Background
 
-Bash tool 的 shell 选择会同时影响三类行为：
+The Bash tool's shell selection affects three kinds of behavior:
 
-- Bash 命令实际由哪个 shell 执行。
-- provider-visible 的 `# Environment` 里展示哪个 Shell。
-- Explore 子任务继承到的执行环境和 prompt 环境。
+- Which shell actually runs Bash commands.
+- Which Shell the provider-visible `# Environment` shows.
+- The execution environment and prompt environment inherited by Explore subtasks.
 
-过去这些信息分别从环境变量、执行 adapter、settings/runtime config 中读取，容易出现“模型看到的 shell”和“Bash 实际执行的 shell”不一致。这个文档定义统一后的运行时契约。
+These used to be read separately from environment variables, the execution adapter and settings/runtime
+config, so "the shell the model sees" and "the shell Bash actually runs" could differ. This document defines
+the unified runtime contract.
 
-## 核心契约
+## Core contract
 
-运行时维护一个 runtime 级别的 `ExecutionShellSelection`（`config.bashShellSelection`），它是 Bash tool 的有效 shell。selection 不落库：新 session 和 cold resume 都读取用户当前的 shell 设置，和其他环境字段一样，变化通过 environment 公告告诉模型。
+The runtime keeps a runtime-level `ExecutionShellSelection` (`config.bashShellSelection`), the Bash tool's effective shell. The selection is not persisted: new sessions and cold resume both read the user's current shell setting, and like other environment fields a change is announced to the model through the environment notice.
 
-- 普通 session 创建和 deferred draft 预热都不解析用户配置的 shell selection。
-- `apps/zcode-cli/packages/core/src/runtime/methods/session-shell-environment.ts` 是 session shell environment 的唯一 owner，负责初始化、读取和首发前的 EnvInfo patch。
-- 新 session 第一次接受输入前，统一用户执行边界通过 `session/requestRuntimePreferences` 的 `user-execution` scope 向所属 Host 读取一次当前 shell 候选值，再由 `initializeSessionShellEnvironmentIfNeeded()` 初始化。该请求最多等待 15 秒；超时按协议错误阻断首次用户执行，不重试或静默回退到其他 shell。
-- cold resume 与新 session 相同：resume 入口在恢复历史前用同一个读取初始化 selection，不使用 session 创建时的 shell。
-- Bash tool 执行、`# Environment` 公告的 `Shell` 字段（`display.name`）、Explore 子任务的 prompt 环境和 child runtime 都使用同一个 selection。
-- runtime 存活期间不热更新：用户在同一 runtime 内切换 shell 设置，当前 session 继续用已初始化的 selection；新 session 立即使用新值，已有 session 在下一次 cold resume 时使用新值。
-- deferred draft session 只是新会话的隐藏预热态，不是用户已经开始的稳定会话。预热创建时不读取用户配置的 shell selection。
-- legacy `session/send`、V4 `sendText`、create/resume/subscribe 都不携带 shell 候选值；Host 读取只发生在 Agent 的统一用户执行边界和 resume 入口，不能让 desktop/mobile 或各 command 入口分别维护分支。
-- app 层的普通 prompt、goal external activity、expert workflow 和 script workflow 共用同一个用户执行边界。任何会启动模型 turn 或 workflow child agent 的入口，都必须先调用这个边界初始化 shell，再启动 turn 或创建子 runtime。
-- Protocol 的 `session/create` / `session/resume` 不接受 shell 候选值，避免调用方误以为可以在创建或恢复阶段覆盖 session shell。
-- 旧版本写入的 `runtime/bash_shell_selection` session entry 不再读取，也不迁移。
+- Ordinary session creation and deferred-draft warm-up do not resolve the user-configured shell selection.
+- `apps/zcode-cli/packages/core/src/runtime/methods/session-shell-environment.ts` is the sole owner of the session shell environment, responsible for initialization, reading and the EnvInfo patch before the first send.
+- Before a new session first accepts input, the unified user-execution boundary reads the current shell candidate once from the owning Host through the `user-execution` scope of `session/requestRuntimePreferences`, and `initializeSessionShellEnvironmentIfNeeded()` then initializes. The request waits at most 15 seconds; on timeout the first user execution is blocked with a protocol error, with no retry and no silent fallback to another shell.
+- Cold resume works like a new session: the resume entry initializes the selection with the same read before restoring history, and does not use the shell of the session's creation.
+- Bash tool execution, the `Shell` field (`display.name`) of the `# Environment` notice, the Explore subtask's prompt environment and the child runtime all use the same selection.
+- No hot update while the runtime is alive: if the user switches the shell setting inside one runtime, the current session keeps the already initialized selection; new sessions use the new value at once, and existing sessions use it at their next cold resume.
+- A deferred draft session is only a hidden warm-up state of a new conversation, not a stable session the user has started. Warm-up creation does not read the user-configured shell selection.
+- legacy `session/send`, V4 `sendText`, create/resume/subscribe carry no shell candidate; the Host read happens only at the Agent's unified user-execution boundary and the resume entry, so desktop/mobile or individual command entries cannot each maintain a branch.
+- The app layer's ordinary prompt, goal external activity, expert workflow and script workflow share the same user-execution boundary. Any entry that starts a model turn or a workflow child agent must call this boundary first to initialize the shell, before starting the turn or creating the child runtime.
+- The Protocol's `session/create` / `session/resume` accept no shell candidate, so callers do not mistake them as a way to override the session shell at creation or resume.
+- A `runtime/bash_shell_selection` session entry written by an older version is no longer read and is not migrated.
 
-## Bash Runtime `.sh` Snapshots
+## Bash Runtime `.sh` snapshots
 
-Bash tool 运行时有三种名字相近但职责不同的 snapshot：
+The Bash tool runtime has three similarly named snapshots with different responsibilities:
 
 1. session shell selection
-   - 由 `apps/zcode-cli/packages/core/src/runtime/methods/session-shell-environment.ts` 管理。
-   - 决定当前 runtime 的有效 shell、provider-visible `# Environment` Shell 字段、Explore 继承的 shell display。
-   - runtime 存活期间不会因为 settings 切换而热更新；它不是 `.sh` 文件，也不落库。
+   - Managed by `apps/zcode-cli/packages/core/src/runtime/methods/session-shell-environment.ts`.
+   - Decides the current runtime's effective shell, the provider-visible `# Environment` Shell field and the shell display Explore inherits.
+   - Not hot-updated by settings switches while the runtime is alive; it is not an `.sh` file and is not persisted.
 
 2. shell init snapshot
-   - 由 `apps/zcode-cli/packages/adapters/src/exec/shell-init-snapshot.ts` 管理。
-   - POSIX/Git Bash 下，adapter 首次用 login shell 执行 snapshot creation script，source 用户 rc 文件，并把 functions、aliases、shell options、PATH 写入 ZCode storage 下的 `shell-snapshots/snapshot-${shell}-${timestamp}-${random}.sh`。
-   - functions/options/aliases 的导出策略：只在用户 rc 存在时导出，过滤单下划线补全函数，options/aliases 输出最多 1000 行，并在 Git Bash/MSYS/Cygwin 下过滤 `winpty` aliases。
-   - snapshot creation script 使用 adapter 侧 host path 写文件；Git Bash path 转换只发生在后续真实命令 source snapshot 时。
-   - 创建成功后，后续 Bash tool command 会先 source 这个 snapshot，再用非 login shell 执行真实命令，即 spawn args 从 `-c -l <command>` 变为 `-c <command>`。
-   - 创建失败时降级为原行为，继续使用 `-c -l <command>`。
-   - hot resume 如果仍复用同一个 adapter/manager，可以继续复用当前进程内 ready snapshot。
-   - cold resume 不恢复 snapshot 文件 path；初始化当前 shell selection 后，第一次 Bash toolcall 重新创建 shell init snapshot。
-   - cold resume 或新 adapter 不会扫描/复活旧 snapshot，也不会按 session/hash 复用同名文件；新进程会创建新的随机 snapshot 文件，旧残留只由 retention cleanup 处理。
-   - 每次真实 Bash command 执行前都会重新检查 cached snapshot 文件是否仍可访问；如果文件已丢失，本次回退为 login shell，不跳过 `-l`。
-   - 如果用户在 snapshot 创建期间取消命令或关闭 adapter，真实模型命令不会继续 spawn。
-   - 当前进程创建成功的 snapshot 会在 `NodeExecutionAdapter.close()` 时尝试 unlink；异常残留会由 retention cleanup 清理。
-   - retention cleanup 默认删除 `shell-snapshots/` 顶层 mtime 超过 30 天的 `.sh` 文件。
-   - CMD 和 legacy shell 不创建也不 source shell init snapshot。
+   - Managed by `apps/zcode-cli/packages/adapters/src/exec/shell-init-snapshot.ts`.
+   - On POSIX/Git Bash the adapter first runs a snapshot creation script with a login shell, sources the user's rc files, and writes functions, aliases, shell options and PATH into `shell-snapshots/snapshot-${shell}-${timestamp}-${random}.sh` under ZCode storage.
+   - Export policy for functions/options/aliases: exported only when the user rc exists, single-underscore completion functions filtered, options/aliases output capped at 1000 lines, and `winpty` aliases filtered under Git Bash/MSYS/Cygwin.
+   - The snapshot creation script writes the file using the adapter-side host path; Git Bash path conversion happens only when a later real command sources the snapshot.
+   - After successful creation, later Bash tool commands source this snapshot first and then run the real command with a non-login shell, i.e. the spawn args change from `-c -l <command>` to `-c <command>`.
+   - On creation failure it degrades to the original behavior and keeps `-c -l <command>`.
+   - Hot resume that still reuses the same adapter/manager can keep reusing the in-process ready snapshot.
+   - Cold resume does not restore the snapshot file path; after the current shell selection is initialized, the first Bash toolcall recreates the shell init snapshot.
+   - Cold resume or a new adapter does not scan/revive old snapshots and does not reuse same-named files by session/hash; a new process creates a new random snapshot file, and old leftovers are handled only by retention cleanup.
+   - Before every real Bash command the cached snapshot file is re-checked for accessibility; if the file is lost, this run falls back to a login shell and does not skip `-l`.
+   - If the user cancels the command or closes the adapter during snapshot creation, the real model command is not spawned.
+   - Snapshots created by the current process are unlinked on a best effort at `NodeExecutionAdapter.close()`; abnormal leftovers are cleaned by retention cleanup.
+   - Retention cleanup by default deletes top-level `.sh` files in `shell-snapshots/` with mtime older than 30 days.
+   - CMD and legacy shell neither create nor source a shell init snapshot.
 
 3. ZCode startup script snapshot
-   - 由 `apps/zcode-cli/packages/adapters/src/exec/bash-startup-script.ts` 根据 execution request 的 `bashPrelude` 生成并物化；不再有 core 侧 `bash-startup.ts` descriptor。
-   - 这个脚本是 ZCode 内部执行基础设施，不是 provider-visible prompt content，也不改变 tool schema。
-   - `rg` fallback 始终保留；`find` / `grep` 是否映射到 `bfs` / `ugrep`，由根 Session runtime 物化时固定的增强搜索启动偏好决定，默认启用。
+   - Generated and materialized by `apps/zcode-cli/packages/adapters/src/exec/bash-startup-script.ts` from the execution request's `bashPrelude`; the core-side `bash-startup.ts` descriptor no longer exists.
+   - This script is ZCode internal execution infrastructure, not provider-visible prompt content, and does not change the tool schema.
+   - The `rg` fallback is always kept; whether `find` / `grep` map to `bfs` / `ugrep` is decided by the enhanced-search startup preference fixed when the root Session runtime materializes, enabled by default.
 
-执行顺序是：先 source shell init snapshot，再 source ZCode startup script，最后执行模型命令和 cwd capture trailer。snapshot 文件 path 不作为 session state 持久化；cold resume 后由 adapter 基于当前 shell selection lazy 创建新的随机 snapshot。旧文件不能直接作为 ready snapshot 被恢复。
+Execution order: source the shell init snapshot first, then the ZCode startup script, and finally run the model command and the cwd capture trailer. The snapshot file path is not persisted as session state; after cold resume the adapter lazily creates a new random snapshot based on the current shell selection. An old file cannot be restored directly as a ready snapshot.
 
-## Selection 结构
+## Selection structure
 
-`ExecutionShellSelection` 是跨 contracts、adapters、core、bootstrap 的唯一 shell selection 数据结构。
+`ExecutionShellSelection` is the only shell selection data structure across contracts, adapters, core and bootstrap.
 
-- `dialect`：执行包装语义，当前为 `posix`、`git-bash`、`cmd` 或 `legacy-shell`。`legacy-shell` 只在 POSIX 找不到 bash/zsh 时产出（`/bin/sh`）。
-- `source`：selection 来源，当前为 `auto-detected`、`user-config` 或 `legacy-fallback`。
-- `path`：已解析出的可执行路径。legacy fallback 可以没有路径。
-- `display.name`：provider-visible 的稳定名称，例如 `zsh`、`bash`、`Git Bash`、`cmd.exe`、`system shell`。这里禁止展示绝对路径。`dialect=cmd` 一律写 `cmd.exe`（`WINDOWS_CMD_SHELL_DISPLAY_NAME`），手选 CMD 与 Windows 回落同一写法。
-- `id` / `label`：设置项或诊断展示用元数据，不作为 provider-visible contract。
+- `dialect`: execution wrapping semantics, currently `posix`, `git-bash`, `cmd` or `legacy-shell`. `legacy-shell` is produced only when POSIX finds neither bash nor zsh (`/bin/sh`).
+- `source`: where the selection came from, currently `auto-detected`, `user-config` or `legacy-fallback`.
+- `path`: the resolved executable path. A legacy fallback may have no path.
+- `display.name`: the provider-visible stable name, such as `zsh`, `bash`, `Git Bash`, `cmd.exe`, `system shell`. Absolute paths must not be shown here. `dialect=cmd` is always written as `cmd.exe` (`WINDOWS_CMD_SHELL_DISPLAY_NAME`); a hand-picked CMD and the Windows fallback use the same wording.
+- `id` / `label`: metadata for settings items or diagnostics display, not a provider-visible contract.
 
-Runtime config 只以 `bashShellSelection` 作为 source of truth。底层 execution adapter 的 command 仍使用既有 `shellOverride` 字段承载这个 selection，但 runtime / tool context 不再维护第二份 `bashShellOverride` 状态。
+Runtime config uses only `bashShellSelection` as the source of truth. The underlying execution adapter's
+command still carries this selection in the existing `shellOverride` field, but the runtime / tool context no
+longer keeps a second `bashShellOverride` state.
 
-## 解析规则
+## Resolution rules
 
 macOS / Linux:
 
-- 优先解析可用的 `zsh` / `bash`。
-- 如果 `$SHELL` 本身是可执行的 `zsh` 或 `bash`，可以直接使用。
-- 如果用户使用 `fish` 等非 Bash-compatible shell，不把 `fish` 作为 Bash tool shell；继续从 `PATH` 和固定路径中找 `zsh` / `bash`。
-- 找不到 `zsh` / `bash` 时，返回 `legacy-fallback`，保留旧的 generic shell fallback 行为。
+- Prefer an available `zsh` / `bash`.
+- If `$SHELL` itself is an executable `zsh` or `bash`, it can be used directly.
+- If the user uses a non-Bash-compatible shell such as `fish`, `fish` is not taken as the Bash tool shell; keep searching `PATH` and fixed paths for `zsh` / `bash`.
+- When no `zsh` / `bash` is found, return `legacy-fallback`, keeping the old generic shell fallback behavior.
 
 Windows:
 
-- 用户显式选择 Git Bash 时，优先使用该 selection。
-- 用户显式选择 CMD 时，优先使用 CMD。
-- 自动模式下优先解析 Git Bash。
-- Git Bash 发现由 `@zcode/shared/node` 的 Node-only 发现器提供；设置候选枚举与 CLI 复用同一规则，不修改设置字段、selection 传递、缓存或执行策略。
-- 保留原固定目录优先，其次按 PATH 顺序检查所有 Git 候选。PATH 条目去掉首尾引号并跳过空项；一个 Git 没有配套 Bash 时继续下一个，不把首个 Git 的代理目录当成唯一安装目录。
-- 原规则未找到时，依次补充系统 Program Files 目录、`GIT_INSTALL_ROOT`、Git for Windows 注册表 `InstallPath`（HKCU/HKLM，32/64 位视图）、Scoop 用户/全局根与配置、PATH `shims` 根线索，以及 Chocolatey PortableGit 工具根。新增安装根须有配套 `bin\\bash.exe`、`cmd\\git.exe`、`git-bash.exe`；只读取固定候选，不执行程序探测。
-- 文件和安装记录读取为异步 IO。缺失、无效或不可读的安装线索继续其他来源；注册表仅查询明确安装键，有限执行时限、不重试。候选去重并保持确定顺序；非 Windows 不执行这些读取。执行准备在发现 await 后检查原有取消信号与关闭标记，停止后不继续启动 shell-init snapshot 辅助进程，仍由既有执行收口返回 cancelled。
-- Scoop 根覆盖 `SCOOP`、`SCOOP_GLOBAL`、`ROOT_PATH`/`GLOBAL_PATH` 配置、当前用户的默认目录及 PATH 中的 `shims` 父目录。Chocolatey 工具根仅来自 `ChocolateyToolsLocation` 或旧版工具根变量。读取已有安装变量，不新增 ZCode 路径变量。
-- 安全边界（CR-01）：不凭 `ProgramData` 或 `SystemDrive` 推导全局 Scoop / `tools\\git` 执行候选。这两类共享目录只有来自安装根变量、用户配置、PATH 或安装记录的明确线索时才参与发现；空值、失效或读取失败不恢复默认共享目录兜底。三个配套文件只是布局校验，不是属主、ACL 或签名信任校验；`source=system` 是现有来源标签，不表示可信程序。仅删除无线索共享目录探测，不新增 ACL 框架、手动路径入口或设置字段。
-- 普通 PortableGit 可通过 PATH 中真实 Git 或 Git Bash 启动器所在的安装布局发现；没有 PATH、配置、变量或安装记录的任意解压目录不保证发现。不扫描磁盘，不增加手动路径入口，不将 WSL/Cygwin/MSYS2 的任意 `bash.exe` 当作 Git Bash。`git-bash.exe` 仅用于布局校验/路径线索，实际返回 `bin\\bash.exe`。
-- 回归覆盖各安装来源、引号与大小写环境键、前一个 Git 无 Bash而后一个可用、失效根与记录读取失败；保留原有显式选择、CMD 回退及已初始化 selection 的短路行为。App 候选列表使用隔离布局的可重复运行时场景验收；CLI 在既有执行回归入口先测后实现。
-- 找不到 Git Bash 时返回 CMD selection：`dialect=cmd`、`source=auto-detected`、`id=auto:cmd`、`path=ComSpec ?? "cmd.exe"`、`display.name=cmd.exe`，并带 cmd provider。启动形态与原 ComSpec 回落相同（`shell: <path>`，命令原样交给 cmd.exe）。
-  - 原来这里返回 `legacy-shell` / `system shell`：选择层不知道执行器，执行层另读 ComSpec。模型看到 `Shell: system shell`，加上工具名 Bash，按 bash 写命令，cmd.exe 不认 ls、cat、head 等（线上冻结重放 36–42% 的下一步出现这类命令）。现在执行器只在选择层决定一次，模型、权限、Guarded 读同一份 selection。
-  - 因为 dialect 变成 `cmd`，Guarded 开始按 CMD 语法匹配这些机器上的危险命令（原来 `legacy-shell` 一律 `unsupported`）；只读判定、前缀规则、startup source、embedded search 与原来相同。
+- When the user explicitly selects Git Bash, that selection is used first.
+- When the user explicitly selects CMD, CMD is used first.
+- In auto mode Git Bash is resolved first.
+- Git Bash discovery comes from a Node-only discoverer in `@zcode/shared/node`. The settings candidate list and the CLI reuse the same rules; settings fields, selection passing, caching and execution policy are unchanged.
+- The original fixed directories still come first, then all Git candidates are checked in PATH order. PATH entries have leading and trailing quotes removed and empty entries skipped. When one Git has no matching Bash, the next one is tried; the proxy directory of the first Git is not taken as the only install directory.
+- When the original rules find nothing, these are added in order: the system Program Files directories, `GIT_INSTALL_ROOT`, the Git for Windows registry `InstallPath` (HKCU/HKLM, 32/64-bit views), the Scoop user/global roots and config, the PATH `shims` root hint, and the Chocolatey PortableGit tools root. A new install root must have a matching `bin\\bash.exe`, `cmd\\git.exe` and `git-bash.exe`. Only fixed candidates are read; no program is run to probe.
+- File and install-record reads are async IO. A missing, invalid or unreadable install hint moves on to other sources. The registry is queried only for explicit install keys, with a bounded time limit and no retry. Candidates are deduplicated in a deterministic order, and non-Windows does not run these reads. After the discovery `await`, execution preparation checks the existing cancel signal and the closed flag; once stopped it does not start the shell-init snapshot helper process, and the existing execution wrap-up still returns cancelled.
+- Scoop roots cover `SCOOP`, `SCOOP_GLOBAL`, the `ROOT_PATH`/`GLOBAL_PATH` config, the current user's default directory, and the parent of a `shims` directory on PATH. The Chocolatey tools root comes only from `ChocolateyToolsLocation` or the legacy tools-root variable. Existing install variables are read; no new ZCode path variable is added.
+- Security boundary (CR-01): global Scoop and `tools\\git` execution candidates are not derived from `ProgramData` or `SystemDrive`. These two shared directories take part in discovery only when an explicit hint comes from an install-root variable, user config, PATH or an install record. An empty, stale or unreadable hint does not bring back the default shared directory as a fallback. The three matching files are a layout check only, not an owner, ACL or signature trust check; `source=system` is an existing source label and does not mean a trusted program. Only the hint-less shared directory probe is removed; no ACL framework, manual path entry or settings field is added.
+- A plain PortableGit can be found through the install layout of a real Git or Git Bash launcher on PATH. An arbitrary extracted directory with no PATH, config, variable or install record is not guaranteed to be found. There is no disk scan and no manual path entry, and an arbitrary `bash.exe` from WSL, Cygwin or MSYS2 is not taken as Git Bash. `git-bash.exe` is used only for layout checks and path hints; the returned path is `bin\\bash.exe`.
+- Regression covers each install source, quoted and mixed-case environment keys, a first Git without Bash followed by a usable one, stale roots and record read failures. The existing explicit selection, CMD fallback and the short-circuit for an already initialized selection are kept. The App candidate list is accepted by a repeatable runtime scenario on an isolated layout; the CLI writes its tests first in the existing execution regression entry.
+- When Git Bash is not found, a CMD selection is returned: `dialect=cmd`, `source=auto-detected`, `id=auto:cmd`, `path=ComSpec ?? "cmd.exe"`, `display.name=cmd.exe`, with the cmd provider. The launch form is the same as the old ComSpec fallback (`shell: <path>`, the command handed to cmd.exe as is).
+  - This used to return `legacy-shell` / `system shell`: the selection layer did not know the executor, and the execution layer read ComSpec separately. The model saw `Shell: system shell` plus the tool name Bash, wrote bash commands, and cmd.exe does not know ls, cat, head and so on (in frozen online replays 36 to 42% of next steps had such commands). Now the executor is decided once in the selection layer, and the model, permissions and Guarded all read the same selection.
+  - Because the dialect becomes `cmd`, Guarded now matches dangerous commands on those machines with CMD syntax (before, `legacy-shell` was always `unsupported`). The read-only check, prefix rules, startup source and embedded search are the same as before.
 
-## Prompt 与缓存
+## Prompt and cache
 
-模型只通过 environment 公告知道当前 shell，没有单独的 shell 提醒。公告规则见 `apps/zcode-cli/docs/design/v2/loop/meta-user-context.md`；与 shell 相关的部分：
+The model learns the current shell only through the environment notice; there is no separate shell reminder. Notice rules are in `apps/zcode-cli/docs/design/v2/loop/meta-user-context.md`; the shell-related part:
 
-- 每次请求比较当前 selection 的 `display.name` 与历史里最近一次环境公告的 Shell。
-- 首个公告是完整 `# Environment`，Shell 是当前 selection。
-- 之后 shell 不同时（通常是 cold resume 读到了新设置），追加 `# Environment update` 的 ` - Shell: <new> (was <old>)` 一行；最近一次公告的 Shell 为空（旧 Windows 会话）时不写 `(was …)`。
-- Shell 是 `cmd.exe` 时，CMD 规则一律放进 Shell 行括号：完整块写 `Shell: cmd.exe (<规则>)`，update 换成 `cmd.exe` 时写 `Shell: cmd.exe (was <old>; <规则>)`。其他切换（含离开 `cmd.exe`）只写 `(was <old>)`；离开 `cmd.exe` 时若重发完整块，Shell 行也带 `(was cmd.exe)`。文本与原因见 `apps/zcode-cli/docs/design/v2/loop/meta-user-context.md`。
-- 公告随请求写库，cold resume 由 hydration 原位还原，所以只和最近一次公告比较：设置不变时不重复追加；A → B → A 每次变化都会宣告。已发送的历史前缀在多次 cold resume 之间保持不变。
-- system 与工具定义不含 shell，切换 shell 不改写已发送前缀。
-- 环境公告属于输入附件，遵守同一跳过规则：冷恢复后第一轮若是新轮通知（`task_notification` / `subagent_reply`），首个请求不收集输入附件，shell 变化要到工具结果之后的下一个请求才宣告。这一个请求内模型可能仍按旧 shell 写命令，Bash 已用新 shell 执行。cwd 等环境字段同样如此，不为 shell 单独开例外。
-
-`apps/zcode-cli/packages/bootstrap/src/app/create-app.ts` 在统一用户执行边界和 resume 入口 lazy 请求一次 Host 候选值，并在 app 生命周期内复用该结果。Host 候选无效或未显式选择时，再由 CLI 运行环境的 `resolveEffectiveBashShellSelection()` 自动解析。runtime 已有 selection 时忽略候选值。
-
-deferred draft 预热不冻结 shell；首次真实用户执行前才读取。desktop continuous、web-remote replayable、legacy/V4 prompt、goal external activity、expert workflow 和 script workflow 都必须经过同一 app/runtime admission。desktop-attached remote 通过 workspace-scoped Agent service 请求回到 desktop shared Host 的本地 `SettingService`；手机 `/remote` 复用该 Host。relay/main 不保存 shell 设置，远端 `~/.zcode/v2` 也不作为 desktop-attached workspace 的权威源。
-
-旧 Host 返回 `-32601` 或 Agent 尚未连接 Host 返回 `-32020` 时，保持 CLI 自动解析；其他协议、resolver 或传输错误原样失败。cold resume 也走这条规则：这两种情况下用户选择的 shell（如 CMD）不会生效，改用自动解析结果，变化同样经环境公告告诉模型。这里不新增 per-send pull、设置广播、缓存同步或 Session 级 setting snapshot。
-
-## Explore 继承
-
-Explore 子任务继承父 runtime 的有效 shell selection：
-
-- child prompt 的 `EnvInfo.shell` 使用父 selection 的 `display.name`。
-- child runtime 的 Bash tool 执行也使用同一个 selection。
-
-这样 Explore 里模型看到的 Shell 和真实 Bash 执行路径保持一致。
-
-## 非目标
-
-- 不在 provider-visible 文本里暴露绝对 shell 路径。
-- 不把 app-global shell 设置复制为 remote-scoped setting；远端只通过所属 shared Host 按需读取一次。
-- 不因为自动解析失败而让 Bash tool 直接 spawn error；解析失败继续走原来的 generic shell fallback。
+- Every request compares the `display.name` of the current selection with the Shell of the latest environment notice in history.
+- The first notice is the full `# Environment`, with the current selection as Shell.
+- Afterwards, when the shell differs (usually a cold resume read a new setting), an ` - Shell: <new> (was <old>)` line is appended under `# Environment update`; when the latest notice's Shell is empty (an old Windows session) no `(was ...)` is written.
+- When the Shell is `cmd.exe`, the CMD rules always go inside the parentheses of the Shell line: the full block writes `Shell: cmd.exe (<rules>)`, and an update that switches to `cmd.exe` writes `Shell: cmd.exe (was <old>; <rules>)`. Other switches (including leaving `cmd.exe`) write only `(was <old>)`; when the full block is re-sent after leaving `cmd.exe`, the Shell line also carries `(was cmd.exe)`. The text and reasons are in `apps/zcode-cli/docs/design/v2/loop/meta-user-context.md`.
+- The notice is written to the store with the request and restored in place by hydration on cold resume, so it is compared only with the latest notice: with an unchanged setting nothing is appended again, and A -> B -> A announces every change. The history prefix already sent stays unchanged across cold resumes.
+- System and tool definitions carry no shell, so switching shell does not rewrite the prefix already sent.
+- The environment notice is an input attachment and obeys the same skip rule: if the first turn after a cold resume is a new-turn notice (`task_notification` / `subagent_reply`), the first request collects no input attachments, and a shell change is announced only in the next request after the tool result. In that one request the model may still write commands for the old shell while Bash already ran with the new one. The same holds for cwd and other environment fields, and shell gets no separate exception.
+- When an old Host returns `-32601`, or the Agent is not yet connected to a Host and gets `-32020`, the CLI keeps its automatic resolution; other protocol, resolver or transport errors fail as they are. Cold resume follows the same rule: in these two cases the shell the user chose (such as CMD) does not take effect and the automatic result is used, and the change is likewise announced to the model through the environment notice.

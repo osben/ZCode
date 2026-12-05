@@ -4,15 +4,20 @@ import {
   RESPOND_TO_COORDINATOR_TOOL_NAME,
   SEND_MESSAGE_TOOL_NAME,
   SessionEventType,
+  createRootTraceContext,
   createSessionId,
   modelMessageContentToText,
+  type ExecutionPort,
+  type ExecutionResult,
+  type HookInput,
   type ModelMessageContent,
+  type SessionEvent,
   type CoordinatorResponsePort,
   type SubagentPort,
   type SubagentSendMessageRequest,
 } from "@zcode/contracts";
 import { createTestAgentRuntime } from "./test-agent-runtime.js";
-import { createInMemoryHookRunner } from "../src/hooks/index.js";
+import { createConfiguredHookRunner, createInMemoryHookRunner } from "../src/hooks/index.js";
 import { createTestSessionEventStore } from "./test-event-store.js";
 import { respondToCoordinatorToolEntry } from "../src/tool/handlers/respond-to-coordinator.js";
 import { createTestModelFactory } from "./test-runtime-model.js";
@@ -317,7 +322,7 @@ describe("AgentRuntime lifecycle hooks", () => {
     expect(modelCallCount).toBe(2);
     expect(capturedRequests[1]).toContain("draft answer");
     expect(capturedRequests[1]).toContain("revise with the stop hook feedback");
-    // Stop hook 续跑不是新的输入：不再收集输入附件，output_style 仍只有轮首那一条。
+    // A Stop hook continuation is not new input: input attachments are not collected again, and output_style stays the single turn-start one.
     expect(capturedRequests[1]!.match(/Learning output style is active/g)).toHaveLength(1);
   });
 
@@ -378,9 +383,9 @@ describe("AgentRuntime lifecycle hooks", () => {
     await runtime.executeTurn("write an answer");
     await vi.waitFor(() => expect(modelCallCount).toBe(3));
 
-    // 通知只在完整工具批次之后取出；Stop hook 续跑重发同一份输入，不插入通知。
+    // Notifications are drained only after a full tool batch; a Stop hook continuation resends the same input without inserting notifications.
     expect(capturedRequests[1]).not.toContain("background task done");
-    // 通知留在队列里，本轮结束后开新一轮。
+    // The notification stays queued and opens a new turn after this one ends.
     expect(capturedRequests[2]).toContain("background task done");
   });
 
@@ -423,6 +428,210 @@ describe("AgentRuntime lifecycle hooks", () => {
     expect(result.response).toBe("answer 4");
     expect(modelCallCount).toBe(4);
     expect(hookCallCount).toBe(4);
+  });
+
+  // W9h (9.64): the v3.18.0 merge (#402) dropped these methods from the runtime prototype, so a
+  // manual /compact failed with "this.runPreCompactHooks is not a function".
+  it("runs PreCompact and PostCompact hooks with the trigger and token counts", async () => {
+    const sessionId = createSessionId("runtime-compact-hooks");
+    const eventStore = createTestSessionEventStore();
+    const inputs: HookInput[] = [];
+    const record = async (input: HookInput) => {
+      inputs.push(input);
+      return undefined;
+    };
+    const hookRunner = createInMemoryHookRunner({
+      hooks: [
+        { event: HookEventName.PreCompact, callback: record },
+        { event: HookEventName.PostCompact, callback: record },
+      ],
+    });
+    const runtime = createTestAgentRuntime(sessionId, {}, { eventStore, hookRunner }) as unknown as {
+      runPreCompactHooks(
+        trigger: "manual",
+        customInstructions: string | undefined,
+        preCompactTokenCount: number,
+        traceContext: unknown,
+      ): Promise<unknown>;
+      runPostCompactHooks(
+        trigger: "manual",
+        preCompactTokenCount: number,
+        postCompactTokenCount: number,
+        traceContext: unknown,
+      ): Promise<unknown>;
+    };
+    const traceContext = createRootTraceContext({ sessionId });
+
+    await runtime.runPreCompactHooks("manual", "keep the plan", 120, traceContext);
+    await runtime.runPostCompactHooks("manual", 120, 30, traceContext);
+
+    expect(inputs).toHaveLength(2);
+    expect(inputs[0]).toMatchObject({
+      hookEventName: HookEventName.PreCompact,
+      trigger: "manual",
+      customInstructions: "keep the plan",
+      preCompactTokenCount: 120,
+    });
+    expect(inputs[1]).toMatchObject({
+      hookEventName: HookEventName.PostCompact,
+      trigger: "manual",
+      preCompactTokenCount: 120,
+      postCompactTokenCount: 30,
+    });
+  });
+
+  it("runs SessionEnd hooks with the close reason", async () => {
+    const sessionId = createSessionId("runtime-session-end-hook");
+    const eventStore = createTestSessionEventStore();
+    const inputs: HookInput[] = [];
+    const hookRunner = createInMemoryHookRunner({
+      hooks: [
+        {
+          event: HookEventName.SessionEnd,
+          callback: async (input) => {
+            inputs.push(input);
+            return undefined;
+          },
+        },
+      ],
+    });
+    const runtime = createTestAgentRuntime(sessionId, {}, { eventStore, hookRunner });
+
+    await (
+      runtime as unknown as { runSessionEndHooks(traceContext: unknown): Promise<unknown> }
+    ).runSessionEndHooks(createRootTraceContext({ sessionId }));
+
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]).toMatchObject({
+      hookEventName: HookEventName.SessionEnd,
+      reason: "close",
+      sessionId,
+    });
+  });
+
+  it("caps SessionEnd hooks with a five second shared budget", async () => {
+    vi.useFakeTimers();
+    try {
+      const sessionId = createSessionId("runtime-session-end-hook-budget");
+      const eventStore = createTestSessionEventStore();
+      const hookEvents: SessionEvent[] = [];
+      const started = Promise.withResolvers<AbortSignal>();
+      const executionPort: ExecutionPort = {
+        run: async (_request, options) => {
+          const signal = options?.signal;
+          expect(signal).toBeDefined();
+          started.resolve(signal!);
+          return new Promise<ExecutionResult>((_resolve, reject) => {
+            signal!.addEventListener(
+              "abort",
+              () => reject(new Error("execution aborted")),
+              { once: true },
+            );
+          });
+        },
+      };
+      const runner = createConfiguredHookRunner({
+        config: {
+          enabled: true,
+          events: {
+            SessionEnd: [{ hooks: [{ type: "process", command: "slow-session-end-hook" }] }],
+          },
+          maxOutputBytes: 4096,
+          timeoutMs: 60_000,
+        },
+        emitEvent: async (event) => {
+          hookEvents.push(event);
+        },
+        executionPort,
+        getWorkingDirectory: () => "/workspace",
+      });
+      const runtime = createTestAgentRuntime(sessionId, {}, {
+        eventStore,
+        hookRunner: runner ?? undefined,
+      });
+
+      const dispatch = (
+        runtime as unknown as { runSessionEndHooks(traceContext: unknown): Promise<unknown> }
+      ).runSessionEndHooks(createRootTraceContext({ sessionId }));
+      const executionSignal = await started.promise;
+      expect(executionSignal.aborted).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(executionSignal.aborted).toBe(true);
+      await dispatch;
+      expect(hookEvents).toContainEqual(
+        expect.objectContaining({
+          type: SessionEventType.HookRunFailed,
+          payload: expect.objectContaining({ outcome: "cancelled" }),
+        }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the SessionEnd budget effective for async hooks after dispatch resolves", async () => {
+    vi.useFakeTimers();
+    try {
+      const sessionId = createSessionId("runtime-session-end-async-hook-budget");
+      const eventStore = createTestSessionEventStore();
+      const hookEvents: SessionEvent[] = [];
+      const started = Promise.withResolvers<AbortSignal>();
+      const executionPort: ExecutionPort = {
+        run: async (_request, options) => {
+          const signal = options?.signal;
+          expect(signal).toBeDefined();
+          started.resolve(signal!);
+          return new Promise<ExecutionResult>((_resolve, reject) => {
+            signal!.addEventListener(
+              "abort",
+              () => reject(new Error("execution aborted")),
+              { once: true },
+            );
+          });
+        },
+      };
+      const runner = createConfiguredHookRunner({
+        config: {
+          enabled: true,
+          events: {
+            SessionEnd: [{ hooks: [{ type: "command", command: "slow-session-end-hook", async: true }] }],
+          },
+          maxOutputBytes: 4096,
+          timeoutMs: 60_000,
+        },
+        emitEvent: async (event) => {
+          hookEvents.push(event);
+        },
+        executionPort,
+        getWorkingDirectory: () => "/workspace",
+      });
+      const runtime = createTestAgentRuntime(sessionId, {}, {
+        eventStore,
+        hookRunner: runner ?? undefined,
+      });
+
+      const dispatch = (
+        runtime as unknown as { runSessionEndHooks(traceContext: unknown): Promise<unknown> }
+      ).runSessionEndHooks(createRootTraceContext({ sessionId }));
+      // An async hook does not block dispatch, so run() resolves while the command still runs.
+      await dispatch;
+      const executionSignal = await started.promise;
+      expect(executionSignal.aborted).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(executionSignal.aborted).toBe(true);
+      expect(hookEvents).toContainEqual(
+        expect.objectContaining({
+          type: SessionEventType.HookRunFailed,
+          payload: expect.objectContaining({ outcome: "cancelled" }),
+        }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("injects built-in session mailbox context when messaging is enabled", async () => {

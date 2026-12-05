@@ -10,6 +10,7 @@ import {
 } from "@/lib/remoteConnectionPresentation.js";
 import { WorkspaceContextPath } from "@/WorkspaceHeaderSections/WorkspaceContextPath.js";
 import { WorkspaceLastActivity } from "@/WorkspaceHeaderSections/WorkspaceLastActivity.js";
+import { WorkspaceHeaderPullRequestChip } from "@/WorkspaceHeaderPullRequestChip.js";
 /* eslint-disable max-lines -- Header 标题区当前同时承载 task 菜单、路径上下文和 workspace 级状态提示，先保持单文件收口，避免菜单链路迁移时再引入回归。 */
 import {
   parseRemoteWorkspaceIdentity,
@@ -28,7 +29,9 @@ import { Button } from "@/components/ui/button.js";
 import { Ellipsis, Folder, FolderGit2, GitBranch, LoaderCircle } from "lucide-react";
 import { formatWorktreeLabel } from "@/managed-worktrees/index.js";
 import { useGlobalTaskList } from "@/hooks/useGlobalTaskList.js";
+import { useOptionalServices } from "@/hooks/useServices.js";
 import { useWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
+import { useWorkspaceSessionsIndexItems } from "@/v4/useWorkspaceSessionsIndexItems.js";
 import { useTaskListItemContextActions } from "@/useTaskListItemContextActions.js";
 import { TaskActionMenuContent } from "@/TaskActionMenuContent.js";
 import {
@@ -36,6 +39,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -70,6 +76,7 @@ export {
   WorkspaceHeaderActionSection,
   type WorkspaceHeaderActionSectionProps,
 } from "@/WorkspaceHeaderSections/WorkspaceHeaderActionSection.js";
+import { withOptimisticTitleRecency } from "@/lib/zcodeTaskMetaMerge.js";
 
 export function WorkspaceHeaderTitleSection({
   variant,
@@ -175,6 +182,7 @@ export function WorkspaceHeaderTitleSection({
     taskNativeSessionLogFile,
     providerConfigFile,
     fileManagerLabel,
+    canOpenInFileManager,
     handleCopyText,
     handleOpenTaskPathInFileManager,
     handleOpenProviderConfig,
@@ -199,7 +207,12 @@ export function WorkspaceHeaderTitleSection({
   // 远控 tab 只携带身份，bridge 已在身份索引登记；直接读 tab sessionId 会误报断线。
   const attached = useRemoteWorkspaceSessionStore((state) => {
     const sessionId = resolveWorkspaceRemoteSessionId(
-      { workspacePath: workspaceAbsPath, workspaceIdentity, remoteSessionId, remoteTarget },
+      {
+        workspacePath: workspaceAbsPath,
+        workspaceIdentity,
+        remoteSessionId,
+        remoteTarget,
+      },
       state,
     );
     return Boolean(sessionId && state.sessionsById[sessionId]?.services);
@@ -225,25 +238,47 @@ export function WorkspaceHeaderTitleSection({
   const remoteDeviceName =
     formatRemoteDeviceName(remoteTarget ?? directoryTarget ?? undefined, sourceServerDisplayName) ??
     intl.formatMessage({ id: "workspaceSidebar.remoteProject" });
-  // worktree 任务的头部标识只读当前任务的 worktree 根目录（docs/git/worktree.md §3.7）。
+  // The header marker of a worktree task reads only the current task's worktree root (docs/git/worktree.md section 3.7).
   const managedWorktreeLabel =
     activeTaskMeta?.taskId === activeTaskId
       ? formatWorktreeLabel(intl, activeTaskMeta?.worktreeRoot)
       : null;
   const managedWorktree = managedWorktreeLabel !== null;
   const workspaceContextLabel = managedWorktreeLabel ?? workspaceDisplayLabel;
-  const workspaceBranchLabel = gitSummary.isRepository
-    ? resolveGitBranchTriggerLabel({
-        headRefType: gitSummary.headRefType,
-        currentBranchName: gitSummary.branchName,
-        detachedLabel: intl.formatMessage({ id: "git.head.detached" }),
-        fallbackLabel: intl.formatMessage({ id: "git.branchSwitcher.label" }),
-      })
-    : null;
+  // Session worktrees report their own branch; prefer it over the repository-root branch.
+  const agentService = useOptionalServices()?.zcodeAgentService ?? undefined;
+  const sessionIndexScopes = useMemo(
+    () =>
+      remoteSessionId && !agentService
+        ? []
+        : [
+            {
+              workspacePath: workspaceAbsPath,
+              ...(workspaceIdentity ? { workspaceIdentity } : {}),
+              ...(remoteSessionId ? { endpointKey: remoteSessionId } : {}),
+              ...(agentService ? { agentService } : {}),
+            },
+          ],
+    [agentService, remoteSessionId, workspaceAbsPath, workspaceIdentity],
+  );
+  const { items: sessionIndexItems } = useWorkspaceSessionsIndexItems(sessionIndexScopes);
+  const sessionExecutionWorktree = activeSessionId
+    ? sessionIndexItems.find((task) => task.taskId === activeSessionId)?.executionWorktree
+    : undefined;
+  const workspaceBranchLabel = sessionExecutionWorktree?.branchName
+    ? sessionExecutionWorktree.branchName
+    : gitSummary.isRepository
+      ? resolveGitBranchTriggerLabel({
+          headRefType: gitSummary.headRefType,
+          currentBranchName: gitSummary.branchName,
+          detachedLabel: intl.formatMessage({ id: "git.head.detached" }),
+          fallbackLabel: intl.formatMessage({ id: "git.branchSwitcher.label" }),
+        })
+      : null;
   const isRemoteWorkspace = Boolean(
     remoteWorkspaceHostLabel || workspaceIdentity?.trim() || remoteSessionId,
   );
-  // 同步入口打开数据同步弹窗：设备取自 tab 的 workspace identity，MCP 按当前项目做 workspace 映射。
+  // The sync entry opens the data sync dialog: the device comes from the tab's workspace identity, and MCP maps the workspace from the current project.
   const dataSync = useDataSyncEntry();
   const dataSyncSourceServerId = resolveDataSyncEntrySourceServerId({
     workspacePath: workspaceAbsPath,
@@ -331,7 +366,7 @@ export function WorkspaceHeaderTitleSection({
 
     const normalizedTitle = renameDraft.trim();
     const currentTitle = activeTaskMeta?.title ?? activeTaskTitle ?? "";
-    if (normalizedTitle === currentTitle.trim()) {
+    if (normalizedTitle.length === 0 || normalizedTitle === currentTitle.trim()) {
       handleCancelRenameTask();
       return;
     }
@@ -343,12 +378,14 @@ export function WorkspaceHeaderTitleSection({
         title: normalizedTitle,
         ...(workspaceIdentity ? { workspaceIdentity } : {}),
       });
-      upsertOptimisticTaskListItem(workspaceAbsPath, renamedTask, workspaceIdentity);
+      // Overlay-only renderer clock; the RPC above sent just {taskId, title}.
+      const optimisticTask = withOptimisticTitleRecency(renamedTask);
+      upsertOptimisticTaskListItem(workspaceAbsPath, optimisticTask, workspaceIdentity);
       applyTaskQueryCacheMutation({
         previousTask: buildHeaderTaskSnapshot(renamedTask, {
           title: currentTitle,
         }),
-        nextTask: renamedTask,
+        nextTask: optimisticTask,
         previousState: { pinned: isPinned, archived: false },
         nextState: { pinned: isPinned, archived: false },
       });
@@ -418,7 +455,9 @@ export function WorkspaceHeaderTitleSection({
                                 { id: presentation.recovery.messageId },
                                 presentation.recovery.values,
                               )
-                            : intl.formatMessage({ id: presentation.shortMessageId })}
+                            : intl.formatMessage({
+                                id: presentation.shortMessageId,
+                              })}
                         </span>
                       ) : null}
                     </span>
@@ -432,11 +471,13 @@ export function WorkspaceHeaderTitleSection({
                     </span>
                   ) : workspaceContextOpen ? (
                     <WorkspaceContextPath
-                      // worktree 任务显示自己的 cwd，而不是项目主目录（§3.7）。
+                      // A worktree task shows its own cwd instead of the project root directory (section 3.7).
                       workspacePath={
+                        sessionExecutionWorktree?.path ??
                         (activeTaskMeta?.taskId === activeTaskId
                           ? activeTaskMeta?.cwd
-                          : undefined) ?? workspaceAbsPath
+                          : undefined) ??
+                        workspaceAbsPath
                       }
                       workspaceIdentity={workspaceIdentity}
                       remoteSessionId={remoteSessionId}
@@ -520,6 +561,9 @@ export function WorkspaceHeaderTitleSection({
         ) : null} */}
         </h1>
       ) : null}
+      <WorkspaceHeaderPullRequestChip
+        task={activeTaskMeta?.taskId === activeTaskId ? activeTaskMeta : null}
+      />
       <div className="flex min-w-0 shrink-0 items-center gap-1">
         {!isDraftNewTask ? (
           <DropdownMenu open={taskMenuOpen} onOpenChange={setTaskMenuOpen}>
@@ -561,6 +605,7 @@ export function WorkspaceHeaderTitleSection({
                 intl={intl}
                 isPinned={isPinned}
                 fileManagerLabel={fileManagerLabel}
+                canOpenInFileManager={canOpenInFileManager}
                 taskSessionFile={taskSessionFile}
                 activeSessionId={activeSessionId}
                 taskNativeSessionLogFile={taskNativeSessionLogFile}
@@ -572,6 +617,10 @@ export function WorkspaceHeaderTitleSection({
                 hideMobileUnsupportedActions={simplifyForNarrowRemote}
                 Item={DropdownMenuItem}
                 Separator={DropdownMenuSeparator}
+                // Side-opening submenus are cramped on a ~375px remote screen; fall back to the flat list.
+                Sub={simplifyForNarrowRemote ? undefined : DropdownMenuSub}
+                SubTrigger={simplifyForNarrowRemote ? undefined : DropdownMenuSubTrigger}
+                SubContent={simplifyForNarrowRemote ? undefined : DropdownMenuSubContent}
                 onRestartTask={
                   activeSessionId && !readOnlyReason
                     ? () => {
@@ -690,6 +739,18 @@ export function WorkspaceHeaderTitleSection({
                           taskId: resolvedTaskActionTaskId,
                           workspaceKey: workspaceIdentity?.trim() || workspaceAbsPath,
                           title: activeTaskMeta?.title ?? null,
+                        });
+                      }
+                    : undefined
+                }
+                onViewModelTrajectoryV2={
+                  resolvedTaskActionTaskId
+                    ? () => {
+                        useModelTrajectoryStore.getState().requestOpen({
+                          taskId: resolvedTaskActionTaskId,
+                          workspaceKey: workspaceIdentity?.trim() || workspaceAbsPath,
+                          title: activeTaskMeta?.title ?? null,
+                          kind: "v2",
                         });
                       }
                     : undefined

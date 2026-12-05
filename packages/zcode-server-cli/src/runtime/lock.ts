@@ -1,11 +1,18 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
+import { link, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { dirname } from "node:path";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
+
+// link(2) reports these when the filesystem cannot create hard links (for example FAT/exFAT volumes or some network mounts).
+const HARD_LINK_UNSUPPORTED_CODES = new Set(["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EPERM"]);
+
+function errorCode(error: unknown): unknown {
+  return error instanceof Error && "code" in error ? error.code : undefined;
+}
 
 interface LockOwnerRecord {
   ownerToken?: string;
@@ -13,11 +20,12 @@ interface LockOwnerRecord {
   processIdentity?: string;
 }
 
-// 本进程当前持有的锁与恢复门 token。PID 等于自己时只有它能证明锁是本进程写的。
+// Locks and recovery-gate tokens currently held by this process. When the PID is our own, only a token
+// in this set proves the lock was written by this process.
 const heldOwnerTokens = new Set<string>();
 let ownProcessIdentity: Promise<string | null | undefined> | undefined;
 
-/** 本实例持有的锁已不在路径上：missing 为锁文件不存在，taken 为路径上的锁属于其他 owner。 */
+/** The lock this instance held is no longer on its path: "missing" when the file is gone, "taken" when the path holds another owner. */
 export type DataRootLockLoss = "missing" | "taken";
 
 export type DataRootLockInspection =
@@ -28,7 +36,6 @@ export type DataRootLockInspection =
   | { state: "unreadable"; error: unknown };
 
 export class DataRootLock {
-  private handle: FileHandle | undefined;
   private ownerToken: string | undefined;
   public constructor(private readonly path: string) {}
 
@@ -86,9 +93,20 @@ export class DataRootLock {
     throw new Error("Another ZCode Server instance is already running");
   }
 
+  public async release(): Promise<void> {
+    const token = this.ownerToken;
+    this.ownerToken = undefined;
+    if (token) {
+      await this.releaseOwnedPath(this.path, token);
+      heldOwnerTokens.delete(token);
+    }
+  }
+
   /**
-   * 路径上的锁已不是本实例写下的那一份时返回原因：missing 为文件不存在，taken 为换成了其他 owner；仍持有返回 null。
-   * 只认这两种确定证据；读取出错（权限、I/O）无法判断，按仍持有处理，不因瞬时错误让 daemon 退出。
+   * Why the lock on the path is no longer the one this instance wrote: "missing" when the file does
+   * not exist, "taken" when it belongs to a different owner; null while this instance still holds
+   * it. Only these two definite evidences count; read errors (permission, I/O) cannot be judged and
+   * are treated as still held, so a transient error does not take the daemon down.
    */
   public async readLoss(): Promise<DataRootLockLoss | null> {
     const ownerToken = this.ownerToken;
@@ -104,41 +122,79 @@ export class DataRootLock {
     try {
       return toOwnerRecord(JSON.parse(raw)).ownerToken === ownerToken ? null : "taken";
     } catch {
-      // 新 owner 以 wx 建锁后、写完内容前读到的是不完整内容，同样说明路径已属于别人。
+      // A new owner creates the lock with wx; content read before it finished writing is
+      // incomplete, which equally means the path now belongs to someone else.
       return "taken";
     }
   }
 
-  public async release(): Promise<void> {
-    await this.handle?.close().catch(() => undefined);
-    this.handle = undefined;
-    const token = this.ownerToken;
-    this.ownerToken = undefined;
-    if (token) {
-      await this.releaseOwnedPath(this.path, token);
-      heldOwnerTokens.delete(token);
+  private async tryAcquireOnce(): Promise<boolean> {
+    const ownerToken = await this.publishRecord(this.path);
+    if (!ownerToken) return false;
+    this.ownerToken = ownerToken;
+    return true;
+  }
+
+  /**
+   * Exclusively creates `path` holding a complete owner record and returns its token, or null when
+   * `path` already exists.
+   */
+  private async publishRecord(path: string): Promise<string | null> {
+    const ownerToken = randomUUID();
+    const record = await createOwnerRecord(ownerToken);
+    const content = `${JSON.stringify(record)}\n`;
+    // Creating `path` first and writing afterwards would expose an empty record that contenders read
+    // as stale and take over while this owner still believes it holds the path. Publishing a fully
+    // written temp file via link() makes the record appear complete or not at all.
+    const temp = `${path}.tmp-${process.pid}-${ownerToken}`;
+    try {
+      const handle = await open(temp, "wx", 0o600);
+      try {
+        await handle.writeFile(content);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      try {
+        await link(temp, path);
+        heldOwnerTokens.add(ownerToken);
+        return ownerToken;
+      } catch (error: unknown) {
+        if (errorCode(error) === "EEXIST") return null;
+        if (!HARD_LINK_UNSUPPORTED_CODES.has(String(errorCode(error)))) throw error;
+      }
+      if (await this.publishRecordWithoutLink(path, content, ownerToken)) {
+        heldOwnerTokens.add(ownerToken);
+        return ownerToken;
+      }
+      return null;
+    } finally {
+      // A leftover temp file never blocks acquisition, so cleanup failures must not fail the caller.
+      await rm(temp, { force: true }).catch(() => undefined);
     }
   }
 
-  private async tryAcquireOnce(): Promise<boolean> {
-    const ownerToken = randomUUID();
+  private async publishRecordWithoutLink(
+    path: string,
+    content: string,
+    ownerToken: string,
+  ): Promise<boolean> {
+    // Without hard links the record is created empty and then written, so a contender can still
+    // observe it mid-write and treat it as stale; this only applies to filesystems that lack link().
     let handle: FileHandle | undefined;
     try {
-      const record = await createOwnerRecord(ownerToken);
-      handle = await open(this.path, "wx", 0o600);
-      heldOwnerTokens.add(ownerToken);
-      await handle.writeFile(`${JSON.stringify(record)}\n`);
-      this.handle = handle;
-      this.ownerToken = ownerToken;
+      handle = await open(path, "wx", 0o600);
+      await handle.writeFile(content);
+      await handle.sync();
+      await handle.close();
       return true;
     } catch (error: unknown) {
-      if (error instanceof Error && "code" in error && error.code === "EEXIST") return false;
       await handle?.close().catch(() => undefined);
-      const observed = await this.readOwner(this.path);
+      if (errorCode(error) === "EEXIST") return false;
+      const observed = await this.readOwner(path);
       if (observed?.record.ownerToken === ownerToken) {
-        await this.releaseOwnedPath(this.path, ownerToken);
+        await this.releaseOwnedPath(path, ownerToken);
       }
-      heldOwnerTokens.delete(ownerToken);
       throw error;
     }
   }
@@ -161,32 +217,11 @@ export class DataRootLock {
   }
 
   private async tryAcquireRecoveryGate(path: string): Promise<string | null> {
-    const ownerToken = randomUUID();
-    let handle: FileHandle | undefined;
-    try {
-      const record = await createOwnerRecord(ownerToken);
-      handle = await open(path, "wx", 0o600);
-      heldOwnerTokens.add(ownerToken);
-      await handle.writeFile(`${JSON.stringify(record)}\n`);
-      await handle.close();
-      return ownerToken;
-    } catch (error: unknown) {
-      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) {
-        await handle?.close().catch(() => undefined);
-        const observed = await this.readOwner(path);
-        if (observed?.record.ownerToken === ownerToken) {
-          await this.releaseOwnedPath(path, ownerToken);
-        }
-        heldOwnerTokens.delete(ownerToken);
-        throw error;
-      }
-    } finally {
-      await handle?.close().catch(() => undefined);
-    }
+    const ownerToken = await this.publishRecord(path);
+    if (ownerToken) return ownerToken;
     const observed = await this.readOwner(path);
-    if (!observed || !(await isHolderAlive(observed.record))) {
-      if (observed) await this.claimStalePath(path, observed.raw);
-      return null;
+    if (observed && !(await isHolderAlive(observed.record))) {
+      await this.claimStalePath(path, observed.raw);
     }
     return null;
   }
@@ -204,7 +239,7 @@ export class DataRootLock {
       await rm(quarantine, { force: true });
       return;
     }
-    // 陈旧观察误 claim 了后来者时必须恢复，不能删除新 owner 的 lock。
+    // If a stale observation accidentally claims a newer owner, restore it; do not delete the new owner's lock.
     await rename(quarantine, path).catch(() => undefined);
   }
 
@@ -250,10 +285,12 @@ async function createOwnerRecord(ownerToken: string): Promise<Record<string, unk
   };
 }
 
-// Bug 原因：旧逻辑只凭 PID 判活（PID 等于自己、kill 0 成功或 EPERM 都算存活）。容器、WSL 发行版
-// 重启后进程全没了，锁文件还在；同样的启动顺序让新 Supervisor 拿到锁里的旧 PID，或旧 PID 落到
-// 其他进程上，残留锁被判为存活，Supervisor 每次启动都报 already running 并 exit 1。
-// 判活改为核对进程身份：身份一致才是写锁的那个进程。
+// Liveness used to be decided by PID alone (own PID, kill(pid,0) success, or EPERM all counted as
+// alive). After a container or WSL distribution restart every process is gone while the lock file
+// survives, and the same boot sequence can hand the stale PID from the lock — or a recycled PID that
+// now belongs to an unrelated process — back to the new Supervisor, which then reports "already
+// running" and exits 1 on every start. Liveness now verifies the process identity: alive only when
+// the identity matches the process that wrote the lock.
 async function isHolderAlive(record: LockOwnerRecord): Promise<boolean> {
   const pid = record.pid;
   if (pid === undefined) return false;
@@ -264,26 +301,29 @@ async function isHolderAlive(record: LockOwnerRecord): Promise<boolean> {
     const current = await readProcessIdentity(pid);
     if (current !== undefined) return current === record.processIdentity;
   }
-  // 旧版本写的锁没有身份字段，或本平台读不到身份，只能按 PID 判定。
-  // Bug 原因：kill(pid, 0) 对已退出未回收的进程（僵尸）同样成功，PID 1 不回收子进程的容器里，旧格式的锁
-  // 会被僵尸一直“持有”。Linux 上先用进程状态排除僵尸，再按 PID 判定。
+  // Locks written by older versions carry no identity field, and some platforms cannot read one;
+  // fall back to the PID check for those.
+  // Bug cause: kill(pid, 0) also succeeds for an exited but unreaped process (a zombie). In containers where PID 1 does not reap children, a lock in the old format stays "held" by a zombie forever.
+  // On Linux, exclude zombies by process state first, then decide by PID.
   if (process.platform === "linux" && (await readProcessIdentity(pid)) === null) return false;
   try {
     process.kill(pid, 0);
     return true;
   } catch {
-    // ESRCH：进程不存在。EPERM：PID 属于其他用户；锁文件 0600 只有当前用户能读，
-    // 写锁的不可能是其他用户的进程，只能是 PID 被复用。
+    // ESRCH: the process does not exist. EPERM: the PID belongs to another user; the lock file is
+    // 0600 and only the current user can read it, so its writer cannot have been another user's
+    // process — the PID must have been reused.
     return false;
   }
 }
 
 /**
- * 读取进程身份。PID 会被复用，进程启动时刻不会。
- * - Linux：boot_id + /proc/<pid>/stat 的 starttime。容器重启不换内核，boot_id 不变但 starttime 会变；
- *   整机重启后 boot_id 变化，排除 starttime 恰好相同的情况。
- * - macOS：ps 输出的启动时刻，固定 UTC 格式化。
- * 返回 null 表示进程不存在，undefined 表示读不到身份。
+ * Read the identity of a process. PIDs get reused; the process start time does not.
+ * - Linux: boot_id plus the starttime field of /proc/<pid>/stat. A container restart keeps the
+ *   kernel (and boot_id) but changes starttime; a full host restart changes boot_id, ruling out a
+ *   coincidentally equal starttime.
+ * - macOS: the launch time reported by ps, formatted with a fixed timezone.
+ * Returns null when the process does not exist and undefined when the identity cannot be read.
  */
 async function readProcessIdentity(pid: number): Promise<string | null | undefined> {
   if (process.platform === "linux") {
@@ -295,12 +335,14 @@ async function readProcessIdentity(pid: number): Promise<string | null | undefin
         ? null
         : undefined;
     }
-    // comm 字段可能含空格和括号；从最后一个 ")" 之后数，state 是第 3 个字段，starttime 是第 22 个。
+    // The comm field may contain spaces and parentheses; count from after the last ")". There state
+    // is field 3 and starttime is field 22, i.e. index 19 after the split.
+    // Bug cause (ZCT-2117275161536565248): Docker containers often run a PID 1 such as `sleep infinity` that does not reap child processes.
+    // After an abnormal Supervisor death it becomes a zombie; /proc/<pid>/stat still exists and starttime is unchanged, so identity matching treats it as the live lock holder.
+    // The new Supervisor then exits with code 1 on every start, and the device cannot connect until the container restarts.
+    // Zombies (Z) and dead processes (X) have already released all fds, ports and memory, so they cannot hold the lock; treat them as nonexistent.
+    // A Node main thread exiting ends the process, so a live Supervisor is never in either state.
     const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-    // Bug 原因（ZCT-2117275161536565248）：Docker 容器的 PID 1 常是 `sleep infinity` 这类不回收子进程的程序，
-    // Supervisor 非正常死亡后成为僵尸，/proc/<pid>/stat 仍在、starttime 不变，身份判定把它当成存活的持锁者，
-    // 新 Supervisor 每次 exit 1，容器重启前设备一直连不上。僵尸（Z）与已死（X）已释放全部 fd、端口与内存，
-    // 不可能再持有锁，按进程不存在处理。Node 主线程退出即进程结束，存活的 Supervisor 不会处于这两种状态。
     if (fields[0] === "Z" || fields[0] === "X") return null;
     const startTime = fields[19];
     if (!startTime) return undefined;
@@ -309,15 +351,18 @@ async function readProcessIdentity(pid: number): Promise<string | null | undefin
   }
   if (process.platform === "darwin") {
     try {
-      // Bug 原因：ps 按调用进程的时区格式化 lstart。写锁与检查锁的进程 TZ 不同（shell 设置了 TZ
-      // 的 SSH 进程与 launchd 拉起的 Supervisor，或系统时区变化前后）时，同一进程身份不同，
-      // 活着的持锁者被判为 stale 并被接管。固定 UTC，身份只取决于进程的启动时刻。
+      // ps formats lstart in the calling process's timezone. When the lock writer and the lock
+      // checker run with different TZ values (an SSH session with TZ set in the shell versus a
+      // Supervisor launched by launchd, or a system timezone change in between), the same living
+      // process would get different identities, be declared stale and taken over. Pin UTC so the
+      // identity depends only on the process start time.
       const { stdout } = await execFileAsync("ps", ["-o", "lstart=", "-p", String(pid)], {
         env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
       });
       return stdout.trim() || null;
     } catch (error: unknown) {
-      // ps 找不到该 PID 时以退出码 1 结束；ps 本身不可用时 code 是字符串。
+      // ps exits with code 1 when it cannot find the PID; when ps itself is unavailable the code
+      // is a string.
       return error instanceof Error && "code" in error && typeof error.code === "number"
         ? null
         : undefined;

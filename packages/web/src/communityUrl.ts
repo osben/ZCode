@@ -5,7 +5,7 @@ import {
   createHelpAppConfigReader,
   resolveOptionalZCodeAuthorization,
   resolveHelpAppConfig,
-  toZhOrEnLocale,
+  toServiceLocale,
   type Locale,
   type ZCodeJwtTokenResolver,
 } from "@zcode/shared";
@@ -30,7 +30,7 @@ export async function resolveWebHelpConfig(options: ResolveWebCommunityUrlOption
     (env?.VITE_ZCODE_BASE_URL?.trim() ||
       env?.VITE_ZCODE_ENDPOINT_ORIGIN?.trim() ||
       DEFAULT_ZCODE_ENDPOINT_ORIGIN);
-  // 服务端拒绝 platform=web；浏览器省略可选平台参数，避免伪装桌面系统。
+  // The server rejects platform=web; browsers omit this optional platform parameter to avoid impersonating a desktop system.
   const url = buildHelpAppConfigUrl(endpoint, ZCODE_VERSION);
   const authorization = await resolveOptionalZCodeAuthorization(
     // 可选配置读取不能顺带清理过期或残缺的登录态；恢复/登出仍由原认证入口处理。
@@ -44,7 +44,7 @@ export async function resolveWebHelpConfig(options: ResolveWebCommunityUrlOption
         : readHelpConfig
     )(url, authorization ? { Authorization: authorization } : undefined);
   } catch {
-    // 远端不可用时保留内置入口，不使用旧 CDN 作为第二个远端配置源。
+    // Keep the built-in entry when the remote source is unavailable; do not use the legacy CDN as a second remote configuration source.
   }
   return resolveHelpAppConfig(remote, options.localConfig ?? localDefaultAppConfig);
 }
@@ -53,6 +53,6 @@ export async function resolveWebCommunityUrl(
   locale: Locale,
   options: ResolveWebCommunityUrlOptions = {},
 ): Promise<string | undefined> {
-  // 社区链接只配置中英；非中文界面语言走英文链接。
-  return (await resolveWebHelpConfig(options)).community_urls?.[toZhOrEnLocale(locale)];
+  // Community links are keyed by service locale; each UI locale maps to its own entry.
+  return (await resolveWebHelpConfig(options)).community_urls?.[toServiceLocale(locale)];
 }

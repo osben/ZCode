@@ -45,7 +45,7 @@ const host_resourceShowInline = (handle: PluginSandboxHandle | null) =>
   handle?.resourceMeta?.showInline === true;
 const INLINE_ONLY: readonly McpAppsDisplayMode[] = ["inline"];
 
-/** 工具行到插件 UI 的适配；React 生命周期与宿主动作集中于此，视图只接收展示模型。 */
+/** Adapter from a tool row to plugin UI; React lifecycle and host actions are centralized here, the view only receives a display model. */
 export function usePluginUiToolCallModel(
   context: ToolCallBlockRenderContext,
 ): Omit<PluginUiToolCallViewProps, "fallback"> {
@@ -59,7 +59,7 @@ export function usePluginUiToolCallModel(
   const toolCall = context.toolCallNode.toolCall;
   const [width, setWidth] = useState(0);
   const pluginCatalog = usePluginReferenceIconProjection();
-  // 资源级 showInline 只随句柄到达；经 ref 读避免把 host 结果卷进渲染期的派生。
+  // Resource-level showInline arrives only with the handle; read via ref so the host result is not pulled into render-time derivation.
   const hostHandleRef = useRef<PluginSandboxHandle | null>(null);
   const sessionId = scope?.sessionId ?? "";
   const toolScope = useMemo<PluginUiScopeRef>(
@@ -81,7 +81,7 @@ export function usePluginUiToolCallModel(
     surfaceTarget,
     resolvePluginUiLogicalScope(presentation ?? {}, toolScope),
   );
-  // 面板路由目标：工具声明了 surface 时，"侧栏是否已接管"看面板 tab 而不是工具卡片 tab。
+  // Surface routing target: when the tool declares a surface, "has the side pane taken over" looks at the surface tab rather than the tool card tab.
   const routedSurfaceKey = presentation?.surface
     ? buildPluginUiSurfaceKey(surfaceTarget, { kind: "surface", surfaceId: presentation.surface })
     : null;
@@ -98,7 +98,7 @@ export function usePluginUiToolCallModel(
     () => buildPluginUiToolResult(toolCall, presentation),
     [presentation, toolCall],
   );
-  // 4b-1：时间线推导的展示裁决（被替代 / 强制常驻）与用户手动固定状态。
+  // 4b-1: timeline-derived display disposition (superseded / forced inline) and the user's manual pin state.
   const disposition = useSyncExternalStore(
     subscribePluginUiInstances,
     () => getPluginUiRowDisposition(sessionId, toolCall.toolId),
@@ -121,7 +121,7 @@ export function usePluginUiToolCallModel(
     if (!presentation) return;
 
     onOpenSidePane?.({
-      // surface 工具打开的是面板 tab（结果随后路由进面板），普通工具打开工具卡片 tab。
+      // Surface tools open a surface tab (the result is later routed into it); plain tools open a tool card tab.
       ...(presentation.surface
         ? { surfaceId: presentation.surface, serverName: presentation.serverName }
         : { toolCallId: toolCall.toolId, serverName: presentation.serverName }),
@@ -153,8 +153,8 @@ export function usePluginUiToolCallModel(
     [context.onOpenBrowserUrl],
   );
 
-  // MCP 的业务失败仍可能是 completed 且带 UI 元数据；只检查有结果会让错误行争抢同一页面并留下空白卡片。
-  // 展示条件：失败/取消只留普通记录，不能建锚点或自动开侧栏；原始 tool-result 不改写。
+  // An MCP business failure can still complete with UI metadata; checking only for a result would let error rows fight over the same page and leave blank cards.
+  // Display condition: failed / cancelled rows stay as plain records and must not create an anchor or auto-open the side pane; the raw tool-result is not rewritten.
   const supportedScope =
     Boolean(presentation && scope?.sessionId) &&
     toolCall.status !== "failed" &&
@@ -172,8 +172,8 @@ export function usePluginUiToolCallModel(
         : undefined,
     [presentation, scope, toolScope],
   );
-  // 侧栏接管时内联撤掉展示锚点，管理器继续持有同一个活页面。
-  // 被替代的行只留普通记录；结果未就绪（pending / running）时只占位，沙箱在结果到达后才建。
+  // When the side pane takes over, the inline display anchor is withdrawn while the manager keeps holding the same live page.
+  // Superseded rows stay as plain records; while the result is not ready (pending / running) only a placeholder exists, and the sandbox is created once the result arrives.
   const resultReady = toolResult !== undefined;
   const inlineActive = supportedScope && !sidePaneActive && !superseded && resultReady;
   const host = usePluginUiHost({
@@ -193,7 +193,7 @@ export function usePluginUiToolCallModel(
     toolCallId: toolCall.toolId,
     toolCancelled: isPluginUiToolCancelled(toolCall),
     hostVersion: "zcode",
-    // 此处声明宿主入口；controller 在握手后与页面能力取交集。
+    // Declare the host entry here; the controller intersects it with page capabilities after the handshake.
     availableDisplayModes: onOpenSidePane ? INLINE_AND_FULLSCREEN : INLINE_ONLY,
     onDisplayModeRequest: handleDisplayModeRequest,
     onOpenExternal: handleOpenExternal,
@@ -202,7 +202,7 @@ export function usePluginUiToolCallModel(
     ...(interactions ? { interactions } : {}),
   });
   hostHandleRef.current = host.handle;
-  // capabilities 是页面 owner 的快照；关闭侧栏、重挂工具行不另存副本，也不恢复禁止的 inline。
+  // capabilities is the page owner's snapshot; closing the side pane or remounting the tool row keeps no extra copy and never re-enables forbidden inline.
   const capabilitiesReady = host.appCapabilities !== undefined;
   const inlineAllowed = appAllowsDisplayMode(
     host.appCapabilities,
@@ -213,7 +213,7 @@ export function usePluginUiToolCallModel(
     Boolean(onOpenSidePane) &&
     capabilitiesReady &&
     appAllowsDisplayMode(host.appCapabilities, "fullscreen");
-  // 资源级 showInline（随句柄到达）：没有手动记录时写成固定，之后折叠边界据此重算。
+  // Resource-level showInline (arrives with the handle): when there is no manual record, write a fixed pin; the collapse boundary is later recomputed from it.
   useEffect(() => {
     if (!supportedScope || host.handle?.resourceMeta?.showInline !== true || !sessionId) return;
     if (getPluginUiManualPin(sessionId, toolCall.toolId) === undefined) {
@@ -226,8 +226,8 @@ export function usePluginUiToolCallModel(
     return claimPluginUiSurface(toolSurfaceKey, "inline");
   }, [inlineActive, host.supported, inlineAllowed, capabilitiesReady, toolSurfaceKey]);
 
-  // preferredDisplayMode: fullscreen → 工具卡片一出现就自动打开侧栏一次。
-  // 必须等能力握手完成，不能让默认偏好先把 inline-only 页面打开到侧栏。
+  // preferredDisplayMode: fullscreen → auto-open the side pane once as soon as the tool card appears.
+  // Must wait for the capability handshake; the default preference must not open an inline-only page into the side pane first.
   const autoOpenKey =
     presentation?.preferredDisplayMode === "fullscreen"
       ? buildPluginUiSurfaceKey(surfaceTarget, { kind: "toolCall", toolCallId: toolCall.toolId })
@@ -240,14 +240,14 @@ export function usePluginUiToolCallModel(
   useEffect(() => {
     if (
       !supportedScope ||
-      // 历史展开会重新挂载旧 fullscreen 行；必须同步禁止自动打开，否则旧卡片会抢回侧栏。
+      // Historical expansion remounts old fullscreen rows; auto-open must be blocked synchronously, otherwise old cards would steal the side pane back.
       superseded ||
       !host.supported ||
       !autoOpenKey ||
       !canOpenSidePane
     )
       return;
-    // 已经在侧栏的调用也要消费；否则关闭后重新挂载会补触发，覆盖用户关闭状态。
+    // Calls already in the side pane must still consume the claim; otherwise a remount after closing would fire again and override the user's closed state.
     if (!claimPluginUiSidePaneAutoOpen(sidePaneMemoryKey, autoOpenKey)) return;
     if (getPluginUiSurface(routedSurfaceKey ?? toolSurfaceKey) === "side-pane") return;
     openInSidePane();
@@ -281,7 +281,7 @@ export function usePluginUiToolCallModel(
         ? pluginCatalog.iconByPluginId.get(presentation?.pluginId ?? "")
         : undefined,
     host,
-    // 资源级声明优先，工具级兜底，都没有默认画边框。
+    // Resource-level declaration wins, tool-level is the fallback, and neither means draw a border by default.
     prefersBorder: host.handle?.resourceMeta?.prefersBorder ?? presentation?.prefersBorder ?? true,
     superseded,
     ...(supportedScope && !superseded && inlineAllowed ? { pinned, onTogglePin: togglePin } : {}),

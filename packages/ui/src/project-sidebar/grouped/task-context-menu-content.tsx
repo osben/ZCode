@@ -9,7 +9,9 @@ import {
   ContextMenuSubContent,
   ContextMenuSubTrigger,
 } from "@/components/ui/context-menu.js";
+import { TaskPullRequestMenuItems } from "@/components/TaskPullRequestMenuItems.js";
 import { TaskGroupColorDot } from "@/project-sidebar/grouped/colors.js";
+import { getTaskGroupDisplayTitle } from "@/project-sidebar/grouped/group-title.js";
 import type { TaskGroupMenuItem } from "@/project-sidebar/grouped/types.js";
 
 export function GroupedTaskContextMenuContent({
@@ -18,6 +20,7 @@ export function GroupedTaskContextMenuContent({
   groups,
   intl,
   fileManagerLabel,
+  canOpenInFileManager,
   taskSessionFile,
   taskNativeSessionLogFile,
   providerConfigFile,
@@ -40,7 +43,8 @@ export function GroupedTaskContextMenuContent({
     formatMessage: (desc: { id: string }) => string;
   };
   fileManagerLabel: string;
-  taskSessionFile: { loading: boolean; path: string | null };
+  canOpenInFileManager: boolean;
+  taskSessionFile: { loading: boolean; path: string | null; exists: boolean };
   taskNativeSessionLogFile: { loading: boolean; path: string | null };
   providerConfigFile: { loading: boolean; path: string | null };
   onMoveTaskToGroup: (task: ZCodeTaskMeta, groupId: string | null) => void;
@@ -53,7 +57,7 @@ export function GroupedTaskContextMenuContent({
   onOpenProviderConfig: () => void;
   onOpenTaskFeedback: () => void;
   disabledReason?: string;
-  /** 归档专属的禁用原因（运行中任务）；其余操作不受影响。 */
+  /** Archive-only disabled reason (running task); other actions are unaffected. */
   archiveDisabledReason?: string;
 }) {
   return (
@@ -85,6 +89,7 @@ export function GroupedTaskContextMenuContent({
           </SidebarNativeTooltip>
           <ContextMenuSeparator />
           {groups.map((group) => (
+            // System groups store placeholder titles ('cron' / 'off-peak') in the DB; show the localized title like the group header.
             <SidebarNativeTooltip key={group.id}>
               <ContextMenuItem
                 data-task-group-target={group.id}
@@ -97,7 +102,14 @@ export function GroupedTaskContextMenuContent({
                 }}
               >
                 <TaskGroupColorDot color={group.color} />
-                <span className="truncate">{group.title}</span>
+                <span className="truncate">
+                  {getTaskGroupDisplayTitle(group, {
+                    cron: intl.formatMessage({ id: "taskGroup.cronGroupName" }),
+                    offPeak: intl.formatMessage({
+                      id: "offPeak.sidebar.groupTitle",
+                    }),
+                  })}
+                </span>
               </ContextMenuItem>
             </SidebarNativeTooltip>
           ))}
@@ -132,19 +144,6 @@ export function GroupedTaskContextMenuContent({
       </SidebarNativeTooltip>
       <SidebarNativeTooltip>
         <ContextMenuItem
-          disabled={Boolean(disabledReason) || Boolean(archiveDisabledReason)}
-          title={disabledReason ?? archiveDisabledReason}
-          onSelect={() => {
-            if (!disabledReason && !archiveDisabledReason) {
-              onArchiveTask(task);
-            }
-          }}
-        >
-          {intl.formatMessage({ id: "taskList.archive" })}
-        </ContextMenuItem>
-      </SidebarNativeTooltip>
-      <SidebarNativeTooltip>
-        <ContextMenuItem
           disabled={Boolean(disabledReason)}
           title={disabledReason}
           onSelect={() => {
@@ -157,64 +156,108 @@ export function GroupedTaskContextMenuContent({
         </ContextMenuItem>
       </SidebarNativeTooltip>
       <ContextMenuSeparator />
-      <SidebarNativeTooltip>
-        <ContextMenuItem
-          disabled={Boolean(disabledReason)}
-          title={disabledReason}
-          onSelect={() => {
-            if (!disabledReason) {
-              onOpenTaskPathInFileManager();
+      {canOpenInFileManager ? (
+        <ContextMenuSub>
+          <ContextMenuSubTrigger>
+            {intl.formatMessage({ id: "taskList.menu.open" })}
+          </ContextMenuSubTrigger>
+          <ContextMenuSubContent className="w-52">
+            <SidebarNativeTooltip>
+              <ContextMenuItem
+                disabled={Boolean(disabledReason)}
+                title={disabledReason}
+                onSelect={() => {
+                  if (!disabledReason) {
+                    onOpenTaskPathInFileManager();
+                  }
+                }}
+              >
+                {fileManagerLabel}
+              </ContextMenuItem>
+            </SidebarNativeTooltip>
+            <ContextMenuItem
+              disabled={providerConfigFile.loading || !providerConfigFile.path}
+              onSelect={onOpenProviderConfig}
+            >
+              <span className="truncate">
+                {intl.formatMessage({ id: "appHeader.goToProviderConfig" })}
+              </span>
+            </ContextMenuItem>
+          </ContextMenuSubContent>
+        </ContextMenuSub>
+      ) : null}
+      <ContextMenuSub>
+        <ContextMenuSubTrigger>
+          {intl.formatMessage({ id: "taskList.menu.copy" })}
+        </ContextMenuSubTrigger>
+        <ContextMenuSubContent className="w-52">
+          <ContextMenuItem
+            onSelect={() =>
+              onCopyText(intl.formatMessage({ id: "appHeader.copyPath" }), task.workspacePath)
             }
-          }}
-        >
-          {fileManagerLabel}
-        </ContextMenuItem>
-      </SidebarNativeTooltip>
-      <ContextMenuItem
-        onSelect={() =>
-          onCopyText(intl.formatMessage({ id: "appHeader.copyPath" }), task.workspacePath)
-        }
-      >
-        {intl.formatMessage({ id: "appHeader.copyPath" })}
-      </ContextMenuItem>
-      <ContextMenuItem
-        disabled={taskSessionFile.loading || !taskSessionFile.path}
-        onSelect={() =>
-          onCopyText(intl.formatMessage({ id: "appHeader.copyTaskPath" }), taskSessionFile.path)
-        }
-      >
-        {intl.formatMessage({ id: "appHeader.copyTaskPath" })}
-      </ContextMenuItem>
-      <ContextMenuItem
-        disabled={taskNativeSessionLogFile.loading || !taskNativeSessionLogFile.path}
-        onSelect={() =>
-          onCopyText(
-            intl.formatMessage({ id: "appHeader.copyLogPath" }),
-            taskNativeSessionLogFile.path,
-          )
-        }
-      >
-        {intl.formatMessage({ id: "appHeader.copyLogPath" })}
-      </ContextMenuItem>
-      <ContextMenuItem
-        onSelect={() =>
-          onCopyText(intl.formatMessage({ id: "appHeader.copySessionId" }), task.taskId)
-        }
-      >
-        {intl.formatMessage({ id: "appHeader.copySessionId" })}
-      </ContextMenuItem>
-      <ContextMenuItem
-        disabled={providerConfigFile.loading || !providerConfigFile.path}
-        onSelect={onOpenProviderConfig}
-      >
-        <span className="truncate">
-          {intl.formatMessage({ id: "appHeader.goToProviderConfig" })}
-        </span>
-      </ContextMenuItem>
+          >
+            {intl.formatMessage({ id: "appHeader.copyPath" })}
+          </ContextMenuItem>
+          {/* Same rule as TaskActionMenuContent: hide Copy task path unless the snapshot file exists
+              (diverges from upstream 0a1fc56d). */}
+          {taskSessionFile.exists ? (
+            <ContextMenuItem
+              disabled={!taskSessionFile.path}
+              onSelect={() =>
+                onCopyText(
+                  intl.formatMessage({ id: "appHeader.copyTaskPath" }),
+                  taskSessionFile.path,
+                )
+              }
+            >
+              {intl.formatMessage({ id: "appHeader.copyTaskPath" })}
+            </ContextMenuItem>
+          ) : null}
+          <ContextMenuItem
+            disabled={taskNativeSessionLogFile.loading || !taskNativeSessionLogFile.path}
+            onSelect={() =>
+              onCopyText(
+                intl.formatMessage({ id: "appHeader.copyLogPath" }),
+                taskNativeSessionLogFile.path,
+              )
+            }
+          >
+            {intl.formatMessage({ id: "appHeader.copyLogPath" })}
+          </ContextMenuItem>
+          <ContextMenuItem
+            onSelect={() =>
+              onCopyText(intl.formatMessage({ id: "appHeader.copySessionId" }), task.taskId)
+            }
+          >
+            {intl.formatMessage({ id: "appHeader.copySessionId" })}
+          </ContextMenuItem>
+        </ContextMenuSubContent>
+      </ContextMenuSub>
+      <TaskPullRequestMenuItems
+        task={task}
+        intl={intl}
+        Item={ContextMenuItem}
+        Separator={ContextMenuSeparator}
+        onCopyText={onCopyText}
+      />
       <ContextMenuSeparator />
       <ContextMenuItem onSelect={onOpenTaskFeedback}>
         {intl.formatMessage({ id: "taskList.feedback" })}
       </ContextMenuItem>
+      <ContextMenuSeparator />
+      <SidebarNativeTooltip>
+        <ContextMenuItem
+          disabled={Boolean(disabledReason) || Boolean(archiveDisabledReason)}
+          title={disabledReason ?? archiveDisabledReason}
+          onSelect={() => {
+            if (!disabledReason && !archiveDisabledReason) {
+              onArchiveTask(task);
+            }
+          }}
+        >
+          {intl.formatMessage({ id: "taskList.archive" })}
+        </ContextMenuItem>
+      </SidebarNativeTooltip>
     </ContextMenuContent>
   );
 }

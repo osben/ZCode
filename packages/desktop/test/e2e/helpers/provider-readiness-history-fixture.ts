@@ -1,11 +1,9 @@
 import { createHash } from "node:crypto";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
-
-const exec = promisify(execFile);
 
 export const PROVIDER_READINESS_HISTORY_SESSION_ID = "sess_e2e_provider_readiness_history";
 export const PROVIDER_READINESS_HISTORY_TITLE = "E2E_PROVIDER_READINESS_HISTORY 可读历史";
@@ -36,6 +34,8 @@ export interface ProviderReadinessHistoryFixture {
   taskProviderId: string;
   title: string;
   userText: string;
+  /** Task-level pull request status surfaces need a worktree session row (specs/sidebar-pr-status.md). */
+  executionWorktree?: { path: string; branchName: string };
 }
 
 const DEFAULT_PROVIDER_READINESS_HISTORY_FIXTURE: ProviderReadinessHistoryFixture = {
@@ -61,18 +61,7 @@ export async function seedProviderReadinessHistoryFixture(
   options: SeedProviderReadinessHistoryFixtureOptions,
 ): Promise<void> {
   const history = options.history ?? DEFAULT_PROVIDER_READINESS_HISTORY_FIXTURE;
-  // 空 stdin 会在异步迁移完成前关闭协议；显式等待既有存储迁移命令，不启动会话运行态。
-  await exec(process.execPath, [options.cliEntryPoint, "storage-migrate"], {
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      HOME: options.e2eHomeDir,
-      USERPROFILE: options.e2eHomeDir,
-      ZCODE_DATA_BASE_DIR: options.e2eHomeDir,
-    },
-    timeout: 30_000,
-    windowsHide: true,
-  });
+  await initializeCliSessionDatabase(options);
 
   const databasePath = join(options.e2eHomeDir, ".zcode", "cli", "db", "db.sqlite");
   if (!existsSync(databasePath)) {
@@ -87,6 +76,61 @@ export async function seedProviderReadinessHistoryFixture(
     database.close();
   }
   writeTaskIndex(options, timestamps, history);
+}
+
+/**
+ * Runs the CLI app-server until the session DB reports `startup/storageState` phase "ready", then
+ * closes stdin so the server exits. Closing stdin up front raced storage initialization: the
+ * server exits on "Protocol input closed" and, on a slow start, before the DB file exists.
+ */
+function initializeCliSessionDatabase(
+  options: SeedProviderReadinessHistoryFixtureOptions,
+): Promise<void> {
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(
+      process.execPath,
+      [options.cliEntryPoint, "--cwd", options.workspacePath, "app-server", "--stdio"],
+      {
+        env: {
+          ...process.env,
+          HOME: options.e2eHomeDir,
+          USERPROFILE: options.e2eHomeDir,
+          ZCODE_DATA_BASE_DIR: options.e2eHomeDir,
+        },
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+      },
+    );
+    let ready = false;
+    let stderr = "";
+    const guard = setTimeout(() => child.kill(), 30_000);
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      if (ready) return;
+      let frame: { method?: string; params?: { databaseKind?: string; phase?: string } };
+      try {
+        frame = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (
+        frame.method === "startup/storageState" &&
+        frame.params?.databaseKind === "session" &&
+        frame.params.phase === "ready"
+      ) {
+        ready = true;
+        child.stdin.end();
+      }
+    });
+    child.on("error", reject);
+    child.on("close", () => {
+      clearTimeout(guard);
+      if (ready) resolvePromise();
+      else reject(new Error(`CLI exited before the session DB was ready: ${stderr.slice(-2000)}`));
+    });
+  });
 }
 
 interface ProviderReadinessHistoryTimestamps {
@@ -214,7 +258,7 @@ function writeTaskIndex(
   const appConfigDir = join(options.e2eHomeDir, ".zcode", "v2");
   mkdirSync(appConfigDir, { recursive: true });
   const database = new DatabaseSync(join(appConfigDir, "tasks-index.sqlite"));
-  const meta = {
+  const meta: Record<string, unknown> = {
     taskId: history.sessionId,
     traceId: `trace_${history.sessionId}`,
     title: history.title,
@@ -227,6 +271,9 @@ function writeTaskIndex(
     provider: history.taskProviderId,
     status: "completed",
   };
+  if (history.executionWorktree) {
+    meta.executionWorktree = history.executionWorktree;
+  }
 
   try {
     // fixture 在 Host 启动前落盘；字段与 TaskIndexRepo 当前 schema 保持一致，Host 随后会

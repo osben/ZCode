@@ -1,26 +1,25 @@
 # ZCode Desktop Context
 
-## 状态
+## Status
 
-- 本文是 ZCode Desktop 输出呈现约束进入 Agent 上下文的当前功能规范。约束随环境公告发送，不进 system prompt。
-- Desktop context 继续负责要求 Agent 输出 `::code-comment{...}`；Renderer 的解析、卡片和 Review 跳转由
-  [Assistant Code Comment Cards](../ui/assistant-code-comment-cards.md) 独立规范，并受默认关闭的灰度能力控制。
-- Identity 中关于 terminal 展示的既有文案本阶段保持不变。
+- This is the current feature spec for injecting ZCode Desktop output-presentation constraints into the Agent context. The constraints are sent with the environment notice, not in the system prompt.
+- Desktop context keeps asking the Agent to emit `::code-comment{...}`. Renderer parsing, cards and Review navigation are specified separately in [Assistant Code Comment Cards](../ui/assistant-code-comment-cards.md) and are controlled by a default-off gray-release capability.
+- The existing Identity wording about terminal display is unchanged.
 
-## 功能摘要
+## Feature Summary
 
-| 字段     | 结论                                                                                    |
-| -------- | --------------------------------------------------------------------------------------- |
-| 改动层级 | presentation、runtime config                                                            |
-| 用户入口 | ZCode Desktop 本地 workspace、Desktop-attached SSH/WSL/Docker workspace                 |
-| 评估入口 | `zcode --surface desktop --prompt <text>`                                               |
-| 权威状态 | Services 根据可信宿主事实推导、并在 Agent 启动时冻结的 `presentationSurface`            |
-| 默认值   | `terminal`                                                                              |
-| 不涉及   | UI directive 解析、协议 schema、telemetry、provider `sourceTitle`、V4 delivery/recovery |
+| Field               | Conclusion                                                                                     |
+| ------------------- | ---------------------------------------------------------------------------------------------- |
+| Change layer        | presentation, runtime config                                                                   |
+| User entry          | ZCode Desktop local workspace, Desktop-attached SSH/WSL/Docker workspace                       |
+| Evaluation entry    | `zcode --surface desktop --prompt <text>`                                                      |
+| Authoritative state | `presentationSurface`, derived by Services from trusted host facts and frozen at Agent start   |
+| Default             | `terminal`                                                                                     |
+| Not involved        | UI directive parsing, protocol schema, telemetry, provider `sourceTitle`, V4 delivery/recovery |
 
-## Context Section 契约
+## Context Section Contract
 
-Desktop surface 使用独立的 `buildDesktopContextSection()`，并遵守以下元数据：
+The Desktop surface uses a dedicated `buildDesktopContextSection()` with this metadata:
 
 ```text
 name: ZCode Desktop Context
@@ -29,29 +28,21 @@ injectionTarget: meta_user
 cacheHint: dynamic
 ```
 
-`desktop_context` 与 `env_info` 一样由 runtime 宣告：builder 只保留 section 作开关与用量统计，
-不放进 system，也不生成 meta user 附件。正文由环境公告发送，规则见下一节。
+`desktop_context` is announced by the runtime like `env_info`: the builder keeps the section only as a switch and for usage statistics, puts nothing in system and generates no meta user attachment. The body is sent through the environment notice; rules are in the next section.
 
-`### Interactive views` 和会话可视化目录只在官方 visualize 插件有效启用且宿主提供输出目录时注入。
-直接复用 App 装配时的插件解析结果；禁用或卸载后不注入整段 Gen UI 说明，也不注入“不可用”的替代文案。
-Files & URLs、Inline Code Comments 保持不变。见 `docs/specs/gen-ui-output-directory.md`。
+`### Interactive views` and the session visualization directory are injected only when the official visualize plugin is effectively enabled and the host provides an output directory. It reuses the plugin resolution from App assembly; when disabled or uninstalled the whole Gen UI explanation is not injected, and no "unavailable" substitute text is injected either. Files & URLs and Inline Code Comments are unchanged. See `docs/specs/gen-ui-output-directory.md`.
 
-本次只控制新增模型上下文，不修改 skill、渲染、沙箱或已有控件的状态回传。
-启停沿用插件的 runtime 装配时机：新建或重新装配会话读取当前配置，不新增运行中热切换；历史提示不清理。
+This only controls newly added model context; it does not change skills, rendering, sandbox or the state echo of existing widgets. Enabling and disabling follow the plugin's runtime assembly timing: a new or re-assembled session reads the current configuration, no hot switch while running is added, and history prompts are not cleaned.
 
 ```text
-已有插件配置 → App 装配后的有效启用态 → 是否保留 Gen UI 输出根目录
-                                      → 环境公告是否带目录与 Interactive views
+existing plugin config -> effective enabled state after App assembly -> keep the Gen UI output root?
+                                                                    -> does the environment notice carry the directory and Interactive views?
 ```
 
-启用且有目录时的正文：
+Body when enabled with a directory:
 
 ```text
 # ZCode Desktop Context
-
-### Interactive views
-- This Desktop host supports Gen UI: …
-- Widget modelContent may accompany a user input in <untrusted_gen_ui_state>. …
 
 ### Files & URLs
 - Return local web URLs as Markdown links (e.g., [label](http://127.0.0.1:8080)).
@@ -66,59 +57,57 @@ Files & URLs、Inline Code Comments 保持不变。见 `docs/specs/gen-ui-output
 - file should be an absolute path or include the workspace folder segment so it can be resolved relative to the workspace.
 - Keep line ranges tight; end defaults to start.
 - Example: ::code-comment{title="[P2] Off-by-one" body="Loop iterates past the end when length is 0." file="/path/to/foo.ts" start=10 end=11 priority=2}
+
+### Interactive views
+- This Desktop host supports Gen UI: …
+- Widget modelContent may accompany a user input in <untrusted_gen_ui_state>. …
 ```
 
-## 环境公告中的位置
+## Position in the environment notice
 
 ```text
-system        CLI Prefix / Agent Identity / Dynamic Behavior / Session Guidance / …   ← 不含 Desktop 段
-首条 user     # Environment
+system        CLI Prefix / Agent Identity / Dynamic Behavior / Session Guidance / ...   <- no Desktop section
+first user    # Environment
               You have been invoked in the following environment:
-               - …
-               - Visualization directory for this session: <path>   ← 有 Gen UI 目录时
-               - …
-              （空行）
-              # ZCode Desktop Context                                  ← 仅 zcode_desktop
-              …
+               - ...
+               - Visualization directory for this session: <path>   <- when there is a Gen UI directory
+               - ...
+              (blank line)
+              # ZCode Desktop Context                                  <- zcode_desktop only
+              ...
 ```
 
-原因：呈现面与服务端灰度是进程级事实，Gen UI 目录随会话变化；system 由 prompt 快照冻结到压缩，
-快照只比较模型。Desktop 段留在 system 时，灰度在两次启动之间翻转、或会话换到 terminal 恢复，
-快照仍发旧的 Desktop 段。放进环境公告后，变化按环境更新追加，已发出的前缀不变：
+Reason: the presentation surface and server-side gray release are process-level facts, while the Gen UI directory changes per session; system is frozen by the prompt snapshot until compaction, and the snapshot compares only the model. With the Desktop section in system, a gray-release flip between two launches, or a session resumed under terminal, would still send the old Desktop section from the snapshot. Inside the environment notice, a change is appended as an environment update and the prefix already sent does not change:
 
-| 上一次公告的 Desktop 形态    | 当前形态       | 追加内容                                                                                         |
-| ---------------------------- | -------------- | ------------------------------------------------------------------------------------------------ |
-| 无（含没有该字段的旧元数据） | 有 / 无 Gen UI | 整段 ZCode Desktop Context（当前写法；无 Gen UI 时省略 Interactive views）                       |
-| 有 Gen UI / 无 Gen UI        | 另一种         | 整段 ZCode Desktop Context（当前写法；无 Gen UI 时省略 Interactive views）                       |
-| 有 Gen UI / 无 Gen UI        | 无             | `The ZCode Desktop Context above no longer applies: this session is not shown in ZCode Desktop.` |
+| Desktop form in the last notice                 | Current form          | Appended content                                                                                 |
+| ----------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------ |
+| none (including old metadata without the field) | with / without Gen UI | the whole ZCode Desktop Context (current wording; Interactive views omitted without Gen UI)      |
+| with Gen UI / without Gen UI                    | the other one         | the whole ZCode Desktop Context (current wording; Interactive views omitted without Gen UI)      |
+| with Gen UI / without Gen UI                    | none                  | `The ZCode Desktop Context above no longer applies: this session is not shown in ZCode Desktop.` |
 
-只有 Desktop 段变化时，更新就是这段文字，不带 `# Environment update` 标题；环境条目同时变化时，
-文字排在条目之后，中间空一行。只换 Gen UI 目录（fork）时形态不变，只追加目录行。
-恢复曾启用的会话时，既有环境差量仍可发送一次目录撤销（`none`），不重复注入 Gen UI 使用说明。
+When only the Desktop section changes, the update is just this text, without the `# Environment update` title; when environment entries change at the same time, the text comes after the entries with a blank line between. When only the Gen UI directory changes (fork), the form stays and only the directory line is appended. When a previously enabled session is resumed, the existing environment delta can still send one directory revocation (`none`), and the Gen UI usage explanation is not injected again.
 
-`customSystemPrompt` 会替换默认 system prompt 体系，因此不注入 Desktop context；workflow 子代理与
-subagent 也不注入。它们的环境公告不带 Desktop 段。
+`customSystemPrompt` replaces the default system prompt set, so Desktop context is not injected; workflow subagents and subagents do not get it either. Their environment notices carry no Desktop section.
 
-## Surface 与启动链路
+## Surface and Launch Chain
 
-内部类型：
+Internal type:
 
 ```ts
 type PresentationSurface = "terminal" | "zcode_desktop";
 ```
 
-真实 Desktop 不要求调用方显式拼接 CLI 参数。Services 使用已有宿主事实推导呈现面，再由
-`ZCodeAgentProcessManager` 统一追加 CLI 参数；CLI 评估仍使用公开参数入口：
+Real Desktop does not require callers to assemble CLI arguments. Services derive the presentation surface from existing host facts, and `ZCodeAgentProcessManager` appends the CLI arguments in one place. CLI evaluation uses the public argument entry:
 
 ```text
 Desktop Local Host
   └─ agentTelemetry.runtimeSurface=desktop_local_host ─────┐
-                                                           ├─> Services 内部推导 desktop
+                                                           ├─> Services derive desktop internally
 Desktop-attached Remote Host                               │            |
   └─ serviceAuthorityMode=desktop-attached-remote ─────────┘            v
                                                     app-server --stdio --surface desktop
                                                                        |
-zcode --surface desktop --prompt ... -> CLI 参数解析 ──────────────────+
+zcode --surface desktop --prompt ... -> CLI argument parsing ──────────+
                                                                        |
                                                                        v
                                                     presentationSurface=zcode_desktop
@@ -127,7 +116,7 @@ zcode --surface desktop --prompt ... -> CLI 参数解析 ───────�
                                               AgentRuntimeConfig -> ContextBuilderConfig
 ```
 
-远程 Desktop Host 的集成证据必须贯穿以下装配链，不能只分别断言 authority parser 或 surface helper：
+Integration evidence for the remote Desktop Host must cover this whole assembly chain, not only the authority parser or the surface helper separately:
 
 ```text
 remote connect command
@@ -139,36 +128,25 @@ remote connect command
   -> protocol runtime presentationSurface=zcode_desktop
 ```
 
-普通 `zcode --prompt`、TUI、HTTP server 或人工执行 `zcode app-server --stdio` 默认保持 `terminal`。
-`--surface` 只允许用于 `--prompt`、`--target`、`app-server` 和 `agent-server`；支持值为
-`terminal`、`desktop`。
+Plain `zcode --prompt`, TUI, HTTP server, or a manual `zcode app-server --stdio` stay `terminal` by default. `--surface` is allowed only with `--prompt`, `--target`, `app-server` and `agent-server`; supported values are `terminal` and `desktop`.
 
-`--surface desktop` 只模拟输出呈现能力，不修改：
+`--surface desktop` only simulates the output presentation capability. It does not change:
 
-- provider `sourceTitle`；headless CLI 仍是 `cli`，Protocol/Desktop 仍是 `electron`。
-- telemetry `runtimeSurface`。
-- Desktop `desktop-continuous` 与手机 `web-remote-replayable` 的 delivery/recovery 语义。
+- provider `sourceTitle`: headless CLI stays `cli`, Protocol/Desktop stays `electron`.
+- telemetry `runtimeSurface`.
+- the delivery/recovery semantics of Desktop `desktop-continuous` and mobile `web-remote-replayable`.
 
-## 多端与远程边界
+## Multi-surface and Remote Boundaries
 
-Desktop 本地 workspace 通过既有 `agentTelemetry.runtimeSurface=desktop_local_host` 识别，
-Desktop-attached SSH/WSL/Docker workspace 通过既有
-`serviceAuthorityMode=desktop-attached-remote` 识别；两者都使用 `zcode_desktop`。调用方不再传递独立的
-surface 配置，避免展示策略扩散到 Desktop Host 和 remote server 装配层。
+A Desktop local workspace is identified by the existing `agentTelemetry.runtimeSurface=desktop_local_host`; a Desktop-attached SSH/WSL/Docker workspace by the existing `serviceAuthorityMode=desktop-attached-remote`. Both use `zcode_desktop`. Callers do not pass a separate surface config, so the presentation policy does not spread into the Desktop Host and remote server assembly layers.
 
-手机 `/remote` 不会另起 Agent，而是 attach 到桌面窗口已有的 Host/CLI；它会看到同一 Agent 生成的文本，
-但仍使用 `web-remote-replayable`。Desktop Root 与手机 external relay、token/WebSocket 两条 workspace
-bridge Root 都显式开启灰度能力，Renderer 从同一原始 row text 确定性投影正文和 code-comment 卡片；
-普通 Web Server 入口保持默认关闭并继续显示原始 directive。该 UI 投影不改变 continuous/replayable
-交付边界，也不向 session snapshot 增加字段。
+Mobile `/remote` does not start its own Agent; it attaches to the Host/CLI already in the desktop window. It sees text produced by the same Agent but still uses `web-remote-replayable`. The Desktop Root and both mobile workspace bridge Roots (external relay, token/WebSocket) explicitly enable the gray-release capability, and the Renderer deterministically projects the body and code-comment cards from the same raw row text. The plain Web Server entry stays default-off and keeps showing the raw directive. This UI projection does not change the continuous/replayable delivery boundary and adds no field to the session snapshot.
 
-该配置不进入 ZCode Protocol request，也不参与 workspace identity。远程 workspace 仍使用
-`workspaceIdentity?.trim() || workspacePath` 做隔离，`workspacePath` 只用于 Agent cwd。
+The config does not enter ZCode Protocol requests and does not take part in workspace identity. Remote workspaces still isolate by `workspaceIdentity?.trim() || workspacePath`; `workspacePath` is only the Agent cwd.
 
-## Desktop SP 服务端灰度
+## Desktop SP Server-side Gray Release
 
-Desktop Main 在启动时旁路请求 `/api/v1/client/configs`，后续 Host 创建时按 1 小时 TTL 触发过期刷新，
-读取以下配置：
+Desktop Main requests `/api/v1/client/configs` on the side at startup, and later Host creation triggers an expired refresh on a 1-hour TTL. It reads:
 
 ```json
 {
@@ -183,57 +161,50 @@ Desktop Main 在启动时旁路请求 `/api/v1/client/configs`，后续 Host 创
 }
 ```
 
-只有 `code` 缺省或为 `0` 的成功响应才进入配置裁决：下发配置时要求 `enabled` 为 boolean；未下发
-`desktopContextPrompt` 时按 `{enabled:false}` 处理并覆盖旧的开启快照。Main 将本次裁决快照通过
-`ZCODE_DESKTOP_CONTEXT_PROMPT_ENABLED=1|0` 传给 Local Host，并沿现有 Remote runtime env 白名单
-传给 Desktop-attached 的远端 Host；Host 不请求服务端、不重新分桶。未提供该环境变量时，保留历史
-Host 装配语义，便于 CLI、普通 HTTP server 和已有测试继续运行。
+Only a successful response with `code` omitted or `0` is adjudicated: when the config is delivered, `enabled` must be a boolean; when `desktopContextPrompt` is not delivered it is treated as `{enabled:false}` and overrides an older enabled snapshot. Main passes the resulting snapshot to the Local Host through `ZCODE_DESKTOP_CONTEXT_PROMPT_ENABLED=1|0`, and along the existing Remote runtime env allowlist to Desktop-attached remote Hosts. Hosts do not call the server and do not re-bucket. When the variable is not provided, the historical Host assembly semantics are kept so CLI, plain HTTP server and existing tests keep running.
 
-成功结果在 Desktop Main 进程内缓存 1 小时，并合并同一时刻的 in-flight 请求。单次请求最多等待 3 秒：
+A successful result is cached in the Desktop Main process for 1 hour and concurrent in-flight requests are merged. A single request waits at most 3 seconds:
 
 ```text
 Main ready
    |
-   +-- request config (旁路，不阻塞首个 Host)
+   +-- request config (on the side, does not block the first Host)
    |       |
    |       +-- success + valid --> cache {enabled, config_version}
    |       |
    |       +-- error/invalid/timeout (>3s)
    |                    |
-   |                    +-- 有历史成功 --> 复用上一份快照
-   |                    +-- 无历史成功 --> {enabled:false}
+   |                    +-- earlier success exists --> reuse the previous snapshot
+   |                    +-- none                   --> {enabled:false}
    |
-   +-- Host spawn --> 读取当时快照 --> 注入/不注入 Desktop Context
+   +-- Host spawn --> read the current snapshot --> inject / do not inject Desktop Context
 ```
 
-网络失败、响应异常或超时都不会阻塞客户端启动。成功快照仅在当前 Desktop Main 生命周期内复用；
-新启动的 Host 读取最新快照，已经启动的 Agent 不在运行中动态切换呈现面。
+Network failure, a malformed response or a timeout never blocks client startup. A successful snapshot is reused only within the current Desktop Main lifetime; a newly started Host reads the latest snapshot, and an already-running Agent does not switch presentation surface at runtime.
 
-## 验收用例
+## Acceptance Cases
 
-| Case    | Setup                                                  | Action                              | Assertions                                               |
-| ------- | ------------------------------------------------------ | ----------------------------------- | -------------------------------------------------------- |
-| DCTX-01 | 默认/terminal ContextBuilder                           | 构建 context                        | 不包含 `desktop_context`                                 |
-| DCTX-02 | `zcode_desktop` ContextBuilder                         | 构建 context                        | section 恰好一次，元数据准确，system 与附件都不含正文    |
-| DCTX-03 | `zcode_desktop` + custom system prompt                 | 构建 context                        | 不包含 `desktop_context`                                 |
-| DCTX-04 | subagent runtime                                       | 构建 context                        | 不包含 `desktop_context`                                 |
-| DCTX-05 | `--surface desktop --prompt`                           | 创建 App                            | runtime config 为 `zcode_desktop`，`sourceTitle` 不变    |
-| DCTX-06 | `app-server --stdio --surface desktop`                 | 启动 protocol runner                | 每个 session App 注入 `zcode_desktop`                    |
-| DCTX-07 | local Desktop runtime fact / attached remote authority | 创建 Services 并解析 Agent command  | 参数包含 `--surface desktop`                             |
-| DCTX-08 | 普通 HTTP server/manual stdio，无 Desktop 宿主事实     | 创建 Services 并解析 Agent command  | 不自动添加 Desktop surface                               |
-| DCTX-09 | 非法值/不支持命令                                      | CLI 参数校验                        | 返回清晰错误，不启动 App                                 |
-| DCTX-10 | `entry-stdio` 收到 `desktop-attached-remote`           | 经真实 Services 装配解析 Agent 命令 | authority、resolver surface、命令参数均保持 Desktop      |
-| DCTX-11 | `zcode_desktop` runtime，首轮与冷恢复                  | 发送请求                            | 环境完整块带 Desktop 段；形态变化按上表追加，system 不变 |
+| Case    | Setup                                                  | Action                                               | Assertions                                                                                                        |
+| ------- | ------------------------------------------------------ | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| DCTX-01 | default/terminal ContextBuilder                        | build context                                        | no `desktop_context`                                                                                              |
+| DCTX-02 | `zcode_desktop` ContextBuilder                         | build context                                        | section appears exactly once, metadata correct, neither system nor attachment contains the body                   |
+| DCTX-03 | `zcode_desktop` + custom system prompt                 | build context                                        | no `desktop_context`                                                                                              |
+| DCTX-04 | subagent runtime                                       | build context                                        | no `desktop_context`                                                                                              |
+| DCTX-05 | `--surface desktop --prompt`                           | create App                                           | runtime config is `zcode_desktop`, `sourceTitle` unchanged                                                        |
+| DCTX-06 | `app-server --stdio --surface desktop`                 | start protocol runner                                | every session App gets `zcode_desktop`                                                                            |
+| DCTX-07 | local Desktop runtime fact / attached remote authority | create Services and resolve Agent command            | arguments contain `--surface desktop`                                                                             |
+| DCTX-08 | plain HTTP server / manual stdio, no Desktop host fact | create Services and resolve Agent command            | Desktop surface is not added automatically                                                                        |
+| DCTX-09 | invalid value / unsupported command                    | CLI argument validation                              | clear error, App not started                                                                                      |
+| DCTX-10 | `entry-stdio` receives `desktop-attached-remote`       | resolve Agent command through real Services assembly | authority, resolver surface and command arguments all stay Desktop                                                |
+| DCTX-11 | `zcode_desktop` runtime, first turn and cold resume    | send request                                         | the full environment block carries the Desktop section; form changes append per the table above, system unchanged |
 
-## 影响简报
+## Impact Brief
 
-| Rank           | 关系                                           | 结论                                      |
-| -------------- | ---------------------------------------------- | ----------------------------------------- |
-| must-inspect   | CLI parser -> Runtime config -> ContextBuilder | Desktop section 的唯一注入主链            |
-| must-inspect   | Host facts -> Services -> Agent process args   | 复用可信宿主事实推导 Desktop surface      |
-| conditional    | 手机 remote -> shared Host/CLI                 | 继承同一 prompt，但不改变 replayable 交付 |
-| invariant-only | `sourceTitle` / telemetry                      | 不随 CLI 评估参数改变                     |
-| invariant-only | custom prompt / subagent                       | 不注入 Desktop 默认 section               |
-| evidence-only  | Core/CLI/Bootstrap/Services/Server 集成测试    | 覆盖本地与远程宿主装配，不增加 UI E2E     |
-
-当前 codegraph 工具在环境中不可用，影响范围依据功能图、当前事实文档、源码直接调用方和既有测试核对。
+| Rank           | Relation                                             | Conclusion                                              |
+| -------------- | ---------------------------------------------------- | ------------------------------------------------------- |
+| must-inspect   | CLI parser -> Runtime config -> ContextBuilder       | the single injection chain for the Desktop section      |
+| must-inspect   | Host facts -> Services -> Agent process args         | reuses trusted host facts to derive the Desktop surface |
+| conditional    | mobile remote -> shared Host/CLI                     | inherits the same prompt, replayable delivery unchanged |
+| invariant-only | `sourceTitle` / telemetry                            | does not change with CLI evaluation arguments           |
+| invariant-only | custom prompt / subagent                             | the default Desktop section is not injected             |
+| evidence-only  | Core/CLI/Bootstrap/Services/Server integration tests | cover local and remote host assembly, no UI E2E         |

@@ -34,8 +34,8 @@ export function completedToolPartMetadata(result: ToolExecutionResult): Complete
     ...(modelContent.success ? { modelContent: modelContent.data } : {}),
     ...(result.display ? { display: result.display } : {}),
     ...(serialization ? { serialization } : {}),
-    // resume 需要恢复模型当时真实读到的文件快照；只依赖 tool_result 文本
-    // 会把主路径绑死在 provider 展示格式上，所以新 session 结构化持久化 read-state。
+    // Resume must restore the file snapshot the model actually read. Depending only on tool_result text
+    // would tie the main path to provider display formatting, so persist read-state structurally in the new session.
     ...(result.readFileStateMetadata ? { readFileState: result.readFileStateMetadata } : {}),
     // 修复原因：错误结果（Bash 非零退出、超时、取消，MCP isError）的 part 仍是 completed，冷恢复原来固定
     // 按成功结果回放，丢掉 live 请求里的 is_error，恢复后从这条结果起缓存失效。这里存下与 live 相同的判定。

@@ -7,7 +7,8 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-export const MAC_ELECTRON_LANGUAGES = ["en", "zh_CN"];
+// Fork ships the uk-UA locale, so uk.lproj must survive packaging alongside en and zh_CN.
+export const MAC_ELECTRON_LANGUAGES = ["en", "zh_CN", "uk"];
 
 export function resolveMacElectronFrameworkResourcesDir(appPath) {
   return join(appPath, "Contents", "Frameworks", "Electron Framework.framework", "Resources");

@@ -39,13 +39,13 @@ export function resolveHelpAppConfig(remote: unknown, local: unknown): HelpAppCo
       "en-US": getCommunityUrlFromConfigs(remoteConfig, localConfig, "en-US"),
     },
     feedback_url: getFeedbackUrlFromConfig(remoteConfig) ?? getFeedbackUrlFromConfig(localConfig),
-    // false 是远端明确配置，不能按 truthy 判断后回退到本地 true。
+    // false is an explicit remote setting; do not treat it as falsy and fall back to local true.
     feedback_use_external_form:
       remoteConfig?.feedback_use_external_form ?? localConfig?.feedback_use_external_form ?? false,
   };
 }
 
-/** 帮助配置仅做内存缓存；可选登录身份不同的响应不能互相复用。 */
+/** Help config is cached in memory only; responses that differ by optional login identity must not be reused across identities. */
 export function createHelpAppConfigReader(options: {
   fetchImpl: typeof fetch;
   now?: () => number;

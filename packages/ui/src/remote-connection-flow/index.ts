@@ -21,6 +21,7 @@ import {
   SOURCE_SERVER_UPDATE_IN_PROGRESS_ERROR_CODE,
   ZCODE_VERSION,
   type ConnectionProfile,
+  type SourceServerHostKeyPreview,
   type SourceServerRunningTask,
   type RemoteTarget,
 } from "@zcode/shared";
@@ -193,11 +194,18 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
   const [pendingInstallConfirmation, setPendingInstallConfirmation] = useState<RemoteTarget | null>(
     null,
   );
+  // Unknown SSH host key the Host refused; the user decides inline, like the install confirmation.
+  const [pendingHostKeyTrust, setPendingHostKeyTrust] = useState<{
+    target: RemoteTarget;
+    profileId: string;
+    preview: SourceServerHostKeyPreview;
+    busy: boolean;
+  } | null>(null);
   const [upgradeProfileId, setUpgradeProfileId] = useState<string | null>(null);
-  // Desktop 较旧时可显式切换的线路；与 upgradeProfileId 互斥，由同一份 Host 快照定位。
-  // Bug 原因：关闭向导、改选线路等重置点曾只清空 upgradeProfileId，项目入口以非升级失败
-  // 打开另一条线路时不会重新定位，旧线路的切换入口和更新日志会带过去。两者同属当前连接
-  // 意图，凡清空 upgradeProfileId 处必须同时清空它。
+  // The route an older Desktop can explicitly switch to; mutually exclusive with upgradeProfileId, located from the same Host snapshot.
+  // Bug cause: reset points such as closing the wizard or choosing another route used to clear only upgradeProfileId; a project entry with a non-upgrade failure
+  // would not relocate when opening another route, so the old route's switch entry and update logs carried over. Both belong to the current connection
+  // intent: wherever upgradeProfileId is cleared, this must be cleared too.
   const [downgradeProfileId, setDowngradeProfileId] = useState<string | null>(null);
   const [upgradeLoading, setUpgradeLoading] = useState(false);
   // 本向导发起的更新所属的意图 epoch。确认身份也借 upgradeLoading 显示进行中，但它只是一次连接，
@@ -236,7 +244,7 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
   const selectingDirectoryRef = useRef(false);
   const { connectionLogs, resetConnectionLogs, appendConnectionLog } =
     useRemoteConnectionLogs(connectingRequestId);
-  // 连接成功后要打开的项目目录；有值时连接屏多一步“打开项目目录”。
+  // The project folder to open after the connection succeeds; when set, the connecting screen gains an "Open project folder" step.
   const [workspaceStepPath, setWorkspaceStepPath] = useState<string>();
   const open = controlledOpen ?? uncontrolledOpen;
   const {
@@ -307,8 +315,8 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
   // 不再各自手写订阅（§8.1.4 全部消费方收敛为统一 hook）。
   const { snapshot: sourceManagementSnapshot, applySnapshot: applySourceManagementSnapshot } =
     useSourceServerManagementSnapshot(sourceManagement, { enabled: open || minimizedRef.current });
-  // RDRI-01：重新安装按“重试”的同一规则定位线路。更新日志只在 Host 报告该线路正在更新时并入，
-  // 不新增需要在各重置点清空的向导状态。
+  // RDRI-01: reinstall locates the route with the same rules as "retry". Update logs are merged only while the Host reports that route updating,
+  // so no new wizard state needs clearing at each reset point.
   const reinstallProfile = useMemo(() => {
     if (!pendingRemoteTarget || pendingRemoteTarget.kind === "server") return undefined;
     const profiles = (sourceManagementSnapshot?.profiles ?? []).filter(
@@ -325,7 +333,7 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
       (state) => state.profileId === reinstallProfile.profileId && state.state === "updating",
     ),
   );
-  // 升级与切换远端互斥，二者都走 Host 更新链，向导展示同一线路的操作日志。
+  // Upgrade and switching the remote are mutually exclusive; both go through the Host update chain, and the wizard shows that route's operation logs.
   const updateProfileId =
     upgradeProfileId ??
     downgradeProfileId ??
@@ -505,7 +513,7 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
     }
   };
 
-  /** 连接成功后由本 flow 打开指定目录时才有“打开项目目录”这一步；设备管理和交给调用方的完成没有。 */
+  /** The "Open project folder" step exists only when this flow opens the folder after a successful connection; device management and completions handed to the caller have none. */
   const resolveWorkspaceStepPath = (path?: string) =>
     completion !== "device-management" && !onConnectionReady && path?.trim()
       ? path.trim()
@@ -575,6 +583,7 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
       ownsConnectedSessionRef.current = false;
       updatePendingRemoteTarget(null);
       setPendingInstallConfirmation(null);
+      setPendingHostKeyTrust(null);
       setUpgradeProfileId(null);
       setDowngradeProfileId(null);
       setUpgradeLoading(false);
@@ -582,7 +591,7 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
       setRecognizedSourceServerId(undefined);
       setActiveProfileName(undefined);
       pendingCompletionIntentRef.current = {};
-      // Bug 原因：SSHDialog 常驻挂载，关闭时不清空会让下一次连接沿用上一次的“打开项目目录”这一步。
+      // Bug cause: SSHDialog stays mounted; without clearing on close, the next connection would reuse the previous "Open project folder" step.
       setWorkspaceStepPath(undefined);
       updateConnectingRequestId(null);
       if (!options?.keepOpen) applyOpenState(false);
@@ -892,7 +901,7 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
           // 目录提交开始后由项目 owner 接管 attachment；取消 UI 不能回收可能已提交成功的会话。
           // 失败仍由下面的 catch 回收或恢复目录选择，介绍等待阶段的取消则由 flow 负责。
           setConnectedSessionId(null);
-          // bind 不带连接日志；由 flow 记下“打开项目目录”这一步，连接屏据此显示进行中与失败。
+          // bind carries no connection log; the flow records the "Open project folder" step so the connecting screen shows it in progress or failed.
           appendConnectionLog(
             "info",
             `[source-server:workspace] Preparing ${preferredDirectoryPath}`,
@@ -942,9 +951,9 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
                 ? String(selectionError.code)
                 : undefined;
             if (selectionCode === REMOTE_WORKSPACE_DIRECTORY_UNRESPONSIVE_ERROR_CODE) {
-              // Bug 原因（R8）：远端读目录卡住时，目录浏览器也会读同一台机器的目录，退回浏览器只会
-              // 换个地方继续卡。留在连接屏，把“打开项目目录”标为失败并提供重试；本次临时
-              // attachment 交还，重试会重新连接并再次打开同一目录。
+              // Bug cause (R8): when the remote folder read hangs, the folder browser also reads folders on the same machine, so falling back to the browser only
+              // hangs somewhere else. Stay on the connecting screen, mark "Open project folder" as failed and offer a retry; the temporary
+              // attachment is handed back, and a retry reconnects and opens the same folder again.
               appendConnectionLog(
                 "error",
                 `[source-server:workspace] ${getErrorMessage(selectionError)}`,
@@ -1042,6 +1051,29 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
         resolvedWslTarget?: Required<Extract<RemoteTarget, { kind: "wsl" }>>;
       };
       const reasonCode = typeof failure.code === "string" ? failure.code : undefined;
+      if (
+        reasonCode === "remote-host-key-unknown" &&
+        typeof failure.profileId === "string" &&
+        sourceManagement
+      ) {
+        // The Host keeps the refused key; the preview comes from its snapshot, as for the install preview.
+        const snapshot = await sourceManagement.getSnapshot().catch(() => undefined);
+        if (activeRequestIdRef.current !== requestId) return;
+        if (snapshot) applySourceManagementSnapshot(snapshot);
+        const preview = snapshot?.states.find(
+          (state) => state.profileId === failure.profileId,
+        )?.hostKeyPreview;
+        if (preview) {
+          setPendingHostKeyTrust({
+            target: nextTarget,
+            profileId: failure.profileId,
+            preview,
+            busy: false,
+          });
+          finishTrace((action) => action.cancel());
+          return;
+        }
+      }
       const errorMessage = formatRemoteConnectionError({
         fallback: getErrorMessage(connectError),
         reasonCode,
@@ -1120,7 +1152,7 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
         throw new Error(intl.formatMessage({ id: "project.connectionUnavailable" }));
       }
       if (automaticServerUpdateAttempted) return;
-      // 远端被旧版 Desktop 显式切回时，自动升级会直接推翻对方的选择；改由用户点击「更新远端」确认。
+      // When an older Desktop explicitly switched the remote back, automatic upgrade would overturn that choice; the user confirms by clicking "Update remote" instead.
       if (snapshot.states.find((state) => state.profileId === profileId)?.downgradedFrom) return;
       // 原项目交接曾只展示 initialFailure，绕过普通连接的自动更新。两种入口共用同一受保护
       // 更新链与意图 epoch：取消后不得恢复旧项目，更新后的连接也不得形成自动更新循环。
@@ -1209,8 +1241,64 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
     const target = pendingInstallConfirmation;
     const intent = pendingCompletionIntentRef.current;
     setPendingInstallConfirmation(null);
+    setPendingHostKeyTrust(null);
     void startRemoteConnection(target, true, intent.preferredDirectoryPath, intent.options);
   }, [pendingInstallConfirmation, startRemoteConnection, loading]);
+
+  const handleTrustHostKey = useCallback(async () => {
+    const pending = pendingHostKeyTrust;
+    if (!pending || pending.busy || !sourceManagement) return;
+    const epoch = entryEpochRef.current;
+    setPendingHostKeyTrust({ ...pending, busy: true });
+    try {
+      const snapshot = await sourceManagement.trustHostKey(
+        pending.profileId,
+        pending.preview.fingerprint,
+      );
+      if (entryEpochRef.current !== epoch) return;
+      applySourceManagementSnapshot(snapshot);
+      setPendingHostKeyTrust(null);
+      const intent = pendingCompletionIntentRef.current;
+      void startRemoteConnection(
+        pending.target,
+        false,
+        intent.preferredDirectoryPath,
+        intent.options,
+      );
+    } catch (trustError) {
+      if (entryEpochRef.current !== epoch) return;
+      setPendingHostKeyTrust(null);
+      const code =
+        trustError && typeof trustError === "object" && "code" in trustError
+          ? String(trustError.code)
+          : "remote-host-key-unknown";
+      setErrorCode(code);
+      setRawError(getErrorMessage(trustError));
+      setError(
+        formatRemoteConnectionError({
+          fallback: getErrorMessage(trustError),
+          reasonCode: code,
+          retryable: false,
+          formatMessage: intl.formatMessage,
+        }),
+      );
+    }
+  }, [
+    applySourceManagementSnapshot,
+    intl,
+    pendingHostKeyTrust,
+    sourceManagement,
+    startRemoteConnection,
+  ]);
+
+  const handleRejectHostKey = useCallback(() => {
+    // Rejecting writes nothing; a queued trust click from this prompt must not reconnect afterwards.
+    entryEpochRef.current += 1;
+    setPendingHostKeyTrust(null);
+    resetFeedback();
+    setErrorCode("remote-host-key-unknown");
+    setError(intl.formatMessage({ id: "remote.hostKeyTrustRejected" }));
+  }, [intl]);
 
   const handleCancelInstall = useCallback(() => {
     if (completion === "device-management" && onCancelled) {
@@ -1222,6 +1310,7 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
     // 安装确认可能已排入事件队列；取消先撤销归属，旧确认不能重新发起连接。
     entryEpochRef.current += 1;
     setPendingInstallConfirmation(null);
+    setPendingHostKeyTrust(null);
     resetFeedback();
     setCancelled(true);
   }, [closeDialog, completion, onCancelled]);
@@ -1260,6 +1349,7 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
     // 取消先撤销 epoch，旧更新的 finally 不再有权清理 busy；在 owner 的取消入口同步收口。
     setUpgradeLoading(false);
     setPendingInstallConfirmation(null);
+    setPendingHostKeyTrust(null);
     setAliasCredentialsPending(false);
     resetFeedback();
     setCancelled(true);
@@ -1337,7 +1427,7 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
     const confirmed = await confirmDialog(
       getSourceServerDowngradeConfirmation(state, intl.formatMessage),
     );
-    // 确认框打开期间用户可能已取消或改选目标，旧确认不能再发起降级。
+    // The user may have cancelled or changed the target while the confirmation was open; a stale confirmation must not start a downgrade.
     if (!confirmed || entryEpochRef.current !== epoch) return;
     if (await updateRequiredServer(downgradeProfileId, pendingRemoteTarget, true)) {
       handleStartPendingRemoteConnection(true);
@@ -1357,10 +1447,10 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
         (server) => server.sourceServerId === reinstallProfile.sourceServerId,
       )
     : undefined;
-  // Bug 原因（CR-01）：这里曾固定 deviceBusy=false 且只看 visible。设备卡或另一窗口正在更新/重启同一设备时，
-  // 过时的失败页仍可再发 updateSource；Host 允许更新并存，会真的再跑一次安装。
-  // 设备是否忙改读 Host 管理快照，与设备卡同一投影（更新中、重启、其他入口连接中均为“连接中”）；
-  // 按 RDRI-01，此时失败页不提供入口。入口只在失败面板渲染，状态仍按“连接失败”判断。
+  // Bug cause (CR-01): this used to hard-code deviceBusy=false and only look at visible. While the device card or another window is updating/restarting the same device,
+  // a stale failure page could still send updateSource; the Host allows concurrent updates and would really run a second install.
+  // Whether the device is busy is now read from the Host management snapshot, the same projection as the device card (updating, restarting, or connecting from another entry all count as "connecting");
+  // per RDRI-01 the failure page offers no entry then. The entry renders only inside the failure panel, so the status itself is judged as "failed".
   const reinstallDeviceBusy =
     Boolean(reinstallProfile) &&
     resolveRemoteConnectionPresentation(
@@ -1396,9 +1486,9 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
         formatMessage: intl.formatMessage,
       }),
     );
-    // 确认框打开期间用户可能已取消或改选目标，旧确认不能再发起重装。
+    // The user may have cancelled or changed the target while the confirmation was open; a stale confirmation must not start a reinstall.
     if (!confirmed || entryEpochRef.current !== epoch) return;
-    // 复用更新链：运行中任务守卫与强制确认沿用更新；成功后按更新后的规则继续原连接，不再触发自动更新。
+    // Reuse the update chain: the running-task guard and force confirmation follow the update; after success the original connection continues under the post-update rules, without triggering auto-update again.
     if (await updateRequiredServer(reinstallProfile.profileId, pendingRemoteTarget)) {
       handleStartPendingRemoteConnection(true);
     }
@@ -1561,11 +1651,12 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
     const entryEpoch = ++entryEpochRef.current;
     resetFeedback();
     setPendingInstallConfirmation(null);
+    setPendingHostKeyTrust(null);
     setUpgradeProfileId(null);
     setDowngradeProfileId(null);
     // 凭据缺失时也保留目录意图，不能等真正拨号才记录。
     pendingCompletionIntentRef.current = { preferredDirectoryPath, options: selectOptions };
-    // Bug 原因：下面在拨号前就进入连接屏（读取或补凭据），阶段数必须同时按本次目录意图计算。
+    // Bug cause: the connecting screen is entered before dialing (reading or supplementing credentials), so the phase count must be computed from this attempt's folder intent at the same time.
     setWorkspaceStepPath(resolveWorkspaceStepPath(preferredDirectoryPath));
     setDirectoryPath("");
     setActiveProfileName(profile.displayName);
@@ -2020,6 +2111,7 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
             waiting:
               aliasCredentialsPending ||
               Boolean(pendingInstallConfirmation) ||
+              Boolean(pendingHostKeyTrust) ||
               Boolean(pendingForceUpdate) ||
               waitingForSourceUpdate ||
               errorCode === "credentials-required",
@@ -2306,7 +2398,7 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
             void handleReinstallServer();
           }
         : undefined,
-      // 带项目目录时，设备连上不算完成；成功打开目录后向导直接关闭，连接屏不会显示全部完成。
+      // With a project folder, the device being connected does not count as complete; after the folder opens successfully the wizard closes directly and the connecting screen never shows everything done.
       connectionReady: Boolean(connectedSessionId) && !error && !workspaceStepPath,
       workspacePath: workspaceStepPath,
       onContinueToDirectory: () => setCurrentStep("directory"),
@@ -2332,6 +2424,17 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
               );
             }
           : undefined,
+      hostKeyTrust: pendingHostKeyTrust
+        ? {
+            preview: pendingHostKeyTrust.preview,
+            busy: pendingHostKeyTrust.busy,
+            onConfirm: () => {
+              if (entryEpochRef.current !== directoryEpoch) return;
+              void handleTrustHostKey();
+            },
+            onCancel: handleRejectHostKey,
+          }
+        : undefined,
       installConfirmation: pendingInstallConfirmation
         ? {
             target: pendingInstallConfirmation,
@@ -2360,6 +2463,7 @@ export function useRemoteConnectionFlow(options: RemoteConnectionFlowOptions) {
           }
           setFocusCredentials(errorCode === "credentials-required");
           setPendingInstallConfirmation(null);
+          setPendingHostKeyTrust(null);
           resetFeedback();
           updateConnectingRequestId(null);
           setCurrentStep("settings");

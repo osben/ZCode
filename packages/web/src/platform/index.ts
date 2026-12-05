@@ -26,9 +26,9 @@ export function createWebPlatform(options?: {
     canSelectFilePath: false,
     canOpenLocalFiles: false,
     saveFile: saveBrowserFile,
-    // Web 端无法打开系统目录选择框
+    // The Web platform cannot open the system directory picker.
     selectDirectory: () => Promise.resolve(null),
-    // Web 端无法打开系统文件选择框
+    // The Web platform cannot open the system file picker.
     selectFile: () => Promise.resolve(null),
     selectFiles: () => Promise.resolve([]),
     getPathForFile: () => null,
@@ -38,12 +38,13 @@ export function createWebPlatform(options?: {
         : Promise.reject(new Error("Temporary text attachments require a desktop host")),
     onRemoteConnectionLog: () => () => {},
     onRemoteSessionClosed: () => () => {},
-    // Web 端无多窗口管理
+    onBotRemoteWorkspaceReconnected: () => () => {},
+    // The Web platform does not manage multiple windows.
     activateOrSetWorkspace: () => Promise.resolve({ activated: false }),
-    // Bugfix: Web 远程控制模式虽然复用了 web UI，但它背后其实挂着 desktop。
-    // 之前这里仍然走普通 web 的 `/api/connect-remote`，既不能命中 desktop main，
-    // 也拿不到 remote session 的 MessagePort，结果看起来像“支持”，实际必然失败。
-    // 先显式拒绝，避免用户沿着错误链路继续排查；后续如果要支持，需要单独补 remote session 注入协议。
+    // Bug fix: Web remote-control mode reuses the Web UI, but is backed by Desktop.
+    // This previously used the regular Web `/api/connect-remote` route, which could not reach Desktop main
+    // or obtain the remote session MessagePort. It appeared supported, but always failed.
+    // Reject this path explicitly to avoid sending users down a broken troubleshooting path; supporting it later requires a separate remote-session injection protocol.
     async connectRemote(
       options: RemoteTarget,
       _requestId?: string,
@@ -60,18 +61,20 @@ export function createWebPlatform(options?: {
         };
       }
 
-      // TODO(web-remote-workspace): 普通 Web 模式先只保证 server 本地工作区可用。
-      // 之前这里虽然能打开 ?remote=<id> 新标签页，但远程 WebSocket 只暴露部分 service，
-      // 与 Root/RemoteServiceAccess 需要的完整 accessor 不匹配，最终会在项目向导或首屏卡住。
+      // TODO(web-remote-workspace): initially guarantee only server-local workspaces in regular Web mode.
+      // This could open a new ?remote=<id> tab, but the remote WebSocket exposed only some services,
+      // which did not match the complete accessor required by Root/RemoteServiceAccess, causing the project wizard or first screen to stall.
       return {
         success: false,
         error: `Remote connect is not supported in Web mode yet: ${options.kind}`,
       };
     },
     cancelPendingRemoteConnection: (_requestId?: string) => Promise.resolve(),
-    // Web 端不作为 Web 远程控制的发起端，保留空实现以兼容统一接口。
+    // The Web platform does not initiate Web remote control; keep a no-op implementation for the shared interface.
     startWebRemoteControl: () =>
       Promise.reject(new Error("Web remote control can only be started from desktop")),
+    refreshWebRemoteControlPairing: () =>
+      Promise.reject(new Error("Web remote control pairing can only be refreshed from desktop")),
     stopWebRemoteControl: () => Promise.resolve(),
     getWebRemoteControlStatus: () =>
       Promise.resolve<WebRemoteControlStatus>({
@@ -137,16 +140,21 @@ export function createWebPlatform(options?: {
       const communityUrl = await resolveWebCommunityUrl(locale);
       return typeof communityUrl === "string" && communityUrl.length > 0;
     },
-    openInFileManager: () =>
-      Promise.resolve({ success: false, error: "Not supported in web mode" }),
-    openExternalFile: () => Promise.resolve({ success: false, error: "Not supported in web mode" }),
+    openInFileManager: (path) =>
+      platformProxy
+        ? platformProxy.requestPlatformMethod("openInFileManager", path)
+        : Promise.resolve({ success: false, error: "Not supported in web mode" }),
+    openExternalFile: (path) =>
+      platformProxy
+        ? platformProxy.requestPlatformMethod("openExternalFile", path)
+        : Promise.resolve({ success: false, error: "Not supported in web mode" }),
     registerOAuthState: (_payload) => {},
     onOAuthCallback: () => () => {},
     onPaymentCallback: () => () => {},
     onShareImport: () => () => {},
     notifyRendererReady: () => {},
     reportTelemetryEvent: async (event) => {
-      // 手机只开放 session_create 和插件发现事件；管理结果仍由 Desktop Host 唯一上报。
+      // The phone only forwards session_create and plugin-discovery events; management results are reported only by the Desktop Host.
       const parsed = sessionCreateTelemetrySchema
         .or(mobilePluginDiscoveryTelemetrySchema)
         .safeParse(event);
@@ -172,12 +180,12 @@ export function createWebPlatform(options?: {
         });
         void playTaskNotificationSound();
       } catch {
-        // 浏览器通知不可用时静默忽略，避免打断主流程
+        // Silently ignore unavailable browser notifications to avoid interrupting the main flow.
       }
     },
-    // Web 端不需要跨窗口 tab 管理
+    // The Web platform does not need cross-window tab management.
     syncWindowTabs: () => {},
-    // Web 端没有宿主层 Dock / 任务栏徽标，保持空实现以兼容统一平台接口
+    // The Web platform has no host-level Dock / taskbar badge; keep this as a no-op for the shared platform interface.
     syncWindowUnreadCount: () => {},
     syncActiveTaskSession: () => {},
     onFocusTab: () => () => {},
@@ -204,9 +212,9 @@ export function createWebPlatform(options?: {
       }),
     clearEmbeddedBrowserData: () =>
       Promise.resolve({ success: false, error: "Not supported in web mode" }),
-    // IPlatformService 新增更新提示能力后，Web fallback 没有同步补齐空实现，
-    // 根级 typecheck 会直接失败，连与桌面端无关的改动都没法完成校验。
-    // Web 端当前没有桌面更新器，先显式 no-op，保持接口完整且不改变现有行为。
+    // When IPlatformService gained update-notification support, the Web fallback did not add a matching no-op,
+    // so root typecheck failed even for changes unrelated to Desktop.
+    // Web currently has no desktop updater; explicitly use a no-op to keep the interface complete without changing behavior.
     onUpdateReady: () => () => {},
     onUpdateCheckResult: () => () => {},
     onUpdateStateChanged: () => () => {},
@@ -220,10 +228,16 @@ export function createWebPlatform(options?: {
     acknowledgePostUpdateReleaseNotes: () => Promise.resolve(),
     skipUpdateVersion: () => Promise.resolve(),
     quitAndInstallUpdate: () => Promise.resolve(),
-    getInstalledEditors: () => Promise.resolve([]),
+    getInstalledEditors: () =>
+      platformProxy
+        ? platformProxy.requestPlatformMethod("getInstalledEditors")
+        : Promise.resolve([]),
     getFileApplications: () => Promise.resolve([]),
     openFileWithApplication: () => Promise.resolve({ success: false, error: "not_supported" }),
-    openInEditor: () => Promise.resolve({ success: false, error: "Not supported in web mode" }),
+    openInEditor: (editorId, path, options) =>
+      platformProxy
+        ? platformProxy.requestPlatformMethod("openInEditor", { editorId, path, options })
+        : Promise.resolve({ success: false, error: "Not supported in web mode" }),
     executeDesktopCommand: () => Promise.resolve(),
     setApplicationLocale: (_locale) => Promise.resolve(),
     setTitleBarTheme: () => Promise.resolve(),

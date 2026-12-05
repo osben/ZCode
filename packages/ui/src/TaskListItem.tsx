@@ -1,6 +1,15 @@
 import { RemoteTaskDeviceLabel } from "@/remote-connection/RemoteTaskDeviceLabel.js";
 /* eslint-disable max-lines -- task item 同时承载默认列表和 timeline 两行布局的共享交互，先保持动作链路集中避免归档/置顶回归。 */
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
 import {
   Archive,
   Clock,
@@ -26,16 +35,17 @@ import { cn } from "@/components/lib/utils.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { getPathLeaf } from "@/lib/path.js";
 import { formatTaskTitleWithChanges, getTaskChangeSummary } from "@/lib/taskChangeSummary.js";
-import { TaskRowIdentityHoverCard } from "@/task-row-hover/index.js";
 import {
   deriveTaskLeadingIndicator,
   formatTaskRelativeTime,
   isTaskRowRenameBlockedTarget,
+  useNowMinute,
 } from "@/lib/taskListItemPresentation.js";
 import {
   getTaskListAttention,
   getTaskListRowActivity,
   isTaskListRowRunning,
+  type TaskListRowActivity,
 } from "@/v4/taskListRowActivity.js";
 import { TaskListItemContextMenu } from "@/TaskListItemContextMenu.js";
 import { TaskInteractionBadge } from "@/TaskInteractionBadge.js";
@@ -62,11 +72,24 @@ import { resolveTaskSourceLabel } from "@/lib/taskSourceAttribution.js";
 import { logger } from "@/logger.js";
 import { runUserAction, runUserActionAsync } from "@/lib/userActionTelemetry.js";
 import { TaskRowActionButton } from "@/workspace-grouped-tasks/task-row-action-button.js";
-import { TaskWorkflowRunLines } from "@/components/workflow-run-line/TaskWorkflowRunLines.js";
+import {
+  TaskWorkflowRunLines,
+  type TaskWorkflowRunLinesIntl,
+} from "@/components/workflow-run-line/TaskWorkflowRunLines.js";
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip.js";
+import { TaskSidebarHoverCard } from "@/components/TaskSidebarHoverCard.js";
+import { IncognitoTaskMarker } from "@/components/IncognitoTaskMarker.js";
+import { WorktreeTaskMarker } from "@/components/WorktreeTaskMarker.js";
+import { ChildSessionCountsMarker } from "@/components/ChildSessionCountsMarker.js";
+import {
+  TaskChildSessionRows,
+  useChildSessionsExpansion,
+  visibleChildSessions,
+  type ChildSessionSelectHandler,
+} from "@/components/TaskChildSessionRows.js";
+import { TaskPullRequestMarker } from "@/components/TaskPullRequestMarker.js";
 
-type TaskListItemIntl = {
-  formatMessage: (desc: { id: string }, values?: Record<string, string>) => string;
-};
+type TaskListItemIntl = TaskWorkflowRunLinesIntl;
 
 interface TaskListItemProps {
   workspacePath: string;
@@ -75,6 +98,8 @@ interface TaskListItemProps {
   isPinned: boolean;
   isArchived?: boolean;
   isActive: boolean;
+  /** The row's context menu is open (the menu is a portal, so hover alone would drop). */
+  isContextMenuTarget?: boolean;
   isMobileActive?: boolean;
   hoverEnabled?: boolean;
   connectionOverlay?: "disconnected" | "reconnecting";
@@ -94,6 +119,11 @@ interface TaskListItemProps {
   actionsDisabled?: boolean;
   actionsDisabledReason?: string;
   renameOnDoubleClick?: boolean;
+  /**
+   * Opens a child session (subagent / side chat) in this task's workspace. Only owners that pass it
+   * render the child marker and list (spec: sidebar-child-conversation-counts.md §7).
+   */
+  onSelectChildSession?: ChildSessionSelectHandler;
 }
 
 export function shouldShowRemoteConnectionOverlay(params: {
@@ -131,7 +161,11 @@ function areTaskListItemTaskFieldsEqual(left: ZCodeTaskMeta, right: ZCodeTaskMet
     resolveTaskSourceLabel(left) === resolveTaskSourceLabel(right) &&
     areJsonFieldsEqual(left.pendingInteraction, right.pendingInteraction) &&
     areJsonFieldsEqual(getTaskListRowActivity(left), getTaskListRowActivity(right)) &&
-    areJsonFieldsEqual(left.changeSummary, right.changeSummary)
+    areJsonFieldsEqual(left.changeSummary, right.changeSummary) &&
+    left.sideChatCount === right.sideChatCount &&
+    left.subagentCount === right.subagentCount &&
+    left.runningSubagentCount === right.runningSubagentCount &&
+    areJsonFieldsEqual(left.childSessions, right.childSessions)
   );
 }
 
@@ -143,6 +177,7 @@ function areTaskListItemPropsEqual(left: TaskListItemProps, right: TaskListItemP
     left.isPinned === right.isPinned &&
     left.isArchived === right.isArchived &&
     left.isActive === right.isActive &&
+    left.isContextMenuTarget === right.isContextMenuTarget &&
     left.isMobileActive === right.isMobileActive &&
     left.hoverEnabled === right.hoverEnabled &&
     left.connectionOverlay === right.connectionOverlay &&
@@ -161,8 +196,26 @@ function areTaskListItemPropsEqual(left: TaskListItemProps, right: TaskListItemP
     left.onArchiveTask === right.onArchiveTask &&
     left.onMarkTaskAsUnread === right.onMarkTaskAsUnread &&
     left.onOpenTaskContextMenu === right.onOpenTaskContextMenu &&
-    left.onOpenFileTree === right.onOpenFileTree
+    left.onOpenFileTree === right.onOpenFileTree &&
+    left.onSelectChildSession === right.onSelectChildSession
   );
+}
+
+type TaskRelativeTimeIntl = Parameters<typeof formatTaskRelativeTime>[1];
+
+/**
+ * Relative "updated at" label for a sidebar task row. Subscribes to the shared minute ticker here,
+ * not in the row body, so a tick re-renders only this label instead of the memoized row.
+ */
+export function TaskRelativeTimeLabel({
+  timestamp,
+  intl,
+}: {
+  timestamp: number;
+  intl: TaskRelativeTimeIntl;
+}) {
+  const now = useNowMinute();
+  return <>{formatTaskRelativeTime(timestamp, intl, now)}</>;
 }
 
 export const MemoTaskItem = memo(function TaskListItem({
@@ -172,6 +225,7 @@ export const MemoTaskItem = memo(function TaskListItem({
   isPinned,
   isArchived = false,
   isActive,
+  isContextMenuTarget,
   isMobileActive = false,
   hoverEnabled = true,
   connectionOverlay,
@@ -188,6 +242,7 @@ export const MemoTaskItem = memo(function TaskListItem({
   intl,
   actionsDisabled = false,
   actionsDisabledReason,
+  onSelectChildSession,
   renameOnDoubleClick = true,
 }: TaskListItemProps) {
   const [hoverActionsVisible, setHoverActionsVisible] = useState(false);
@@ -296,7 +351,8 @@ export const MemoTaskItem = memo(function TaskListItem({
   }, [onSelectTask, task.taskId]);
   const handleRowClick = useCallback(
     (event: React.MouseEvent<HTMLLIElement>) => {
-      // 双击的第二击交给 onDoubleClick 的重命名，避免重复打开任务或重复建立远端连接。
+      // The second click of a double click is handled by onDoubleClick (rename); skip it here so the
+      // task is not opened twice and no duplicate remote connection is made.
       if (event.detail > 1) return;
       handleSelect();
     },
@@ -371,8 +427,8 @@ export const MemoTaskItem = memo(function TaskListItem({
   const handleContextMenu = useCallback(() => {
     onOpenTaskContextMenu?.(task.taskId);
   }, [onOpenTaskContextMenu, task.taskId]);
-  // 归档只写 task index，不会停止 agent turn：运行中归档后，后续 browser 命令仍以同一 sessionId
-  // 建新 tab，而任务已离开列表，没有 scope 能显示或关闭它。运行中禁止归档，让用户先停止任务。
+  // Archiving only writes the task index and does not stop the agent turn, so a running task cannot
+  // be archived: later browser commands would reopen a tab for a task that left the list.
   const archiveDisabledReason =
     !isArchived && isTaskListRowRunning(task)
       ? intl.formatMessage({ id: "taskList.archiveBlockedWhileRunning" })
@@ -421,7 +477,7 @@ export const MemoTaskItem = memo(function TaskListItem({
   // 月亮身份改为持久 meta 标记判断；off-peak store 反查在任务被删除后会丢失
   // 会话溯源，且让每一行多背一个全局 store 订阅。
   const isTaskOffPeak = isOffPeakTask(task);
-  // worktree 标识只读任务的 worktree 根目录（tasks-index worktree_root，docs/git/worktree.md §3.7）。
+  // The worktree label reads the task's worktree root (tasks-index worktree_root).
   const worktreeLabel = formatWorktreeLabel(intl, task.worktreeRoot);
   const worktreeIcon = worktreeLabel ? (
     <GitBranch
@@ -439,7 +495,6 @@ export const MemoTaskItem = memo(function TaskListItem({
     hoverEnabled && (hoverActionsVisible || focusActionsVisible);
   const shouldMountWorkspaceTaskActions =
     !hoverEnabled || shouldSuppressWorkspaceTaskMetadata || isHoverNone;
-  const taskTimeLabel = formatTaskRelativeTime(task.updatedAt, intl);
   const taskChangeSummary = getTaskChangeSummary(task);
   const isRemoteTask = Boolean(task.workspaceIdentity?.trim());
   const remoteConnectionUnavailable = shouldShowRemoteConnectionOverlay({
@@ -467,6 +522,28 @@ export const MemoTaskItem = memo(function TaskListItem({
   // 工作流运行行：标题下的第二条通道，
   // 与前置 16px 槽（error > unread > spinner）互不占位。只在会话带 run 摘要时挂组件。
   const hasWorkflowRunLines = taskActivity?.workflowActivity !== undefined;
+  // Child-conversation marker + list (spec §7); the marker doubles as the expander.
+  const [childSessionsExpanded, toggleChildSessions] = useChildSessionsExpansion(task.taskId);
+  const childSessionMarkerNode =
+    onSelectChildSession && !hasPendingInteraction ? (
+      <ChildSessionCountsMarker
+        task={task}
+        expanded={childSessionsExpanded}
+        onToggle={toggleChildSessions}
+      />
+    ) : null;
+  const hasChildSessionRows =
+    Boolean(onSelectChildSession) && visibleChildSessions(task, childSessionsExpanded).length > 0;
+  const childSessionRowsNode =
+    hasChildSessionRows && onSelectChildSession ? (
+      <TaskChildSessionRows
+        task={task}
+        expanded={childSessionsExpanded}
+        onSelectSession={onSelectChildSession}
+      />
+    ) : null;
+  // Side-chat rows render outside the row (§9.5), so only workflow lines grow the row body.
+  const hasBelowTitleLines = hasWorkflowRunLines;
   const workflowRunLinesNode = hasWorkflowRunLines ? (
     <TaskWorkflowRunLines
       activity={taskActivity.workflowActivity}
@@ -565,13 +642,6 @@ export const MemoTaskItem = memo(function TaskListItem({
         <ListTree className="size-3.5" />
       </TaskRowActionButton>
     ) : null;
-  const taskActionGroupNode =
-    fileTreeActionNode || archiveActionNode ? (
-      <span data-task-row-actions="true" className="flex shrink-0 items-center gap-0.5">
-        {fileTreeActionNode}
-        {archiveActionNode}
-      </span>
-    ) : null;
   const pinActionButton = (
     <Button
       type="button"
@@ -587,315 +657,466 @@ export const MemoTaskItem = memo(function TaskListItem({
       aria-label={intl.formatMessage({
         id: isPinned ? "taskList.unpin" : "taskList.pin",
       })}
+      onFocus={() => {
+        pinFocusedRef.current = true;
+      }}
+      onBlur={(event) => {
+        if (event.relatedTarget) {
+          pinFocusedRef.current = false;
+        }
+      }}
     >
       <Pin className="size-4" />
     </Button>
   );
   // hover:none 只让右侧 task actions 常驻；如果也用它接管 leading 槽，
   // 触屏端的错误、未读和 loading 状态会被 Pin 永久替换。
-  const shouldRenderPinAction =
-    showPinAction && (showPinnedState || shouldSuppressWorkspaceTaskMetadata);
-  const taskRow = (
-    <li
-      ref={itemRef}
-      data-testid={testId(TID_TASK_ITEM, task.taskId)}
-      data-task-item-key={taskItemKey}
-      data-mobile-active-task={isMobileActive ? "true" : undefined}
-      data-archive-confirming-task-id={isArchiveConfirming ? task.taskId : undefined}
-      onClick={handleRowClick}
-      onDoubleClick={handleRowDoubleClick}
-      onContextMenu={handleContextMenu}
-      draggable={canDragToWorkbench}
-      onDragStart={handleDragStart}
-      onDragEnd={handleDragEnd}
-      onMouseEnter={hoverEnabled ? handleMouseEnter : undefined}
-      onMouseLeave={hoverEnabled ? handleMouseLeave : undefined}
-      onFocusCapture={hoverEnabled ? () => setFocusActionsVisible(true) : undefined}
-      onBlurCapture={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-          setFocusActionsVisible(false);
-        }
-      }}
-      tabIndex={0}
-      onKeyDown={(event) => {
-        if (event.target !== event.currentTarget) {
-          return;
-        }
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          handleSelect();
-        }
-      }}
-      className={cn(
-        "group/task-item flex cursor-pointer gap-2 rounded-lg pl-2.5 pr-1 py-1 transition-[background-color,border-color,box-shadow]",
-        // 默认行 32px 时前置槽整行居中；长出工作流运行行后行体是两行的纵向列，槽改为对齐首行。
-        variant === "timeline"
-          ? "items-start py-1.5"
-          : hasWorkflowRunLines
-            ? "items-start"
-            : "items-center",
-        isActive ? "bg-selected" : hoverEnabled && "hover:bg-surface-hover",
-      )}
-    >
-      {/* Bugfix: 之前任务列表依赖 divide-y 画分隔线，深色侧栏里每个 item 上下都会出现明显黑线，
+  // Single owner of the left slot (task-hover-card-layout, leading-slot rule): the phone marker, the
+  // run-state indicator, or Pin. A present run-state indicator keeps the slot on hover/focus, so Pin
+  // moves into the action cluster instead of hiding the status.
+  // Single owner of the Pin position. A run-state indicator keeps the left slot, so Pin lives in the
+  // action cluster while a run state is present. Touch devices keep the cluster mounted (isHoverNone),
+  // so Pin stays reachable there without hover.
+  const hasRunState = leadingIndicator !== "none";
+  const pinPlacement: "left" | "actions" | "none" = !showPinAction
+    ? "none"
+    : hasRunState
+      ? shouldSuppressWorkspaceTaskMetadata || isHoverNone
+        ? "actions"
+        : "none"
+      : showPinnedState || shouldSuppressWorkspaceTaskMetadata
+        ? "left"
+        : "none";
+  // Pin changes element (left slot <-> action cluster) when the run state toggles. Remounting a
+  // focused button drops focus to the body, so hand focus back to the row to keep keyboard position.
+  const pinFocusedRef = useRef(false);
+  const previousPinPlacementRef = useRef(pinPlacement);
+  useLayoutEffect(() => {
+    if (previousPinPlacementRef.current === pinPlacement) {
+      return;
+    }
+    previousPinPlacementRef.current = pinPlacement;
+    const active = document.activeElement;
+    if (pinFocusedRef.current && (!active || active === document.body)) {
+      itemRef.current?.focus({ preventScroll: true });
+    }
+  }, [pinPlacement]);
+  const pinActionInActionsNode =
+    pinPlacement === "actions" ? (
+      <span
+        className="inline-flex shrink-0"
+        onFocusCapture={() => {
+          pinFocusedRef.current = true;
+        }}
+        onBlurCapture={(event) => {
+          if (event.relatedTarget) {
+            pinFocusedRef.current = false;
+          }
+        }}
+      >
+        <TaskRowActionButton
+          label={intl.formatMessage({
+            id: isPinned ? "taskList.unpin" : "taskList.pin",
+          })}
+          onClick={handleTogglePin}
+          showTooltip
+          disabledReason={workspaceActionsDisabledReason}
+        >
+          <Pin className="size-3.5" />
+        </TaskRowActionButton>
+      </span>
+    ) : null;
+  const taskActionGroupNode =
+    pinActionInActionsNode || fileTreeActionNode || archiveActionNode ? (
+      <span data-task-row-actions="true" className="flex shrink-0 items-center gap-0.5">
+        {pinActionInActionsNode}
+        {fileTreeActionNode}
+        {archiveActionNode}
+      </span>
+    ) : null;
+  return (
+    <>
+      {/* The frame owns the hover card's open state so hovering does not re-render this memoized row
+        (specs/task-hover-card-layout.md, flat-row hover trigger rule). */}
+      <TaskItemHoverCardFrame
+        activity={taskActivity}
+        attentionLabel={taskAttentionDisplay}
+        hoverEnabled={hoverEnabled}
+        intl={intl}
+        task={task}
+      >
+        <li
+          ref={itemRef}
+          data-testid={testId(TID_TASK_ITEM, task.taskId)}
+          data-task-item-key={taskItemKey}
+          data-mobile-active-task={isMobileActive ? "true" : undefined}
+          data-archive-confirming-task-id={isArchiveConfirming ? task.taskId : undefined}
+          onClick={handleRowClick}
+          onDoubleClick={handleRowDoubleClick}
+          onContextMenu={handleContextMenu}
+          draggable={canDragToWorkbench}
+          onDragStart={handleDragStart}
+          onDragEnd={handleDragEnd}
+          onMouseEnter={hoverEnabled ? handleMouseEnter : undefined}
+          onMouseLeave={hoverEnabled ? handleMouseLeave : undefined}
+          onFocusCapture={hoverEnabled ? () => setFocusActionsVisible(true) : undefined}
+          onBlurCapture={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              setFocusActionsVisible(false);
+            }
+          }}
+          tabIndex={0}
+          onKeyDown={(event) => {
+            if (event.target !== event.currentTarget) {
+              return;
+            }
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              handleSelect();
+            }
+          }}
+          className={cn(
+            "group/task-item flex cursor-pointer gap-2 rounded-lg pl-2.5 pr-1 py-1 transition-[background-color,border-color,box-shadow]",
+            // 默认行 32px 时前置槽整行居中；长出工作流运行行后行体是两行的纵向列，槽改为对齐首行。
+            variant === "timeline"
+              ? "items-start py-1.5"
+              : hasBelowTitleLines
+                ? "items-start"
+                : "items-center",
+            isActive
+              ? "bg-selected"
+              : isContextMenuTarget
+                ? "bg-surface-hover"
+                : hoverEnabled && "hover:bg-surface-hover",
+          )}
+        >
+          {/* Bugfix: 之前任务列表依赖 divide-y 画分隔线，深色侧栏里每个 item 上下都会出现明显黑线，
               视觉上像被两条边框夹住。这里改成“列表留白 + item 自己带圆角态”，
               让 hover/active 的层级由卡片背景承担，不再依赖分隔线。 */}
 
-      <div
-        className={cn(
-          "relative flex size-4 shrink-0 items-center justify-center",
-          // 行体是纵向列（标题行 + 运行行）时前置槽对齐首行而不是整行：默认 24px 首行居中 = 上留 4px。
-          variant === "timeline" ? "mt-0.5" : hasWorkflowRunLines ? "mt-1" : undefined,
-        )}
-      >
-        <span
-          aria-hidden="true"
-          className={cn(
-            "flex size-4 items-center justify-center transition-opacity",
-            // SVG 自身旋转会逐帧重算样式；让现有 HTML 槽位合成旋转，保留图标与状态语义。
-            leadingIndicator === "loading" && "animate-spin",
-            shouldRenderPinAction && "hidden",
-            isMobileActive && "invisible",
-          )}
-        >
-          {/* 无状态只保留对齐槽，不显示代表空闲的占位圆点。 */}
-          {leadingIndicator === "error" ? (
-            <span data-error-indicator="true" className="h-1.5 w-1.5 rounded-full bg-destructive" />
-          ) : leadingIndicator === "unread" ? (
-            <span data-unread-indicator="true" className="size-[7px] rounded-full bg-icon-blue" />
-          ) : leadingIndicator === "loading" ? (
-            <LoaderCircle className="size-4 text-foreground-subtle" />
-          ) : null}
-        </span>
-        {shouldRenderPinAction ? (
-          <ControlHintTooltip
-            title={
-              workspaceActionsDisabledReason ??
-              intl.formatMessage({
-                id: isPinned ? "taskList.unpin" : "taskList.pin",
-              })
-            }
-            side="top"
-            align="center"
+          <div
+            className={cn(
+              "relative flex size-4 shrink-0 items-center justify-center",
+              // 行体是纵向列（标题行 + 运行行）时前置槽对齐首行而不是整行：默认 24px 首行居中 = 上留 4px。
+              variant === "timeline" ? "mt-0.5" : hasBelowTitleLines ? "mt-1" : undefined,
+            )}
           >
-            {pinActionButton}
-          </ControlHintTooltip>
-        ) : null}
-      </div>
-
-      {variant === "timeline" ? (
-        <div className="relative flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className="flex min-w-0 items-center gap-1.5">
-            {isMobileActive && !shouldSuppressWorkspaceTaskMetadata ? (
-              <ControlHintTooltip
-                title={intl.formatMessage({ id: "taskList.mobileActive" })}
-                side="right"
-                align="center"
-                triggerClassName="absolute -left-6 top-2 z-10 -translate-y-1/2"
-              >
+            <span
+              aria-hidden="true"
+              className={cn(
+                "flex size-4 items-center justify-center transition-opacity",
+                // SVG 自身旋转会逐帧重算样式；让现有 HTML 槽位合成旋转，保留图标与状态语义。
+                leadingIndicator === "loading" && "animate-spin",
+                pinPlacement === "left" && "hidden",
+                // Phone marker owns the slot only while no hover/focus actions suppress it (task-hover-card-layout #9).
+                isMobileActive && !shouldSuppressWorkspaceTaskMetadata && "invisible",
+              )}
+            >
+              {/* 无状态只保留对齐槽，不显示代表空闲的占位圆点。 */}
+              {leadingIndicator === "error" ? (
                 <span
-                  data-mobile-active-task="true"
-                  className="inline-flex size-4 items-center justify-center rounded-sm text-success"
-                  aria-label={intl.formatMessage({
-                    id: "taskList.mobileActive",
-                  })}
-                >
-                  <Smartphone className="size-3.5" />
-                </span>
+                  data-error-indicator="true"
+                  className="h-1.5 w-1.5 rounded-full bg-destructive"
+                />
+              ) : leadingIndicator === "unread" ? (
+                <span
+                  data-unread-indicator="true"
+                  className="size-[7px] rounded-full bg-icon-blue"
+                />
+              ) : leadingIndicator === "loading" ? (
+                <LoaderCircle className="size-4 text-foreground-subtle" />
+              ) : null}
+            </span>
+            {pinPlacement === "left" ? (
+              <ControlHintTooltip
+                title={
+                  workspaceActionsDisabledReason ??
+                  intl.formatMessage({
+                    id: isPinned ? "taskList.unpin" : "taskList.pin",
+                  })
+                }
+                side="top"
+                align="center"
+              >
+                {pinActionButton}
               </ControlHintTooltip>
             ) : null}
-            {remoteConnectionBadge}
-            <TaskTitleOverflowText
-              className="text-ui-base text-foreground"
-              title={taskTitleWithChanges}
-            >
-              {/* Bugfix: task 标题之前使用 truncate，会在长标题末尾显示省略号；
-                      这里统一改为右侧渐隐，避免同一侧栏里出现两种截断语义。 */}
-              {taskTitle}
-            </TaskTitleOverflowText>
-            {task.pendingInteraction ? (
-              <TaskInteractionBadge
-                interaction={task.pendingInteraction}
-                formatMessage={(id) => intl.formatMessage({ id })}
-                onSnoozeCountdown={snoozeInteractionAutoResolution}
-              />
-            ) : taskAttentionDisplay ? (
-              <Badge className="h-5 shrink-0 border-transparent bg-success/14 px-2 text-ui-base font-medium text-success dark:bg-success/18">
-                {taskAttentionDisplay}
-              </Badge>
-            ) : null}
           </div>
-          <div className="flex min-w-0 items-center justify-between gap-2 text-ui-base text-foreground-subtle h-6">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span className="truncate" data-task-workspace-label="true">
-                {worktreeLabel ?? workspaceLabel}
-              </span>
-              {taskSourceLabel ? (
-                <>
-                  <span aria-hidden="true" className="text-foreground-subtlest">
-                    ·
-                  </span>
-                  <RemoteTaskDeviceLabel task={task} className="truncate" />
-                </>
-              ) : null}
-            </div>
-            <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
-              {!hasPendingInteraction ? (
-                <span
-                  data-task-row-metadata="true"
-                  className={cn(
-                    "flex items-center gap-1.5",
-                    isArchiveConfirming || shouldSuppressWorkspaceTaskMetadata
-                      ? "hidden"
-                      : undefined,
-                  )}
+
+          {variant === "timeline" ? (
+            <div className="relative flex min-w-0 flex-1 flex-col gap-0.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                {isMobileActive && !shouldSuppressWorkspaceTaskMetadata ? (
+                  <ControlHintTooltip
+                    title={intl.formatMessage({ id: "taskList.mobileActive" })}
+                    side="right"
+                    align="center"
+                    triggerClassName="absolute -left-6 top-2 z-10 -translate-y-1/2"
+                  >
+                    <span
+                      data-mobile-active-task="true"
+                      className="inline-flex size-4 items-center justify-center rounded-sm text-success"
+                      aria-label={intl.formatMessage({
+                        id: "taskList.mobileActive",
+                      })}
+                    >
+                      <Smartphone className="size-3.5" />
+                    </span>
+                  </ControlHintTooltip>
+                ) : null}
+                {remoteConnectionBadge}
+                <TaskTitleOverflowText
+                  className="text-ui-base text-foreground"
+                  title={taskTitleWithChanges}
                 >
-                  {changeSummaryNode}
-                  {changeSummaryNode ? (
-                    <span aria-hidden="true" className="shrink-0 text-foreground-subtlest">
-                      ·
+                  {/* Bugfix: task 标题之前使用 truncate，会在长标题末尾显示省略号；
+                      这里统一改为右侧渐隐，避免同一侧栏里出现两种截断语义。 */}
+                  {taskTitle}
+                </TaskTitleOverflowText>
+                {task.pendingInteraction ? (
+                  <TaskInteractionBadge
+                    interaction={task.pendingInteraction}
+                    formatMessage={(id) => intl.formatMessage({ id })}
+                    onSnoozeCountdown={snoozeInteractionAutoResolution}
+                  />
+                ) : taskAttentionDisplay ? (
+                  <Badge className="h-5 shrink-0 border-transparent bg-success/14 px-2 text-ui-base font-medium text-success dark:bg-success/18">
+                    {taskAttentionDisplay}
+                  </Badge>
+                ) : null}
+              </div>
+              <div className="flex min-w-0 items-center justify-between gap-2 text-ui-base text-foreground-subtle h-6">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate" data-task-workspace-label="true">
+                    {worktreeLabel ?? workspaceLabel}
+                  </span>
+                  {taskSourceLabel ? (
+                    <>
+                      <span aria-hidden="true" className="text-foreground-subtlest">
+                        ·
+                      </span>
+                      <RemoteTaskDeviceLabel task={task} className="truncate" />
+                    </>
+                  ) : null}
+                </div>
+                <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
+                  {!hasPendingInteraction ? (
+                    <span
+                      data-task-row-metadata="true"
+                      className={cn(
+                        "flex items-center gap-1.5",
+                        isArchiveConfirming || shouldSuppressWorkspaceTaskMetadata
+                          ? "hidden"
+                          : undefined,
+                      )}
+                    >
+                      {changeSummaryNode}
+                      {changeSummaryNode ? (
+                        <span aria-hidden="true" className="shrink-0 text-foreground-subtlest">
+                          ·
+                        </span>
+                      ) : null}
+                      {isTaskCron ? (
+                        // Bugfix: 定时任务 icon 不能占用左侧状态槽；未读、运行中、置顶 hover 都会接管那里。
+                        // 放在时间前面，与其它元信息同列，状态变化时也不会丢。
+                        <Clock
+                          data-cron-task-icon="true"
+                          aria-label={intl.formatMessage({
+                            id: "taskList.cronTaskLabel",
+                          })}
+                          className="size-3.5 shrink-0"
+                        />
+                      ) : isTaskOffPeak ? (
+                        <Moon
+                          data-off-peak-task-icon="true"
+                          aria-label={intl.formatMessage({
+                            id: "taskList.offPeakTaskLabel",
+                          })}
+                          className="size-3.5 shrink-0"
+                        />
+                      ) : null}
+                      {task.executionWorktree ? <WorktreeTaskMarker task={task} /> : null}
+                      {task.executionWorktree ? <TaskPullRequestMarker task={task} /> : null}
+                      {task.incognito ? <IncognitoTaskMarker task={task} /> : null}
+                      {worktreeIcon}
+                      <span className="mr-1">
+                        <TaskRelativeTimeLabel timestamp={task.updatedAt} intl={intl} />
+                      </span>
                     </span>
                   ) : null}
-                  {isTaskCron ? (
-                    // Bugfix: 定时任务 icon 不能占用左侧状态槽；未读、运行中、置顶 hover 都会接管那里。
-                    // 放在时间前面，与其它元信息同列，状态变化时也不会丢。
-                    <Clock
-                      data-cron-task-icon="true"
-                      aria-label={intl.formatMessage({
-                        id: "taskList.cronTaskLabel",
-                      })}
-                      className="size-3.5 shrink-0"
-                    />
-                  ) : isTaskOffPeak ? (
-                    <Moon
-                      data-off-peak-task-icon="true"
-                      aria-label={intl.formatMessage({
-                        id: "taskList.offPeakTaskLabel",
-                      })}
-                      className="size-3.5 shrink-0"
-                    />
-                  ) : null}
-                  {worktreeIcon}
-                  <span className="mr-1">{taskTimeLabel}</span>
-                </span>
-              ) : null}
-              {taskActionGroupNode}
+                  {/* Outside the hover-suppressed metadata: the expander stays clickable on hover. */}
+                  {childSessionMarkerNode}
+                  {taskActionGroupNode}
+                </div>
+              </div>
+              {workflowRunLinesNode}
             </div>
-          </div>
-          {workflowRunLinesNode}
-        </div>
-      ) : (
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex min-w-0 items-center gap-2">
-            <div className="relative min-w-0 flex h-6 flex-1 flex-wrap items-center gap-1.5">
-              {isMobileActive && !shouldSuppressWorkspaceTaskMetadata ? (
-                <ControlHintTooltip
-                  title={intl.formatMessage({ id: "taskList.mobileActive" })}
-                  side="right"
-                  align="center"
-                  triggerClassName="absolute -left-6 top-1/2 z-10 -translate-y-1/2"
-                >
-                  <span
-                    data-mobile-active-task="true"
-                    className="inline-flex size-4 items-center justify-center rounded-sm text-success"
-                    aria-label={intl.formatMessage({
-                      id: "taskList.mobileActive",
-                    })}
-                  >
-                    {/* Bugfix: mobileViewState 已经能告诉桌面端手机正在看的 task，
+          ) : (
+            <div className="flex min-w-0 flex-1 flex-col">
+              <div className="flex min-w-0 items-center gap-2">
+                <div className="relative min-w-0 flex h-6 flex-1 flex-wrap items-center gap-1.5">
+                  {isMobileActive && !shouldSuppressWorkspaceTaskMetadata ? (
+                    <ControlHintTooltip
+                      title={intl.formatMessage({ id: "taskList.mobileActive" })}
+                      side="right"
+                      align="center"
+                      triggerClassName="absolute -left-6 top-1/2 z-10 -translate-y-1/2"
+                    >
+                      <span
+                        data-mobile-active-task="true"
+                        className="inline-flex size-4 items-center justify-center rounded-sm text-success"
+                        aria-label={intl.formatMessage({
+                          id: "taskList.mobileActive",
+                        })}
+                      >
+                        {/* Bugfix: mobileViewState 已经能告诉桌面端手机正在看的 task，
                         但列表未消费这个状态，用户会误以为只有桌面端在操作。上一版把图标作为标题前的 flex 子项，
                         会把当前行标题往右挤，造成上下 task 标题不对齐；这里改成绝对定位到原有 leading 槽，
                         标题文本仍然从原来的位置开始；同时 hover 时隐藏手机标记，把原来的置顶按钮还给用户。 */}
-                    <Smartphone className="size-3.5" />
-                  </span>
-                </ControlHintTooltip>
-              ) : null}
-              {/* 默认行与 timeline 共用远程断连投影，工作流多行布局不改变连接状态。 */}
-              {remoteConnectionBadge}
-              <TaskTitleOverflowText
-                className="text-ui-base text-foreground"
-                title={taskTitleWithChanges}
-              >
-                {/* Bugfix: 默认 workspace task item 和 timeline item 共享标题溢出规则；
+                        <Smartphone className="size-3.5" />
+                      </span>
+                    </ControlHintTooltip>
+                  ) : null}
+                  {/* 默认行与 timeline 共用远程断连投影，工作流多行布局不改变连接状态。 */}
+                  {remoteConnectionBadge}
+                  <TaskTitleOverflowText
+                    className="text-ui-base text-foreground"
+                    title={taskTitleWithChanges}
+                  >
+                    {/* Bugfix: 默认 workspace task item 和 timeline item 共享标题溢出规则；
                         使用 mask 渐隐而不是省略号，和 grouped task row 保持一致。 */}
-                {taskTitle}
-              </TaskTitleOverflowText>
-              {changeSummaryNode ? (
-                <span
-                  className={cn(
-                    isArchiveConfirming || shouldSuppressWorkspaceTaskMetadata
-                      ? "hidden"
-                      : undefined,
-                  )}
-                >
-                  {changeSummaryNode}
-                </span>
-              ) : null}
-              {task.pendingInteraction ? (
-                <TaskInteractionBadge
-                  interaction={task.pendingInteraction}
-                  formatMessage={(id) => intl.formatMessage({ id })}
-                  onSnoozeCountdown={snoozeInteractionAutoResolution}
-                />
-              ) : taskAttentionDisplay ? (
-                <Badge className="h-5 shrink-0 border-transparent bg-success/14 px-2 text-ui-sm font-medium text-success dark:bg-success/18">
-                  {taskAttentionDisplay}
-                </Badge>
-              ) : null}
-            </div>
+                    {taskTitle}
+                  </TaskTitleOverflowText>
+                  {changeSummaryNode ? (
+                    <span
+                      className={cn(
+                        isArchiveConfirming || shouldSuppressWorkspaceTaskMetadata
+                          ? "hidden"
+                          : undefined,
+                      )}
+                    >
+                      {changeSummaryNode}
+                    </span>
+                  ) : null}
+                  {task.pendingInteraction ? (
+                    <TaskInteractionBadge
+                      interaction={task.pendingInteraction}
+                      formatMessage={(id) => intl.formatMessage({ id })}
+                      onSnoozeCountdown={snoozeInteractionAutoResolution}
+                    />
+                  ) : taskAttentionDisplay ? (
+                    <Badge className="h-5 shrink-0 border-transparent bg-success/14 px-2 text-ui-sm font-medium text-success dark:bg-success/18">
+                      {taskAttentionDisplay}
+                    </Badge>
+                  ) : null}
+                </div>
 
-            {!hasPendingInteraction ? (
-              // 交互胶囊已经占用右侧状态位；继续显示相对时间会和“等待确认”并排挤压标题。
-              <span
-                data-task-row-metadata="true"
-                className={cn(
-                  "mr-0.5 flex shrink-0 items-center gap-1 text-ui-sm text-foreground-subtle",
-                  isArchiveConfirming || shouldSuppressWorkspaceTaskMetadata ? "hidden" : undefined,
-                )}
-              >
-                {isTaskCron ? (
-                  // 定时任务 icon 归属时间元信息，而不是左侧状态位；否则 unread/loading 会把 icon 顶掉。
-                  <Clock
-                    data-cron-task-icon="true"
-                    aria-label={intl.formatMessage({
-                      id: "taskList.cronTaskLabel",
-                    })}
-                    className="size-3.5 shrink-0"
-                  />
-                ) : isTaskOffPeak ? (
-                  <Moon
-                    data-off-peak-task-icon="true"
-                    aria-label={intl.formatMessage({ id: "taskList.offPeakTaskLabel" })}
-                    className="size-3.5 shrink-0"
-                  />
+                {!hasPendingInteraction ? (
+                  // 交互胶囊已经占用右侧状态位；继续显示相对时间会和“等待确认”并排挤压标题。
+                  <span
+                    data-task-row-metadata="true"
+                    className={cn(
+                      "mr-0.5 flex shrink-0 items-center gap-1 text-ui-sm text-foreground-subtle",
+                      isArchiveConfirming || shouldSuppressWorkspaceTaskMetadata
+                        ? "hidden"
+                        : undefined,
+                    )}
+                  >
+                    {isTaskCron ? (
+                      // 定时任务 icon 归属时间元信息，而不是左侧状态位；否则 unread/loading 会把 icon 顶掉。
+                      <Clock
+                        data-cron-task-icon="true"
+                        aria-label={intl.formatMessage({
+                          id: "taskList.cronTaskLabel",
+                        })}
+                        className="size-3.5 shrink-0"
+                      />
+                    ) : isTaskOffPeak ? (
+                      <Moon
+                        data-off-peak-task-icon="true"
+                        aria-label={intl.formatMessage({ id: "taskList.offPeakTaskLabel" })}
+                        className="size-3.5 shrink-0"
+                      />
+                    ) : null}
+                    {task.executionWorktree ? <WorktreeTaskMarker task={task} /> : null}
+                    {task.executionWorktree ? <TaskPullRequestMarker task={task} /> : null}
+                    {task.incognito ? <IncognitoTaskMarker task={task} /> : null}
+                    {worktreeIcon}
+                    <TaskRelativeTimeLabel timestamp={task.updatedAt} intl={intl} />
+                  </span>
                 ) : null}
-                {worktreeIcon}
-                {taskTimeLabel}
-              </span>
-            ) : null}
 
-            {taskActionGroupNode}
-          </div>
-          {workflowRunLinesNode}
-        </div>
-      )}
-    </li>
-  );
-  // hover 卡片只在桌面 hover 语义下挂载；手机远控/Web remote 保持单击直接打开会话。
-  return hoverEnabled ? (
-    <TaskRowIdentityHoverCard
-      task={task}
-      workspaceLabel={workspaceLabel}
-      remoteSessionId={remoteSessionId}
-    >
-      {taskRow}
-    </TaskRowIdentityHoverCard>
-  ) : (
-    taskRow
+                {/* Outside the hover-suppressed metadata: the expander stays clickable on hover. */}
+                {childSessionMarkerNode}
+                {taskActionGroupNode}
+              </div>
+              {workflowRunLinesNode}
+            </div>
+          )}
+        </li>
+      </TaskItemHoverCardFrame>
+      {childSessionRowsNode ? (
+        // Sibling of the row's hover/press/context-menu/hover-card target (§9.5): each row hovers on
+        // its own. Offset = row padding (10px) + leading slot (16px) + gap (8px), aligned with the title.
+        <li
+          className="list-none pl-[34px] pr-1"
+          // The list-level task context menu (TaskList) must not open for a stale task from this gap.
+          onContextMenu={(event) => event.stopPropagation()}
+        >
+          {childSessionRowsNode}
+        </li>
+      ) : null}
+    </>
   );
 }, areTaskListItemPropsEqual);
 
 MemoTaskItem.displayName = "MemoTaskItem";
+
+/**
+ * Tooltip frame for the flat row's hover card (specs/task-hover-card-layout.md, flat-row hover
+ * trigger rule). Deliberately NOT memoized and rendered around the row element: it owns the hover
+ * card's boolean open state, so hovering re-renders only this frame plus the card while the row
+ * element subtree (passed as a stable children element) bails out. `open` stays a boolean on every
+ * render — including when `hoverEnabled` flips on a mounted row — so Radix never switches between
+ * controlled and uncontrolled (ISSUE-027). A constant-closed `open={false}` would silence that
+ * warning by never opening and disable the card (ISSUE-049).
+ */
+function TaskItemHoverCardFrame({
+  activity,
+  attentionLabel,
+  children,
+  hoverEnabled,
+  intl,
+  task,
+}: {
+  activity: TaskListRowActivity | null;
+  attentionLabel: string | null;
+  children: ReactElement;
+  hoverEnabled: boolean;
+  intl: TaskListItemIntl;
+  task: ZCodeTaskMeta;
+}) {
+  const [hoverOpen, setHoverOpen] = useState(false);
+  // Drop a stale open flag while hover is disabled so re-enabling hover cannot pop the card open
+  // without a pointer over the row.
+  if (!hoverEnabled && hoverOpen) {
+    setHoverOpen(false);
+  }
+  return (
+    <Tooltip
+      open={hoverEnabled && hoverOpen}
+      onOpenChange={(next) => setHoverOpen(hoverEnabled && next)}
+    >
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TaskSidebarHoverCard
+        task={task}
+        attentionLabel={attentionLabel}
+        activity={activity}
+        intl={intl}
+      />
+    </Tooltip>
+  );
+}
 
 export function TaskListItemContextMenuContent({
   organizationActions,
@@ -908,6 +1129,7 @@ export function TaskListItemContextMenuContent({
   onTogglePinTask,
   onStartRenameTask,
   onArchiveTask,
+  onDeleteTask,
   onMarkTaskAsUnread,
   disableTaskActions = false,
   disabledReason,
@@ -922,6 +1144,8 @@ export function TaskListItemContextMenuContent({
   onTogglePinTask: (taskId: string, pinned: boolean) => void;
   onStartRenameTask: (taskId: string, currentTitle: string) => void;
   onArchiveTask: (taskId: string) => void;
+  /** Sidebar Delete; the caller owns the confirmation dialog (session-deletion-cascade). */
+  onDeleteTask?: () => void;
   onMarkTaskAsUnread: (taskId: string) => void;
   disableTaskActions?: boolean;
   disabledReason?: string;
@@ -943,6 +1167,7 @@ export function TaskListItemContextMenuContent({
     taskNativeSessionLogFile,
     providerConfigFile,
     fileManagerLabel,
+    canOpenInFileManager,
     handleCopyText,
     handleOpenTaskPathInFileManager,
     handleOpenProviderConfig,
@@ -1004,9 +1229,18 @@ export function TaskListItemContextMenuContent({
     <TaskListItemContextMenu
       organizationActions={organizationActions}
       intl={intl}
+      task={task}
       isPinned={isPinned}
       isArchived={isArchived}
+      onCopyText={handleCopyText}
+      onDeleteTask={onDeleteTask}
+      deleteDisabledReason={
+        task.workspaceIdentity?.trim()
+          ? intl.formatMessage({ id: "taskDelete.remoteUnavailable" })
+          : undefined
+      }
       fileManagerLabel={fileManagerLabel}
+      canOpenInFileManager={canOpenInFileManager}
       taskSessionFile={taskSessionFile}
       activeSessionId={task.taskId}
       taskNativeSessionLogFile={taskNativeSessionLogFile}
@@ -1056,6 +1290,15 @@ export function TaskListItemContextMenuContent({
           taskId: task.taskId,
           workspaceKey: task.workspaceIdentity?.trim() || workspacePath,
           title: taskTitle,
+        });
+      }}
+      onViewModelTrajectoryV2={() => {
+        // Same entry as v1, but requests the v2 tab (kind routes to openModelTrajectoryV2SidePane).
+        useModelTrajectoryStore.getState().requestOpen({
+          taskId: task.taskId,
+          workspaceKey: task.workspaceIdentity?.trim() || workspacePath,
+          title: taskTitle,
+          kind: "v2",
         });
       }}
       onOpenProviderConfig={() => {

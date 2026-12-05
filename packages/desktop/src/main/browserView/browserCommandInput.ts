@@ -4,8 +4,8 @@ import type { BrowserPoint, ControlledView } from "./browserCommandTypes.js";
 import { withFocusedFrameSession } from "./browserVirtualClipboard.js";
 
 /**
- * 键盘修饰键 → CDP modifiers 位掩码（Alt=1, Control=2, Meta=4, Shift=8）。
- * click/press/drag 均复用此映射，透传给 dispatchMouseEvent/dispatchKeyEvent。
+ * Keyboard modifiers → CDP modifiers bitmask (Alt=1, Control=2, Meta=4, Shift=8).
+ * click/press/drag all reuse this mapping and pass it through to dispatchMouseEvent/dispatchKeyEvent.
  */
 const MODIFIER_BITS: Record<BrowserKeyModifier, number> = {
   Alt: 1,
@@ -16,8 +16,8 @@ const MODIFIER_BITS: Record<BrowserKeyModifier, number> = {
 };
 
 /**
- * 常用键名 → CDP Input.dispatchKeyEvent 参数映射。
- * 未命中的 key 走裸传（仅带 key 字段），交给内核尽力解释。
+ * Common key names → CDP Input.dispatchKeyEvent parameters.
+ * Unmapped keys are passed through as-is (with only the key field) for the engine to interpret.
  */
 const KEY_MAP: Record<string, { key: string; code: string; windowsVirtualKeyCode: number }> = {
   Enter: { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 },
@@ -106,7 +106,7 @@ export function modifiersBitmask(mods?: readonly BrowserKeyModifier[]): number {
   return bits;
 }
 
-/** 解析 ref 元素中心坐标；未找到（含返回非法结构）→ null。 */
+/** Resolve the center coordinates of a ref element; return null when missing or when the result has an invalid shape. */
 export async function resolveRefCenter(
   view: ControlledView,
   ref: string,
@@ -119,7 +119,7 @@ export async function resolveRefCenter(
   return { cx: raw.cx, cy: raw.cy };
 }
 
-/** 在给定坐标发一次 CDP 真实鼠标点击（mouseMoved→mousePressed→mouseReleased）。 */
+/** Send a real CDP mouse click at the given coordinates (mouseMoved→mousePressed→mouseReleased). */
 export async function dispatchClickAt(
   view: ControlledView,
   center: BrowserPoint,
@@ -128,7 +128,7 @@ export async function dispatchClickAt(
   modifiers = 0,
 ): Promise<void> {
   const clickCount = doubleClick ? 2 : 1;
-  // modifiers=0 时不带该字段，保持与既有单测（不含 modifiers 的断言）一致。
+  // Omit this field when modifiers=0 to match existing tests that assert no modifiers property.
   const mod = modifiers > 0 ? { modifiers } : {};
   await view.cdp.send("Input.dispatchMouseEvent", {
     type: "mouseMoved",
@@ -155,8 +155,9 @@ export async function dispatchClickAt(
 }
 
 /**
- * 从起点拖到终点：mousePressed@from → 多个插值 mouseMoved → mouseReleased@to（带 modifiers）。
- * 拖拽期间的 mouseMoved 带 buttons:1（左键按住位）以让内核识别为拖拽而非普通移动。
+ * Drag from the start to the end: mousePressed@from → interpolated mouseMoved events →
+ * mouseReleased@to (with modifiers). During the drag, set buttons:1 on mouseMoved to tell the engine
+ * the left button is held, distinguishing a drag from ordinary movement.
  */
 export async function dispatchDrag(
   view: ControlledView,
@@ -202,7 +203,7 @@ export async function dispatchDrag(
   });
 }
 
-/** Drag 输入：逐点保留调用方 path，不把手绘/曲线路径重建为首尾直线。 */
+/** Drag input: preserve each point in the caller's path instead of rebuilding a hand-drawn/curved path as a straight line. */
 export async function dispatchDragPath(
   view: ControlledView,
   path: readonly { x: number; y: number }[],
@@ -250,7 +251,7 @@ export async function dispatchDragPath(
   }
 }
 
-/** CUA scroll：先移动到锚点，再从该位置发送真实滚轮输入。 */
+/** CUA scroll: move to the anchor point, then send real wheel input from that position. */
 export async function dispatchScrollGesture(
   view: ControlledView,
   point: BrowserPoint,
@@ -265,9 +266,9 @@ export async function dispatchScrollGesture(
     y: point.cy,
     ...mod,
   });
-  // Electron 41 / Chromium 146 的 <webview> guest 会让
-  // Input.synthesizeScrollGesture 静默成功但不产生 wheel 事件，页面因此完全不滚动。
-  // mouseWheel 仍是命中锚点的 trusted input，可保留嵌套滚动区和 wheel handler 语义。
+  // An Electron 41 / Chromium 146 <webview> guest silently succeeds on
+  // Input.synthesizeScrollGesture without emitting a wheel event, so the page does not scroll.
+  // mouseWheel remains trusted input at the anchor point and preserves nested scroll areas and wheel-handler semantics.
   await view.cdp.send("Input.dispatchMouseEvent", {
     type: "mouseWheel",
     x: point.cx,
@@ -301,9 +302,9 @@ function keyText(keyName: string, modifiers: number): string | undefined {
   return /^[a-z]$/iu.test(keyName) ? keyName.toUpperCase() : undefined;
 }
 
-// guest 主 frame 的 CDP Input.dispatchKeyEvent 按整个窗口的焦点路由：guest 没有焦点时按键会落到
-// ZCode 宿主页面（Esc 触发停止会话，Enter/Backspace 改写输入框）。sendInputEvent 直接投给 guest
-// 自己的 RenderWidgetHost；焦点在跨进程 iframe 时，该 iframe 的 CDP 会话同样不按窗口焦点路由。
+// The guest main frame's CDP Input.dispatchKeyEvent routes by the focus of the whole window: when the guest lacks focus, keys land on
+// the ZCode host page (Esc stops the session, Enter/Backspace edit the input box). sendInputEvent posts directly to the guest's
+// own RenderWidgetHost; when focus is in a cross-process iframe, that iframe's CDP session likewise does not route by window focus.
 async function dispatchKeyEvent(
   view: ControlledView,
   type: "keyDown" | "keyUp",
@@ -332,7 +333,7 @@ async function dispatchKeyEvent(
     view.webContents.sendInputEvent({ type: "char", keyCode: text, modifiers: names });
 }
 
-/** 组合键输入：逐键按下组合键，末键 down/up 后逆序释放其余按键。 */
+/** Chord input: press the chord's keys in order, then release the rest in reverse after the last key's down/up. */
 export async function dispatchKeyPress(
   view: ControlledView,
   keys: readonly string[],
@@ -366,7 +367,7 @@ export async function dispatchKeyPress(
   });
 }
 
-/** 发一次按键（keyDown + keyUp）；modifiers 位掩码可透传，sessionId 指定跨进程 iframe 目标。 */
+/** Send one key press (keyDown + keyUp); the modifiers bitmask passes through, and sessionId targets a cross-process iframe. */
 export async function dispatchKey(
   view: ControlledView,
   keyName: string,

@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "caseName": "official-auth-image-search",
+  "spec": "./test/e2e/plugins/official-auth/official-auth-image-search.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/plugin-management/official-auth-image-search.json"
+  ],
+  "fileFixtures": [],
+  "requests": [
+    {
+      "id": "official-auth-image-search-call-1",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "Hand-written turns: a tool call, then a final text. The real agent, plugin, MCP transport and Host identity chain are exercised by the spec."
+    },
+    {
+      "id": "official-auth-image-search-final-1",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "Hand-written turns: a tool call, then a final text. The real agent, plugin, MCP transport and Host identity chain are exercised by the spec."
+    },
+    {
+      "id": "official-auth-image-search-call-2",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "Hand-written turns: a tool call, then a final text. The real agent, plugin, MCP transport and Host identity chain are exercised by the spec."
+    },
+    {
+      "id": "official-auth-image-search-final-2",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "Hand-written turns: a tool call, then a final text. The real agent, plugin, MCP transport and Host identity chain are exercised by the spec."
+    },
+    {
+      "id": "official-auth-image-search-call-3",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "Hand-written turns: a tool call, then a final text. The real agent, plugin, MCP transport and Host identity chain are exercised by the spec."
+    },
+    {
+      "id": "official-auth-image-search-final-3",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "Hand-written turns: a tool call, then a final text. The real agent, plugin, MCP transport and Host identity chain are exercised by the spec."
+    },
+    {
+      "id": "official-auth-image-search-call-4",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "Hand-written turns: a tool call, then a final text. The real agent, plugin, MCP transport and Host identity chain are exercised by the spec."
+    },
+    {
+      "id": "official-auth-image-search-final-4",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "Hand-written turns: a tool call, then a final text. The real agent, plugin, MCP transport and Host identity chain are exercised by the spec."
+    },
+    {
+      "id": "official-auth-image-search-title",
+      "kind": "common",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "Fixed helper title so the case does not depend on a shared fixture pool."
+    }
+  ]
+}

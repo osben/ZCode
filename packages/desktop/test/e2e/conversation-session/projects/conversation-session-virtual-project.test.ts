@@ -1,4 +1,4 @@
-// 统一 runner 与旧手工入口均使用隔离 HOME；不能因 runId 前缀不同拒绝安全夹具。
+// Both the unified runner and the legacy manual entry use an isolated HOME; a safe fixture must not be rejected just because the runId prefix differs.
 import { isE2EHomeDirName } from "#e2e/helpers/e2e-runtime-paths";
 import {
   installHandoffRpcProbe,
@@ -47,30 +47,33 @@ import {
 import { waitForUpstreamNetworkCapture } from "#e2e/helpers/upstream-capture";
 import { loginWithApiKey, prepareV4ConversationE2E } from "#e2e/helpers/v4-conversation";
 
-describe("虚拟项目", () => {
+describe("Virtual project", () => {
   before(async () => {
     await prepareV4ConversationE2E({ skipProvider: true });
-    // 本文件保留中文文案断言，显式设置语言，避免跟随测试机系统语言产生假失败。
+    // This file keeps Chinese copy assertions; set the locale explicitly so the test machine's system language cannot cause false failures.
     await browser.execute(() => {
-      const actions = (window as Window & { __testActions?: { setLocale(locale: "zh-CN"): void } })
-        .__testActions;
+      const actions = (
+        window as Window & {
+          __testActions?: { setLocale(locale: "en-US" | "uk-UA" | "zh-CN"): void };
+        }
+      ).__testActions;
       if (!actions) throw new Error("missing E2E locale bridge");
-      actions.setLocale("zh-CN");
+      actions.setLocale("en-US");
     });
   });
-  it("VP19/20：直接创建表单、源文件夹布局、旧分区折叠与 hover 入口", async function () {
+  it("VP19/20: direct create form, source-folder layout, legacy section collapse and hover entry", async function () {
     this.timeout(60_000);
     await openWorkspaceDraftFromSidebar(DEFAULT_WORKSPACE);
     const projects = $('[data-testid="project-section"]');
     const tasks = $('[data-testid="conversation-section"]');
     await projects.waitForDisplayed();
-    expect(await $('button[aria-label="时间线"]').isExisting()).toBe(false);
+    expect(await $('button[aria-label="Timeline"]').isExisting()).toBe(false);
     expect(await $('[data-testid="virtual-project-menu"]').isExisting()).toBe(true);
-    expect(await $("aside").$("button=添加连接").isExisting()).toBe(false);
+    expect(await $("aside").$("button=Add connection").isExisting()).toBe(false);
     for (const section of [projects, tasks]) {
       const toggle = section.$('button[data-slot="collapsible-trigger"]');
       for (const expanded of ["false", "true"]) {
-        // 上方折叠动画会移动下方分区；等浏览器动画完成再做一次原生点击，不重复补点。
+        // The collapse animation above moves the sections below; wait for the browser animation to finish, then do one native click without a repeat click.
         await browser.execute(async () => {
           await Promise.all(
             (document.querySelector("aside")?.getAnimations({ subtree: true }) ?? [])
@@ -93,12 +96,12 @@ describe("虚拟项目", () => {
     ).toBe(true);
     await $('[data-testid="virtual-project-add"]').click();
     await $('[data-testid="virtual-project-name"]').waitForDisplayed();
-    expect(await $('[data-testid="virtual-project-device"]').getText()).toContain("此电脑");
+    expect(await $('[data-testid="virtual-project-device"]').getText()).toContain("This computer");
     expect(await $('[data-testid="virtual-project-type-next"]').isExisting()).toBe(false);
     await captureProjectDialogLayouts("form");
     expect(await $('[data-testid="virtual-project-root"]').isExisting()).toBe(false);
     expect(await $('[data-testid="virtual-project-browse"]').getText()).toMatch(
-      /可读取和编辑|can read and edit/,
+      /can read and edit/,
     );
     await browser.saveScreenshot(
       join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "virtual-project-editor.png"),
@@ -106,7 +109,7 @@ describe("虚拟项目", () => {
     await captureProjectDialogLayouts("editor");
     await browser.keys("Escape");
     await $('[role="dialog"]').waitForExist({ reverse: true });
-    // aside 保留内部宽度，即使容器已收起；必须读 Shell 面板实际宽度，不能无条件 toggle。
+    // The aside keeps its inner width even when the container is collapsed; read the Shell panel's actual width instead of toggling unconditionally.
     const sidebarExpanded = () =>
       browser.execute(() => {
         const shell = document.querySelector('[data-workspace-shell="true"]');
@@ -118,7 +121,7 @@ describe("虚拟项目", () => {
       });
     if (!(await sidebarExpanded())) {
       const sidebarToggle = $(
-        'button[aria-label="Toggle sidebar"], button[aria-label="切换侧边栏"]',
+        'button[aria-label="Toggle sidebar"], button[aria-label="Toggle sidebar"]',
       );
       await sidebarToggle.waitForClickable();
       await sidebarToggle.click();
@@ -132,7 +135,7 @@ describe("虚拟项目", () => {
     ).toBe("false");
     await tasks.$('button[data-slot="collapsible-trigger"]').click();
   });
-  it("VP20：项目图标、hover 三入口和右键操作保持一致", async function () {
+  it("VP20: project icon, hover entries and context menu actions stay consistent", async function () {
     this.timeout(90_000);
     const root = join(DEFAULT_WORKSPACE, ".zcode-e2e", "project-row-actions");
     const paths = [join(root, "one"), join(root, "two")] as const;
@@ -155,7 +158,7 @@ describe("虚拟项目", () => {
     expect(await row.$("svg.lucide-chevron-right, svg.lucide-chevron-down").isExisting()).toBe(
       false,
     );
-    // 多 root 已使用叠层图标，开合断言仍分别验证展开和折叠。
+    // Multi-root already uses the stacked icon; the open/close assertions still verify expand and collapse separately.
     expect(await toggle.$("svg.lucide-folders-open").isExisting()).toBe(true);
     await toggle.click();
     expect(await toggle.$("svg.lucide-folders").isExisting()).toBe(true);
@@ -190,7 +193,7 @@ describe("虚拟项目", () => {
     await panel.waitForDisplayed();
     await browser.waitUntil(async () => (await panel.getText()).includes("E2E_PROJECT_ROW_1.txt"));
     expect(await panel.getText()).not.toContain("E2E_PROJECT_ROW_0.txt");
-    // 项目文件现已在右侧文件标签展示，关闭当前标签回到原草稿。
+    // Project files are now shown in the right-side file tab; close the current tab to return to the original draft.
     await $('[data-side-pane-tab-id][data-state="active"] button[aria-label]').click();
     await panel.waitForExist({ reverse: true });
     await row.click({ button: "right" });
@@ -199,7 +202,7 @@ describe("虚拟项目", () => {
     await $('[data-testid="virtual-project-context-files-0"]').click();
     await panel.waitForDisplayed();
     await browser.waitUntil(async () => (await panel.getText()).includes("E2E_PROJECT_ROW_0.txt"));
-    // 项目文件现已在右侧文件标签展示，关闭当前标签回到原草稿。
+    // Project files are now shown in the right-side file tab; close the current tab to return to the original draft.
     await $('[data-side-pane-tab-id][data-state="active"] button[aria-label]').click();
     await row.moveTo();
     await row.$('[data-testid="virtual-project-create-task"]').click();
@@ -210,7 +213,7 @@ describe("虚拟项目", () => {
     await original.$('[data-testid="virtual-project-create-task"]').click();
     await waitForWorkspaceApp(DEFAULT_WORKSPACE, 30_000);
   });
-  it("VP20：单 workspace 查看文件显示完整路径并适配窄屏", async function () {
+  it("VP20: single workspace View files shows the full path and fits narrow screens", async function () {
     this.timeout(60_000);
     const original = $('[data-project-name="ZCodeProject"]');
     await original.waitForDisplayed();
@@ -242,7 +245,7 @@ describe("虚拟项目", () => {
         await files.waitForDisplayed();
       };
       await openMenu();
-      // 先打开菜单再缩放；桌面窄屏不代表手机导航入口。
+      // Open the menu first, then resize; a narrow desktop window does not represent the phone navigation entry.
       for (const width of [1200, 390]) {
         await setRendererViewport(width, 844);
         if (width < 400) {
@@ -269,7 +272,7 @@ describe("虚拟项目", () => {
               theme,
             ),
           );
-          expect(await files.getText()).toBe(`查看文件 · ${DEFAULT_WORKSPACE}`);
+          expect(await files.getText()).toBe(`Show files · ${DEFAULT_WORKSPACE}`);
           const fit = await browser.execute(async () => {
             const menu = document.querySelector('[data-slot="context-menu-content"]')!;
             await Promise.all(menu.getAnimations().map((animation) => animation.finished));
@@ -284,7 +287,7 @@ describe("虚拟项目", () => {
         }
       }
     } finally {
-      // 新增项目详情后 Escape 先交给详情层；先离开 hover 区再关闭右键菜单。
+      // After project details are added, Escape goes to the details layer first; leave the hover area before closing the context menu.
       const outside = await browser.execute(() => ({ x: innerWidth - 8, y: 8 }));
       await browser.action("pointer").move(outside).perform();
       await $('[data-testid="project-identity-details"]').waitForExist({ reverse: true });
@@ -302,7 +305,7 @@ describe("虚拟项目", () => {
       }, appearance.theme);
     }
   });
-  it("VP20：本地项目共用详情，单多目录完整展示且不重复名称", async function () {
+  it("VP20: local projects share the details card; single and multiple directories show fully without duplicate names", async function () {
     this.timeout(180_000);
     const paths = ["one", "two-with-a-long-directory-name-for-hover-layout"].map((name) =>
       join(DEFAULT_WORKSPACE, ".zcode-e2e", "project-hover-details", name),
@@ -315,7 +318,7 @@ describe("虚拟项目", () => {
     ];
     for (const project of cases.slice(1)) {
       if (!project.paths.length) {
-        // UI 创建后进入草稿会分配默认 root；通过真实 Host 仅登记空项目，不触发任务创建。
+        // Entering a draft after UI creation assigns the default root; register only the empty project through the real Host, without creating a task.
         await installHandoffRpcProbe();
         try {
           await callHandoffHost(ServiceChannels.Project, "saveProject", [
@@ -379,7 +382,7 @@ describe("虚拟项目", () => {
             theme,
             locale,
           );
-          // viewport 更新后 Shell 在后续帧收起侧栏，先完成布局再读取开关状态。
+          // After the viewport update the Shell collapses the sidebar in a later frame; finish layout before reading the toggle state.
           await browser.executeAsync((done) =>
             requestAnimationFrame(() => requestAnimationFrame(() => done())),
           );
@@ -392,7 +395,7 @@ describe("虚拟项目", () => {
                 ) > 200
               );
             });
-          // 真实 resize 会等 idle 后自动收起；等待实际状态，不能在收起前抢先 hover。
+          // A real resize auto-collapses after idle; wait for the actual state and do not hover before it collapses.
           if (width === 390 && previousWidth !== width) {
             await browser.waitUntil(async () => !(await sidebarExpanded()));
           }
@@ -474,16 +477,16 @@ describe("虚拟项目", () => {
           window as Window & {
             __testActions?: {
               setTheme(value: string): void;
-              setLocale(value: "zh-CN"): void;
+              setLocale(value: "en-US"): void;
             };
           }
         ).__testActions!;
         actions.setTheme(theme);
-        actions.setLocale("zh-CN");
+        actions.setLocale("en-US");
       }, appearance.theme);
     }
   });
-  it("VP22：已有目录列表、设为主要与编辑器删除", async function () {
+  it("VP22: existing folder list, set as primary and editor delete", async function () {
     this.timeout(90_000);
     const testHome = process.env.ZCODE_E2E_HOME_DIR!;
     if (
@@ -494,7 +497,7 @@ describe("虚拟项目", () => {
         basename(testHome).startsWith("zcode-virtual-project-e2e-")
       )
     )
-      throw new Error("隔离 HOME required");
+      throw new Error("isolated HOME required");
     const paths = ["test-aaa", "test-bbb"].map((name) =>
       join(DEFAULT_WORKSPACE, ".zcode-e2e", "project-editor", name),
     );
@@ -512,7 +515,7 @@ describe("虚拟项目", () => {
       await $(
         '[data-testid="virtual-project-roots"] [data-testid="virtual-project-browse"]',
       ).getText(),
-    ).toMatch(/添加文件夹|Add folder/);
+    ).toMatch(/Add folder/);
     expect(await $('[role="dialog"] input[type="radio"]').isExisting()).toBe(false);
     await $('[data-testid="virtual-project-save"]').click();
     await $('[data-testid="project-folder-trust-confirm"]').waitForDisplayed();
@@ -547,13 +550,13 @@ describe("虚拟项目", () => {
       await $('[data-testid="virtual-project-save"]').click();
       await $('[role="dialog"]').waitForExist({ reverse: true });
       await browser.waitUntil(() => primary() === paths[1]);
-      // 窄屏采样会按既有策略收起侧栏，通过真实入口恢复后继续操作。
+      // Narrow-screen sampling collapses the sidebar per the existing policy; restore it through the real entry before continuing.
       if (
         await browser.execute(
           () => (document.querySelector("aside")?.getBoundingClientRect().width ?? 0) < 200,
         )
       ) {
-        await $('button[aria-label="Toggle sidebar"], button[aria-label="切换侧边栏"]').click();
+        await $('button[aria-label="Toggle sidebar"], button[aria-label="Toggle sidebar"]').click();
         await browser.waitUntil(() =>
           browser.execute(
             () => (document.querySelector("aside")?.getBoundingClientRect().width ?? 0) > 200,
@@ -566,7 +569,7 @@ describe("虚拟项目", () => {
       await reopened[1]!.$('[data-testid="virtual-project-remove-folder"]').click();
       await reopened[0]!.$('[data-testid="virtual-project-primary"]').waitForDisplayed();
       await $('[role="dialog"]')
-        .$('.//button[normalize-space(.)="取消" or normalize-space(.)="Cancel"]')
+        .$('.//button[normalize-space(.)="Cancel" or normalize-space(.)="Cancel"]')
         .click();
       await $('[role="dialog"]').waitForExist({ reverse: true });
       expect(primary()).toBe(paths[1]);
@@ -575,6 +578,9 @@ describe("虚拟项目", () => {
       await waitForWorkspaceApp(paths[1]!, 30_000);
       await edit();
       await $('[data-testid="virtual-project-editor-delete"]').click();
+      // Deleting from the editor confirms first (ISSUE-028).
+      await $('[data-testid="confirm-dialog-confirm"]').waitForDisplayed();
+      await $('[data-testid="confirm-dialog-confirm"]').click();
       await $('[role="dialog"]').waitForExist({ reverse: true });
       await project.waitForExist({ reverse: true });
       expect(db.prepare("SELECT deleted FROM projects WHERE project_id=?").get(id)?.deleted).toBe(
@@ -594,7 +600,7 @@ describe("虚拟项目", () => {
       await waitForWorkspaceApp(DEFAULT_WORKSPACE, 30_000);
     }
   });
-  it("VP12：Bot 访问范围选择项目 ID，同 cwd 的项目分别保存", async function () {
+  it("VP12: bot access scope selects project IDs; projects sharing a cwd are saved separately", async function () {
     this.timeout(90_000);
     await openWorkspaceDraftFromSidebar(DEFAULT_WORKSPACE);
     const testHome = process.env.ZCODE_E2E_HOME_DIR!;
@@ -607,7 +613,7 @@ describe("虚拟项目", () => {
         basename(testHome).startsWith("zcode-virtual-project-e2e-")
       )
     )
-      throw new Error("隔离 HOME required");
+      throw new Error("isolated HOME required");
     const cwd = join(testHome, "E2E_VP12_SHARED_ROOT");
     await mkdir(cwd, { recursive: true });
     const names = ["E2E_VP12_A", "E2E_VP12_B"];
@@ -622,10 +628,10 @@ describe("虚拟项目", () => {
       const project = $(`[data-project-name="${name}"]`);
       await project.waitForDisplayed();
       const projectId = await project.getAttribute("data-project-id");
-      if (!projectId) throw new Error("项目 ID 缺失");
+      if (!projectId) throw new Error("project ID missing");
       ids.push(projectId);
     }
-    // 创建项目会打开草稿；访问范围编辑本身不能增加或切换 workspace。
+    // Creating a project opens a draft; editing the access scope itself must not add or switch workspaces.
     const readBotTabs = () =>
       browser.execute(() => {
         const store = (
@@ -663,7 +669,7 @@ describe("虚拟项目", () => {
       }),
     );
     const remoteControl = $(
-      'button[aria-label="移动端远程控制"], button[aria-label="Mobile remote control"]',
+      'button[aria-label="Mobile remote control"], button[aria-label="Mobile remote control"]',
     );
     await remoteControl.waitForClickable();
     await remoteControl.click();
@@ -673,13 +679,13 @@ describe("虚拟项目", () => {
       const access = $('[data-testid="bots-project-access-trigger"]');
       await access.waitForClickable();
       await access.click();
-      // Radix 选项文本承载于内部 span，点击公开 option 元素。
+      // Radix option text lives in an inner span; click the public option element.
       await browser.waitUntil(async () => (await $$('[role="option"]').length) > 0);
       await browser.execute(() => {
         const item = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(
-          (node) => /指定项目|Selected projects/.test(node.textContent ?? ""),
+          (node) => /Selected projects/.test(node.textContent ?? ""),
         );
-        if (!item) throw new Error("指定项目选项缺失");
+        if (!item) throw new Error("specified project option missing");
         item.click();
       });
       for (let index = 0; index < names.length; index++) {
@@ -701,7 +707,7 @@ describe("虚拟项目", () => {
       await browser.keys("Escape");
     }
   });
-  it("VP01：首个窗口可用时 app 与 CLI 两库的版本化迁移已经完成", async function () {
+  it("VP01: once the first window is usable, versioned migrations for the app and CLI databases are complete", async function () {
     this.timeout(60_000);
     await openWorkspaceDraftFromSidebar(DEFAULT_WORKSPACE);
     const testHome = process.env.ZCODE_E2E_HOME_DIR;
@@ -729,7 +735,7 @@ describe("虚拟项目", () => {
       }
     }
   });
-  it("VP08：离线远端项目只显示缓存，移除入口后重载不复活", async function () {
+  it("VP08: offline remote project shows only the cache; after removing the entry, reload does not revive it", async function () {
     this.timeout(90_000);
     await openWorkspaceDraftFromSidebar(DEFAULT_WORKSPACE);
     const testHome = process.env.ZCODE_E2E_HOME_DIR;
@@ -745,7 +751,7 @@ describe("虚拟项目", () => {
       throw new Error("isolated temporary E2E HOME required");
     const db = new DatabaseSync(join(testHome, ".zcode", "v2", "tasks-index.sqlite"));
     try {
-      // 只在隔离 HOME 注入离线缓存，不接触真实设备、网络或用户目录。
+      // Inject the offline cache only into the isolated HOME; do not touch real devices, the network, or user directories.
       db.prepare("INSERT INTO hosts(host_id,kind,target_json,membership_id) VALUES(?,?,?,?)").run(
         "remote:server:e2e-offline",
         "docker",
@@ -765,7 +771,7 @@ describe("虚拟项目", () => {
       db.close();
     }
     await browser.refresh();
-    // 隔离测试刷新后可能重新进入欢迎页；复用既有登录准备，不放宽离线项目断言。
+    // After an isolated-test refresh the app may re-enter the welcome page; reuse the existing sign-in preparation without loosening the offline project assertions.
     const apiKeyEntry = $('[data-testid="login-use-api-key-button"]');
     await browser.waitUntil(
       async () =>
@@ -843,7 +849,7 @@ describe("虚拟项目", () => {
       check.close();
     }
   });
-  it("VP08/VP17/VP18 URL：元数据无 tab，远端任务执行、重开与 CLI 冷恢复", async function () {
+  it("VP08/VP17/VP18 URL: metadata without tab; remote task execution, reopen and CLI cold recovery", async function () {
     this.timeout(120_000);
     const testHome = process.env.ZCODE_E2E_HOME_DIR;
     if (
@@ -925,7 +931,7 @@ describe("虚拟项目", () => {
       await refreshVirtualProjectWorkspace();
       await installHandoffRpcProbe();
       const addExistingProject = async () => {
-        // Direct URL 不属于 Source 设备选择器；通过专用元数据服务准备入口，下面继续验真实项目 UI。
+        // A direct URL is not part of the Source device picker; prepare the entry through the dedicated metadata service, then verify the real project UI below.
         const tree = await callHandoffHost<{ projects: VirtualProject[] }>(
           ServiceChannels.Project,
           "readTree",
@@ -958,7 +964,7 @@ describe("虚拟项目", () => {
           return state?.tabs.map((tab) => tab.workspaceIdentity || tab.workspacePath || tab.kind);
         });
       const tabs = await readTabs();
-      // 保留 Host 记录不会建立连接；先走真实连接服务，避免离线调用被误判为项目业务失败。
+      // Keeping the Host record does not establish a connection; go through the real connection service first so an offline call is not misread as a project business failure.
       const connected = await callHandoffHost<{ id: string; connectionStatus: string }>(
         ServiceChannels.RemoteProjects,
         "connectHost",
@@ -1023,7 +1029,7 @@ describe("虚拟项目", () => {
       await removeRemoteProjectEntryForRow('[data-project-name="E2E_VP08_URL_RENAMED"]');
       await renamed.waitForDisplayed({ reverse: true });
       await refreshVirtualProjectWorkspace();
-      // 刷新会销毁旧 renderer 的 RPC 探针；重新装配当前端口后才能继续准备元数据。
+      // A refresh destroys the old renderer's RPC probe; re-install the current port before preparing metadata again.
       await installHandoffRpcProbe();
       expect(await renamed.isExisting()).toBe(false);
       expect(await readTabs()).toEqual(tabs);
@@ -1040,11 +1046,11 @@ describe("虚拟项目", () => {
       } finally {
         check.close();
       }
-      // 主动重新添加同一个远端项目，元数据路径已验证无 tab；下面单独验证真实执行。
+      // Actively re-adding the same remote project: the metadata path is already verified to open no tab; the real execution is verified separately below.
       await addExistingProject();
       await renamed.waitForDisplayed();
       expect(await renamed.getAttribute("data-project-id")).toBe(ready.projectId);
-      // 显式查看尚未打开的远端 root 才申请绑定；文件树必须读 Source 的文件。
+      // Request the binding only when explicitly viewing a remote root that is not yet open; the file tree must read the Source's files.
       await writeFile(
         join(serverHome, "work", "repo", "E2E_PROJECT_REMOTE_FILE.txt"),
         "remote owner",
@@ -1207,7 +1213,7 @@ describe("虚拟项目", () => {
         join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "VP18-remote-cold.png"),
       );
 
-      // VP25：远端留存 activeTaskId 不能让离开的行继续高亮；归档当前任务后必须退出正文。
+      // VP25: a remote-retained activeTaskId must not keep a departed row highlighted; archiving the current task must exit the body.
       const taskRow = renamed.$(`[data-testid="${testId(TID_TASK_ITEM, remoteTaskId)}"]`);
       expect(await taskRow.getAttribute("class")).toContain("bg-selected");
       await $('[data-testid="task-new-button"]').click();
@@ -1265,7 +1271,7 @@ describe("虚拟项目", () => {
     } finally {
       try {
         await browser.saveScreenshot(join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "VP17-final.png"));
-        // 测试服务退出前回到本地，防止后续用例被已关闭 Source 的活动 tab 阻塞。
+        // Return to local before the test service exits, so later cases are not blocked by an active tab of the closed Source.
         await $('[data-project-name="ZCodeProject"]')
           .$('[data-testid="virtual-project-create-task"]')
           .click();
@@ -1343,7 +1349,7 @@ describe("虚拟项目", () => {
         return { path, projectId: state?.draftProjectId, activeTaskId: state?.activeTaskId };
       });
     const before = await readDraft();
-    // 左上角新建继承当前项目；任务分区加号才是显式未归类入口。
+    // The top-left new-task button inherits the current project; only the plus on the task section is the explicit unclassified entry.
     const newTask = $('[data-testid="virtual-project-new-task"]');
     await newTask.click();
     await browser.waitUntil(async () => (await readDraft()).path !== before.path);
@@ -1360,14 +1366,14 @@ describe("虚拟项目", () => {
       const settings = JSON.parse(await readFile(join(testHome, ".zcode/v2/setting.json"), "utf8"));
       return settings.lastActiveWorkspace?.workspacePath === second.path;
     });
-    // 此场景使用内存登录夹具；刷新后沿已有真实 API key 入口恢复认证，再检查原目录。
+    // This scenario uses the in-memory sign-in fixture; after refresh, restore authentication through the existing real API key entry, then check the original directory.
     await refreshVirtualProjectWorkspace();
     await browser.waitUntil(async () => (await readDraft()).path === second.path, {
       timeout: 30_000,
     });
     expect((await readDraft()).projectId).toBeNull();
   });
-  it("新建空项目、修改名称、软删除后从同 roots 新建恢复", async function () {
+  it("create an empty project, rename it, soft-delete it, then recreate from the same roots to restore", async function () {
     this.timeout(120_000);
     await $('[data-testid="project-section"]').waitForDisplayed();
     await openLocalProjectEditor();
@@ -1392,7 +1398,7 @@ describe("虚拟项目", () => {
     await $('[data-project-name="E2E_VP04_Renamed"] [data-testid="virtual-project-row"]').click({
       button: "right",
     });
-    // 从草稿新建项目会初始化主目录；恢复必须选回实际 roots，不能再次用空 roots 比较。
+    // Creating a project from a draft initializes its primary folder; restore must select the actual roots and must not compare again against empty roots.
     const db = new DatabaseSync(
       join(process.env.ZCODE_E2E_HOME_DIR!, ".zcode/v2/tasks-index.sqlite"),
       { readOnly: true },
@@ -1409,6 +1415,9 @@ describe("虚拟项目", () => {
     }
     expect(restoreRoots).toHaveLength(1);
     await $('[data-testid="virtual-project-delete"]').click();
+    // Project deletion is confirmed first (ISSUE-028).
+    await $('[data-testid="confirm-dialog-confirm"]').waitForDisplayed();
+    await $('[data-testid="confirm-dialog-confirm"]').click();
     await $('[data-project-name="E2E_VP04_Renamed"]').waitForDisplayed({ reverse: true });
     await openLocalProjectEditor();
     await $('[data-testid="virtual-project-name"]').setValue("E2E_VP04_Restored");
@@ -1422,7 +1431,7 @@ describe("虚拟项目", () => {
     await restored.waitForDisplayed();
     expect(await restored.getAttribute("data-project-id")).toBe(projectId);
   });
-  it("VP11：设置目录来自去重 roots，未打开的目录可以选择", async function () {
+  it("VP11: settings folders come from deduplicated roots; unopened folders can be selected", async function () {
     this.timeout(90_000);
     const testHome = process.env.ZCODE_E2E_HOME_DIR!;
     if (
@@ -1433,7 +1442,7 @@ describe("虚拟项目", () => {
         basename(testHome).startsWith("zcode-virtual-project-e2e-")
       )
     )
-      throw new Error("隔离 HOME required");
+      throw new Error("isolated HOME required");
     const roots = [join(testHome, "E2E_VP11_A"), join(testHome, "E2E_VP11_B")];
     await Promise.all(roots.map((path) => mkdir(path, { recursive: true })));
     for (const [name, paths] of [
@@ -1464,7 +1473,7 @@ describe("虚拟项目", () => {
             .filter(Boolean) ?? []
         );
       });
-    // 创建时可能打开主要 root A；目录选择用 root B 验证不隐式打开 tab。
+    // Creation may open primary root A; verify with root B in the folder picker that no tab is implicitly opened.
     expect(await workspacePaths()).not.toContain(roots[1]);
     await clickTestIdByDom(TID_TASK_SETTINGS_BUTTON);
     try {
@@ -1472,7 +1481,7 @@ describe("虚拟项目", () => {
       const scope = $('[data-testid="plugin-settings-scope-trigger"]');
       await scope.waitForDisplayed();
       await scope.click();
-      // 项目在「本机」的「项目」子菜单里（19 号票）。
+      // The project lives in the "Project" submenu under "Local" (ticket 19).
       await openScopeProjectSubmenu("local");
       // 修复原因：Windows 下 root 是 `C:\...` 路径，CSS 属性字符串里的 `\` 会被当作转义，
       // 选择器永远不匹配（VP11 Windows 失败）；按 CSS 字符串规则转义 `\` 与 `"`。
@@ -1496,12 +1505,12 @@ describe("虚拟项目", () => {
         async () => {
           const choices = await $$('[role="menuitemradio"]');
           labels = await choices.map((choice) => choice.getText());
-          // Bug 原因：菜单动画期间 getText 可部分为空，不能只等最后一个 root。
+          // Bug cause: during the menu animation getText can be partially empty, so waiting only for the last root is not enough.
           return ["E2E_VP11_A", "E2E_VP11_B"].every((root) =>
             labels.some((label) => label.includes(root)),
           );
         },
-        { timeout: 10_000, timeoutMsg: "Hooks 目录菜单尚未显示 root 选项" },
+        { timeout: 10_000, timeoutMsg: "Hooks folder menu does not show the root option yet" },
       );
       expect(labels.filter((label) => label.includes("E2E_VP11_A"))).toHaveLength(1);
       expect(labels.filter((label) => label.includes("E2E_VP11_B"))).toHaveLength(1);
@@ -1510,7 +1519,7 @@ describe("虚拟项目", () => {
       await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON);
     }
   });
-  it("VP10：定时表单选择空 roots 虚拟项目，选项不依赖打开目录", async function () {
+  it("VP10: scheduled form selects a virtual project with empty roots; options do not depend on opened folders", async function () {
     this.timeout(90_000);
     for (const name of ["E2E_VP10_A", "E2E_VP10_B"]) {
       await openLocalProjectEditor();
@@ -1605,7 +1614,7 @@ async function captureProjectDialogLayouts(stage: string) {
   const original = await browser.execute(() => {
     const actions = (window as typeof window & { __testActions?: { getTheme(): string } })
       .__testActions;
-    if (!actions) throw new Error("缺少主题测试入口");
+    if (!actions) throw new Error("theme test entry missing");
     return { width: innerWidth, theme: actions.getTheme() };
   });
   const setTheme = async (theme: string) => {
@@ -1613,7 +1622,7 @@ async function captureProjectDialogLayouts(stage: string) {
       const actions = (
         window as typeof window & { __testActions?: { setTheme(value: string): void } }
       ).__testActions;
-      if (!actions) throw new Error("缺少主题测试入口");
+      if (!actions) throw new Error("theme test entry missing");
       actions.setTheme(value);
     }, theme);
     await browser.waitUntil(() =>
@@ -1637,7 +1646,7 @@ async function captureProjectDialogLayouts(stage: string) {
     }, width);
   try {
     for (const width of [1200, 390]) {
-      // 只验证共享组件的响应式布局；真实手机 shared-host 流程仍由 VP13 单独验证。
+      // Only verify the responsive layout of the shared component; the real phone shared-host flow is still verified separately by VP13.
       await emulate(width);
       await browser.waitUntil(() => browser.execute((expected) => innerWidth === expected, width));
       for (const dark of [false, true]) {

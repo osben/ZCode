@@ -7,9 +7,10 @@ import { readPersistedStatusDetailed } from "./statusSnapshot.js";
 import { describeLockInspection } from "./uninstallGuard.js";
 
 /**
- * 状态快照写出的 stop-failed：Supervisor 停 Core 失败后继续持锁，不会再自行停止。
- * 失败事实来自 status 文件而不是 control 应答，因此不借用 `ControlRequestError`；
- * `code` 仍是公开错误码，CLI 顶层按结构读取后原样输出给桌面端。
+ * stop-failed as written to the status snapshot: the Supervisor failed to stop Core, keeps
+ * holding the lock, and will not stop itself again. The failure fact comes from the status
+ * file, not a control reply, so it does not reuse `ControlRequestError`; `code` remains a
+ * public error code the CLI top level reads structurally and passes through to the desktop.
  */
 class ServerStopFailedError extends Error {
   public readonly code = SOURCE_SERVER_STOP_FAILED_ERROR_CODE;
@@ -20,7 +21,7 @@ class ServerStopFailedError extends Error {
   }
 }
 
-/** 快照是否表示 Supervisor 已完成停止收口；uninstalled 是卸载流程里的停止态。 */
+/** Whether the snapshot means the Supervisor has finished stopping; uninstalled is the stopped state within the uninstall flow. */
 export function isStoppedServerStatus(status: ServerStatus | null | undefined): boolean {
   return status?.state === "stopped" || status?.state === "uninstalled";
 }
@@ -30,8 +31,9 @@ export async function waitForServerStopped(
   minUpdatedAt = 0,
   requireFreshSnapshot = false,
 ): Promise<void> {
-  // Bug 原因：旧的 6 秒上限短于 Supervisor 的 5 秒宽限 + 强杀等待；Core 走 SIGKILL 路径时
-  // Supervisor 仍会正常 stopped，等待方却先超时，update handoff 因此误报失败。
+  // Bug cause: the old 6s cap was shorter than the Supervisor's 5s grace period + kill wait;
+  // when Core takes the SIGKILL path the Supervisor still reaches stopped normally, but the
+  // waiter times out first, so update handoff falsely reported failure.
   const deadline = Date.now() + SERVER_STOP_WAIT_TIMEOUT_MS;
   while (Date.now() < deadline) {
     const persisted = await readPersistedStatusDetailed(layout);
@@ -45,13 +47,14 @@ export async function waitForServerStopped(
     const lockReleased = lockInspection.state === "missing" || lockInspection.state === "stale";
     const stopped = isStoppedServerStatus(persisted.status);
     const freshSnapshot = persisted.status !== null && persisted.status.updatedAt > minUpdatedAt;
-    // 本次 stop 之后写出的 stop-failed 是终态：Supervisor 继续持锁且不会再自行停止，
-    // 继续轮询只会把明确的失败拖成 20 秒超时。
+    // A stop-failed written after this stop is terminal: the Supervisor keeps the lock and
+    // will not stop itself again; polling on would only stretch a definite failure into a
+    // 20-second timeout.
     if (requireFreshSnapshot && freshSnapshot && persisted.status?.state === "stop-failed") {
       throw new ServerStopFailedError(persisted.status.lastExitReason);
     }
-    // stopped 落盘早于 lock.release，陈旧的 stopped 快照不能作为立即注册新服务的依据。
-    // 迁移必须同时确认新快照和锁已释放；只有离线卸载且没有任何快照时才允许仅凭缺锁继续。
+    // The stopped snapshot is persisted before lock.release, so a stale stopped snapshot is not sufficient to register a new service immediately.
+    // Migration must confirm both the new snapshot and lock release; only offline uninstallation with no snapshot may proceed based on the missing lock alone.
     if (
       lockReleased &&
       ((stopped && (!requireFreshSnapshot || freshSnapshot)) ||
@@ -64,11 +67,14 @@ export async function waitForServerStopped(
 }
 
 /**
- * control 不可达时的重复停止兜底，CLI 内唯一实现（ack 型 `stop` 与停止等待共用）。
+ * Fallback for a repeated stop while control is unreachable; the CLI's single implementation
+ * (shared by the ack-style `stop` and the stop wait).
  *
- * Supervisor 收口顺序是“落盘 stopped → 关闭 control → 释放锁”。control 已不可达且快照已是
- * stopped/uninstalled，说明另一次停止已完成或正在收尾，不能因 socket 消失把重复停止报成失败。
- * 返回此刻的快照；快照缺失返回 null（从未写出过状态）。其余情况原样抛出 control 错误。
+ * The Supervisor's shutdown order is "persist stopped → close control → release the lock".
+ * If control is already unreachable and the snapshot is stopped/uninstalled, another stop has
+ * completed or is finishing, so a repeated stop must not be reported as failed just because
+ * the socket vanished. Returns the current snapshot; returns null when no snapshot exists
+ * (status was never written). Otherwise rethrows the control error as-is.
  */
 export async function readStatusForStopWithoutControl(
   layout: ServerLayout,
@@ -82,10 +88,12 @@ export async function readStatusForStopWithoutControl(
 }
 
 /**
- * 停止现有 Supervisor 并等待停止完成，是 CLI 内唯一的“停止并等待”实现。
+ * Stop the existing Supervisor and wait for the stop to complete; the CLI's single
+ * "stop and wait" implementation.
  *
- * 读取停止前 status 作为基线 → 锁缺失或 stale 视为已停止 → 向 control 发 stop →
- * 等到 data-root 锁释放且 status 为比基线新的 stopped。`operation` 只用于错误文案。
+ * Read the pre-stop status as a baseline → treat a missing or stale lock as already stopped
+ * → send stop to control → wait until the data-root lock is released and status is a stopped
+ * newer than the baseline. `operation` is used only in error messages.
  */
 export async function stopSupervisorAndWait(
   layout: ServerLayout,
@@ -102,13 +110,15 @@ export async function stopSupervisorAndWait(
       `Cannot verify Server lock before ${operation} (${describeLockInspection(lockInspection)})`,
     );
   }
-  // 没有存活的锁持有者就没有可停止的 Supervisor；残留的 control socket 会被下一任 Supervisor 清理。
+  // No live lock holder means no Supervisor to stop; a leftover control socket is cleaned up by the next Supervisor.
   if (lockInspection.state === "missing" || lockInspection.state === "stale") return;
   try {
     await requestControl(layout.controlEndpoint, { command: "stop" });
   } catch (error) {
-    // 锁仍被存活进程持有却没有任何快照：Supervisor 尚在首次启动（先持锁、后监听 control 再落盘），
-    // 不是正在收尾的停止，按原 control 错误失败。另一次停止正在收尾时只需等锁释放。
+    // Lock still held by a live process but no snapshot at all: the Supervisor is still in its
+    // first startup (lock first, then control listener, then persist), not winding down a stop,
+    // so fail with the original control error. If another stop is finishing, just wait for the
+    // lock to be released.
     if ((await readStatusForStopWithoutControl(layout, error)) === null) throw error;
     await waitForServerStopped(layout);
     return;

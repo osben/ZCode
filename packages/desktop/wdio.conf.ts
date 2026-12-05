@@ -33,7 +33,7 @@ import {
   presentationResponse,
   type EntitlementPresentation,
 } from "./test/e2e/fixtures/entitlement-presentation.js";
-/* eslint-disable max-lines -- WDIO 配置需要集中维护 Electron、Xvfb、代理和容器 demo 参数，拆开会让测试入口更难追踪。 */
+/* eslint-disable max-lines -- WDIO config centralizes Electron, Xvfb, proxy and container demo parameters; splitting it would make the test entry harder to trace. */
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -142,10 +142,11 @@ import {
 } from "./test/e2e/helpers/official-plugin-cache-prewarm.js";
 import { getE2EProviderEndpointEnv } from "#e2e/helpers/e2e-provider-endpoint";
 import { prepareOAuthCompletionRaceFixture } from "./test/e2e/helpers/oauth-completion-race-fixture.js";
-import { prepareWebRemoteControlAuthGateFixture } from "./test/e2e/helpers/web-remote-control-auth-gate-fixture.js";
 import { prepareAccessToken401Fixture } from "./test/e2e/helpers/access-token-401-fixture.js";
 import { prepareVoiceInputFixture } from "./test/e2e/helpers/asr-mock-server.js";
+import { prepareWebRemoteControlAuthGateFixture } from "./test/e2e/helpers/web-remote-control-auth-gate-fixture.js";
 import { prepareOfficialMcpAuthRoutingFixture } from "#e2e/helpers/mcp-official-auth-routing-fixture";
+import { prepareOfficialAuthPluginsFixture } from "#e2e/helpers/official-auth-plugins-fixture";
 import { prepareMcpFailureGuidanceFixture } from "#e2e/helpers/mcp-failure-guidance-fixture";
 import { createE2EReplayFixtureVariables } from "./test/e2e/helpers/e2e-runtime-paths.js";
 import { stageE2EAppOutput } from "./test/e2e/helpers/e2e-app-output-stage.js";
@@ -155,6 +156,7 @@ import {
   stageE2EAppOutputWithSharedRenderer,
 } from "./test/e2e/helpers/e2e-shared-stage-cache.js";
 import { withE2EDesktopBuildLock } from "./scripts/ensure-e2e-desktop-build.mjs";
+import { applyForkE2ETelemetryReportEndpoint } from "./scripts/fork-e2e-telemetry-endpoint.mjs";
 import { PREINSTALLED_ENTRY_SHIM_PROCESS_TIMEOUT_MS } from "./scripts/build-windows-preinstalled-entry-shim.mjs";
 import {
   ensureSshRemoteReleaseAssets,
@@ -249,6 +251,7 @@ import {
   CONTEXT_WINDOW_COLD_RESUME_PROVIDER_NAME,
   seedProviderReadinessHistoryFixture,
 } from "./test/e2e/helpers/provider-readiness-history-fixture.js";
+import { seedSessionPrStatusFixture } from "./test/e2e/helpers/session-pr-status-fixture.js";
 import {
   PASSIVE_AGENT_STARTUP_SCENARIO,
   SMALL_AGENT_WARMUP_SCENARIO,
@@ -270,33 +273,33 @@ const E2E_ELECTRON_SERVICE_MODULE_PATH = resolve(
 const E2E_LOCAL_ENV_FILES = [
   resolve(DESKTOP_DIR, ".env.e2e.local"),
   resolve(REPO_ROOT, ".env.e2e.local"),
-  // 仓库不再提供共享 key：.env.e2e.local.example 只列变量名、值留空，不作为 fallback 读取。
+  // The repository no longer ships a shared key: .env.e2e.local.example lists only variable names with empty values and is not read as a fallback.
 ];
-// Bug 根因：Electron 二进制预检曾早于本地 E2E env 加载，缺包修复因此绕过镜像、
-// 代理、证书和缓存配置。所有读取 process.env 的 runner 初始化都必须位于该调用之后。
+// Bug cause: the Electron binary preflight ran before local E2E env was loaded, so the missing-package fix bypassed mirror,
+// proxy, certificate and cache config. Every runner init that reads process.env must run after that call.
 loadE2ELocalEnv();
 let preinstalledToolsFixture: Awaited<ReturnType<typeof startPreinstalledToolsFixture>> | undefined;
 const BUILD_DESKTOP_AGENT_SCRIPT = resolve(REPO_ROOT, "scripts/build-desktop-agent-cli.mjs");
 const ZCODE_CLI_ENTRYPOINT = resolve(REPO_ROOT, "apps/zcode-cli/packages/cli/dist/zcode.cjs");
 const E2E_HOME_DIR = resolve(
   process.env.ZCODE_E2E_HOME_DIR?.trim() ||
-    // 修复原因：多个 WDIO 本地并发时会互相清理默认 .e2e-home，导致窗口白屏、
-    // DevTools 断链或登录页等待失败；默认路径保持兼容，调试时允许显式隔离。
+    // Fix reason: when several local WDIO runs run concurrently they clean each other's default .e2e-home, causing blank windows,
+    // DevTools links breaking or login-page waits failing. The default path stays compatible; explicit isolation is allowed when debugging.
     resolve(DESKTOP_DIR, ".e2e-home"),
 );
 const E2E_PACKAGED_APP_BINARY_PATH = process.env.ZCODE_E2E_PACKAGED_APP_PATH?.trim()
   ? resolve(process.env.ZCODE_E2E_PACKAGED_APP_PATH)
   : null;
-// 目录隔离已回滚：所有 Desktop E2E 继续使用历史 ~/.zcode 布局。
+// The directory isolation was rolled back: all Desktop E2E keep using the historical ~/.zcode layout.
 const E2E_STORAGE_ROOT = resolve(E2E_HOME_DIR, ".zcode");
 const E2E_APP_CONFIG_DIR = resolve(E2E_STORAGE_ROOT, "v2");
 const E2E_APP_SETTINGS_FILE = resolve(E2E_APP_CONFIG_DIR, "setting.json");
 const E2E_APP_CREDENTIALS_FILE = resolve(E2E_APP_CONFIG_DIR, "credentials.json");
 const E2E_APP_PROVIDER_CONFIG_FILE = resolve(E2E_APP_CONFIG_DIR, "provider_config.json");
-// staged Electron app 只有 main/host/renderer 产物，不携带仓库级 config/provider。
-// 若让 Host 依据 app.getAppPath() 推导 bundled config，重启后会把不存在的路径当作
-// bundled release，模型配置初始化直接失败。E2E 明确注入同一份只读基线；off-peak
-// spec 会在 startOffPeakE2EMock 中覆盖为带 mock endpoint 的 case-local 文件。
+// The staged Electron app contains only main/host/renderer artifacts and does not carry the repo-level config/provider.
+// If Host derives bundled config from app.getAppPath(), a restart would treat a non-existent path as a
+// bundled release and model config initialization would fail outright. E2E explicitly injects the same read-only baseline; the off-peak
+// spec overrides it with a case-local file that has a mock endpoint, in startOffPeakE2EMock.
 const E2E_DEFAULT_ZCODE_BUILTIN_PROVIDER_CONFIG_FILE = resolve(
   REPO_ROOT,
   "config/provider/zcode-builtin.json",
@@ -314,8 +317,8 @@ const E2E_CLI_AGENTS_DIR = resolve(E2E_CLI_CONFIG_DIR, "agents");
 const E2E_USER_AGENTS_DIR = resolve(E2E_STORAGE_ROOT, "agents");
 const E2E_NETWORK_CAPTURE_DIR = resolve(
   process.env.ZCODE_E2E_NETWORK_CAPTURE_DIR?.trim() ||
-    // 修复原因：beforeSession 会清空 .e2e-home；抓包代理的 CA 必须放在
-    // reset 范围之外，否则 agent 读 httpProxyCaCertPath 时会遇到 ENOENT。
+    // Fix reason: beforeSession clears .e2e-home; the capture proxy's CA must sit
+    // outside the reset scope, otherwise the agent hits ENOENT when reading httpProxyCaCertPath.
     resolve(DESKTOP_DIR, ".e2e-network-capture"),
 );
 const E2E_CERT_CACHE_ROOT =
@@ -381,12 +384,13 @@ const AGENT_WARMUP_SMALL_SET_SPEC = "workspace-agent-warmup-small-set.test.ts";
 const PROVIDER_SAVE_DORMANT_AGENT_SPEC = "workspace-provider-save-dormant-agent.test.ts";
 const MODEL_PROVIDER_REGRESSION_GAPS_SPEC =
   "conversation-session-model-provider-regression-gaps.test.ts";
-// 只借用这套 fixture 的「多 workspace 已恢复」启动态来做 workspace 切换，不断言 agent 预热行为。
+// Only borrows this fixture's "multi-workspace restored" startup state for workspace switching; it does not assert agent warmup behavior.
 const BROWSER_CROSS_WORKSPACE_CLOSE_SPEC = "browser-tab-close-cross-workspace.test.ts";
 const BROWSER_CROSS_WORKSPACE_ATTACHMENT_SPEC =
   "browser-tab-attachment-restore-cross-workspace.test.ts";
 const WORKSPACE_REMOVAL_RUNTIME_RELEASE_SPEC = "workspace-removal-runtime-release.test.ts";
-// Agent Browser Use 对话 + 两个已恢复 workspace：验证 tab 关闭后别的 workspace 的残留壳不留下出声 guest。
+const WORKSPACE_SIDEBAR_PROJECT_CONTROLS_SPEC = "workspace-sidebar-project-controls.test.ts";
+// Agent Browser Use conversation plus two restored workspaces: verify that after a tab closes, the residual shell of another workspace leaves no audible guest.
 const BROWSER_USE_AGENT_TAB_CLOSED_RESIDUAL_GUEST_SPEC =
   "conversation-session-browser-use-agent-tab-closed-residual-guest.test.ts";
 const AGENT_WARMUP_FIXTURE_SPECS = [
@@ -394,15 +398,17 @@ const AGENT_WARMUP_FIXTURE_SPECS = [
   AGENT_WARMUP_LIFECYCLE_SPEC,
   AGENT_WARMUP_SMALL_SET_SPEC,
   PROVIDER_SAVE_DORMANT_AGENT_SPEC,
+  WORKSPACE_SIDEBAR_PROJECT_CONTROLS_SPEC,
   BROWSER_CROSS_WORKSPACE_CLOSE_SPEC,
   BROWSER_CROSS_WORKSPACE_ATTACHMENT_SPEC,
   BROWSER_USE_AGENT_TAB_CLOSED_RESIDUAL_GUEST_SPEC,
   WORKSPACE_REMOVAL_RUNTIME_RELEASE_SPEC,
   MODEL_PROVIDER_REGRESSION_GAPS_SPEC,
 ] as const;
-/** 只需要两个 workspace 的 spec，用小号 scenario 少 seed 7 个目录。 */
+/** Specs that need only two workspaces; the small scenario seeds 7 fewer directories. */
 const SMALL_AGENT_WARMUP_SPECS = [
   AGENT_WARMUP_SMALL_SET_SPEC,
+  WORKSPACE_SIDEBAR_PROJECT_CONTROLS_SPEC,
   BROWSER_CROSS_WORKSPACE_CLOSE_SPEC,
   BROWSER_CROSS_WORKSPACE_ATTACHMENT_SPEC,
   BROWSER_USE_AGENT_TAB_CLOSED_RESIDUAL_GUEST_SPEC,
@@ -412,6 +418,8 @@ const SMALL_AGENT_WARMUP_SPECS = [
 const TASK_INDEX_ROW_AUTHORITY_SPEC = "conversation-session-task-index-row-authority.test.ts";
 const TASK_TITLE_MARQUEE_SPEC = "conversation-session-task-title-marquee.test.ts";
 const GIT_REVIEW_ENTRY_SPEC = "conversation-session-git-review-entry.test.ts";
+const SESSION_PR_STATUS_SPEC = "git/session-pr-status.test.ts";
+const WORKTREE_CHAT_FIRST_SPEC = "conversation-session-worktree-chat-first.test.ts";
 const WINDOWS_AGENT_METRIC_PROBE_ABSENCE_SPEC = "windows-agent-metric-probe-absence.test.ts";
 const HOOKS_LIFECYCLE_SPEC = "conversation-session-hooks-lifecycle.test.ts";
 const HOOK_TRUST_SPEC = "conversation-session-hook-trust.test.ts";
@@ -419,7 +427,7 @@ const HOOK_TRUST_WORKTREE_SPEC = "conversation-session-hook-trust-worktree.test.
 const E2E_PROVIDER_ID = "e2e-upstream";
 const E2E_PROVIDER_ALTERNATE_PROVIDER_ID = "e2e-upstream-alt";
 const E2E_PROVIDER_ALTERNATE_PROVIDER_NAME = "Upstream E2E Alt";
-// 模型名由 E2E_PROVIDER_MODEL / E2E_PROVIDER_SECONDARY_MODEL 控制，未设置时使用回放夹具的录制模型。
+// Model names are controlled by E2E_PROVIDER_MODEL / E2E_PROVIDER_SECONDARY_MODEL; when unset, the replay fixture's recorded model is used.
 const { model: E2E_PROVIDER_MODEL, secondaryModel: E2E_PROVIDER_SECONDARY_MODEL } =
   resolveUpstreamModels();
 const SUBAGENT_PROVIDER_REGISTRY_COLD_START_SPEC =
@@ -448,8 +456,8 @@ const OUTPUT_LIMIT_CONTINUE_MARKDOWN_PROTOCOLS_SPEC =
 const SUBAGENT_PROVIDER_REGISTRY_AGENT_NAME = "e2e-provider-registry-reviewer";
 const TOOL_ERROR_SURFACE_STALE_AGENT_NAME = "e2e-stale-error-reviewer";
 const TOOL_ERROR_SURFACE_HEALTHY_AGENT_NAME = "e2e-healthy-error-reviewer";
-// 上游供应商地址由 E2E_PROVIDER_BASE_URL 提供，仓库不写死任何供应商；只有 capture 模式访问真实上游时需要。
-// 回放模式使用本地回放服务器，实际生效的地址经 E2E_PROVIDER_RUNTIME_BASE_URL 传给各测试进程。
+// The upstream provider address comes from E2E_PROVIDER_BASE_URL; the repo hardcodes no provider. Only capture mode needs it, when it hits the real upstream.
+// Replay mode uses the local replay server; the effective address is passed to each test process via E2E_PROVIDER_RUNTIME_BASE_URL.
 const E2E_PROVIDER_UPSTREAM_BASE_URL = process.env.E2E_PROVIDER_BASE_URL?.trim() ?? "";
 const E2E_PROVIDER_REPLAY_API_KEY = "e2e-fixture-key";
 const CODING_PLAN_MODEL_SSE_BODY =
@@ -579,8 +587,8 @@ interface E2ERendererBridgePreflightResult {
 }
 
 const E2E_RENDERER_BRIDGE_REQUIRED_BRIDGE_METHODS = ["getState", "setState", "subscribe"];
-// 修复原因：V4 store 已移除旧 renderer-local queue/message/stop 注入方法；全局 preflight
-// 若继续要求这些方法，会在正式 V4 case 执行前把健康 renderer 误判成基础设施失败。
+// Fix reason: the V4 store removed the old renderer-local queue/message/stop injection methods; if the global preflight
+// still required them, a healthy renderer would be misjudged as an infrastructure failure before the formal V4 case runs.
 const E2E_RENDERER_BRIDGE_REQUIRED_STATE_METHODS = [
   "getWorkspaceState",
   "setSlashCommands",
@@ -701,17 +709,19 @@ process.env.ZCODE_DATA_BASE_DIR = E2E_HOME_DIR;
 process.env.ZCODE_DESKTOP_APPLICATION_NAME = "ZCode E2E";
 process.env.ZCODE_DESKTOP_HOME_DIR = E2E_HOME_DIR;
 process.env.ZCODE_DESKTOP_USE_ELECTRON_DEFAULT_USER_DATA = "1";
-// 修复原因：从 ZCode 客户端拉起的 shell 里带有应用自身环境（ZCODE_ENV=production、
-// ZCODE_BASE_URL=https://zcode.z.ai）。它们会被 onPrepare 的 agent 构建读走并固化进产物，
-// 让 E2E 打到生产域、忽略 settings 里的 endpoint，fixture mock server 收不到请求。
-// 桌面包的归一在 ensure-e2e-desktop-build 内完成，这里保证 WDIO 侧构建链路一致。
+// Fix rationale: a shell launched from the ZCode client inherits the app's own environment (ZCODE_ENV=production,
+// ZCODE_BASE_URL=https://zcode.z.ai). onPrepare's agent build reads them and bakes them into the artifacts,
+// which sends E2E to the production domain, ignores the endpoint in settings, and the fixture mock server receives no requests.
+// Desktop package normalization happens inside ensure-e2e-desktop-build; this keeps the WDIO-side build chain consistent.
 process.env.ZCODE_ENV = "test";
 delete process.env.ZCODE_BASE_URL;
 delete process.env.ZCODE_RUNTIME_ENV;
-// Bugfix: renderer E2E store bridge 只能由 WDIO 进程显式打开，避免 ZCODE_ENV=test 的产品测试环境暴露全局可变 store。
+// Bugfix: the renderer E2E store bridge may be opened only explicitly by the WDIO process, so the ZCODE_ENV=test product environment does not expose a global mutable store.
 process.env.VITE_ZCODE_E2E_STORE_BRIDGE = "1";
-// Bugfix: e2e session 由 Chromedriver 管理调试端口；禁用主进程开发态固定的 9229，
-// 避免和本机已打开的 ZCode Dev 冲突后出现空白窗口并卡在 session 创建阶段。
+// Fork: bake a reserved telemetry endpoint into E2E builds so /event/report capture specs see requests.
+applyForkE2ETelemetryReportEndpoint(process.env);
+// Bugfix: the e2e session's debug port is managed by Chromedriver; disable the main process's fixed 9229 used in dev mode,
+// to avoid colliding with an already-open ZCode Dev on this machine, which causes a blank window and a stall during session creation.
 process.env.ZCODE_DISABLE_FIXED_REMOTE_DEBUGGING_PORT = "1";
 // 修复原因：Windows CI runner 未安装 Chrome，手机 Web 用例的 `channel: "chrome"` 启动失败；
 // 未显式配置时回退到本机 Chrome/Edge，worker 继承该变量后各 spec 无需单独处理。
@@ -734,10 +744,11 @@ let dynamicWorkflowConfigMockServer: DynamicWorkflowConfigMockServer | null = nu
 let clientScenesMockServer: ClientScenesMockServer | null = null;
 let stopOAuthCompletionRaceFixture: (() => Promise<void>) | null = null;
 let stopTtftOtlpFixture: (() => Promise<void>) | null = null;
-let stopWebRemoteControlAuthGateFixture: (() => Promise<void>) | null = null;
 let stopAccessToken401Fixture: (() => Promise<void>) | null = null;
 let stopVoiceInputFixture: (() => Promise<void>) | null = null;
+let stopWebRemoteControlAuthGateFixture: (() => Promise<void>) | null = null;
 let stopOfficialMcpAuthRoutingFixture: (() => Promise<void>) | null = null;
+let stopOfficialAuthPluginsFixture: (() => Promise<void>) | null = null;
 let stopMcpFailureGuidanceFixture: (() => Promise<void>) | null = null;
 let pluginCdnZipFixtureServer: PluginCdnZipFixtureServer | null = null;
 let upstreamE2EBaseUrl: string = e2eProviderPreset.baseUrl;
@@ -860,9 +871,9 @@ function appendRequestedE2ESpecs(specs: Set<string>, value?: string) {
     return;
   }
 
-  // 修复原因：`pnpm test:e2e -- --spec <file>` 下 WDIO 仍会先加载配置；
-  // 如果配置只读 ZCODE_E2E_SPEC，实际会回落到全量 spec，多个 worker 轮流重置
-  // .e2e-home 后就会把 上游 flash 选择冲掉。
+  // Fix reason: under `pnpm test:e2e -- --spec <file>` WDIO still loads the config first;
+  // if the config only reads ZCODE_E2E_SPEC, it falls back to the full spec set, and multiple workers
+  // resetting .e2e-home in turn would wipe out the upstream flash selection.
   for (const spec of value.split(",")) {
     const trimmed = spec.trim();
     if (trimmed) {
@@ -937,8 +948,8 @@ function readE2EProviderPresetName(): E2EProviderPresetName {
   const configured =
     process.env.E2E_PROVIDER_PRESET?.trim() || process.env.LLM_E2E_PROVIDER_PRESET?.trim();
   if (!configured) {
-    // 默认使用环境变量配置的上游供应商（E2E_PROVIDER_BASE_URL / API_KEY / MODEL）；
-    // 修复原因：rebase 后默认曾落到 GLM highspeed，会请求 open.bigmodel.cn 且人工验收链路不一致。
+    // Default uses the upstream provider configured via environment variables (E2E_PROVIDER_BASE_URL / API_KEY / MODEL);
+    // Fix reason: after a rebase the default once fell to GLM highspeed, which requested open.bigmodel.cn and was inconsistent with the manual acceptance path.
     return "env";
   }
   if (
@@ -974,9 +985,9 @@ function applyE2EProviderEnv(specs: string[] = configuredE2ESpecs) {
   process.env.E2E_PROVIDER_ALTERNATE_PROVIDER_NAME = E2E_PROVIDER_ALTERNATE_PROVIDER_NAME;
   process.env.E2E_PROVIDER_ALTERNATE_MODEL = E2E_PROVIDER_SECONDARY_MODEL;
   process.env.E2E_PROVIDER_THOUGHT_LEVEL = providerEnv.thoughtLevel;
-  // 修复原因：runnerEnv 只保证 WDIO spec 进程可见，Electron/Host 启动链继承的是
-  // wdio config 进程环境。请求安全 capture 与 live-team 选择的生产控制面只写 runnerEnv
-  // 会让 Agent 继续访问测试域；live-team 的生产 JWT 则会触发 401。
+  // Fix reason: runnerEnv is only guaranteed visible to WDIO spec processes; the Electron/Host startup chain inherits
+  // the wdio config process's environment. Production control-plane choices for request-security capture and live-team are written only to runnerEnv,
+  // so the Agent keeps accessing the test domain, and the live-team production JWT would trigger a 401.
   Object.assign(
     process.env,
     getE2EProviderEndpointEnv(specs, e2eProviderPresetName, upstreamE2EHttpMode),
@@ -1012,9 +1023,9 @@ function applyUpstreamE2EHttpModeForWorker(specs: string[]) {
     requestedMode: requestedUpstreamE2EHttpMode,
     specs,
   });
-  // Bug 根因：combined run 的全局 manual-review 开关过去把正式 worker 也固定为
-  // capture，case-local replay 因此直连真实模型并产生假失败。mode 必须在每个
-  // Electron 启动前按该 worker 的 spec 与 fixture 完整性重新决策。
+  // Bug cause: the combined run's global manual-review switch used to pin formal workers to
+  // capture as well, so case-local replay hit the real model directly and produced false failures. The mode must be re-decided for each worker
+  // before each Electron start, based on that worker's spec and fixture integrity.
   process.env.E2E_PROVIDER_HTTP_MODE = upstreamE2EHttpMode;
 }
 
@@ -1024,9 +1035,9 @@ function applyAskUserQuestionClockScaleForWorker(specs: string[]) {
     specs,
   });
   if (scale) {
-    // Bug 根因：该 pending case 的五分钟 deadline 依赖测试时钟缩放；单独跑时由
-    // 人工注入，全量 worker 没有继承就会在产品启动前直接失败。按 spec 注入并在
-    // 下一 worker 清理，避免缩放泄漏到普通 AskUserQuestion 行为。
+    // Bug cause: this pending case's five-minute deadline depends on the test clock scale; when run alone it is
+    // injected manually, and if the full-run worker does not inherit it, the product fails right at startup. Inject per spec and clean up in the
+    // next worker, so the scaling does not leak into ordinary AskUserQuestion behavior.
     process.env[ASK_USER_QUESTION_E2E_CLOCK_SCALE_ENV] = scale;
   } else {
     delete process.env[ASK_USER_QUESTION_E2E_CLOCK_SCALE_ENV];
@@ -1041,23 +1052,23 @@ function prepareDesktopAppBuild() {
     console.log(`[e2e] using packaged app: ${E2E_PACKAGED_APP_BINARY_PATH}`);
     return;
   }
-  // Bug 根因：Windows 上 Agent CLI 只能经过 zcode-runtime-host.exe 启动，而下面的
-  // build:no-runtime-assets 不产出它，Windows CI 全部 case 报 runtime host missing /
-  // slash 目录为空。复用构建（ZCODE_E2E_SKIP_BUILD）也必须检查，产物不受 out stamp 保护。
+  // Bug root cause: on Windows the Agent CLI can only start through zcode-runtime-host.exe, which the build:no-runtime-assets step below does not produce,
+  // so every Windows CI case reports "runtime host missing" and empty slash directories.
+  // Reused builds (ZCODE_E2E_SKIP_BUILD) must check this too, since the artifacts are not protected by the out stamp.
   ensureWindowsRuntimeHost();
-  // Bug 原因：轻量构建不产出预装入口 shim，Windows 安装到运行检查时才失败。
-  // 在复用判断之前准备，避免旧 out 存在但本机原生资源缺失时进入 case。
+  // Bug cause: the lightweight build does not produce the preinstalled-entry shim, so Windows only fails at the install-to-run check.
+  // Prepare it before the reuse decision, so a case is not entered when an old out exists but the local native resource is missing.
   ensureWindowsPreinstalledEntryShim();
-  // 修复原因：WDIO 配置会先被 esbuild 解析，CI 可执行字符串必须保持 ASCII 引号。
-  // shard 的 mock 端口在父构建后才分配；有网页 mock 时必须按当前端口重建编译期 origin。
+  // Fix reason: the WDIO config is parsed by esbuild first; CI-executed strings must keep ASCII quotes.
+  // The shard's mock port is allocated after the parent build; when a web mock is present, the compile-time origin must be rebuilt with the current port.
   if (shouldReuseDesktopE2EBuild(process.env)) {
     console.log("[e2e] ZCODE_E2E_SKIP_BUILD=1, skipping onPrepare build");
     assertDesktopE2EBuildReady("ZCODE_E2E_SKIP_BUILD=1");
     return;
   }
-  // Bugfix: 直接执行 `wdio run` 会绕过 package.json 的 pretest:e2e；只检查
-  // out 文件是否存在又会跑到旧 renderer，表现成”已修复但 e2e 仍白屏/没动作”。
-  // 因此 WDIO 入口始终先构建，确保测试使用当前源码对应的桌面产物。
+  // Bugfix: running `wdio run` directly bypasses package.json's pretest:e2e; checking only whether the
+  // out file exists would run against an old renderer, showing up as "fixed but e2e still white-screens/does nothing".
+  // So the WDIO entry always builds first, ensuring tests use desktop artifacts that match the current source.
   runPnpmWorkspaceCommand(["--filter", "@zcode/desktop", "build:no-runtime-assets"]);
   assertDesktopE2EBuildReady("onPrepare build");
 }
@@ -1103,13 +1114,13 @@ function runPnpmWorkspaceCommand(
     cwd: REPO_ROOT,
     env: { ...createPnpmChildEnv(), ...options?.env },
     stdio: "inherit",
-    // Bug 根因：prepare:remote-assets 会在 CI 上下载 node 二进制并串行构建多个包，
-    // 无 timeout 时一旦下载/构建挂死，wdio onPrepare 会一直占住专用 runner 直到 job
-    // 全局超时。这里只给防挂死的宽裕上限（冷缓存全量 prepare 约 10 分钟），不参与限速；
-    // 其余调用点（本地构建）保持无 timeout。
+    // Bug cause: prepare:remote-assets downloads the node binary on CI and builds several packages serially;
+    // without a timeout, if the download or build hangs, wdio onPrepare keeps the dedicated runner occupied until the job
+    // global timeout. This is only a generous anti-hang cap (a cold-cache full prepare takes about 10 minutes) and does not rate-limit;
+    // other call sites (local builds) stay without a timeout.
     ...(options?.timeoutMs === undefined ? {} : { timeout: options.timeoutMs }),
-    // 修复原因：Windows runner 上 `pnpm` 由 cmd shim 提供，直接 execFileSync("pnpm.cmd")
-    // 在部分 CI 环境会报 spawnSync EINVAL，导致 WDIO 继续用缺失/旧产物启动 Electron。
+    // Fix reason: on Windows runners `pnpm` comes from a cmd shim; calling execFileSync directly on "pnpm.cmd"
+    // can fail with spawnSync EINVAL on some CI environments, so WDIO keeps starting Electron with missing or stale artifacts.
     shell: process.platform === "win32",
   });
 }
@@ -1128,20 +1139,22 @@ function assertDesktopE2EBuildReady(context: string) {
 
 async function stageDesktopE2EAppOutput() {
   await rm(E2E_APP_OUTPUT_DIR, { force: true, recursive: true });
-  // 修复原因：开发态 pre-dev/tsup watch 会重建共享 packages/desktop/out；长批次若直接
-  // 从 out 启动，运行中目录被清空后后续 loadFile 会进入 chrome-error://。构建完成后
-  // 按 runId 复制不可变应用产物，让 E2E 与并行开发进程彻底隔离。
-  // 使用写时复制降低多 shard 的准备成本；不能使用共享 inode 的硬链接，否则类型检查
-  // 原地覆盖 out/host 时会同时破坏已经启动的隔离副本。
+  // Fix reason: dev-mode pre-dev/tsup watch rebuilds the shared packages/desktop/out; if a long batch starts directly from out,
+  // the directory is emptied while running and later loadFile calls fall into chrome-error://. After the build completes,
+  // copy the immutable app artifacts by runId, so E2E is fully isolated from parallel dev processes.
+  // Use copy-on-write to lower preparation cost across shards; do not use hard links that share an inode, since a type check
+  // that overwrites out/host in place would break the already-running isolated copies at the same time.
   if (E2E_SHARED_STAGE && process.platform === "win32") {
-    // Windows 没有写时复制，整份复制 out 要 11s；renderer（6650 个文件、141MB）运行时只读，
-    // 按签名共享一份，main 等小目录照常复制（用例会往 main 里写启动文件）。
+    // Windows has no copy-on-write and copying all of out takes 11s; the renderer (6650 files, 141MB) is read-only at runtime,
+    // so one copy is shared by signature, while small directories such as main are still copied (cases write startup files into main).
     const staged = await stageE2EAppOutputWithSharedRenderer({
       sourceDir: DESKTOP_BUILD_OUTPUT_DIR,
       destinationDir: E2E_APP_OUTPUT_DIR,
       cacheRoot: resolve(E2E_SHARED_STAGE_DIR, "renderer"),
     });
-    console.log(`[e2e] renderer ${staged.reused ? "复用" : "新建"}共享快照 ${staged.renderer}`);
+    console.log(
+      `[e2e] renderer ${staged.reused ? "reused" : "created"} shared snapshot ${staged.renderer}`,
+    );
   } else {
     await stageE2EAppOutput(DESKTOP_BUILD_OUTPUT_DIR, E2E_APP_OUTPUT_DIR);
   }
@@ -1249,23 +1262,23 @@ function isRendererE2EStoreBridgeCompiled(rendererAssetsDir: string) {
 }
 
 function createPnpmChildEnv() {
-  // Bugfix: WDIO 为加载 TypeScript config 会通过 NODE_OPTIONS 注入 tsx loader。
-  // pnpm 11 继承该 loader 后会误尝试加载仓库根不存在的 .pnpmfile.mjs，
-  // 导致 onPrepare 构建报错；子 pnpm 只负责执行 workspace script，不需要继承它。
+  // Bugfix: WDIO injects a tsx loader via NODE_OPTIONS to load the TypeScript config.
+  // pnpm 11 inherits that loader and then mistakenly tries to load a .pnpmfile.mjs that does not exist at the repo root,
+  // causing the onPrepare build to fail; the child pnpm only runs workspace scripts and does not need to inherit it.
   const { NODE_OPTIONS: _nodeOptions, ...env } = process.env;
   return {
     ...env,
-    // Bugfix: WDIO 会把 HOME/USERPROFILE 改到 .e2e-home 隔离应用数据；
-    // 但 onPrepare 的子 pnpm 需要真实用户目录里的 corepack/nvm 缓存，否则
-    // CI 清理 .e2e-home 后会找不到 corepack 管理的 pnpm.mjs。
+    // Bugfix: WDIO changes HOME/USERPROFILE to isolate app data in .e2e-home,
+    // but the onPrepare child pnpm needs the real user directory's corepack/nvm cache; otherwise, after CI cleans .e2e-home,
+    // it cannot find the corepack-managed pnpm.mjs.
     ...(HOST_HOME_DIR ? { HOME: HOST_HOME_DIR } : {}),
     ...(HOST_USERPROFILE_DIR ? { USERPROFILE: HOST_USERPROFILE_DIR } : {}),
-    // Bugfix: agent 构建脚本会进入 apps/zcode-cli 子 workspace；pnpm 11 的
-    // verify-deps-before-run 会触发子 workspace install，但该 workspace 运行时
-    // 依赖根仓库 @zcode/shared，自动 install 无法解析，必须在 E2E 构建链路关闭。
+    // Bugfix: the agent build script enters the apps/zcode-cli sub-workspace; pnpm 11's
+    // verify-deps-before-run triggers a sub-workspace install, but that workspace depends at runtime on the root @zcode/shared,
+    // so the automatic install cannot resolve it; it must be turned off in the E2E build chain.
     PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false",
-    // 修复原因：E2E 依赖 renderer 暴露 store bridge；只在 WDIO 构建链路显式注入，
-    // 避免普通 production/test 产品构建意外暴露可变全局 store。
+    // Fix reason: E2E depends on the renderer exposing the store bridge; it is injected explicitly only in the WDIO build chain,
+    // so normal production/test builds do not accidentally expose a mutable global store.
     VITE_ZCODE_E2E_STORE_BRIDGE: "1",
     ZCODE_DESKTOP_AGENT_BUILD_MODE: env.ZCODE_DESKTOP_AGENT_BUILD_MODE ?? "pnpm",
   };
@@ -1274,13 +1287,13 @@ function createPnpmChildEnv() {
 /** 返回本轮是否真实构建了 agent bundle；只检查入口存在的分支返回 false（见 prepareSshRemoteReleaseForRun）。 */
 function prepareZCodeAgentServer(): boolean {
   if (E2E_PACKAGED_APP_BINARY_PATH) {
-    // 真正的 Preview 包必须使用随包 Agent，禁止测试 runner 注入源码入口掩盖漏打包。
+    // The real Preview package must use the bundled Agent; test runners must not inject a source entry point to hide missing packaging.
     configureZCodeAgentServerEnv();
     return false;
   }
   if (process.env.ZCODE_E2E_SKIP_AGENT_BUILD === "1") {
-    // 修复原因：Windows 全量 E2E 分片由父 runner 统一构建一次 agent；子 WDIO 若再次构建，
-    // 会并发覆盖同一 dist 目录。跳过时仍校验入口，避免旧或缺失产物静默启动。
+    // Fix reason: in Windows full-E2E shards the parent runner builds the agent once; if each child WDIO builds again,
+    // they concurrently overwrite the same dist directory. When skipping, still verify the entry so stale or missing artifacts do not start silently.
     console.log("[e2e] ZCODE_E2E_SKIP_AGENT_BUILD=1, skipping agent build");
     if (!existsSync(ZCODE_CLI_ENTRYPOINT)) {
       throw new Error(`ZCode CLI entrypoint not found: ${ZCODE_CLI_ENTRYPOINT}`);
@@ -1289,10 +1302,10 @@ function prepareZCodeAgentServer(): boolean {
     return false;
   }
 
-  // Bugfix: e2e 还在找仓库外的旧原生 zcode-agent binary，并调用已经删除的
-  // `build:agent-exe`。当前桌面端统一通过 zcode-cli 的 app-server JS bundle
-  // 暴露 ZCode Protocol，这里复用正式开发入口的构建脚本，之后由 bundled resolver
-  // 选择已校验的 bundle，保留存储准备能力和正式桌面启动契约。
+  // Bugfix: e2e was still looking for an old native zcode-agent binary outside the repo and calling the deleted
+  // `build:agent-exe`. The desktop now exposes the ZCode Protocol uniformly through zcode-cli's app-server JS bundle;
+  // here we reuse the official dev-entry build script, after which the bundled resolver
+  // selects the validated bundle, keeping the storage preparation capability and the formal desktop startup contract.
   execFileSync(process.execPath, [BUILD_DESKTOP_AGENT_SCRIPT], {
     cwd: REPO_ROOT,
     env: createPnpmChildEnv(),
@@ -1308,11 +1321,20 @@ function prepareZCodeAgentServer(): boolean {
 }
 
 function configureZCodeAgentServerEnv() {
-  // 数据库准备只信任 bundled resolver 确认的入口。E2E 即使把本轮 bundle 填进自定义
-  // command，也会按 unsupported_runtime 拒绝；清除继承的覆盖，复用正式桌面解析链。
+  // Database preparation trusts only the entry point confirmed by the bundled resolver. Even if E2E puts this run's bundle into a custom
+  // command, it is rejected with unsupported_runtime; clear the inherited override and reuse the formal desktop resolution chain.
   delete process.env.ZCODE_AGENT_SERVER_COMMAND;
   delete process.env.ZCODE_AGENT_SERVER_ARGS_JSON;
   delete process.env.ZCODE_AGENT_SERVER_CWD;
+  // Fork: desktop E2E runs the Node agent unless a run opts into the Rust agent explicitly
+  // (specs/fork-agent-runtime-selection.md).
+  // The build default is rust, so Node mode has to ask for node explicitly.
+  if (process.env.ZCODE_E2E_AGENT_RUNTIME !== "rust") {
+    process.env.ZCODE_FORK_AGENT_RUNTIME = "node";
+    delete process.env.ZCODE_FORK_RUST_AGENT_PATH;
+  } else {
+    process.env.ZCODE_FORK_AGENT_RUNTIME = "rust";
+  }
 }
 
 function assertUpstreamCaptureConfig() {
@@ -1326,8 +1348,8 @@ function assertUpstreamCaptureConfig() {
     return;
   }
 
-  // 修复原因：默认 e2e 已切成 fixture replay；只有显式 capture 才会访问真实
-  // 上游。采集 fixture 时必须提前校验真实 key，避免把失败响应固化进仓库。
+  // Fix reason: default e2e has switched to fixture replay; only an explicit capture actually hits the real
+  // upstream. When capturing fixtures, validate the real key up front, to avoid freezing a failed response into the repo.
   throw new Error(
     `E2E_PROVIDER_HTTP_MODE=capture with ${e2eProviderPresetName} requires one of: ${e2eProviderPreset.apiKeyEnvNames.join(", ")}.`,
   );
@@ -1394,8 +1416,8 @@ async function startCodingPlanTeamMockIfNeeded(specs: string[] = []) {
 
   const preparedBaseUrl = process.env[CODING_PLAN_TEAM_MOCK_BASE_URL_ENV]?.trim();
   if (!codingPlanTeamMockServer && preparedBaseUrl) {
-    // Bugfix：采用前必须探活。launcher 若从 shell 继承了残留的死 URL、或 worker 拿到的
-    // runnerEnv 指向已退出的 launcher server，静默采用会让控制面与数据面同时失联。
+    // Bugfix: probe before adopting. If the launcher inherited a leftover dead URL from the shell, or the worker's
+    // runnerEnv points to an already-exited launcher server, silently adopting it would make the control plane and data plane lose connectivity together.
     if (await isCodingPlanTeamMockAlive(preparedBaseUrl)) {
       codingPlanTeamMockBaseUrl = preparedBaseUrl;
       applyCodingPlanTeamMockEnv(process.env, preparedBaseUrl);
@@ -1410,9 +1432,9 @@ async function startCodingPlanTeamMockIfNeeded(specs: string[] = []) {
     return;
   }
   if (process.env.WDIO_WORKER_ID !== undefined) {
-    // Fail fast：worker 内新起的 server 只有测试代码可达，Electron/Host 仍会指向
-    // launcher 在 onPrepare 分配的地址（见 onPrepare 注释）。走到这里说明 runnerEnv
-    // 没有携带存活的 mock 地址，静默降级只会让 waitForMockRequest 超时更难排查。
+    // Fail fast: a server newly started inside the worker is reachable only by test code, while Electron/Host still point to the
+    // launcher address allocated in onPrepare (see the onPrepare comment). Reaching here means runnerEnv
+    // does not carry a live mock address; silently degrading would only make waitForMockRequest timeouts harder to diagnose.
     throw new Error(
       "coding plan reset mock 未在 onPrepare 准备（runnerEnv 缺少存活的 ZCODE_E2E_CODING_PLAN_MOCK_URL）",
     );
@@ -1436,16 +1458,16 @@ async function startCodingPlanTeamMockIfNeeded(specs: string[] = []) {
   let extraClientConfigs: Record<string, unknown> = {};
   let presentation: EntitlementPresentation | undefined;
   let scenario: "personalOnly" | "teamOnly" | "both" = "both";
-  // launcher 收到的 specs 可能是 glob，必须看展开后的文件。
-  // Bugfix（mac conversation job，2026-11-16）：ZCODE_E2E_SPEC 常是目录 glob，按文件名判断恒为 false。
-  // 网关只能由 launcher 持有（worker 退出后不能存活），所以按展开后的整批文件决定是否启动；
-  // 是否向当前 worker 下发 Team 闲时灰度另由 case-mode 按 worker 设置（offPeakTeamConfig）。
+  // The specs the launcher receives may be globs, so the expanded files must be used.
+  // Bugfix (mac conversation job, 2026-11-16): ZCODE_E2E_SPEC is often a directory glob, so judging by file name is always false.
+  // The gateway can only be held by the launcher (it cannot outlive a worker exit), so whether to start it is decided from the whole expanded batch;
+  // whether the Team off-peak rollout is sent to the current worker is set per worker by case-mode (offPeakTeamConfig).
   if (
     isOffPeakTeamPlanSpec(
       resolveE2EScheduledSpecFiles({ baseDir: DESKTOP_DIR, exclude: [], specs: [...specs] }),
     )
   ) {
-    // 通用产品 mock 会替换成个人假凭证，无法验证 Team。只在测试进程替代 HTTP 服务端。
+    // The generic product mock replaces it with personal fake credentials, which cannot verify Team. Only the test process substitutes the HTTP server.
     const { startOffPeakMockGateway, createServiceLogger } = await import("@zcode/services/node");
     offPeakTeamGateway = await startOffPeakMockGateway(
       {
@@ -1493,15 +1515,15 @@ async function startCodingPlanTeamMockIfNeeded(specs: string[] = []) {
   let resetOpportunityGranted = false;
   let resetUseAccepted = false;
   let resetUseConfirmed = false;
-  // Bugfix：used_at 必须在确认时刻锁存。若每次 /status 都返回新的 Date.now()，
-  // 客户端会把每轮轮询当成新完成，重复 history/read、entitlement 强刷甚至重播动效。
+  // Bugfix: used_at must be latched at the moment of confirmation. If each /status returned a new Date.now(),
+  // the client would treat every poll as a new completion, repeating history/read, forcing an entitlement refresh, or replaying the animation.
   let resetUsedAt: number | null = null;
-  // multiFiveHourUse（QR-E2E-14）：FIVE_HOUR 持有 2 张机会，/use 即时核销最早一张（无 confirm
-  // 步骤）。按 idempotency_key 幂等计数，与真实服务端一致：客户端重复发送旧 key 不会再核销一张。
+  // multiFiveHourUse (QR-E2E-14): FIVE_HOUR holds 2 chances, and /use immediately consumes the earliest one (no confirm
+  // step). Counting is idempotent by idempotency_key, consistent with the real server: a client resending an old key does not consume another one.
   const resetMultiUsedKeys = new Set<string>();
   let resetMultiUnread = false;
-  // multiFiveHourUseLagging（QR-E2E-15）：在 multiFiveHourUse 基础上，/use 核销结果延迟
-  // RESET_USE_VISIBLE_LAG_MS 才在 /status 可见；窗口内 /status 返回核销前快照（上一张 used_at）。
+  // multiFiveHourUseLagging (QR-E2E-15): on top of multiFiveHourUse, the /use consumption result is delayed
+  // by RESET_USE_VISIBLE_LAG_MS before it becomes visible in /status; within that window /status returns the pre-consumption snapshot (the previous used_at).
   const RESET_USE_VISIBLE_LAG_MS = 600;
   // weekToggle（QR-E2E-16）：FIVE_HOUR、WEEK 各 1 张；WEEK 是否在 /status 里可见由测试经
   // /__e2e/coding-plan/reset-week-available 切换，模拟周机会被别处核销后又重新发放。
@@ -1715,8 +1737,8 @@ async function startCodingPlanTeamMockIfNeeded(specs: string[] = []) {
     requests.push({
       ...(requestBody === undefined ? {} : { body: requestBody }),
       headers: {
-        // reset 四接口的双 JWT 契约（Authorization=zcode JWT / X-Bigmodel-Authorization=MaaS JWT）
-        // 由用例断言，必须一并记录。
+        // The dual-JWT contract of the four reset interfaces (Authorization=zcode JWT / X-Bigmodel-Authorization=MaaS JWT)
+        // is asserted by the cases, so it must be recorded as well.
         authorization: request.headers.authorization,
         "bigmodel-organization": request.headers["bigmodel-organization"],
         "bigmodel-project": request.headers["bigmodel-project"],
@@ -1780,8 +1802,8 @@ async function startCodingPlanTeamMockIfNeeded(specs: string[] = []) {
           );
           return;
         }
-        // 原因：模型目录与团队套餐目录是两份事实；缺少套餐静态目录会让 Composer
-        // 隐去已订阅团队，Automation 的原始 Registry 菜单却仍然可见。
+        // Reason: the model catalog and the team plan catalog are two separate facts; without the plan static catalog, Composer
+        // hides subscribed teams while Automation's raw Registry menu still shows them.
         const catalogPayload = {
           ...MODEL_PROVIDER_CATALOG_PAYLOAD,
           data: {
@@ -1896,8 +1918,7 @@ async function startCodingPlanTeamMockIfNeeded(specs: string[] = []) {
     ) {
       writeJson(
         response,
-        // 推荐依赖目标模型的真实额度；与 SIP 使用的当前模型保持一致。
-        // GLM-5-Turbo 已退役，Start balance 固定返回 GLM-5.3，不再按本轮 specs 切换模型。
+        // Recommendation depends on the target model's real quota; keep it consistent with the current model used by SIP.
         buildProviderResponsiveStartBalance("GLM-5.3"),
       );
       return;
@@ -1922,9 +1943,9 @@ async function startCodingPlanTeamMockIfNeeded(specs: string[] = []) {
       request.method === "GET" &&
       url.pathname === "/api/v1/zcode-plan/billing/balance"
     ) {
-      // 计划交叉用例需要一份确定的 Start Plan 权益；普通 Coding Plan 用例仍按
-      // 自己的订阅接口判定，不把 Start 权益泄漏到其他 spec。
-      // 仅有 plan 元信息、没有模型额度不会形成可执行 Start 候选。
+      // The plan cross-case needs a deterministic Start Plan entitlement; ordinary Coding Plan cases still decide by
+      // their own subscription interface, so Start entitlements do not leak into other specs.
+      // Plan metadata alone, without model quota, does not form an executable Start candidate.
       writeJson(response, buildProviderResponsiveStartBalance("GLM-5.2"));
       return;
     }
@@ -2015,7 +2036,7 @@ async function startCodingPlanTeamMockIfNeeded(specs: string[] = []) {
             };
           }
           resetMultiUsedKeys.add(idempotencyKey);
-          // used_at 严格递增：客户端以 used_at 变化识别“又完成了一次”。
+          // used_at must strictly increase: the client recognizes "completed another time" by a change in used_at.
           resetUsedAt = Math.max(Date.now(), (resetUsedAt ?? 0) + 1);
           resetMultiUnread = true;
         }
@@ -2034,7 +2055,7 @@ async function startCodingPlanTeamMockIfNeeded(specs: string[] = []) {
       return;
     }
 
-    // Composer 切换会刷新 Built-in；缺省下载地址保留本轮已种入的目录，不能返回 404。
+    // Composer switching refreshes Built-in; the default download address keeps the catalog seeded in this round and must not return 404.
     if (url.pathname === "/api/v1/client/configs") {
       writeJson(response, {
         code: 0,
@@ -2154,7 +2175,7 @@ async function startCodingPlanTeamMockIfNeeded(specs: string[] = []) {
         request.socket.destroy();
         return;
       }
-      // 原因：账号 Provider 已改用项目 Token；旧夹具只返回长期 Key，使个人权益一直 unknown。
+      // Reason: the account Provider has switched to project tokens; the old fixture returned only a long-lived Key, so personal entitlements stayed unknown.
       const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
       const expiresIn = projectTokenLifetimeSeconds;
       const expiresAt = Math.floor(Date.now() / 1000) + expiresIn;
@@ -2168,9 +2189,9 @@ async function startCodingPlanTeamMockIfNeeded(specs: string[] = []) {
     }
 
     if (url.pathname.endsWith("/api_keys")) {
-      // Bug 根因：Provider 重构后个人 Coding Plan 会从 customerInfo 的个人项目解析
-      // 项目 Key。旧 mock 仅按全局 scenario 返回 Team Key，both 场景即使明确选择
-      // 个人 Provider 也拿不到对应凭据。fixture 必须和服务端一样按项目身份返回 Key。
+      // Bug cause: after the Provider refactor, personal Coding Plan resolves the personal project
+      // project key from customerInfo. The old mock returned the Team key based only on the global scenario, so even when the both scenario explicitly selected
+      // the personal Provider it could not get the matching credential. The fixture must return keys by project identity, as the server does.
       const personal = url.pathname.includes("/projects/proj-personal-a/");
       if (faultMode === "unavailableTeam" && url.pathname.includes("/projects/proj-unavailable/")) {
         writeJson(
@@ -2200,7 +2221,7 @@ async function startCodingPlanTeamMockIfNeeded(specs: string[] = []) {
         url.pathname,
       )
     ) {
-      // 项目鉴权已改为短期 Token；缺少签发响应会让模型目录在工具请求之前被判不可用。
+      // Project auth has switched to short-lived tokens; without a signing response, the model catalog would be judged unavailable before the tool request.
       const body = await readRequestJson<{ clientType?: string }>(request);
       if (body.clientType !== "zcode" || !request.headers.authorization?.startsWith("Bearer ")) {
         writeJson(response, { code: 400, msg: "invalid_token_request" }, 400);
@@ -2263,7 +2284,7 @@ async function startCodingPlanTeamMockIfNeeded(specs: string[] = []) {
                 {
                   productId: "personal-coding",
                   productName: "Coding Plan",
-                  // Bugfix: provider 可用性校验会要求订阅处于有效期；只给 renewTime 会被判成无个人权益。
+                  // Bugfix: provider availability validation requires the subscription to be within its validity period; supplying only renewTime is judged as having no personal entitlement.
                   inCurrentPeriod: true,
                   status: "VALID",
                   renewTime: "2026-08-01T00:00:00.000Z",
@@ -2275,8 +2296,8 @@ async function startCodingPlanTeamMockIfNeeded(specs: string[] = []) {
 
     if (url.pathname === "/api/monitor/usage/quota/limit") {
       if (faultMode === "quotaBusinessFailure") {
-        // CTP-11 第一阶段用业务失败生成 provider/unavailable 快照，验证入口稳定；
-        // 随后的详情 fatal 会显式切换 quotaFailure，避免两种语义互相覆盖。
+        // CTP-11 phase one uses a business failure to generate a provider/unavailable snapshot, verifying that the entry is stable;
+        // the subsequent detail fatal then explicitly switches to quotaFailure, so the two semantics do not overwrite each other.
         writeJson(response, { code: 500, msg: "e2e quota business failure" });
         return;
       }
@@ -2555,10 +2576,10 @@ async function stopCodingPlanTeamMock() {
     await codingPlanDataPlaneProxy.stop();
     codingPlanDataPlaneProxy = null;
   }
-  // Bugfix：不能无条件删除共享 env。beforeSession 里 budget/catalog mock 先于本函数
-  // 注入的 ZCODE_BASE_URL 等会被误删，导致那些 spec 的 Electron 打真实域名。
-  // 只清除“当前值仍指向本 mock”的键：既撤掉 runnerEnv 播种到非 team worker 的污染，
-  // 又不碰其他 mock 家族刚写入的值。
+  // Bugfix: shared env must not be deleted unconditionally. ZCODE_BASE_URL and similar values injected by the budget/catalog mocks before this function
+  // were mistakenly deleted in beforeSession, causing those specs' Electron to hit the real domain.
+  // Only clear keys whose current value still points at this mock: this removes pollution that runnerEnv seeded into non-team workers,
+  // without touching values other mock families just wrote.
   const ownedBaseUrl =
     codingPlanTeamMockBaseUrl || process.env[CODING_PLAN_TEAM_MOCK_BASE_URL_ENV]?.trim() || "";
   codingPlanTeamMockBaseUrl = "";
@@ -2594,9 +2615,9 @@ const MCP_FIXTURE_MISS_BODY = `event: error\ndata: ${JSON.stringify({
 
 async function startCodingPlanDataPlaneProxy(specs: readonly string[]) {
   mcpFixtureCounts.clear();
-  // 数据面按当前 worker 启动；混合批次中的 ToolSearch 不影响其他账号用例。
+  // The data plane starts per current worker; a ToolSearch in a mixed batch does not affect other account cases.
   if (!shouldPrepareCodingPlanTeamMock(specs)) return;
-  // ToolSearch 的多轮应答使用主 capture proxy，避免两个代理覆盖同一网络设置。
+  // ToolSearch's multi-round replies use the main capture proxy, so two proxies do not overwrite the same network settings.
   if (specs.some((spec) => spec.includes("conversation-session-toolsearch"))) return;
   if (codingPlanDataPlaneProxy) {
     for (const [key, value] of Object.entries(codingPlanDataPlaneProxy.env)) {
@@ -2611,8 +2632,8 @@ async function startCodingPlanDataPlaneProxy(specs: readonly string[]) {
         "test/e2e/fixtures/upstream/conversation-session/conversation-session-start-plan-independent.json",
       )
     : null;
-  // Highspeed 抽卡 case 的每轮请求都走 Team Coding Plan 内建 HTTPS Endpoint（spec §7）；
-  // 静态 body 无法区分轮次，多轮 case 会在首轮就误判完成，必须按轮次标记回放。
+  // Each round of requests in the Highspeed draw case goes through the Team Coding Plan built-in HTTPS endpoint (spec §7);
+  // a static body cannot tell rounds apart, so multi-round cases would be judged complete in the first round and must be marked for replay per round.
   const highspeedFixtures = specs.some(
     (spec) =>
       spec.includes("conversation-session-highspeed-card") ||
@@ -2655,7 +2676,7 @@ async function startCodingPlanDataPlaneProxy(specs: readonly string[]) {
   codingPlanDataPlaneProxy = await startE2ENetworkCaptureProxy({
     artifactPath: CODING_PLAN_DATA_PLANE_ARTIFACT_PATH,
     caDir: E2E_CODING_PLAN_DATA_PLANE_CA_DIR,
-    // SR87 直接取首条正文会绕过 matcher，把标题也返回为主请求 SSE；与受控流共用真实回放入口。
+    // SR87 taking the first body text directly would bypass the matcher and return the title as the main request SSE too; share the real replay entry with the controlled stream.
     requestRedirects: specs.some(
       (spec) =>
         spec.includes("conversation-session-highspeed-queue-edit.test.ts") ||
@@ -2670,7 +2691,7 @@ async function startCodingPlanDataPlaneProxy(specs: readonly string[]) {
         ]
       : [],
     responseMocks: [
-      // 签名默认开启后，Account 用例的测试凭据也会发起握手；本地响应避免访问线上。
+      // With signing enabled by default, the Account cases' test credentials also start a handshake; a local response avoids reaching the online service.
       {
         host: "open.bigmodel.cn",
         method: "POST",
@@ -2743,8 +2764,8 @@ async function startUpstreamCaptureProxy(specs: readonly string[]) {
   const responseMocks = requestSecurityCaptureMocks(process.env, e2eProviderPresetName);
   upstreamCaptureProxy = await startE2ENetworkCaptureProxy({
     artifactPath: UPSTREAM_CAPTURE_ARTIFACT_PATH,
-    // Bugfix: beforeSession 会在启动 capture proxy 后重置 .e2e-home；
-    // CA 若放在 .e2e-home 下会被删掉，agent 随后读取 ZCODE_AGENT_CA_CERT 就会 ENOENT。
+    // Bugfix: beforeSession resets .e2e-home after the capture proxy starts;
+    // if the CA lived under .e2e-home it would be deleted, and the agent reading ZCODE_AGENT_CA_CERT afterwards would hit ENOENT.
     caDir: E2E_NETWORK_CAPTURE_CA_DIR,
     recordResponseChunkTimeline: true,
     responseChunkTimelineLimitBytes: UPSTREAM_CAPTURE_RESPONSE_CHUNK_TIMELINE_BYTES,
@@ -2752,7 +2773,7 @@ async function startUpstreamCaptureProxy(specs: readonly string[]) {
     responseMocks: toolSearchFixture
       ? [
           ...(responseMocks ?? []),
-          // 签名默认开启后，ToolSearch 的假凭据也会握手；与 Account 用例共用本地失败响应边界。
+          // With signing enabled by default, ToolSearch's fake credentials also start a handshake; share the local failure response boundary with the Account cases.
           {
             host: "open.bigmodel.cn",
             method: "POST",
@@ -2775,8 +2796,8 @@ async function startUpstreamCaptureProxy(specs: readonly string[]) {
   process.env.E2E_PROVIDER_API_KEY = apiKey;
   upstreamE2EBaseUrl = e2eProviderPreset.baseUrl;
 
-  // 修复原因：capture 模式用于更新固定 fixture，需要真实上游响应和请求抓包；
-  // 默认 replay 模式不会走这里，避免固定回归受网络、余额、限流影响。
+  // Fix reason: capture mode is used to update fixed fixtures and needs real upstream responses and request capture;
+  // the default replay mode does not go through here, so fixed regressions are not affected by network, balance, or rate limits.
   for (const [key, value] of Object.entries(upstreamCaptureProxy.env)) {
     process.env[key] = value;
   }
@@ -2791,8 +2812,8 @@ async function startUpstreamCaptureProxy(specs: readonly string[]) {
 }
 
 function writeUpstreamE2ERuntimeFile(mode: "capture" | "replay", baseUrl: string) {
-  // 修复原因：WDIO hook 内设置的 env 不一定能被所有 spec 代码稳定读取；
-  // 用 runtime 文件暴露本轮代理地址，避免自定义 provider case 误读旧 CLI config 端口。
+  // Fix reason: an env set inside a WDIO hook is not always reliably readable by all spec code;
+  // expose this run's proxy address via a runtime file, so custom-provider cases do not misread a stale CLI config port.
   mkdirSync(E2E_NETWORK_CAPTURE_DIR, { recursive: true });
   writeFileSync(
     E2E_PROVIDER_RUNTIME_FILE,
@@ -2859,9 +2880,9 @@ async function startCodingPlanUpgradeE2EMock(
   applyCodingPlanUpgradeMockEnv(process.env, codingPlanUpgradeMockServer.baseUrl);
 }
 
-// 闲时任务 E2E：off-peak spec 命中时开进程内 mock 网关（ZCODE_OFFPEAK_MOCK=1），
-// host 继承 worker env 后自动起网关、灰度强制开启；管理类 GUI spec 保持票据短暂 queued，
-// 避免创建落库唤醒 scheduler 后在 UI 来得及操作前就派发模型请求。
+// Off-peak task E2E: when the off-peak spec is hit, start an in-process mock gateway (ZCODE_OFFPEAK_MOCK=1);
+// the host inherits the worker env, starts the gateway and force-enables the gray release automatically. Management-type GUI specs keep the ticket briefly queued,
+// to avoid creating a row that wakes the scheduler and dispatches a model request before the UI can act on it.
 async function startOffPeakE2EMock(specs: string[] = []): Promise<void> {
   const isOffPeakSpec = specs.some((spec) => spec.includes("off-peak") || spec.includes("offpeak"));
   if (isOffPeakTeamPlanSpec(specs)) {
@@ -2877,7 +2898,7 @@ async function startOffPeakE2EMock(specs: string[] = []): Promise<void> {
     process.env.ZCODE_OFFPEAK_MOCK_PORT = "45197";
     const isSubagentInheritanceSpec = isOffPeakSubagentModelInheritanceSpec(specs);
     const isInvalidTicketSpec = isOffPeakInvalidTicketSpec(specs);
-    // 管理类 case 延后 ready；OP10 必须真跑 scheduler→turn→child，因此取号即 ready。
+    // Management cases are deferred to ready; OP10 must actually run scheduler→turn→child, so taking a number means ready.
     process.env.ZCODE_OFFPEAK_MOCK_READY_DELAY_MS =
       isSubagentInheritanceSpec || isInvalidTicketSpec ? "0" : "60000";
     process.env.ZCODE_OFFPEAK_MOCK_READY_TTL_MS = "600000";
@@ -2892,14 +2913,14 @@ async function startOffPeakE2EMock(specs: string[] = []): Promise<void> {
         spec.includes("conversation-session-offpeak-create-existing-session.test.ts"),
       )
     ) {
-      // 绑定会话复用已有固定文本响应，保留 queued 编辑窗口；capture 模式会继续
-      // 转发上游，不适合作为此例的离线应答。fixture 只匹配一个 child marker，不创建子任务。
+      // Binding a session reuses the existing fixed text response and keeps the queued editing window; capture mode would keep
+      // forwarding to upstream, which is unsuitable as an offline reply here. The fixture matches only one child marker and creates no subtask.
       process.env.ZCODE_OFFPEAK_MOCK_SCENARIO = "foreground-subagents";
     } else {
       delete process.env.ZCODE_OFFPEAK_MOCK_SCENARIO;
     }
-    // D39 回归 spec：专用 availability 返回 false + next_take_at，验证 renderer
-    // 使用服务端快照提前置灰；其余 off-peak spec 保持 availability=true。
+    // D39 regression spec: the dedicated availability returns false + next_take_at, verifying that the renderer
+    // greys out early using the server snapshot; the other off-peak specs keep availability=true.
     const isLimitPreGateSpec = specs.some((spec) => spec.includes("off-peak-limit-pre-gate"));
     if (isLimitPreGateSpec) {
       process.env.ZCODE_OFFPEAK_MOCK_AVAILABILITY_BLOCK_MS = "3600000";
@@ -2944,7 +2965,7 @@ async function materializeOffPeakMockZCodeBuiltinProviderConfig(
     "account:bigmodel-offpeak-idle-plan",
   ];
   for (const providerId of offPeakProviderIds) {
-    // Built-in 已收敛到规则列表；旧夹具读 providers 会在启动前报缺少 api。
+    // Built-in has converged to a rule list; the old fixture reading providers would fail with a missing api before startup.
     const offPeakProvider = document.config?.providerConfigRules?.providerRules?.find(
       (rule) => rule.providerId === providerId,
     )?.config;
@@ -2952,8 +2973,8 @@ async function materializeOffPeakMockZCodeBuiltinProviderConfig(
       throw new Error(`ZCode Built-in Config 缺少 ${providerId}.api`);
     }
     offPeakProvider.api.baseUrl = `http://127.0.0.1:${port}/api/v1/off-peak/anthropic`;
-    // 原闲时 fixture 的单模型白名单应迁到当前 Built-in 输入，不能继续依赖已退役的
-    // client-config models 字段；仅修改本次 E2E 隔离文件，生产名单不变。
+    // The single-model whitelist of the original off-peak fixture should move to the current Built-in input; it must not keep depending on the retired
+    // client-config models field. Only this E2E isolated file is modified; the production list is unchanged.
     offPeakProvider.builtinModelIds = [modelId];
   }
   await mkdir(resolve(E2E_OFFPEAK_ZCODE_BUILTIN_PROVIDER_CONFIG_FILE, ".."), {
@@ -2966,8 +2987,8 @@ async function materializeOffPeakMockZCodeBuiltinProviderConfig(
   );
 }
 
-// Highspeed E2E 使用 Host 内置的确定性 transport；按 spec 注入场景，避免普通会话
-// 在默认测试套件里意外抽到卡。该变量必须在 Electron 启动前设置，Host 才能装配 mock。
+// Highspeed E2E uses the deterministic transport built into Host; inject the scenario per spec so that ordinary sessions
+// in the default test suite do not accidentally draw the card. This variable must be set before Electron starts for Host to assemble the mock.
 function configureHighspeedE2EMock(specs: string[] = []): void {
   const scenario = resolveHighspeedE2EMockScenario(specs);
   if (scenario) {
@@ -3002,8 +3023,8 @@ function restoreE2EProviderEndpointEnv() {
     upstreamE2EHttpMode,
   );
   if (Object.keys(endpointEnv).length > 0) {
-    // 修复原因：每轮 beforeSession 都会执行 mock 清理；请求安全 capture 与 live-team
-    // 的生产控制面选择必须恢复，否则生产凭据会被送到测试域。
+    // Fix reason: every round's beforeSession runs the mock cleanup; the production control-plane choices for request-security capture and live-team
+    // must be restored, otherwise production credentials would be sent to the test domain.
     Object.assign(process.env, endpointEnv);
     return;
   }
@@ -3114,10 +3135,10 @@ async function armCurrentElectronAppQuit(stage: string) {
         electron.app.quit();
       };
 
-      // 修复原因：after 里直接 app.quit 会让 renderer 先于 ChromeDriver 的
-      // deleteSession 消失，ChromeDriver 随后会对失效 browsing context 等待超时。
-      // 这里只给当前进程、当前窗口挂一次性监听；由 deleteSession 先关闭窗口，
-      // 再走 app.quit 的 before-quit 链路回收 host/agent。没有跨 session 的 timer。
+      // Fix reason: calling app.quit directly in after makes the renderer disappear before ChromeDriver's
+      // deleteSession, and ChromeDriver then waits and times out on an invalid browsing context.
+      // Here a one-time listener is attached only to the current process and current window; deleteSession closes the window first,
+      // then the app.quit before-quit chain reclaims host/agent. There is no cross-session timer.
       for (const appWindow of appWindows) {
         appWindow.once("closed", requestQuitAfterDriverClose);
       }
@@ -3152,16 +3173,16 @@ async function cleanupE2EElectronProcesses(
   }: { requireExit?: boolean; waitForGracefulExit?: boolean } = {},
 ) {
   try {
-    // 修复原因：after 已记录当前 Electron 主 PID；常规路径先按已知根进程等待/回收，
-    // 避免每个 worker 在高并发下重复启动 PowerShell/CIM 扫描整机进程树。
-    // 最后的 runId/HOME 扫描仍是严格屏障，会捕获主进程退出后遗留的 host/agent。
+    // Fix reason: after has recorded the current Electron main PID; the normal path first waits for and reclaims by the known root process,
+    // to avoid each worker repeatedly starting PowerShell/CIM scans of the whole machine's process tree under high concurrency.
+    // The final runId/HOME scan remains a strict barrier and catches host/agent leftovers after the main process exits.
     let targetPids =
       currentE2EElectronAppPid !== null && isProcessAlive(currentE2EElectronAppPid)
         ? [currentE2EElectronAppPid]
         : listCurrentE2EProcessPids();
     if (waitForGracefulExit && targetPids.length > 0) {
-      // 修复原因：app.quit 发出时 ChromeDriver 仍持有 session，主进程通常要到
-      // deleteSession 后才能退出；afterSession 才是等待自然退出的正确屏障位置。
+      // Fix reason: when app.quit is emitted, ChromeDriver still holds the session, and the main process usually cannot exit until
+      // after deleteSession; afterSession is the correct barrier point for waiting for a natural exit.
       await waitForProcessesExit(targetPids, E2E_ELECTRON_APP_QUIT_TIMEOUT_MS);
       targetPids = targetPids.filter((pid) => isProcessAlive(pid));
       if (targetPids.length === 0) {
@@ -3242,8 +3263,8 @@ function forceTerminateWindowsProcesses(pids: number[]) {
     return;
   }
   try {
-    // 修复原因：目标集合包含同一 Electron 树的父子 PID；逐 PID 执行 `/T`
-    // 会重复递归终止同一棵树，并在多 shard 下放大 taskkill 进程创建开销。
+    // Fix reason: the target set includes parent and child PIDs of the same Electron tree; executing `/T` per PID
+    // would recursively kill the same tree repeatedly and amplify taskkill process-creation overhead under multiple shards.
     execFileSync("taskkill", buildWindowsTaskkillArgs(pids), {
       stdio: "ignore",
       windowsHide: true,
@@ -3287,8 +3308,8 @@ async function runE2ERendererBridgePreflight(specs: string[] = []) {
     return;
   }
 
-  // Bug 根因：hook 内 reloadSession 不会先等待旧 Electron 进程树退出，旧 target 与
-  // 新 session 会再次争用 ContextId。启动失败必须交给 worker/afterSession 完整清理。
+  // Bug cause: reloadSession inside a hook does not first wait for the old Electron process tree to exit, so the old target and
+  // the new session compete again for ContextId. Startup failures must be handed to the worker/afterSession for full cleanup.
   throw createE2ERendererBridgePreflightError(attempt.latest, specs, attempt.error, false);
 }
 
@@ -3462,8 +3483,8 @@ async function inspectE2ERendererBridgePreflight(): Promise<E2ERendererBridgePre
         targets,
       };
       if (latest.ok || latest.url?.includes("/renderer/index.html")) {
-        // 修复原因：electron service 的自动聚焦也读取该 handle；只有经过
-        // ChromeDriver handle 表和实际 renderer URL 双重校验后才允许更新。
+        // Fix reason: the electron service's auto-focus also reads this handle; only after validation
+        // against both the ChromeDriver handle table and the actual renderer URL is the update allowed.
         (
           browser.electron as typeof browser.electron & {
             windowHandle?: string;
@@ -3523,8 +3544,8 @@ function armE2ERunnerExitWatchdog(exitCode: number) {
     clearTimeout(e2eRunnerExitWatchdog);
   }
 
-  // 修复原因：Electron 和 replay server 都清理完后，WDIO CLI 仍可能被历史
-  // handle 卡住，形成 conversation-session 这类孤儿进程；正常退出不会触发该兜底。
+  // Fix reason: after Electron and the replay server are both cleaned up, the WDIO CLI may still be stuck on historical
+  // handles, forming orphan processes like conversation-session; a normal exit does not trigger this fallback.
   e2eRunnerExitWatchdog = setTimeout(() => {
     writeE2ECleanupWarning(
       `onComplete: forcing WDIO runner exit after ${E2E_RUNNER_FORCE_EXIT_TIMEOUT_MS}ms`,
@@ -3539,8 +3560,8 @@ function forceFinalizeE2ERunnerFromGuard() {
     `finalization guard: onComplete did not start within ${E2E_RUNNER_FINALIZATION_GUARD_TIMEOUT_MS}ms`,
   );
   try {
-    // Bug 根因：历史 full run 在 122 个 worker 结束后静默退出 0，onComplete 没有
-    // 写 summary。guard 超时先同步保全已有 NDJSON 的失败汇总，再做 best-effort 清理。
+    // Bug cause: a historical full run exited silently with 0 after the 122 workers finished; onComplete did not
+    // write the summary. The guard timeout first synchronously preserves the failure summary from the existing NDJSON, then does best-effort cleanup.
     e2eReporter.writeSummary(1);
   } catch (error) {
     writeE2ECleanupWarning(
@@ -3560,7 +3581,7 @@ function forceFinalizeE2ERunnerFromGuard() {
       await stopDynamicWorkflowConfigE2EMock();
       await stopPluginCdnZipFixture();
       await cleanupE2EElectronProcesses("finalization-guard");
-      // 失败保留诊断现场（同 onComplete-home 条件）：guard 路径本身就是失败收尾。
+      // Failure keeps the diagnostic scene (same as the onComplete-home condition): the guard path itself is a failure wrap-up.
       if (process.env.ZCODE_E2E_KEEP_HOME_ON_FAIL === "1") {
         console.warn(`[e2e] finalization guard keeping failure home: ${E2E_HOME_DIR}`);
       } else {
@@ -3588,7 +3609,7 @@ async function resetE2EHome(specs: string[] = []) {
   });
   seedE2EStartupState(specs);
   await seedRemoteOnboardingFixture({
-    // 营销弹窗会抢占首次引导的焦点；该套件从已完成引导的账号开始，独立验证弹窗交付。
+    // The marketing popup preempts the first-run guidance focus; this suite starts from an account that has completed guidance, to verify popup delivery independently.
     enabled:
       process.env.ZCODE_E2E_REMOTE_PROFILE === "1" ||
       specs.some((spec) => spec.endsWith("ui-shell/marketing/marketing-touch-delivery.test.ts")),
@@ -3606,19 +3627,40 @@ async function resetE2EHome(specs: string[] = []) {
       workspacePath: resolve(E2E_HOME_DIR, "ZCodeProject"),
     });
   }
-  if (usesProviderReadinessColdStartFixture(specs) || usesGitReviewEntryFixture(specs)) {
-    // SP13 必须在 Host 打开 tasks-index 前同时预置真实 task row 与可打开的
-    // CLI session；测试内临时注入会绕过 Header 与 status panel 的真实 task/service 解析链路。
+  if (
+    usesProviderReadinessColdStartFixture(specs) ||
+    usesGitReviewEntryFixture(specs) ||
+    workerSpecsContain(specs, "conversation-session-permanent-delete.test.ts")
+  ) {
+    // SP13 must seed both a real task row and an openable CLI session before Host opens tasks-index;
+    // in-test injection would bypass the real task/service resolution chain of the Header and status panel.
     await seedProviderReadinessHistoryFixture({
       cliEntryPoint: ZCODE_CLI_ENTRYPOINT,
       e2eHomeDir: E2E_HOME_DIR,
       workspacePath: resolve(E2E_HOME_DIR, "ZCodeProject"),
     });
   }
+  if (workerSpecsContain(specs, SESSION_PR_STATUS_SPEC)) {
+    // PRS-01 needs a worktree task row, a github.com remote, and the fake gh
+    // (ZCODE_GH_BINARY seam) in place before the Host opens tasks-index.
+    await seedSessionPrStatusFixture({
+      cliEntryPoint: ZCODE_CLI_ENTRYPOINT,
+      e2eHomeDir: E2E_HOME_DIR,
+      workspacePath: resolve(E2E_HOME_DIR, "ZCodeProject"),
+    });
+  }
   if (usesTaskIndexRowAuthorityFixture(specs)) {
-    // Bug 根因：TSL23 必须在 Host 打开 tasks-index 前制造“持久行多于 session 摘要”的冷启动状态；
-    // spec 的 before hook 已经太晚，因此只对该 case 在 beforeSession 的隔离 HOME 中落盘。
+    // Bug cause: TSL23 must create the cold-start state of "persistent rows outnumber session summaries" before Host opens tasks-index;
+    // the spec's before hook is already too late, so only this case is written to disk in the isolated HOME of beforeSession.
     await seedTaskIndexRowAuthorityFixture({
+      cliEntryPoint: ZCODE_CLI_ENTRYPOINT,
+      e2eHomeDir: E2E_HOME_DIR,
+      workspacePath: resolve(E2E_HOME_DIR, "ZCodeProject"),
+    });
+  }
+  if (workerSpecsContain(specs, "conversation-session-delete-all-archived-tasks.test.ts")) {
+    // The helper is async; awaiting it keeps the seed on disk before the Host opens tasks-index.
+    await seedDeleteAllArchivedTasksFixture({
       cliEntryPoint: ZCODE_CLI_ENTRYPOINT,
       e2eHomeDir: E2E_HOME_DIR,
       workspacePath: resolve(E2E_HOME_DIR, "ZCodeProject"),
@@ -3649,8 +3691,13 @@ async function resetE2EHome(specs: string[] = []) {
   seedE2ESubagentProfiles(specs);
   await seedE2EGitReviewEntryWorkspace(specs);
   seedE2EGitCommitDialogWorkspace(specs);
+  seedE2EWorktreeChatFirstWorkspace(specs);
   if (
-    specs.some((spec) => /conversation-session-history-first(?:-migration)?\.test\.ts$/.test(spec))
+    specs.some(
+      (spec) =>
+        /conversation-session-history-first(?:-migration)?\.test\.ts$/.test(spec) ||
+        spec.includes("conversation-session-blocked-runtime-slash-menu.test.ts"),
+    )
   ) {
     await seedSessionHistoryFirstFixture({
       cliEntryPoint: ZCODE_CLI_ENTRYPOINT,
@@ -3665,18 +3712,18 @@ async function resetE2EHome(specs: string[] = []) {
     });
   }
   if (specs.some((spec) => spec.includes(HOOKS_LIFECYCLE_SPEC))) {
-    // Bug 根因：spec 的 before hook 运行时 app-server 已经读取过 workspace config；
-    // 测试内再写 Hooks 只能改变设置页，无法改变本轮 agent runtime。case-local fixture
-    // 必须在 beforeSession 的干净 HOME 阶段落盘，确保首个 agent 进程冷启动即加载。
+    // Bug cause: by the time the spec's before hook runs, the app-server has already read the workspace config;
+    // writing Hooks inside the test only changes the settings page, not this round's agent runtime. The case-local fixture
+    // must be written to disk during beforeSession's clean HOME phase, so the first agent process loads it on cold start.
     await installHooksLifecycleFixture();
   }
   if (workerSpecsContain(specs, "conversation-session-stop-tool-results.test.ts")) {
-    // Stop 复现的 Hook 必须在 app-server 首次读配置前落盘；spec.before 已晚于预热。
+    // The Stop-reproduction hook must be written to disk before the app-server first reads its config; spec.before is already later than warmup.
     await installStopToolResultsFixture();
   }
   if (specs.some((spec) => spec.includes(HOOK_TRUST_SPEC))) {
-    // 同上：workspace 级 hook trust fixture 必须在首个 agent 进程冷启动前落盘，
-    // 否则 SessionStart 软门禁不会在首轮 turn 生效（HK05 的 pending banner 前提）。
+    // Same as above: the workspace-level hook trust fixture must be written to disk before the first agent process cold-starts,
+    // otherwise the SessionStart soft gate would not take effect in the first turn (the pending banner precondition for HK05).
     await installHookTrustFixture();
   }
   if (specs.some((spec) => spec.includes(HOOK_TRUST_WORKTREE_SPEC))) {
@@ -3699,8 +3746,8 @@ async function removeE2EHomeWithRetry() {
       if (!isRetryableRemoveError(error) || attempt === E2E_HOME_REMOVE_RETRY_DELAYS_MS.length) {
         throw error;
       }
-      // 修复原因：Windows 会短暂保留 SQLite WAL/SHM 文件句柄；先兜底清掉遗留 Electron/host，
-      // 再退避重试，避免 beforeSession 因上一轮 app 退出慢而重置失败。
+      // Fix reason: Windows briefly holds SQLite WAL/SHM file handles; first clean up leftover Electron/host as a fallback,
+      // then retry with backoff, to avoid beforeSession failing to reset because the previous app exited slowly.
       await cleanupE2EElectronProcesses(`beforeSession-remove-home-attempt-${attempt + 1}`);
       await waitE2EDelay(E2E_HOME_REMOVE_RETRY_DELAYS_MS[attempt] ?? 0);
     }
@@ -3731,11 +3778,11 @@ function seedE2EPluginCdnZipMarketplace(specs: string[] = []) {
   });
 }
 
-// 把插件 MCP skill lifecycle spec 需要的 installed_plugins.json 写到
-// `~/.zcode/cli/plugins/installed_plugins.json`；仅在 spec 命中且 state != not-installed
-// 时执行。注意 storageRoot 在 agent 视角是 `<home>/.zcode`，而 pluginStorageRoot
-// 是 `<home>/.zcode/cli/plugins`，installed_plugins.json 必须落在后者下面才会被
-// bootstrap 的 `listInstalledPluginRecords(pluginStorageRoot)` 读到（见
+// Writes the installed_plugins.json needed by the plugin MCP skill lifecycle spec to
+// `~/.zcode/cli/plugins/installed_plugins.json`; only runs when the spec matches and state != not-installed.
+// Note that from the agent's view storageRoot is `<home>/.zcode`, while pluginStorageRoot
+// is `<home>/.zcode/cli/plugins`; installed_plugins.json must live under the latter to be
+// read by bootstrap's `listInstalledPluginRecords(pluginStorageRoot)` (see
 // `apps/zcode-cli/packages/adapters/src/plugins/marketplace.ts:347`）。
 function seedE2EPluginMcpSkillInstalledPlugins(specs: string[] = []) {
   const state = resolvePluginMcpSkillState(specs);
@@ -3799,6 +3846,20 @@ function runGitE2ECommand(cwd: string, args: string[]) {
   });
 }
 
+function seedE2EWorktreeChatFirstWorkspace(specs: string[] = []) {
+  if (!workerSpecsContain(specs, WORKTREE_CHAT_FIRST_SPEC)) return;
+
+  const workspacePath = resolve(E2E_HOME_DIR, "ZCodeProject");
+  mkdirSync(workspacePath, { recursive: true });
+  writeFileSync(resolve(workspacePath, "README.md"), "Worktree chat-first E2E fixture\n", "utf-8");
+  runGitE2ECommand(workspacePath, ["init", "-q"]);
+  runGitE2ECommand(workspacePath, ["checkout", "-B", "main"]);
+  runGitE2ECommand(workspacePath, ["config", "user.name", "ZCode E2E"]);
+  runGitE2ECommand(workspacePath, ["config", "user.email", "zcode-e2e@example.invalid"]);
+  runGitE2ECommand(workspacePath, ["add", "README.md"]);
+  runGitE2ECommand(workspacePath, ["commit", "-m", "chore: seed worktree chat-first e2e"]);
+}
+
 function seedE2EStartupState(specs: string[] = []) {
   mkdirSync(E2E_APP_CONFIG_DIR, { recursive: true });
   const useFreshConversationWorkspace = specs.some((spec) =>
@@ -3823,14 +3884,14 @@ function seedE2EStartupState(specs: string[] = []) {
     ? seedPassiveAgentStartupWorkspaces(E2E_HOME_DIR, agentWarmupScenario.workspaceCount)
     : [];
   if (defaultPlusDormantWorkspacesFixture) {
-    // 模型回归缺口 spec 既需要 dormant workspace 切换，也需要 legacy 默认工作区
-    // 供 provider/replay helper 初始化；两者都放进同一份 lastWorkspaceSession，避免
-    // 测试直接绕过用户可见的侧栏入口注入 workspace。
+    // The model regression gap spec needs both dormant workspace switching and the legacy default workspace
+    // for provider/replay helpers to initialize; both go into the same lastWorkspaceSession, to avoid
+    // the test injecting a workspace directly and bypassing the user-visible sidebar entry.
     mkdirSync(legacyDefaultProjectPath, { recursive: true });
   }
   if (!useFreshConversationWorkspace && !agentWarmupFixture) {
-    // 既有 E2E 大量以一个已打开项目为前置；产品首次启动已改为 conversation，
-    // 测试基线显式 seed 项目会话，避免把“老 case 的 fixture”误当成新用户默认行为。
+    // Many existing E2E cases use an already-open project as a precondition; the product's first launch has switched to conversation,
+    // so the test baseline explicitly seeds a project session, to avoid mistaking an old case's fixture for new user default behavior.
     mkdirSync(legacyDefaultProjectPath, { recursive: true });
   }
   const now = Date.now();
@@ -3886,8 +3947,8 @@ function seedE2EStartupState(specs: string[] = []) {
               : {}),
         ...(shouldSeedGuideInteractionBehavior(specs)
           ? {
-              // steer 相关复现需要从当前 worker 的初始 settings 进入 guide 模式；
-              // 运行中再改 setting.json 会被 app 启动态写回覆盖，导致实际仍跑 queue。
+              // steer-related reproduction needs to enter guide mode from the current worker's initial settings;
+              // changing setting.json while running would be overwritten by the app's startup-state write-back, so it still runs queue.
               zcodeInteractionBehavior: "guide",
             }
           : {}),
@@ -3901,8 +3962,8 @@ function seedE2EStartupState(specs: string[] = []) {
           : {},
         ...(upstreamCaptureProxy
           ? {
-              // 修复原因：agent 子进程只信任设置页显式代理配置，不读取
-              // WDIO 进程里的标准 HTTPS_PROXY；capture 模式必须预设这里才能抓到真实请求。
+              // Fix reason: the agent subprocess trusts only the proxy config explicitly set in the settings page and does not read
+              // the standard HTTPS_PROXY in the WDIO process; capture mode must preset it here to catch real requests.
               httpProxy: upstreamCaptureProxy.proxyUrl,
               httpProxyCaCertPath: upstreamCaptureProxy.caCertPath,
               httpProxyNoProxy: DEFAULT_E2E_NETWORK_CAPTURE_NO_PROXY,
@@ -3917,13 +3978,13 @@ function seedE2EStartupState(specs: string[] = []) {
   writeFileSync(
     E2E_APP_CREDENTIALS_FILE,
     JSON.stringify(
-      // 原因：匿名回调失败用例不需要假 JWT；401 过期确认层会遮挡被测登录入口。
+      // Reason: the anonymous callback failure case needs no fake JWT; the 401 expiry confirmation layer would cover the login entry under test.
       providerReadinessColdStartFixture ||
         workerSpecsContain(specs, "oauth-login-failure-cancel.test.ts")
         ? {}
-        : // Bug 根因：I20 不验证账号登录，却播种假 ZCode JWT；带账号身份的旁路请求
-          // 会把它发往真实控制面，401 随后弹出登录过期对话框并遮挡目标交互。
-          // 该 case 只保留本地 Provider 回放，不注入无关账号身份。
+        : // Bug cause: I20 does not verify account login but seeds a fake ZCode JWT; a bypass request carrying account identity
+          // would be sent to the real control plane, and the 401 would then pop a login-expired dialog that covers the target interaction.
+          // This case keeps only the local Provider replay and injects no unrelated account identity.
           builtInSubagentModelOverridesSpec
           ? {}
           : subagentLoginCatalogStaleSpec
@@ -3934,12 +3995,10 @@ function seedE2EStartupState(specs: string[] = []) {
                 ? createExpiredJwtOAuthCredentialSeed(authProviderId)
                 : createE2EStartupCredentialSeed({
                     specs,
-                    accountMock: codingPlanTeamSpec || codingPlanUpgradeE2E,
-                    remoteProfile: process.env.ZCODE_E2E_REMOTE_PROFILE === "1",
                     legacyAuthToken: E2E_AUTH_TOKEN,
                     restoredOAuthCredentials: {
                       "oauth:active_provider": authProviderId,
-                      // 账号 mock 只覆盖选定族；夹带另一个假账号会访问未接管的真实控制面。
+                      // Account mock covers only the selected family; smuggling in another fake account would access an unmanaged real control plane.
                       [`oauth:${authProviderId}:access_token`]: shouldUseBigmodelAuth
                         ? "e2e-bigmodel-oauth-token"
                         : E2E_AUTH_TOKEN,
@@ -3974,9 +4033,13 @@ function isSubagentCodingPlanLoginCatalogStaleSpec(specs: string[] = []) {
 }
 
 function usesProviderReadinessColdStartFixture(specs: string[] = []) {
+  // Bug cause: windows-agent-metric-probe-absence.test.ts registers its describe only on win32,
+  // so on macOS/Linux it runs no case. Seeding its fixture there aborts beforeSession because
+  // the CLI DB is never created; gate it on the same platform check the spec uses.
   return (
     workerSpecsContain(specs, PROVIDER_READINESS_AGENT_STARTUP_SPEC) ||
-    workerSpecsContain(specs, WINDOWS_AGENT_METRIC_PROBE_ABSENCE_SPEC)
+    (process.platform === "win32" &&
+      workerSpecsContain(specs, WINDOWS_AGENT_METRIC_PROBE_ABSENCE_SPEC))
   );
 }
 
@@ -4019,7 +4082,7 @@ function createCorruptOAuthCredentialSeed(authProviderId: string): Record<string
   const corruptEncryptedValue = "enc:v1:bad.bad.bad";
   const corruptTokenProvider = process.env.ZCODE_E2E_CORRUPT_OAUTH_TOKEN_PROVIDER;
   if (corruptTokenProvider === BIGMODEL_PROVIDER_ID || corruptTokenProvider === ZAI_PROVIDER_ID) {
-    // 业务 token 损坏曾绕过启动恢复的解密清理；共享 JWT 与资料正常才能隔离此路径。
+    // A corrupted business token once bypassed the decryption cleanup in startup recovery; only a healthy shared JWT and profile isolate this path.
     return {
       "oauth:active_provider": corruptTokenProvider,
       [`oauth:${corruptTokenProvider}:access_token`]: corruptEncryptedValue,
@@ -4034,8 +4097,8 @@ function createCorruptOAuthCredentialSeed(authProviderId: string): Record<string
     };
   }
   return {
-    // Bugfix: 这个 spec 需要冷启动复现线上“密文存在但当前机器无法解密”的状态；
-    // 只损坏 active provider 就足以触发 OAuth 会话清理，并验证用户仍能看到登录入口。
+    // Bugfix: this spec needs a cold start to reproduce the online state of "ciphertext exists but the current machine cannot decrypt it";
+    // corrupting only the active provider is enough to trigger OAuth session cleanup, and to verify the user still sees the login entry.
     "oauth:active_provider": corruptEncryptedValue,
     [`oauth:${authProviderId}:access_token`]: "stale-access-token",
     [`oauth:${authProviderId}:refresh_token`]: "stale-refresh-token",
@@ -4054,8 +4117,8 @@ function createExpiredJwtOAuthCredentialSeed(authProviderId: string): Record<str
     [`oauth:${authProviderId}:access_token`]: "expired-session-access-token",
     [`oauth:${authProviderId}:refresh_token`]: "expired-session-refresh-token",
     [`oauth:${authProviderId}:user_info`]: JSON.stringify(E2E_USER_PROFILE),
-    // Bug 回归 fixture：exp=1 明确早于任意测试运行时间；客户端只解析 exp，
-    // 不验证这枚本地测试 JWT 的签名。
+    // Bug regression fixture: exp=1 is explicitly earlier than any test run time; the client parses only exp,
+    // and does not verify the signature of this local test JWT.
     zcodejwttoken: "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJleHAiOjF9.e2e",
   };
 }
@@ -4072,10 +4135,10 @@ function shouldSeedGuideInteractionBehavior(specs: string[] = []) {
   );
 }
 
-// 插件 MCP skill 生命周期 spec 的 spec 名 → seed 状态映射。
-// 状态 A 不写任何 plugin 记录；状态 B 装入并启用；状态 C 装入但通过
-// `config.json#plugins.enabledPlugins[id] = false` 关闭。读取顺序：
-// ZCODE_E2E_PLUGIN_MCP_SKILL_STATE 环境变量 > spec 文件名约定。
+// Maps the plugin MCP skill lifecycle spec name to seed state.
+// State A writes no plugin record; state B installs and enables; state C installs but disables it via
+// `config.json#plugins.enabledPlugins[id] = false`. Read order:
+// ZCODE_E2E_PLUGIN_MCP_SKILL_STATE env var > spec filename convention.
 const PLUGIN_MCP_SKILL_SPEC_PATTERN =
   /conversation-session-plugin-mcp-skill-(not-installed|installed-enabled|installed-disabled|workspace-enabled|workspace-disabled|workspace-inherited|workspace-isolation|workspace-root|workspace-freeze)\.test\.ts/u;
 const PLUGIN_MCP_SKILL_STATES = new Set([
@@ -4132,10 +4195,10 @@ function resolvePluginMcpSkillState(
   return null;
 }
 
-// 状态 A 不需要写任何文件；B/C 才落 fixture。
-// 这一段必须在 `seedUpstreamE2EModelConfig` 之后调用，因为它要 patch
-// 我们刚写好的 `~/.zcode/cli/config.json`，把 `plugins.enabledPlugins[id]`
-// 置为 false 以表达"已安装但关闭"。
+// State A needs no file writes; only B and C write fixtures.
+// This must be called after `seedUpstreamE2EModelConfig`, because it patches
+// the `~/.zcode/cli/config.json` we just wrote, setting `plugins.enabledPlugins[id]`
+// to false to express "installed but disabled".
 function seedE2EPluginMcpSkillState(specs: string[] = []) {
   const state = resolvePluginMcpSkillState(specs);
   if (!state || state === "not-installed" || state.startsWith("workspace-")) return;
@@ -4156,10 +4219,10 @@ function seedE2EPluginMcpSkillState(specs: string[] = []) {
   const plugins = (config.plugins as Record<string, unknown> | undefined) ?? {};
   const enabledPlugins = (plugins.enabledPlugins as Record<string, boolean> | undefined) ?? {};
   const pluginId = "e2e-plugin-mcp-ping@e2e-fixture";
-  // Bugfix: 安装型 plugin 在 candidate 构造时 defaultEnabled=false（见
+  // Bugfix: an installable plugin has defaultEnabled=false when the candidate is constructed (see
   // apps/zcode-cli/packages/adapters/src/plugins/index.ts:resolveCandidates）；
-  // resolveEnabled 用 `config.enabledPlugins[id] ?? defaultEnabled` 判定，
-  // 所以 enabled 状态必须显式写 true，不能只 "delete 字段"。
+  // resolveEnabled uses `config.enabledPlugins[id] ?? defaultEnabled` to decide,
+  // so the enabled state must be explicitly written as true; you cannot just delete the field.
   if (state === "installed-disabled") {
     enabledPlugins[pluginId] = false;
   } else {
@@ -4170,7 +4233,7 @@ function seedE2EPluginMcpSkillState(specs: string[] = []) {
   writeFileSync(configPath, JSON.stringify(config, null, 2), "utf-8");
 }
 
-// Provider Registry 不再写 CLI config；插件夹具必须显式创建自己的配置，不能依赖模型初始化副作用。
+// The Provider Registry no longer writes the CLI config; the plugin fixture must explicitly create its own config and must not rely on model-initialization side effects.
 async function readOptionalE2ECliConfig(path: string): Promise<Record<string, unknown>> {
   try {
     return JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
@@ -4397,7 +4460,7 @@ async function seedModelOutputTokenProviders(specs: string[] = []) {
   }
   const appProviders = providerSeeds.map(
     (provider): PersonalProviderConfigSeed => ({
-      // OTC11 明确验证两种协议；不能把 Responses seed 再覆盖成 Chat Completions。
+      // OTC11 explicitly verifies two protocols; the Responses seed must not be overwritten by Chat Completions.
       apiFormat: provider.apiFormat ?? "openai-chat-completions",
       apiKey,
       baseURL: upstreamE2EBaseUrl,
@@ -4493,9 +4556,9 @@ function seedE2EBuiltInSubagentModelOverrides(specs: string[] = []) {
     return;
   }
 
-  // Bug 根因：browser.reloadSession() 会再次触发 beforeSession。若这里无条件重写，
-  // 测试刚通过设置页保存的 structured selection 会在冷启动前被初始 fixture 覆盖，
-  // 使“冷恢复”实际验证的仍是 seed，而不是用户持久化结果。初始 HOME 为空时才落盘。
+  // Bug cause: browser.reloadSession() triggers beforeSession again. If this were written unconditionally,
+  // the structured selection the test just saved in the settings page would be overwritten by the initial fixture before the cold start,
+  // so "cold recovery" would verify the seed rather than the user's persisted result. Write to disk only when the initial HOME is empty.
   if (existsSync(E2E_AGENTS_STATE_FILE)) {
     return;
   }
@@ -4550,8 +4613,8 @@ function seedE2ESubagentProfiles(specs: string[] = []) {
       ),
     )
   ) {
-    // 内置文档插件已不再提供子代理（visual-judge 已移除）；插件 subagent 覆盖/清除覆盖场景
-    // 统一使用自己的继承模型 fixture 插件。
+    // The built-in document plugin no longer provides subagents (visual-judge was removed); the plugin subagent
+    // override/clear-override scenarios all use their own inherited-model fixture plugin.
     const pluginDir = resolve(E2E_STORAGE_ROOT, "cli/plugins");
     mkdirSync(pluginDir, { recursive: true });
     writeFileSync(
@@ -4723,13 +4786,13 @@ This child must fail before sending a provider request when the Team scope is un
   }
 
   for (const agentsDir of [E2E_USER_AGENTS_DIR, E2E_CLI_AGENTS_DIR]) {
-    // 修复原因：CLI runtime 从 storageRoot/agents 加载用户 subagent profile，
-    // 而设置页/历史路径曾使用 .zcode/cli/agents。双写只作用于本复现 spec，
-    // 避免路径差异让 case 停在 agent type not found，而不是 provider registry 缺失。
+    // Fix reason: the CLI runtime loads user subagent profiles from storageRoot/agents,
+    // while the settings page and history paths used .zcode/cli/agents. Dual-writing applies only to this reproduction spec,
+    // so path differences do not stall the case at "agent type not found" instead of at a missing provider registry.
     mkdirSync(agentsDir, { recursive: true });
     for (const profile of profileEntries) {
       const profilePath = resolve(agentsDir, `${profile.name}.md`);
-      // 同 agents-state：reloadSession 不能覆盖设置页已经保存的当前 Markdown。
+      // Same as agents-state: reloadSession must not overwrite the current Markdown already saved in the settings page.
       if (!existsSync(profilePath)) {
         writeFileSync(profilePath, profile.content, "utf-8");
       }
@@ -4739,8 +4802,8 @@ This child must fail before sending a provider request when the Team scope is un
 
 async function seedUpstreamE2EModelConfig(specs: string[] = []) {
   if (isOAuthCredentialRecoverySpec(specs) || usesProviderReadinessColdStartFixture(specs)) {
-    // Bugfix: OAuth 凭据恢复及 provider-readiness 冷启动 fixture 必须保持
-    // 无可用本地模型配置，避免默认 上游 回放 provider 绕过登录/执行门禁。
+    // Bugfix: the OAuth credential recovery and provider-readiness cold-start fixtures must keep
+    // no available local model config, so the default upstream replay provider cannot bypass the login/execution gate.
     return;
   }
 
@@ -4752,8 +4815,8 @@ async function seedUpstreamE2EModelConfig(specs: string[] = []) {
     return;
   }
 
-  // 修复原因：固定 e2e 默认回放真实采集 fixture，capture 模式才访问线上
-  // 上游；baseURL 必须在每个 session 重置前跟随当前 HTTP 模式写入配置。
+  // Fix reason: fixed e2e replays the recorded capture fixtures by default; only capture mode hits the online
+  // upstream. The baseURL must follow the current HTTP mode and be written into the config before each session reset.
   const anthropicBaseURL = buildUpstreamE2EAnthropicBaseUrl();
   const modelProviderListFilteringSpec = specs.some((spec) =>
     spec.includes("conversation-session-model-provider-list-filtering.test.ts"),
@@ -4762,20 +4825,20 @@ async function seedUpstreamE2EModelConfig(specs: string[] = []) {
   const settingsSubagentCreateEditPersistenceSpec =
     isSettingsSubagentCreateEditPersistenceSpec(specs);
   const exposeSubagentReasoningMetadata =
-    // 模型配置隔离和 Edit/Fork 继承直接检查请求参数；空映射会吞掉所选档位。
+    // Model config isolation and Edit/Fork inheritance check request parameters directly; an empty mapping would swallow the selected tier.
     specs.some((spec) =>
       /conversation-session-(model-config|model-switch-tool-edit-fork|model-switch-compact|model-switch-auto-compact|goal-session-model|new-session-inherits-model|draft-model-switch-first-send|model-provider-session-isolation|upstream-workspace-smoke|model-switch-edit-fork|model-switch-queue|same-model-provider-identity)\.test\.ts$/.test(
         spec,
       ),
     ) ||
-    // SHR 回归检查 child 的真实 wire 参数；仅给菜单 high/max 而把 map 设为 {}
-    // 会把所选档位从请求中删掉，导致配置更新用例在第一轮就误报参数丢失。
+    // The SHR regression checks the child's real wire parameters; giving only the menu high/max while setting the map to {}
+    // would remove the selected tier from the request, causing the config-update case to falsely report a lost parameter in the first round.
     specs.some((spec) =>
       /conversation-session-subagent-(runtime-refresh|catalog-refresh|profile-fields|context-boundaries|multi-workspace|cross-host)\.test\.ts$/.test(
         spec,
       ),
     ) ||
-    // 思考隔离专项需要核对真实 wire；空 Map 会让参数缺席，无法验证 session 隔离。
+    // The thinking-isolation focused suite checks the real wire; an empty Map would make the parameter absent, so session isolation could not be verified.
     specs.some((spec) =>
       /conversation-session-(thought-level-session-isolation|readstate-model-isolation|v4-goal)\.test\.ts$/.test(
         spec,
@@ -4786,8 +4849,8 @@ async function seedUpstreamE2EModelConfig(specs: string[] = []) {
     specs.some((spec) => spec.includes("plugin-subagent-override-cold.test.ts")) ||
     isSubagentCodingPlanLoginCatalogStaleSpec(specs);
   const subagentRuntimeCatalogReasoningSpec = isSubagentRuntimeCatalogReasoningSpec(specs);
-  // 原因：pending 目录曾统一使用 240/80，导致普通续发插入无关 Compact，
-  // 并在转正移动文件后改变测试语义。只有显式自动压缩场景使用小窗口。
+  // Reason: the pending directory once used 240/80 uniformly, so ordinary follow-up insertions added an unrelated Compact,
+  // and changed test semantics after moving files into the official directory. Only explicit auto-compaction scenarios use a small window.
   const autoCompactSpec = specs.some((spec) =>
     /conversation-session-(compact-auto|compact-auto-actions|goal-run-cases|model-switch-auto-compact|subagent-runtime-refresh)\.test\.ts$/.test(
       spec,
@@ -4795,20 +4858,20 @@ async function seedUpstreamE2EModelConfig(specs: string[] = []) {
   );
   const contextWindow = upstreamE2EContextWindowOverride ?? (autoCompactSpec ? 240 : 128000);
   const maxOutputTokens = upstreamE2EMaxOutputTokensOverride ?? (autoCompactSpec ? 80 : undefined);
-  // 菜单只设置下次发送意图；App 和 Agent 使用相同窗口，不再伪造 1 token 触发旧 guard。
+  // The menu only sets the intent for the next send; the App and Agent use the same window and no longer fake a 1-token trigger of the old guard.
   const appContextWindow = contextWindow;
   const appMaxOutputTokens = maxOutputTokens;
   mkdirSync(E2E_APP_CONFIG_DIR, { recursive: true });
-  // 工具栏用例实际选择 high/max；只声明 disabled 会在进入交互断言前失败。
+  // The toolbar case actually selects high/max; declaring only disabled would fail before the interaction assertions run.
   const composerToolbarSpec = specs.some((spec) =>
     spec.includes("conversation-session-v4-composer-toolbar.test.ts"),
   );
-  // 通用 fixture 自带完整 Option Spec，SSH 目标不依赖本机 E2E Built-in 补全。
-  // Registry 以末项作为最高档；旧夹具将默认值放首项，导致 alternate 的 max 被 high 覆盖。
+  // The generic fixture carries a full Option Spec; SSH targets do not depend on the local E2E Built-in completion.
+  // The Registry uses the last item as the highest tier; the old fixture put the default first, so the alternate's max was overridden by high.
   const reasoning = (): PersonalProviderConfigSeed["models"][number]["reasoningLevel"] => ({
     values: specs.some((spec) => spec.endsWith("conversation-session-v4-goal.test.ts"))
       ? ["high", "low", "max"]
-      : // 默认 env 的准备步骤选择 high；只声明 disabled 会在进入被测流程前失败。
+      : // Default env preparation picks high; declaring only disabled would fail before entering the tested flow.
         e2eProviderPresetName === "env" ||
           e2eProviderPresetName === "stagingmodel" ||
           composerToolbarSpec
@@ -4816,7 +4879,7 @@ async function seedUpstreamE2EModelConfig(specs: string[] = []) {
           ? ["off", "low", "high", "max"]
           : ["high", "max"]
         : ["disabled"],
-    // 只有专项 wire 用例注入思考参数；普通 replay 的响应节奏由 fixture 控制。
+    // Only the dedicated wire cases inject the thinking parameter; ordinary replay response pacing is controlled by the fixture.
     map: exposeSubagentReasoningMetadata
       ? '{"thinking":{"type":"enabled","budget_tokens":1024},"output_config":{"effort":reasoningLevel}}'
       : "{}",
@@ -4827,7 +4890,7 @@ async function seedUpstreamE2EModelConfig(specs: string[] = []) {
   ): PersonalProviderConfigSeed["models"][number] => ({
     id,
     contextWindow: appContextWindow,
-    // 图片布局和 Stop 收尾用例必须检查真实图片 wire 内容，限定这些 fixture 支持图片输入。
+    // Image layout and Stop wrap-up cases must check the real image wire content, so these fixtures are restricted to supporting image input.
     ...(specs.some(
       (spec) =>
         spec.includes("conversation-session-v4-attachment-layout.test.ts") ||
@@ -4880,7 +4943,7 @@ async function seedUpstreamE2EModelConfig(specs: string[] = []) {
           provider({
             id: SUBAGENT_RUNTIME_CATALOG_PROVIDER_ID,
             label: SUBAGENT_RUNTIME_CATALOG_PROVIDER_NAME,
-            // I68 验证四档父子请求隔离；通用 high/max 夹具不能代替其明确的 Option Spec。
+            // I68 verifies four-tier parent/child request isolation; the generic high/max fixture cannot substitute for its explicit Option Spec.
             models: [
               {
                 ...model(SUBAGENT_RUNTIME_CATALOG_MODEL),
@@ -4940,8 +5003,8 @@ async function seedUpstreamE2EModelConfig(specs: string[] = []) {
   await seedPersonalDefaultModelSelection(E2E_APP_PROVIDER_CONFIG_FILE, {
     providerId: e2eProviderPreset.providerId,
     modelId: e2eProviderPreset.model,
-    // 远端 Provisioning 只接受完整模型选择；默认模型缺少思考档位会使 SSH 首连与
-    // OP10 新建会话退回 Registry 推荐。无思考能力的模型也显式选择 disabled。
+    // Remote Provisioning accepts only a complete model selection; a default model missing its thinking tier makes the SSH first connection and
+    // OP10 new sessions fall back to the Registry recommendation. Models without thinking capability also explicitly choose disabled.
     options: { reasoningLevel: readE2EThoughtLevel() || "disabled" },
   });
 }
@@ -5087,6 +5150,16 @@ function resolveMochaTimeout(specs: string[]): number {
           ms: 40 * 60_000,
         },
         {
+          // Both specs wait up to 180 s for the off-peak scheduler to reach the mock gateway and declare a
+          // 240-300 s test budget; this.timeout inside the case cannot lift the 120 s outer timer.
+          matched: specs.some(
+            (spec) =>
+              spec.endsWith("conversation-session-offpeak-subagent-model-inheritance.test.ts") ||
+              spec.endsWith("conversation-session-off-peak-team-plan.test.ts"),
+          ),
+          ms: 5 * 60_000,
+        },
+        {
           matched:
             pluginNoGitGitHubArchiveE2E ||
             workspacePluginRemoteExplicitSyncE2E ||
@@ -5165,11 +5238,11 @@ function resolveMochaTimeout(specs: string[]): number {
 
 export const config: WebdriverIO.Config = {
   runner: "local",
-  // 修复原因：waitUntil 的 timeout 无法中断内部已经发出的 WebDriver HTTP 请求；
-  // 坏 ContextId 在 hook 中会按默认 120 秒和 3 次重试卡数分钟，必须在协议层设硬边界。
+  // Fix reason: waitUntil's timeout cannot interrupt a WebDriver HTTP request already sent internally;
+  // a bad ContextId inside a hook would hang for minutes with the default 120s and 3 retries, so a hard boundary must be set at the protocol layer.
   connectionRetryCount: E2E_WEBDRIVER_REQUEST_LIMITS.retryCount,
-  // executeAsyncScript 的浏览器内 script timeout 与 WDIO 到 Chromedriver 的 HTTP timeout
-  // 是两层独立门限；公网 Archive case 两层都必须覆盖 Agent 的 180 秒下载上限。
+  // The in-browser script timeout of executeAsyncScript and the HTTP timeout from WDIO to Chromedriver
+  // are two independent gates; the public-network Archive case must cover the Agent's 180-second download limit at both layers.
   connectionRetryTimeout: pluginNoGitGitHubArchiveE2E
     ? 300_000
     : E2E_WEBDRIVER_REQUEST_LIMITS.timeoutMs,
@@ -5192,9 +5265,20 @@ export const config: WebdriverIO.Config = {
     USERPROFILE: E2E_HOME_DIR,
     ZCODE_CREDENTIAL_SECRET:
       resolveE2ECredentialSecret(configuredE2ESpecs, process.env.ZCODE_CREDENTIAL_SECRET) ?? "",
-    // PLM-LC-010 使用非 ZCODE_ 前缀验证插件 MCP 的 Claude-compatible env 展开。
-    // 值只供 fixture 做 hash 比对，工具结果和截图都不得回显原值。
+    // PLM-LC-010 uses a non-ZCODE_ prefix to verify Claude-compatible env expansion for plugin MCP.
+    // The value is used only for hash comparison by the fixture; neither tool results nor screenshots may echo the original value.
     E2E_PLUGIN_RUNTIME_SECRET: "e2e-plugin-runtime-secret-fixture-20260718",
+    // session-pr-status spec seam: POSIX-only fake gh at a fixed path. The spec writes the script
+    // itself before the first worktree task triggers gh resolution; other specs only see a candidate
+    // that fails the --version probe and fall through to a real gh lookup. Windows keeps the seam
+    // unset because spawning a shell script is not supported there.
+    ...(process.platform !== "win32"
+      ? { ZCODE_GH_BINARY: resolve(E2E_HOME_DIR, "fake-bin", "gh") }
+      : {}),
+    // ACP detection seam (specs/acp-agent-runtime.md): every spec probes only this run-scoped
+    // directory, so a real opencode/cursor-agent on the machine is never detected or spawned. The
+    // ACP settings spec writes its mock agent here; for other specs the directory stays absent.
+    ZCODE_E2E_ACP_AGENT_PATH: resolve(E2E_HOME_DIR, "acp-agent-bin"),
     VITE_ZCODE_E2E_STORE_BRIDGE: "1",
     ZCODE_AGENT_SERVER_ARGS_JSON: "",
     ZCODE_AGENT_SERVER_COMMAND: "",
@@ -5210,8 +5294,8 @@ export const config: WebdriverIO.Config = {
     ZCODE_E2E_DEFER_APP_DATA_CLEANUP: "1",
     ZCODE_E2E_RUN_ID: E2E_RUN_ID,
     ZCODE_ENV: "test",
-    // 修复原因：普通 E2E 的 ZCODE_ENV=test 会把配置接口路由到测试域；
-    // 请求安全 capture 与独立 live-team 显式覆盖生产控制面，其他用例保持原行为。
+    // Fix reason: ordinary E2E's ZCODE_ENV=test routes the config interface to the test domain;
+    // request-security capture and the independent live-team explicitly override the production control plane; other cases keep their original behavior.
     ...getE2EProviderEndpointEnv(configuredE2ESpecs, e2eProviderPresetName, upstreamE2EHttpMode),
     ...(process.env.ZCODE_TELEMETRY_PARITY_CAPTURE_PATH?.trim()
       ? {
@@ -5238,13 +5322,13 @@ export const config: WebdriverIO.Config = {
     : {}),
   services: [
     [
-      // Bug 根因：旧 Electron service 会吞 ContextId 失败，且 reloadSession 不会重跑
-      // service.before；本地 module 保留官方 launcher，同时补严格 readiness 与 onReload。
+      // Bug cause: the old Electron service swallowed ContextId failures, and reloadSession does not rerun
+      // service.before; the local module keeps the official launcher while adding strict readiness and onReload.
       E2E_ELECTRON_SERVICE_MODULE_PATH,
       {
-        // Bugfix: rootDir 只用于让 wdio-electron-service 读取 desktop package.json；
-        // Electron 可执行文件在 pnpm hoisted / isolated 布局下位置不同，不能再让
-        // appEntryPoint 模式按 rootDir 硬拼 node_modules/.bin/electron。
+        // Bugfix: rootDir is used only to let wdio-electron-service read the desktop package.json;
+        // the Electron executable lives in different places under pnpm hoisted/isolated layouts, so appEntryPoint mode must not
+        // hard-join node_modules/.bin/electron from rootDir.
         rootDir: DESKTOP_DIR,
       },
     ],
@@ -5257,12 +5341,12 @@ export const config: WebdriverIO.Config = {
         appArgs: [
           ...(E2E_PACKAGED_APP_BINARY_PATH ? [] : [`--app=${E2E_APP_ENTRY_POINT}`]),
           "--no-sandbox",
-          // 语音输入 E2E（docs/chat/composer-voice-input.md）：用 Chromium 假麦克风设备，
-          // 不访问真实设备，也不弹出系统授权；其他用例不调用 getUserMedia，不受影响。
+          // Voice input E2E (docs/chat/composer-voice-input.md): use Chromium's fake microphone device,
+          // without touching a real device or showing a system prompt; other cases never call getUserMedia and are unaffected.
           "--use-fake-device-for-media-stream",
           "--use-fake-ui-for-media-stream",
-          // 修复原因：环境变量不会出现在进程命令行；同时传 runId 与 HOME identity，
-          // 让跨平台清理优先命中当前 run，并为 Windows shard 保留路径级兜底。
+          // Fix reason: environment variables do not appear in the process command line; so pass both runId and HOME identity,
+          // letting cross-platform cleanup prefer hits for the current run and keep a path-level fallback for Windows shards.
           buildE2ERunIdArg(E2E_RUN_ID),
           createWindowsE2EHomeMarkerArg(E2E_HOME_DIR),
           // 修复原因：Windows CI runner 以 LocalSystem 服务运行在无鼠标设备的 session 0，
@@ -5275,17 +5359,17 @@ export const config: WebdriverIO.Config = {
         appBinaryPath: ELECTRON_APP_BINARY_PATH,
       },
       "goog:chromeOptions": {
-        // 修复原因：Electron 的 `--app=<main>` 会永久保留一个
-        // chrome-error://chromewebdata/ app target。把 app 暴露给 ChromeDriver 后，
-        // 长批次 session 启停期间 current handle 可能重新落到错误壳；这里只允许
-        // BrowserWindow 对应的 page target，让 session 未就绪时失败而不是绑错窗口。
+        // Fix reason: Electron's `--app=<main>` permanently keeps one
+        // chrome-error://chromewebdata/ app target. Once the app is exposed to ChromeDriver, the current handle can drift back to the wrong shell during
+        // session start/stop in long batches; here only
+        // the BrowserWindow's page target is allowed, so an unready session fails instead of binding the wrong window.
         windowTypes: ["page"],
         args: [...(containerE2E ? containerChromeArgs : [])],
       },
       ...(containerE2E
         ? {
             "wdio:chromedriverOptions": {
-              // 修复原因：固定容器 cache，避免每轮从 /tmp 重新下载 Chromedriver。
+              // Fix reason: pin the container cache so each round does not re-download Chromedriver from /tmp.
               cacheDir: E2E_BROWSER_DRIVER_CACHE_DIR,
             },
           }
@@ -5293,8 +5377,8 @@ export const config: WebdriverIO.Config = {
     },
   ],
   specs: configuredE2ESpecs,
-  // 修复原因：上游 provider e2e 需要真实上游 key，默认全量 e2e 不应启动一个“跳过但仍占用浏览器”的 worker。
-  // 否则它会和 smoke 共用并重置 .e2e-home，表现为临时测试窗口白屏或一直等不到默认工作区。
+  // Fix reason: the upstream provider e2e needs a real upstream key; the default full e2e should not start a worker that is "skipped but still occupies the browser".
+  // Otherwise it would share and reset .e2e-home with smoke, showing up as a blank temporary test window or waiting forever for the default workspace.
   exclude: [
     ...(upstreamProviderSpecRequested ? [] : [UPSTREAM_PROVIDER_SPEC]),
     ...(manualReviewE2E ? [] : [MANUAL_REVIEW_SPEC_GLOB]),
@@ -5302,14 +5386,14 @@ export const config: WebdriverIO.Config = {
       env: process.env,
       targeted: isExplicitE2ESpecSelection(requestedE2ESpecs),
     }),
-    // Bugfix: MR 自动门禁可以临时 quarantine 已知不稳定正式 spec，但本地默认
-    // `test:e2e` 不受影响，避免把 flaky case 从开发者回归入口永久隐藏。
+    // Bugfix: the MR auto gate may temporarily quarantine known-flaky formal specs, but the local default
+    // `test:e2e` is unaffected, to avoid permanently hiding flaky cases from the developer regression entry.
     ...requestedE2EExcludeSpecs,
   ],
   mochaOpts: {
-    // Bug 根因：WDIO config beforeSuite 通过 executeHooksWithArgs 执行，普通异常会被
-    // 记录后 resolve，坏 session 仍会进入产品 case。Mocha 原生 root hook 才会把
-    // preflight rejection 计为 hook failure，并在 test body 前停止。
+    // Bug cause: WDIO config beforeSuite runs through executeHooksWithArgs, so ordinary exceptions are
+    // logged and then resolved, and a bad session would still enter product cases. Only a native Mocha root hook counts a
+    // preflight rejection as a hook failure and stops before the test body.
     rootHooks: createE2ERendererBridgeRootHooks(
       async () => {
         await measureE2ELifecyclePhase(
@@ -5324,21 +5408,21 @@ export const config: WebdriverIO.Config = {
       () => currentE2EBeforeSessionError,
     ),
     ui: "bdd",
-    // 远程队列的无目标任务可定向验证本地对照（如 MP-UI-05）。默认桌面回归不筛选。
+    // The untargeted tasks of the remote queue can verify the local counterpart in a targeted way (such as MP-UI-05). The default desktop regression does not filter.
     ...(process.env.ZCODE_E2E_MOCHA_GREP?.trim()
       ? { grep: process.env.ZCODE_E2E_MOCHA_GREP.trim() }
       : {}),
-    // 修复原因：真实模型配置 + 首次会话预热可能超过 30s，保留更宽的单 case 上限，避免还没收到上游响应就被 Mocha 截断。
-    // 真实 GitHub Archive smoke 会下载 Claude 官方市场和目标插件；E2E 抓包代理还会
-    // 记录完整二进制响应，不能沿用只覆盖本地 fixture 的 120 秒上限。
-    // WPL-011 会经过 SSH asset、marketplace 镜像、远端安装与 runtime refresh；
-    // 固定 120 秒会在 UI 有机会报告具体同步结果前先截断 case。
-    // Bug 根因：Mocha adapter 会在进入 test body 前按 config timeout 包裹用例，
-    // 因此用例内的 this.timeout 无法为人工保留阶段追加预算。显式 hold 只扩展
-    // manual-review 运行，不改变普通 E2E 的 120 秒上限。
-    // 修复原因：旧写法是嵌套三元，按出现顺序取第一个命中；同一分片同时包含多个长预算 spec 时，
-    // 排在前面的较小预算会截断后面的较长用例（例如 240s 截断 background-bash 的 360s）。
-    // 改为对所有命中的预算取最大值，新增分支与顺序无关。
+    // Fix reason: real model config plus first-session warmup can exceed 30s, so keep a wider per-case cap to avoid Mocha truncating before the upstream response arrives.
+    // The real GitHub Archive smoke downloads the Claude official marketplace and the target plugin; the E2E capture proxy also
+    // records full binary responses, so it cannot reuse the 120-second cap that only covers local fixtures.
+    // WPL-011 goes through SSH assets, the marketplace mirror, remote install and runtime refresh;
+    // a fixed 120 seconds would truncate the case before the UI can report the specific sync result.
+    // Bug root cause: the Mocha adapter wraps each case with the config timeout before entering the test body,
+    // so this.timeout inside a case cannot add budget for manual phases. The explicit hold only extends
+    // manual-review runs and does not change the ordinary E2E 120-second cap.
+    // Fix reason: the old nested ternary took the first matching branch in source order; when one shard held several long-budget specs,
+    // an earlier, smaller budget truncated a later, longer case (for example a 240s budget cutting off background-bash's 360s).
+    // Now the largest matching budget wins, so new branches do not depend on order.
     timeout: resolveMochaTimeout(configuredE2ESpecs),
   },
   async onPrepare() {
@@ -5347,18 +5431,18 @@ export const config: WebdriverIO.Config = {
       await measureE2ELifecyclePhase("prepare", { specs: configuredE2ESpecs }, async () => {
         await cleanupE2EElectronProcesses("onPrepare");
         await cleanupE2EDirectory("onPrepare", E2E_CHROMIUM_USER_DATA_ROOT_DIR, true);
-        // Bug 根因：beforeSession 发生在 WDIO worker 内，而 Electron/ChromeDriver
-        // 启动链继承的是 launcher 派生 worker 时的环境。reset mock 若到 worker 才启动，
-        // Main -> Host 会继续请求真实 ZCode 域名；因此与 upgrade mock 一样在派发 worker
-        // 前启动，并通过环境把同一个动态端口传给 Electron 和测试控制端。
+        // Bug cause: beforeSession runs inside the WDIO worker, while the Electron/ChromeDriver startup chain inherits
+        // the environment from the launcher that spawned the worker. If the reset mock only starts inside the worker,
+        // Main -> Host would keep requesting the real ZCode domain; so, like the upgrade mock, start it before dispatching the worker,
+        // and pass the same dynamic port to Electron and the test control side via the environment.
         await startCodingPlanTeamMockIfNeeded(configuredE2ESpecs);
         if (codingPlanTeamMockBaseUrl) {
-          // WDIO 配置显式提供 runnerEnv 后不会再透传 launcher 的 process.env；必须把
-          // onPrepare 分配的动态端口写回 runnerEnv，worker/ChromeDriver/Electron 才会
-          // 继承同一个 mock，而不是在 beforeSession 另起一份只有测试代码能访问的服务。
+          // WDIO config that explicitly provides runnerEnv no longer passes through the launcher's process.env; the
+          // dynamic port allocated in onPrepare must be written back into runnerEnv so the worker, ChromeDriver and Electron
+          // inherit the same mock, rather than starting a separate service in beforeSession that only test code can reach.
           if (!config.runnerEnv) {
-            // Fail fast：runnerEnv 被移除时 Object.assign 到临时对象会静默丢弃端口，
-            // 表现为 worker 内 mock 失联，比这里直接失败难排查得多。
+            // Fail fast: if runnerEnv is removed, Object.assign into a temporary object silently drops the port,
+            // which shows up as the worker's mock going missing, much harder to debug than failing here directly.
             throw new Error(
               "wdio config 缺少 runnerEnv，coding plan reset mock 端口无法透传给 worker",
             );
@@ -5370,15 +5454,15 @@ export const config: WebdriverIO.Config = {
               : {}),
           });
         }
-        // Bugfix: Coding Plan webview origin 是 Vite 编译期常量；mock 必须先于
-        // build 启动并注入 env，否则 renderer 会 baked 线上官网 origin。
+        // Bugfix: the Coding Plan webview origin is a Vite compile-time constant; the mock must start before
+        // build and inject env, otherwise the renderer would bake in the online official-site origin.
         await startCodingPlanUpgradeE2EMock(configuredE2ESpecs, {
           prepareForBuild: true,
         });
         const codingPlanUpgradeMockBaseUrl =
           process.env[CODING_PLAN_UPGRADE_MOCK_BASE_URL_ENV]?.trim();
         if (codingPlanUpgradeMockBaseUrl) {
-          // 正式 Rewards 用例使用自托管网页，不依赖开发者的 localhost:3000 服务。
+          // The formal Rewards cases use a self-hosted web page and do not depend on a developer's localhost:3000 service.
           if (configuredE2ESpecs.some((spec) => spec.includes("marketing-touch-rewards"))) {
             process.env.VITE_REWARDS_WEBVIEW_ORIGIN = codingPlanUpgradeMockBaseUrl;
           }
@@ -5396,12 +5480,12 @@ export const config: WebdriverIO.Config = {
             prepareDesktopAppBuild();
             if (!E2E_PACKAGED_APP_BINARY_PATH) await stageDesktopE2EAppOutput();
           });
-        // 子步骤计时写入 lifecycle-events.ndjson 与 summary.md，用来定位准备阶段的耗时来源。
+        // Sub-step timings are written to lifecycle-events.ndjson and summary.md, to locate where preparation time goes.
         await measureE2ELifecyclePhase(
           "prepare:desktop-build",
           { specs: configuredE2ESpecs },
           async () => {
-            // 旧覆盖报告只有路径，不能证明源码版本；复用构建不得追认当前工作树。
+            // The old coverage report only has paths and cannot prove the source version; a reused build must not certify the current working tree.
             if (process.env.ZCODE_E2E_SOURCE_EVIDENCE === "1") {
               await withE2ESourceEvidence({
                 freshBuild:
@@ -5414,7 +5498,7 @@ export const config: WebdriverIO.Config = {
             } else await buildAndStage();
           },
         );
-        // agent 必须先于 remote release 构建：remote release 的各 target 复用本轮这一个 bundle。
+        // The agent must be built before the remote release: each target of the remote release reuses this run's single bundle.
         const agentBundleBuiltThisRun = await measureE2ELifecyclePhase(
           "prepare:agent-build",
           { specs: configuredE2ESpecs },
@@ -5450,8 +5534,8 @@ export const config: WebdriverIO.Config = {
         }
       });
     } catch (error) {
-      // 修复原因：WDIO 会把 onPrepare 异常记录成 hook error 后继续派发 worker，
-      // 构建失败时会演变成几十个 DevToolsActivePort/bridge timeout 噪音，掩盖真正原因。
+      // Fix reason: WDIO records onPrepare exceptions as hook errors and keeps dispatching workers;
+      // a build failure turns into dozens of DevToolsActivePort/bridge timeout errors that mask the real cause.
       console.error("[e2e] fatal onPrepare failure", error);
       process.exit(1);
     }
@@ -5464,8 +5548,8 @@ export const config: WebdriverIO.Config = {
     });
   },
   async beforeSession(_config, capabilities, specs, cid) {
-    // glob 在 launcher 中不能命中文件预算；必须在 Mocha 初始化前按 worker 实际文件补齐。
-    // 保留显式更大或关闭计时器的配置，不能在用例内才修正已经启动的外层计时器。
+    // A glob cannot match the per-file budgets in the launcher; they must be filled in from the worker's actual files before Mocha initializes.
+    // Keep an explicitly larger setting or a disabled timer; the outer timer that already started cannot be corrected inside a case.
     _config.mochaOpts = {
       ..._config.mochaOpts,
       timeout:
@@ -5474,17 +5558,17 @@ export const config: WebdriverIO.Config = {
           : Math.max(_config.mochaOpts?.timeout ?? 0, resolveMochaTimeout(specs)),
     };
     console.log(`[e2e] worker ${cid} Mocha timeout: ${_config.mochaOpts.timeout}ms`);
-    // 同理：公网 Archive case 的 WebDriver HTTP 上限（见 connectionRetryTimeout）按 worker 实际文件放宽，
-    // glob 全量运行时不能对全部 spec 放宽这个硬边界。
+    // Likewise: the WebDriver HTTP cap of the public-network Archive case (see connectionRetryTimeout) is relaxed per the worker's actual files;
+    // in a full glob run this hard boundary must not be relaxed for every spec.
     if (specs.some((spec) => spec.includes(PLUGIN_NO_GIT_GITHUB_ARCHIVE_SPEC))) {
       _config.connectionRetryTimeout = Math.max(_config.connectionRetryTimeout ?? 0, 300_000);
     }
-    // Bugfix: 现有 e2e 会读写 ~/.zcode/v2；如果多个 spec 复用真实 HOME，
-    // 上一个 spec 的凭据、最近项目和 localStorage 会串到下一个 spec，
-    // 既污染开发者本机数据，也让“首次启动”类断言变得随机。
-    // 这里为 e2e 单独准备隔离 HOME，并在每个 session 启动前重置，保证每个 spec 都从干净环境开始。
-    // onPrepare 设置的 process.env 不会可靠传进 WDIO worker；Electron 启动前在
-    // worker 再清除自定义 Agent 覆盖，确保数据库准备仍走 bundled resolver。
+    // Bugfix: existing e2e reads and writes ~/.zcode/v2; if multiple specs reuse the real HOME,
+    // credentials, recent projects and localStorage from the previous spec leak into the next one,
+    // polluting the developer's local data and making "first launch" assertions random.
+    // Here an isolated HOME is prepared separately for e2e and reset before each session starts, so every spec starts from a clean environment.
+    // process.env set in onPrepare is not reliably passed into WDIO workers; in the worker, before Electron starts,
+    // clear the custom Agent override so database preparation still goes through the bundled resolver.
     currentE2EWorkerSessionSpecs = specs;
     applyUpstreamE2EHttpModeForWorker(specs);
     applyAskUserQuestionClockScaleForWorker(specs);
@@ -5500,9 +5584,9 @@ export const config: WebdriverIO.Config = {
       "goog:chromeOptions"?: { args?: string[] };
     };
     const chromeOptions = chromeCapabilities["goog:chromeOptions"] ?? {};
-    // 修复原因：所有 worker 复用并反复删除同一个 profile 时，长批次中 Chromium
-    // 会留下失效文档，CDP target 仍显示 file://，运行时却漂到 chrome-error://。
-    // 在 session 创建前按 cid 注入独立 profile，确保 worker 生命周期互不污染。
+    // Fix reason: when all workers reuse and repeatedly delete the same profile, Chromium in long batches
+    // leaves stale documents, the CDP target still shows file://, but at runtime it drifts to chrome-error://.
+    // Inject an independent profile per cid before session creation, so worker lifecycles do not pollute each other.
     chromeOptions.args = replaceChromeUserDataDirArg(
       chromeOptions.args ?? [],
       currentE2EChromiumUserDataDir,
@@ -5537,8 +5621,8 @@ export const config: WebdriverIO.Config = {
           ),
         ))
     ) {
-      // ChromeDriver 会清空 NODE_OPTIONS；测试启动文件在正式 Main 导入前设置代理预加载。
-      // 文件放在原 Main 旁边，保留 app 路径；正式 Host/CLI resolver 与存储准备均不替换。
+      // ChromeDriver clears NODE_OPTIONS; the test startup file sets the proxy preload before the formal Main imports.
+      // The file sits next to the original Main, preserving the app path; the formal Host/CLI resolver and storage preparation are not replaced.
       const entry = resolve(E2E_APP_OUTPUT_DIR, "main/subagent-e2e.mjs");
       const proxy = resolve(
         REPO_ROOT,
@@ -5568,19 +5652,19 @@ export const config: WebdriverIO.Config = {
     chromeCapabilities["goog:chromeOptions"] = chromeOptions;
     try {
       await measureE2ELifecyclePhase("before-session", { cid, specs }, async () => {
-        // 修复原因：worker 在 WebDriver session 创建前失败时不会可靠进入 afterSession；
-        // 下一个 worker 必须先按本轮 run id 清理残留 Electron/host，不能让旧 target
-        // 继续污染新的 launcher session。
+        // Fix reason: when a worker fails before the WebDriver session is created, it does not reliably reach afterSession;
+        // the next worker must first clean up leftover Electron/host by this run's id, so old targets
+        // do not pollute the new launcher session.
         await cleanupE2EElectronProcesses("beforeSession-start", {
           requireExit: true,
         });
-        // 原因：onPrepare 与 Electron launcher 不在同一进程，动态端口只能在
-        // worker 的 beforeSession 中注入，才会被 Main -> Host 环境链继承。
+        // Reason: onPrepare and the Electron launcher are not in the same process, so the dynamic port can only be injected
+        // in the worker's beforeSession to be inherited through the Main -> Host environment chain.
         await startModelContextBudgetConfigE2EMock(specs);
-        // 动态工作流灰度同样只能在 worker 的 beforeSession 注入动态端口，Main -> Host 的
-        // 环境链才会继承到 case-local 的 /client/configs 网关。
+        // Dynamic workflow gray release likewise can only inject the dynamic port in the worker's beforeSession; so the Main -> Host
+        // environment chain inherits the case-local /client/configs gateway.
         await startDynamicWorkflowConfigE2EMock(specs);
-        // 此 SSH 用例验证会话归属；在 Electron 启动前设置开启前置，避免把本机 mock 的 loopback 交给远端。
+        // This SSH case verifies session ownership; enable the mode before Electron starts so the local mock loopback is not handed to the remote.
         if (specs.some((spec) => spec.endsWith("conversation-session-r3-subagent.test.ts"))) {
           process.env.ZCODE_DYNAMIC_WORKFLOW_MODE = "alwaysOn";
         }
@@ -5677,7 +5761,7 @@ export const config: WebdriverIO.Config = {
           process.env.ZCODE_PREINSTALLED_TOOLS_CDN_BASE_URL = preinstalledToolsFixture.cdnBaseUrl;
         }
         if (process.platform === "darwin" && specs.some(isNativeKeychainCredentialSpec)) {
-          // Main 首次访问发生在界面就绪前；原生专项必须先准备隔离 HOME 的系统库入口。
+          // Main first touches the keychain before the UI is ready, so the native suite must first prepare the system-library entry for the isolated HOME.
           await mkdir(resolve(E2E_HOME_DIR, "Library"), { recursive: true });
           await symlink(
             resolve(userInfo().homedir, "Library/Keychains"),
@@ -5685,8 +5769,8 @@ export const config: WebdriverIO.Config = {
             "dir",
           );
         }
-        // Client Scenes 是布局 case 的远端目录依赖；必须在 resetHome 完成、Electron
-        // 启动前覆盖 endpoint，确保 Main → Host 首次 import 时拿到 case-local fixture。
+        // Client Scenes is a remote directory dependency of the layout cases; it must override the endpoint after resetHome completes and before Electron
+        // starts, so Main → Host gets the case-local fixture on its first import.
         await startClientScenesE2EMockIfNeeded(specs);
         await stopTtftOtlpFixture?.();
         stopTtftOtlpFixture = await prepareTtftOtlpFixture(specs);
@@ -5710,21 +5794,26 @@ export const config: WebdriverIO.Config = {
           settingsFile: E2E_APP_SETTINGS_FILE,
           workspacePath: resolve(E2E_HOME_DIR, "ZCodeProject"),
         });
+        await stopOfficialAuthPluginsFixture?.();
+        stopOfficialAuthPluginsFixture = await prepareOfficialAuthPluginsFixture({
+          specs,
+          credentialsFile: E2E_APP_CREDENTIALS_FILE,
+        });
         stopMcpFailureGuidanceFixture = await prepareMcpFailureGuidanceFixture({
           specs,
           credentialsFile: E2E_APP_CREDENTIALS_FILE,
           settingsFile: E2E_APP_SETTINGS_FILE,
           workspacePath: resolve(E2E_HOME_DIR, "ZCodeProject"),
         });
-        // resetHome 之后、Electron 启动之前安装，Main -> Host -> Agent 才会同时继承
-        // case-owned PATH；其他 spec 由 helper 保持 no-op。
+        // Install after resetHome and before Electron starts, so Main -> Host -> Agent all inherit
+        // the case-owned PATH; other specs are kept as a no-op by the helper.
         await installBashPrefixPermissionPnpmShim({
           environment: process.env,
           homeDir: E2E_HOME_DIR,
           specs,
         });
-        // 根因：WDIO 先探测再释放端口，随后 ChromeDriver 绑定时曾被占用；驱动自己分配并持有端口。
-        // 每个 worker 独占一份，Electron 冷重启继续连接这份驱动，不增加启动重试。
+        // Root cause: WDIO probes and then releases the port, and ChromeDriver binding later hit it while occupied; the driver allocates and holds the port itself.
+        // Each worker owns one; a cold restart of Electron keeps connecting to this driver without adding startup retries.
         try {
           e2eChromedriverServer ??= await startE2EChromedriverServer({
             executablePath: resolveE2EChromedriverExecutable({
@@ -5759,7 +5848,7 @@ export const config: WebdriverIO.Config = {
             Object.assign(chromeOptions, { debuggerAddress: app.debuggerAddress });
           }
         } catch (error) {
-          // WDIO 会吞 beforeSession 异常后继续启动；这里直接结束 worker，禁止回退到第二份驱动。
+          // WDIO swallows beforeSession exceptions and continues starting; here the worker is ended directly, forbidding fallback to a second driver.
           console.error("[e2e] ChromeDriver or owned App startup failed", error);
           await disposeOwnedElectron();
           await cleanupE2EElectronProcesses("direct-app-startup-failed", { requireExit: true });
@@ -5768,23 +5857,23 @@ export const config: WebdriverIO.Config = {
         }
       });
     } catch (error) {
-      // Bug 根因：WDIO executeHooksWithArgs 会吞掉 beforeSession rejection；保存原始
-      // 失败并交给 Mocha root hook 抛出，确保产品 test body 不在残缺环境里继续跑。
+      // Bug cause: WDIO executeHooksWithArgs swallows the beforeSession rejection; the original
+      // failure is saved and handed to the Mocha root hook to throw, ensuring the product test body does not run in a broken environment.
       await disposeOwnedElectron();
       currentE2EBeforeSessionError =
         error ?? new Error("beforeSession setup rejected without an error value");
     }
   },
   async before(_capabilities, specs) {
-    // Bug 根因：WDIO 将项目与 wdio-electron-service 的 before hooks 放进 Promise.all；
-    // 这里发 renderer/CDP 命令会与 service 的 ContextId、Puppeteer 和窗口初始化竞态。
-    // before 只保存 worker 归属，browser 命令统一延后到 Mocha root hook 时序屏障。
+    // Bug cause: WDIO puts the project's and wdio-electron-service's before hooks in Promise.all;
+    // sending renderer/CDP commands here would race with the service's ContextId, Puppeteer and window initialization.
+    // before only records worker ownership; browser commands are deferred to the Mocha root hook timing barrier.
     currentE2EWorkerSpecs = specs;
   },
   async beforeTest(test) {
     resetDraftRegenerationResend();
-    // 修复原因：当前 Electron runner 的 before hook 阶段 `browser.electron`
-    // 还没注入；等到 beforeTest 再启动采样，才能持续调用 electron.execute。
+    // Fix reason: in the current Electron runner's before hook phase, `browser.electron` is not yet injected;
+    // only when sampling starts at beforeTest can electron.execute be called continuously.
     await e2eReporter.startUICoverage(browser);
     await e2eReporter.startProcessSampling(browser, currentE2EWorkerSpecs);
     e2eFailureArtifacts ??= new E2EFailureArtifactCollector({
@@ -5794,7 +5883,7 @@ export const config: WebdriverIO.Config = {
     try {
       await e2eFailureArtifacts.start(test);
     } catch (error) {
-      // 修复原因：诊断产物的初始化失败不能让 beforeTest 变成新的 E2E 失败根因。
+      // Fix reason: failures initializing diagnostic artifacts must not make beforeTest become a new E2E failure root cause.
       console.warn("[e2e] failure artifact collection could not start", error);
     }
   },
@@ -5803,8 +5892,8 @@ export const config: WebdriverIO.Config = {
       return;
     }
     try {
-      // 修复原因：renderer 刷新会重建 globalThis.__coverage__；必须在页面销毁前
-      // 合并本轮 counter，否则刷新前已走过的交互会从 suite 覆盖率中消失。
+      // Fix reason: a renderer refresh rebuilds globalThis.__coverage__; the counters must be merged before the page is destroyed,
+      // otherwise interactions already walked before the refresh vanish from the suite coverage.
       await e2eReporter.snapshotUICoverage();
     } catch (error) {
       console.warn("[e2e-coverage] renderer pre-refresh snapshot failed", error);
@@ -5816,8 +5905,8 @@ export const config: WebdriverIO.Config = {
         await e2eReporter.stopProcessSampling(browser, specs);
         await e2eReporter.stopUICoverage();
       } finally {
-        // 先让 ChromeDriver 正常关闭 renderer；同进程的 closed 监听再触发
-        // app.quit，afterSession 最后验证整个进程树已经退出。
+        // First let ChromeDriver close the renderer normally; the closed listener in the same process then triggers
+        // app.quit, and afterSession finally verifies the whole process tree has exited.
         await armCurrentElectronAppQuit("after");
         currentE2EWorkerSpecs = [];
       }
@@ -5843,8 +5932,8 @@ export const config: WebdriverIO.Config = {
           if (currentE2EChromiumUserDataDir) {
             await cleanupE2EDirectory("afterSession", currentE2EChromiumUserDataDir, true);
           }
-          // Electron/Host/CLI 都已退出，V8 JSON 此时完整封口；趁下一 worker 启动前
-          // 就地归一化，避免全量 manual-review 把重复 source map 累积到磁盘上限。
+          // Electron/Host/CLI have all exited, so the V8 JSON is now fully sealed; normalize it in place before the next worker starts
+          // to avoid full manual-review accumulating duplicate source maps until the disk limit.
           e2eReporter.compactNodeCoverage();
         } finally {
           await e2eChromedriverServer?.stop();
@@ -5857,14 +5946,16 @@ export const config: WebdriverIO.Config = {
           stopOAuthCompletionRaceFixture = null;
           await stopTtftOtlpFixture?.();
           stopTtftOtlpFixture = null;
-          await stopWebRemoteControlAuthGateFixture?.();
-          stopWebRemoteControlAuthGateFixture = null;
           await stopAccessToken401Fixture?.();
           stopAccessToken401Fixture = null;
           await stopVoiceInputFixture?.();
           stopVoiceInputFixture = null;
+          await stopWebRemoteControlAuthGateFixture?.();
+          stopWebRemoteControlAuthGateFixture = null;
           await stopOfficialMcpAuthRoutingFixture?.();
           stopOfficialMcpAuthRoutingFixture = null;
+          await stopOfficialAuthPluginsFixture?.();
+          stopOfficialAuthPluginsFixture = null;
           await stopMcpFailureGuidanceFixture?.();
           stopMcpFailureGuidanceFixture = null;
           currentE2EBeforeSessionError = null;
@@ -5899,8 +5990,8 @@ export const config: WebdriverIO.Config = {
     let failureArtifacts;
     const collectionErrors: string[] = [];
     try {
-      // Mocha suite after 里的 clearAppData 会先退出 Electron；afterTest 是读取
-      // renderer coverage 的最后稳定时机，WDIO after 只保留失败兜底。
+      // The clearAppData in the Mocha suite's after exits Electron first; afterTest is the last stable moment to read renderer coverage;
+      // WDIO after keeps only the failure fallback.
       await e2eReporter.stopUICoverage();
     } catch (error) {
       console.warn("[e2e-coverage] renderer snapshot failed", error);
@@ -5927,7 +6018,7 @@ export const config: WebdriverIO.Config = {
         "E2E failure artifact collection",
       );
     } catch (error) {
-      // 修复原因：失败证据采集属于诊断补充，采集器自身异常不能掩盖原始 E2E 失败。
+      // Fix reason: failure evidence collection is supplementary diagnostics; a collector's own exception must not mask the original E2E failure.
       console.warn("[e2e] failure artifact collection failed", error);
       collectionErrors.push(
         `failure artifacts: ${error instanceof Error ? error.message : String(error)}`,
@@ -5950,24 +6041,26 @@ export const config: WebdriverIO.Config = {
           await stopClientScenesE2EMock();
           await stopOAuthCompletionRaceFixture?.();
           stopOAuthCompletionRaceFixture = null;
-          await stopWebRemoteControlAuthGateFixture?.();
-          stopWebRemoteControlAuthGateFixture = null;
           await stopAccessToken401Fixture?.();
           stopAccessToken401Fixture = null;
           await stopVoiceInputFixture?.();
           stopVoiceInputFixture = null;
+          await stopWebRemoteControlAuthGateFixture?.();
+          stopWebRemoteControlAuthGateFixture = null;
           await stopOfficialMcpAuthRoutingFixture?.();
           stopOfficialMcpAuthRoutingFixture = null;
+          await stopOfficialAuthPluginsFixture?.();
+          stopOfficialAuthPluginsFixture = null;
           await stopMcpFailureGuidanceFixture?.();
           stopMcpFailureGuidanceFixture = null;
           await stopPluginCdnZipFixture();
         } finally {
           await cleanupE2EElectronProcesses("onComplete");
-          // 修复原因：逐 worker 删除同一 app data 会重复支付 SQLite 锁重试；下一
-          // beforeSession 已负责重置，最后一个 worker 的 HOME 在全部进程退出后统一删除。
-          // 失败保留诊断现场：批次 runner（run.mjs）注入 ZCODE_E2E_KEEP_HOME_ON_FAIL=1 时，
-          // 失败 run 保留 HOME（setting.json/credentials/db 是失败定性的关键证据，
-          // r3-rerun §49 曾因 home 被删只能从 run.log 反推 settings）。PASS 行为不变。
+          // Fix reason: deleting the same app data worker by worker repeatedly pays SQLite lock retries; the next
+          // beforeSession already handles the reset, and the last worker's HOME is deleted uniformly after all processes exit.
+          // Failure keeps the diagnostic scene: when the batch runner (run.mjs) injects ZCODE_E2E_KEEP_HOME_ON_FAIL=1,
+          // a failed run keeps HOME (setting.json/credentials/db are key evidence for failure diagnosis;
+          // r3-rerun §49 once had to infer settings from run.log because the home was deleted). PASS behavior is unchanged.
           if (exitCode !== 0 && process.env.ZCODE_E2E_KEEP_HOME_ON_FAIL === "1") {
             console.warn(`[e2e] keeping failure home for diagnosis: ${E2E_HOME_DIR}`);
           } else {

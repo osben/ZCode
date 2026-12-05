@@ -1,6 +1,7 @@
-// L2：v4 原生命令执行器（sendText / stop）——验证自旧 server-operations 搬运的
-// 决策语义在原生层保真：steer 分流、draft 提升、ready 边界、goal-pause barrier。
-// 08-phasing M4 完成定义的 L2 层（命令 → core 调用 → 状态推进，不经旧协议代码）。
+// L2: the v4 native command executor (sendText / stop) — verifies the decision semantics
+// carried over from the old server-operations stay faithful at the native layer: steer
+// routing, draft promotion, ready boundaries, goal-pause barrier.
+// The L2 layer of 08-phasing M4's definition of done (command → core call → state advance, no legacy protocol code).
 import { SessionEventType, type SessionEvent } from "@zcode/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { V4InteractionRegistry } from "../src/zcode-protocol-v4/interaction-registry.js";
@@ -120,7 +121,7 @@ it("完全访问仅在实际授权后向发起端返回可保存的权限凭据"
 });
 
 async function settle() {
-  // 后台 turn 是 void 起跑的微任务链，flush 两轮保证 finally 执行完。
+  // A background turn is a void-started microtask chain; flush two rounds to guarantee finally completes.
   await new Promise((r) => setTimeout(r, 0));
   await new Promise((r) => setTimeout(r, 0));
 }
@@ -430,7 +431,7 @@ describe("v4 原生 sendText", () => {
         }),
       }),
     );
-    // Core completion 后再执行 legacy cleanup；Bootstrap controller 从不参与 busy 判定。
+    // Legacy cleanup runs after Core completion; the Bootstrap controller never participates in busy decisions.
     expect(record.activeAbortController).toBeUndefined();
     expect(host.legacyMutations).toEqual(["prompt_completed"]);
   });
@@ -507,12 +508,12 @@ describe("v4 原生 sendText", () => {
         requireQueue: true,
         intent: expect.objectContaining({
           highspeed: expect.objectContaining({ cardId: "card-1" }),
-          // 队列只持久化普通模型；临时 Selection 与凭据必须成包驻留内存。
+          // The queue persists only the ordinary model; the temporary Selection and credentials must stay resident in memory as one bundle.
           modelSelection: ORDINARY_MODEL_SELECTION,
         }),
       }),
     );
-    // 凭据不进队列事件，只按 (sessionId, sourceCommandId) 暂存在 CLI 进程内。
+    // Credentials do not enter queue events; they are staged in the CLI process keyed by (sessionId, sourceCommandId) only.
     expect(retainQueuedTurnExecution).toHaveBeenCalledWith("s1", "cmd-1", {
       modelSelection: {
         providerId: "account:bigmodel-highspeed-card",
@@ -907,9 +908,11 @@ describe("v4 原生 sendText", () => {
       }),
     );
     expect(app.sendInput.mock.calls[0]?.[1]?.intent).not.toHaveProperty("highspeed");
-    // 定时执行身份优先：加速 Selection 与执行材料必须在 admission 前被整体丢弃。intent 仍会
-    // 固化本会话常驻 Selection（普通轮的通用行为），但绝不能是加速卡 Provider，否则本轮会
-    // 拿加速卡凭据发请求，或把普通输出持久化成 Highspeed 消息。
+    // Scheduled-execution identity wins: the accelerated Selection and execution material must
+    // be dropped wholesale before admission. The intent still freezes the session's resident
+    // Selection (generic behavior of a normal round), but never the accelerated-card provider —
+    // otherwise this round would send requests with accelerated-card credentials or persist
+    // ordinary output as Highspeed messages.
     expect(app.sendInput.mock.calls[0]?.[1]?.intent?.modelSelection).toEqual({
       providerId: "account:bigmodel-start-plan",
       modelId: "glm-5",
@@ -1006,8 +1009,8 @@ describe("v4 原生 sendText", () => {
         offPeakRunType: "resume",
       }),
     );
-    // 闲时支持 SendMessage；独立工作流无法继承票据，执行与修改入口继续限制。
-    // Host 的额外 denylist 另行合并。
+    // Off-peak supports SendMessage; standalone workflows cannot inherit the ticket, so their
+    // execution and modification entries stay restricted. The Host's extra denylist is merged separately.
     expect(app.sendInput.mock.calls[0]?.[1].toolDisallowlist).toEqual([
       "OffPeakCreate",
       "Workflow",
@@ -1100,7 +1103,7 @@ describe("v4 原生 sendText", () => {
     expect(app.steerTurn).not.toHaveBeenCalled();
   });
 
-  // 立即发送是用户的新指令：实际抢占旧执行后，输入仍是普通用户消息，与空闲时发送相同。
+  // Send-now is the user's new instruction: after actually preempting the old execution, the input is still a normal user message, same as sending while idle.
   it.each([
     { stopKind: "stopped", attachmentMime: undefined },
     { stopKind: "idle", attachmentMime: undefined },
@@ -1122,7 +1125,7 @@ describe("v4 原生 sendText", () => {
             ),
         },
       });
-      // UI 即使仍显示 busy，Core 的 idle 回执也不能被猜成一次抢占。
+      // Even if the UI still shows busy, Core's idle receipt must not be guessed as a preemption.
       const host = makeHost(makeRecord({ app }), { getInputRoutingMode: () => "enqueue" });
       await new V4CommandExecutor(host).execute(
         envelope("sendText", {
@@ -1474,9 +1477,10 @@ describe("v4 原生 sendText", () => {
   });
 
   it("restoreWarning 时序自愈：进程 Registry 已有可用模型 → 清告警放行", async () => {
-    // 场景：app 重启后冷恢复跑在 provider registry 推送之前，record 挂上「模型
-    // 不可解析」告警；registry 随后到达（宿主探针判可用），发送不得再被这个
-    // 过期的一次性标志永久拒绝。
+    // Scenario: after an app restart, cold recovery runs before the provider registry push and
+    // the record carries a "model unresolvable" warning; the registry then arrives (host probe
+    // says available), and sending must no longer be permanently rejected by this stale
+    // one-shot flag.
     const app = makeApp();
     const record = makeRecord({
       app,
@@ -1719,7 +1723,7 @@ describe("v4 原生 sendText：软门禁（soft gate）", () => {
     await new V4CommandExecutor(host).execute(envelope("sendText", { text: "test" }));
     await settle();
 
-    // projection observer 已移除，Core admission ACK 不等待 TurnStarted。
+    // The projection observer was removed; Core admission ACK does not wait for TurnStarted.
     expect(capturedOptions!.onEvent).toBeUndefined();
     expect(capturedOptions!.onTurnStartedObserved).toBeUndefined();
   });
@@ -1746,7 +1750,7 @@ describe("v4 原生 sendText：软门禁（soft gate）", () => {
 
     await vi.waitFor(() => expect(app.sendInput).toHaveBeenCalled());
     await flushMicrotasks();
-    // projection commit 完全不参与 admission；故意不 resolve 它。
+    // The projection commit plays no part in admission; deliberately leave it unresolved.
     await executing;
     turnGate.resolve(undefined);
     await settle();
@@ -1755,7 +1759,7 @@ describe("v4 原生 sendText：软门禁（soft gate）", () => {
   it("回归：TurnStarted 后 projection 延迟时，第二条只产生一个 Core queue item", async () => {
     const admissions: Array<"started" | "queued"> = [];
     const runtime = {
-      // Bootstrap 不再查询 activeTurn；Core admission 自己持有 starting/active 状态。
+      // Bootstrap no longer queries activeTurn; Core admission holds the starting/active state itself.
       getActiveTurnInfo: vi.fn(),
     };
     const sendInput = vi.fn().mockImplementation(async () => {
@@ -1823,6 +1827,64 @@ describe("v4 原生 sendText：held choice 裁决（catalog B06/B07）", () => {
     );
     await settle();
     expect(calls).toEqual(["clear", "send"]);
+  });
+
+  it("ISSUE-063: held + clearQueueAndSend releases the stop hold after clearing, before the turn starts", async () => {
+    const calls: string[] = [];
+    const app = makeApp({
+      clearQueueItems: vi.fn().mockImplementation(async () => {
+        calls.push("clear");
+        return 1;
+      }),
+      setQueueAutoDrain: vi.fn().mockImplementation(async (autoDrain: boolean) => {
+        calls.push(`autoDrain:${autoDrain}`);
+      }),
+      completeExternalQueueDrain: vi.fn().mockImplementation(() => {
+        calls.push("completeDrain");
+      }),
+      sendInput: vi.fn().mockImplementation(async () => {
+        calls.push("send");
+        return { completion: Promise.resolve({}), kind: "started_turn", turnId: "turn-063" };
+      }),
+    });
+    const record = makeRecord({ app });
+    const host = makeHost(record, {
+      getInputRoutingMode: () => "choice",
+      clearQueuedTurnExecutions: vi.fn(() => {
+        calls.push("clearExecutions");
+      }),
+    });
+    await new V4CommandExecutor(host).execute(
+      envelope("sendText", { text: "新问题", heldQueueDisposition: "clearQueueAndSend" }),
+    );
+    await settle();
+    expect(calls).toEqual(["clear", "clearExecutions", "autoDrain:true", "completeDrain", "send"]);
+    // Nothing is left to promote: the release must not run the queue ready hook.
+    expect(host.legacyMutations).not.toContain("queue_auto_drain_resumed");
+  });
+
+  it("ISSUE-063: a failed hold release is logged and the send still starts", async () => {
+    const warn = vi.fn();
+    const app = makeApp({
+      clearQueueItems: vi.fn().mockResolvedValue(1),
+      setQueueAutoDrain: vi.fn().mockRejectedValue(new Error("append failed")),
+      completeExternalQueueDrain: vi.fn(),
+    });
+    const record = makeRecord({ app });
+    const host = makeHost(record, {
+      getInputRoutingMode: () => "choice",
+      logger: { info: vi.fn(), warn, error: vi.fn(), debug: vi.fn() } as never,
+    });
+    await new V4CommandExecutor(host).execute(
+      envelope("sendText", { text: "新问题", heldQueueDisposition: "clearQueueAndSend" }),
+    );
+    await settle();
+    expect(warn).toHaveBeenCalledWith(
+      "v4 clearQueueAndSend failed to release queue hold",
+      expect.objectContaining({ sessionId: "s1" }),
+    );
+    expect(app.completeExternalQueueDrain).not.toHaveBeenCalled();
+    expect(app.sendInput).toHaveBeenCalledTimes(1);
   });
 
   it("held + startNow + clearQueueAndSend → 仍先清空 queue 再起 turn", async () => {
@@ -1898,7 +1960,11 @@ describe("v4 原生 sendText：held choice 裁决（catalog B06/B07）", () => {
   });
 
   it("held + keepQueueAndSend → 不清 queue 直接起 turn", async () => {
-    const app = makeApp({ clearQueueItems: vi.fn().mockResolvedValue(0) });
+    const app = makeApp({
+      clearQueueItems: vi.fn().mockResolvedValue(0),
+      setQueueAutoDrain: vi.fn().mockResolvedValue(undefined),
+      completeExternalQueueDrain: vi.fn(),
+    });
     const record = makeRecord({ app });
     const host = makeHost(record, { getInputRoutingMode: () => "choice" });
     await new V4CommandExecutor(host).execute(
@@ -1906,6 +1972,9 @@ describe("v4 原生 sendText：held choice 裁决（catalog B06/B07）", () => {
     );
     await settle();
     expect(app.clearQueueItems).not.toHaveBeenCalled();
+    // ISSUE-063: keep means the queue stays paused, so the hold is kept.
+    expect(app.setQueueAutoDrain).not.toHaveBeenCalled();
+    expect(app.completeExternalQueueDrain).not.toHaveBeenCalled();
     expect(app.sendInput).toHaveBeenCalled();
   });
 
@@ -2013,7 +2082,10 @@ describe("v4 原生 stop", () => {
       return { kind: "stopped", foregroundExecutionId: "foreground-1" };
     });
     const app = makeApp({
-      runtime: { stopActiveForegroundExecution },
+      runtime: {
+        stopActiveForegroundExecution,
+        getActiveForegroundExecutionId: () => "foreground-1",
+      },
       setQueueAutoDrain,
       readTarget: vi.fn().mockResolvedValue({ targetID: "g1", status: "active" }),
       updateTargetStatus: vi.fn().mockImplementation(async () => {
@@ -2038,7 +2110,8 @@ describe("v4 原生 stop", () => {
       reason: "v4 session stopped",
     });
     expect(setQueueAutoDrain).toHaveBeenCalledWith(false);
-    expect(calls).toEqual(["runtime-abort", "outer-abort", "hold-queue", "pause"]);
+    // The queue hold must land in the projection before any abort (ISSUE-010): the turn-end auto-drain check reads only the projection.
+    expect(calls).toEqual(["hold-queue", "runtime-abort", "outer-abort", "pause"]);
     expect(info).toHaveBeenCalledWith("v4 stop foreground execution inspected", {
       activeForegroundExecutionId: "foreground-1",
       event: "v4.stop.foreground_execution_inspected",
@@ -2066,12 +2139,267 @@ describe("v4 原生 stop", () => {
     expect(controller.signal.aborted).toBe(false);
     expect(app.readTarget).not.toHaveBeenCalled();
   });
+
+  // Projection learns the authorization bit asynchronously (event store persistence), so the
+  // turn-end drain check sees the flag only after the hold is durable and projected.
+  function projectionLatencyHold() {
+    const state = { projectedAutoDrain: true, seenAtAbort: [] as boolean[] };
+    const setQueueAutoDrain = vi.fn().mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      state.projectedAutoDrain = false;
+    });
+    return { state, setQueueAutoDrain };
+  }
+
+  it("ISSUE-010: runtime stop writes the queue hold first; the turn-end check sees autoDrain=false at abort", async () => {
+    const { state, setQueueAutoDrain } = projectionLatencyHold();
+    const stopActiveForegroundExecution = vi.fn().mockReturnValue({
+      kind: "stopped",
+      foregroundExecutionId: "foreground-1",
+    });
+    const app = makeApp({
+      runtime: {
+        stopActiveForegroundExecution,
+        getActiveForegroundExecutionId: () => "foreground-1",
+      },
+      setQueueAutoDrain,
+    });
+    const controller = new AbortController();
+    controller.signal.addEventListener("abort", () => state.seenAtAbort.push(state.projectedAutoDrain));
+    const record = makeRecord({ app, activeAbortController: controller });
+
+    await new V4CommandExecutor(makeHost(record, { getQueueLength: () => 2 })).execute(
+      envelope("stop", { expectedForegroundExecutionId: "foreground-1" }),
+    );
+
+    expect(setQueueAutoDrain).toHaveBeenCalledWith(false);
+    expect(state.seenAtAbort).toEqual([false]);
+  });
+
+  it("ISSUE-010: a compat controller stop (no runtime execution token) also holds before aborting", async () => {
+    const { state, setQueueAutoDrain } = projectionLatencyHold();
+    const app = makeApp({ setQueueAutoDrain });
+    const controller = new AbortController();
+    controller.signal.addEventListener("abort", () => state.seenAtAbort.push(state.projectedAutoDrain));
+    const record = makeRecord({ app, activeAbortController: controller });
+
+    await new V4CommandExecutor(makeHost(record, { getQueueLength: () => 1 })).execute(
+      envelope("stop", {}),
+    );
+
+    expect(setQueueAutoDrain).toHaveBeenCalledWith(false);
+    expect(state.seenAtAbort).toEqual([false]);
+  });
+
+  it("ISSUE-010: a stop with a stale execution id does not write the queue hold", async () => {
+    const setQueueAutoDrain = vi.fn().mockResolvedValue(undefined);
+    const app = makeApp({
+      runtime: {
+        stopActiveForegroundExecution: vi.fn().mockReturnValue({
+          kind: "mismatch",
+          activeForegroundExecutionId: "foreground-2",
+        }),
+        getActiveForegroundExecutionId: () => "foreground-2",
+      },
+      setQueueAutoDrain,
+    });
+    const record = makeRecord({ app, activeAbortController: new AbortController() });
+
+    await expect(
+      new V4CommandExecutor(makeHost(record, { getQueueLength: () => 1 })).execute(
+        envelope("stop", { expectedForegroundExecutionId: "foreground-1" }),
+      ),
+    ).rejects.toMatchObject({ reasonCode: "guard.stopTargetChanged" });
+    expect(setQueueAutoDrain).not.toHaveBeenCalled();
+  });
+
+  // The turn ends on its own while the hold write is in flight: nothing is cancelled, so the hold must not
+  // outlive the stop, otherwise the queue stays paused after a natural completion.
+  function turnEndsDuringHold() {
+    const execution: { id: string | undefined } = { id: "foreground-1" };
+    const setQueueAutoDrain = vi.fn().mockImplementation(async (autoDrain: boolean) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (!autoDrain) execution.id = undefined;
+    });
+    const stopActiveForegroundExecution = vi.fn(
+      ({ expectedForegroundExecutionId }: { expectedForegroundExecutionId?: string }) =>
+        execution.id === undefined
+          ? { kind: "idle" }
+          : execution.id === expectedForegroundExecutionId
+            ? { kind: "stopped", foregroundExecutionId: execution.id }
+            : { kind: "mismatch", activeForegroundExecutionId: execution.id },
+    );
+    const app = makeApp({
+      runtime: {
+        stopActiveForegroundExecution,
+        getActiveForegroundExecutionId: () => execution.id,
+      },
+      setQueueAutoDrain,
+    });
+    return { app, setQueueAutoDrain, stopActiveForegroundExecution };
+  }
+
+  it("ISSUE-010: a stop whose turn ended during the hold write releases the hold and noops", async () => {
+    const { app, setQueueAutoDrain } = turnEndsDuringHold();
+    const controller = new AbortController();
+    const record = makeRecord({ app, activeAbortController: controller });
+    const host = makeHost(record, { getQueueLength: () => 1, getQueueAutoDrain: () => true });
+
+    await expect(
+      new V4CommandExecutor(host).execute(
+        envelope("stop", { expectedForegroundExecutionId: "foreground-1" }),
+      ),
+    ).rejects.toMatchObject({ reasonCode: "guard.stopTargetChanged" });
+    expect(setQueueAutoDrain.mock.calls).toEqual([[false], [true]]);
+    expect(host.legacyMutations).toEqual(["queue_auto_drain_resumed"]);
+    expect(controller.signal.aborted).toBe(false);
+  });
+
+  it("ISSUE-010: a stop without an execution id is pinned to the execution seen before the hold", async () => {
+    const { app, setQueueAutoDrain, stopActiveForegroundExecution } = turnEndsDuringHold();
+    const controller = new AbortController();
+    const record = makeRecord({ app, activeAbortController: controller });
+    const host = makeHost(record, { getQueueLength: () => 1, getQueueAutoDrain: () => true });
+
+    await expect(new V4CommandExecutor(host).execute(envelope("stop", {}))).rejects.toMatchObject({
+      reasonCode: "guard.stopTargetChanged",
+    });
+    expect(stopActiveForegroundExecution).toHaveBeenCalledWith({
+      expectedForegroundExecutionId: "foreground-1",
+      reason: "v4 session stopped",
+    });
+    expect(setQueueAutoDrain.mock.calls).toEqual([[false], [true]]);
+    expect(controller.signal.aborted).toBe(false);
+  });
+
+  it("ISSUE-010: a queue the user already paused is neither held again nor resumed by stop", async () => {
+    const { app, setQueueAutoDrain } = turnEndsDuringHold();
+    const record = makeRecord({ app, activeAbortController: new AbortController() });
+    const host = makeHost(record, { getQueueLength: () => 1, getQueueAutoDrain: () => false });
+
+    await new V4CommandExecutor(host).execute(
+      envelope("stop", { expectedForegroundExecutionId: "foreground-1" }),
+    );
+
+    expect(setQueueAutoDrain).not.toHaveBeenCalled();
+    expect(host.legacyMutations).not.toContain("queue_auto_drain_resumed");
+  });
+
+  it("ISSUE-010: a compat stop whose controller was replaced during the hold write does not abort the new turn", async () => {
+    const first = new AbortController();
+    const second = new AbortController();
+    const record = makeRecord({ activeAbortController: first });
+    const setQueueAutoDrain = vi.fn().mockImplementation(async (autoDrain: boolean) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (!autoDrain) record.activeAbortController = second;
+    });
+    record.app = makeApp({ setQueueAutoDrain }) as never;
+    const host = makeHost(record, { getQueueLength: () => 1, getQueueAutoDrain: () => true });
+
+    await expect(new V4CommandExecutor(host).execute(envelope("stop", {}))).rejects.toMatchObject({
+      reasonCode: "guard.stopTargetChanged",
+    });
+    expect(first.signal.aborted).toBe(false);
+    expect(second.signal.aborted).toBe(false);
+    expect(setQueueAutoDrain.mock.calls).toEqual([[false], [true]]);
+  });
+
+  it("ISSUE-010: a compat stop whose turn registers its runtime token during the hold write still stops that turn", async () => {
+    const execution: { id: string | undefined } = { id: undefined };
+    const stopActiveForegroundExecution = vi.fn(() => ({
+      kind: "stopped",
+      foregroundExecutionId: "foreground-same",
+    }));
+    const setQueueAutoDrain = vi.fn().mockImplementation(async (autoDrain: boolean) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (!autoDrain) execution.id = "foreground-same";
+    });
+    const app = makeApp({
+      runtime: {
+        stopActiveForegroundExecution,
+        getActiveForegroundExecutionId: () => execution.id,
+      },
+      setQueueAutoDrain,
+    });
+    const controller = new AbortController();
+    const record = makeRecord({ app, activeAbortController: controller });
+    const host = makeHost(record, { getQueueLength: () => 1, getQueueAutoDrain: () => true });
+
+    await new V4CommandExecutor(host).execute(envelope("stop", {}));
+
+    expect(stopActiveForegroundExecution).toHaveBeenCalledWith({
+      expectedForegroundExecutionId: undefined,
+      reason: "v4 session stopped",
+    });
+    expect(controller.signal.aborted).toBe(true);
+    expect(setQueueAutoDrain.mock.calls).toEqual([[false]]);
+  });
+
+  it("ISSUE-010: a compat stop whose turn ended during the hold write releases the hold and still pauses the goal", async () => {
+    const record = makeRecord({ activeAbortController: new AbortController() });
+    const setQueueAutoDrain = vi.fn().mockImplementation(async (autoDrain: boolean) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (!autoDrain) record.activeAbortController = undefined;
+    });
+    const updateTargetStatus = vi.fn().mockResolvedValue({ status: "paused" });
+    record.app = makeApp({
+      setQueueAutoDrain,
+      readTarget: vi.fn().mockResolvedValue({ status: "active" }),
+      updateTargetStatus,
+    }) as never;
+    const host = makeHost(record, { getQueueLength: () => 1, getQueueAutoDrain: () => true });
+
+    await new V4CommandExecutor(host).execute(envelope("stop", {}));
+
+    expect(setQueueAutoDrain.mock.calls).toEqual([[false], [true]]);
+    expect(updateTargetStatus).toHaveBeenCalledWith("paused");
+    expect(host.legacyMutations).toEqual(["queue_auto_drain_resumed", "session_stop_goal_paused"]);
+  });
+
+  it("ISSUE-010: a failed hold write is never released", async () => {
+    const { app, stopActiveForegroundExecution } = turnEndsDuringHold();
+    const setQueueAutoDrain = vi.fn().mockRejectedValue(new Error("write failed"));
+    (app as { setQueueAutoDrain: unknown }).setQueueAutoDrain = setQueueAutoDrain;
+    stopActiveForegroundExecution.mockReturnValue({ kind: "idle" });
+    const record = makeRecord({ app, activeAbortController: new AbortController() });
+    const host = makeHost(record, { getQueueLength: () => 1, getQueueAutoDrain: () => true });
+
+    await expect(
+      new V4CommandExecutor(host).execute(
+        envelope("stop", { expectedForegroundExecutionId: "foreground-1" }),
+      ),
+    ).rejects.toMatchObject({ reasonCode: "guard.stopTargetChanged" });
+    expect(setQueueAutoDrain.mock.calls).toEqual([[false]]);
+    expect(host.legacyMutations).toEqual([]);
+  });
+
+  it("a stop without an id and without a hold keeps the unpinned runtime stop and the compat fallthrough", async () => {
+    const stopActiveForegroundExecution = vi.fn().mockReturnValue({ kind: "idle" });
+    const app = makeApp({
+      runtime: {
+        stopActiveForegroundExecution,
+        getActiveForegroundExecutionId: () => "foreground-unwinding",
+      },
+    });
+    const controller = new AbortController();
+    const record = makeRecord({ app, activeAbortController: controller });
+
+    await new V4CommandExecutor(makeHost(record, { getQueueLength: () => 0 })).execute(
+      envelope("stop", {}),
+    );
+
+    expect(stopActiveForegroundExecution).toHaveBeenCalledWith({
+      expectedForegroundExecutionId: undefined,
+      reason: "v4 session stopped",
+    });
+    expect(controller.signal.aborted).toBe(true);
+  });
 });
 
 describe("supports 分流", () => {
   it("协议命令全部原生（回落面清零）；未知命令不 supports", () => {
     const executor = new V4CommandExecutor(makeHost(makeRecord()));
-    // 与 packages/shared/src/zcode-protocol-v4/command.ts 的 payload map 同步维护。
+    // Keep in sync with the payload map in packages/shared/src/zcode-protocol-v4/command.ts.
     const allCommands = [
       "createSession",
       "sendText",

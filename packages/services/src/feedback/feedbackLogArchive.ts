@@ -7,7 +7,7 @@ import { ZipFile } from "yazl";
 import { parseAgentProcessExitDiagnostic } from "@zcode/shared/agent-crash-diagnostic";
 import {
   redactFeedbackText,
-  ZCODE_VERSION,
+  ZCODE_UPSTREAM_BASE_VERSION,
   ZCODE_COMMIT,
   CLI_MEMORY_FILE_PATTERN,
   CLI_MEMORY_MAX_FILE_BYTES,
@@ -22,11 +22,11 @@ export interface FeedbackLogSource {
   directory: string;
   archivePrefix: string;
   exitLogsOnly?: boolean;
-  /** 只收集根目录下列出的文件名；用于允许单文件进入归档的配置入口。 */
+  /** Collect only the listed file names at the root; configuration entry for allowing single files into the archive. */
   includeFileNames?: readonly string[];
-  /** 默认只收集本地当天修改的文件；配置文件可关闭该限制。 */
+  /** By default collect only files modified locally today; config files can disable this limit. */
   onlyCurrentDay?: boolean;
-  /** 配置文件使用结构化安全投影，避免把插件自定义敏感项上传。 */
+  /** Config files use a structured safe projection to avoid uploading sensitive plugin-custom entries. */
   contentPolicy?: "diagnostic" | "cli-config" | "cli-memory";
 }
 
@@ -127,7 +127,7 @@ function pickSafeSection(
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
-/** 只投影 CLI 的非敏感配置；插件 options、MCP、网络和 hooks 等未知字段全部舍弃。 */
+/** Project only nonsensitive CLI config; unknown fields such as plugin options, MCP, network, and hooks are all dropped. */
 function sanitizeCliConfig(text: string): string | null {
   let parsed: unknown;
   try {
@@ -216,7 +216,7 @@ function sanitizeCliMemory(text: string): string | null {
 }
 
 function sanitizeDiagnosticLog(text: string): string {
-  // stderr 整体属于敏感正文，不能放宽通用脱敏。只从已有的异常退出记录投影有界错误证据。
+  // stderr as a whole is sensitive content, so the generic redaction must not be loosened. Project bounded error evidence only from the existing unexpected-exit record.
   const projected = text
     .split(/\r?\n/)
     .map((line) => {
@@ -238,9 +238,9 @@ function sanitizeDiagnosticLog(text: string): string {
           .slice(-20)
           .filter((value): value is string => typeof value === "string")
           .map((value) => value.slice(0, 1000))
-          // 仅认错误头和标准栈帧；未知正文不进入安全投影。
+          // Accept only error headers and standard stack frames; unknown content does not enter the safe projection.
           .flatMap((value) => {
-            // 裸地址前缀也会匹配日期和号码；只重建真实 Windows 的符号+偏移，舍弃附加正文。
+            // A bare address prefix also matches dates and numbers; rebuild only the real Windows symbol+offset and discard the trailing content.
             const nativeFrame = value.match(
               /^([ \t]*\d+:[ \t]*[0-9a-f]{16}[ \t]+)([A-Za-z_$~][\w:$~<>.]*\+\d+)(?=[ \t\r]|$)/i,
             );
@@ -257,12 +257,12 @@ function sanitizeDiagnosticLog(text: string): string {
           stderrTail,
           workspacePath: "",
         });
-        // 错误头后常附带 token=... 等上下文；通用规则会删除整行。先舍弃附加字段，
-        // 再走完整脱敏，保留错误前缀；不为原始 stderr 或未知正文开例外。
+        // An error header is often followed by context such as token=...; the generic rule would delete the whole line. Drop the trailing fields first,
+        // then run full redaction, keeping the error prefix; make no exception for raw stderr or unknown content.
         const withoutContext = (value: string) =>
           value.replace(/(^|[ \t]+)["']?[\w.-]+["']?[ \t]*(?:=|:[ \t]+)[^\r\n]*/g, "$1[REDACTED]");
-        // 原先对整段栈剥离字段，ERROR:、编号帧和后续错误头会被误删，\s 还会吞掉换行。
-        // 逐行保护结构前缀，只处理错误摘要；栈帧继续交给下方完整脱敏，不能按键值字段截断。
+        // Previously fields were stripped across the whole stack, so ERROR:, numbered frames and later error headers were deleted by mistake, and \s swallowed newlines.
+        // Protect the structural prefix line by line and process only the error summary; stack frames still go through the full redaction below and must not be cut by key-value fields.
         const errorStack = agentCrash.errorStack
           .split(/\r?\n/)
           .map((line) => {
@@ -276,7 +276,7 @@ function sanitizeDiagnosticLog(text: string): string {
           match[1] +
           JSON.stringify({
             ...record,
-            // 原始 stderr 只用于上面的安全投影；先删除，避免其中转义引号被文本脱敏改坏 JSON。
+            // Raw stderr is used only for the safe projection above; delete it first so escaped quotes in it cannot corrupt the JSON during text redaction.
             stderr: "[REDACTED]",
             agentCrash: {
               ...agentCrash,
@@ -293,7 +293,7 @@ function sanitizeDiagnosticLog(text: string): string {
   return redactFeedbackText(projected, { diagnostic: true });
 }
 
-/** 反馈上传唯一归档入口：白名单来源、有界读取、无法安全解码时禁止原文兜底。 */
+/** Sole archive entry point for feedback uploads: allowlisted sources, bounded reads, and no raw-content fallback when safe decoding fails. */
 export async function createFeedbackDiagnosticArchive(options: {
   sources: readonly FeedbackLogSource[];
   outputRootDir: string;
@@ -302,7 +302,7 @@ export async function createFeedbackDiagnosticArchive(options: {
   onProgress?: (event: { processedBytes: number; totalBytes: number }) => void;
 }): Promise<{ path: string; size: number }> {
   const now = options.now?.() ?? new Date();
-  // 按本地自然日筛选文件；次日零点由日历计算，兼容夏令时的 23/25 小时日。
+  // Filter files by local calendar day; calculate the next midnight using calendar arithmetic to handle 23/25-hour daylight-saving days.
   const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const dayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
   const isToday = (mtimeMs: number) => mtimeMs >= dayStart && mtimeMs < dayEnd;
@@ -393,7 +393,7 @@ export async function createFeedbackDiagnosticArchive(options: {
             skipLogFile(metadataFailure ?? "not-regular-file");
             continue;
           }
-          // O_NOFOLLOW 防止检查后把文件替换为链接；按打开后的 inode 再校验。
+          // O_NOFOLLOW prevents the file from being replaced with a link after the check; validate the opened inode again.
           const handle = await open(
             absolutePath,
             constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
@@ -431,8 +431,8 @@ export async function createFeedbackDiagnosticArchive(options: {
               );
               continue;
             }
-            // 当天主日志常超过上限，整份跳过会丢失更新错误。固定本次快照末尾，按剩余预算读尾部。
-            // 配置仍须完整投影；追加不改变已选窗口，短读仍跳过，避免混入后续写入或半份数据。
+            // The current day's main log often exceeds the limit, and skipping it whole would lose recent errors. Pin the end of this snapshot and read the tail within the remaining budget.
+            // Configuration must still be projected in full; appends do not change the chosen window, and a short read is still skipped so later writes or a partial copy are not mixed in.
             let offset = Math.max(0, opened.size - limit);
             let encoding: ReturnType<typeof diagnosticEncoding> = "utf-8";
             if (offset > 0) {
@@ -505,7 +505,7 @@ export async function createFeedbackDiagnosticArchive(options: {
     }
     const zip = new ZipFile();
     const output = createWriteStream(path, { mode: 0o600 });
-    // pipeline 同时监听 ZIP 和输出错误，失败统一清理本次目录。
+    // The pipeline monitors both ZIP and output errors; on failure, clean up this run's directory.
     const writing = pipeline(zip.outputStream, output);
     for (const entry of entries) zip.addBuffer(entry.data, entry.name);
     zip.addBuffer(
@@ -513,7 +513,7 @@ export async function createFeedbackDiagnosticArchive(options: {
         [
           "ZCode diagnostic logs",
           `timestamp: ${now.toISOString()}`,
-          `appVersion: ${ZCODE_VERSION}`,
+          `appVersion: ${ZCODE_UPSTREAM_BASE_VERSION}`,
           `commit: ${ZCODE_COMMIT}`,
           `node: ${process.version}`,
           `os: ${platform()} ${release()} (${arch()})`,

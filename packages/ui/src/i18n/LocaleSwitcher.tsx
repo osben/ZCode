@@ -10,6 +10,7 @@ const LOCALE_LABELS: Record<Locale, string> = {
   "ja-JP": "日",
   "ru-RU": "Ру",
   "ko-KR": "한",
+  "uk-UA": "Укр",
 };
 
 /**

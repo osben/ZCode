@@ -5,7 +5,7 @@ import {
   useSettingsScope,
   useSettingsScopeForm,
 } from "@/settings-scope/index.js";
-/* eslint-disable max-lines -- 子智能体管理页集中维护作用域列表、表单和启用状态，避免状态分散 */
+/* eslint-disable max-lines -- the subagents settings page keeps scope list, form, and enabled state together to avoid scattered state */
 import { useStartPlanRecommendation } from "@/hooks/useStartPlanRecommendation.js";
 import { hasExplicitModelChanged } from "@/lib/startPlanRecommendation.js";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -113,8 +113,9 @@ interface AgentGroups {
 }
 
 export function projectSettingsSubagents(result: AgentsListResult): AgentSummary[] {
-  // Bugfix：result.agents 是运行时调用投影，插件 agent 可能同时有规范名称与裸名称别名；
-  // 设置页按已安装资源展示，插件部分必须改用一文件一条的 pluginAgents 投影。
+  // Bugfix: result.agents is a runtime-invocation projection; a plugin agent may carry both its
+  // canonical name and a bare-name alias. The settings page lists installed resources, so the
+  // plugin part must use the pluginAgents projection (one entry per file) instead.
   return [...result.agents.filter((agent) => agent.source !== "plugin"), ...result.pluginAgents];
 }
 
@@ -145,10 +146,11 @@ function isEditableUserAgent(agent: AgentSummary): boolean {
   );
 }
 
-// runtime 只对 user scope 应用 disabledAgentIds（CLI 侧 isDisabledUserProfile 对
-// source !== "user" 直接返回 false，workspace profile 的 source 是 "project"），服务端
-// attachEnabledState 也据此对非 user scope 恒返回 enabled: true。因此 workspace agent 不能
-// 展示启用开关——点了会静默回弹，还会往 user 级 agents-state.json 写入永不生效的记录。
+// runtime applies disabledAgentIds to user scope only (CLI-side isDisabledUserProfile returns
+// false outright for source !== "user", and a workspace profile's source is "project"); the
+// server's attachEnabledState likewise always returns enabled: true for non-user scopes. So a
+// workspace agent must not show an enabled toggle — clicking it would silently bounce back and
+// write a never-effective record into the user-level agents-state.json.
 function supportsEnabledToggle(agent: AgentSummary): boolean {
   return isEditableUserAgent(agent) && agent.scope === "user";
 }
@@ -158,8 +160,9 @@ function isBuiltInAgent(agent: AgentSummary): boolean {
 }
 
 /**
- * 内置 general-purpose / Explore 与插件 agent 都是只读 profile，配置入口统一为行内
- * model / effort 覆盖控件；插件 md 属于插件安装目录，升级会覆写，所以不能像 user agent 那样改文件。
+ * Built-in general-purpose / Explore and plugin agents are read-only profiles; their config entry
+ * is uniformly the inline model / effort override control. Plugin md lives in the plugin install
+ * directory and is overwritten on upgrade, so it cannot be edited like a user agent file.
  */
 function supportsModelOverride(agent: AgentSummary): boolean {
   return getBuiltInSubagentName(agent) !== null || agent.source === "plugin";
@@ -191,7 +194,7 @@ function mergeTools(
 }
 
 function allowsAllTools(tools: readonly string[] | undefined): boolean {
-  // 通配符 * 表示全部工具，不能按数组长度显示成 1 个工具。
+  // The wildcard * means all tools; do not render it as "1 tool" based on array length.
   return !tools || tools.length === 0 || tools.some((tool) => tool.trim() === "*");
 }
 
@@ -224,8 +227,8 @@ function toSubagentModelSelection(
 export type SubagentThoughtOptionState = SubagentReasoningFieldState;
 
 /**
- * 模型目录对子智能体页的含义：ready 有目录；loading 目录仍会到达；
- * unavailable 读取失败或目标没有目录（远端设备「用户」），不会自行变成 ready。
+ * Model catalog meaning for the subagents page: ready = catalog present; loading = catalog will still arrive;
+ * unavailable = read failed or the target has no catalog (a remote device "User"), and it never becomes ready on its own.
  */
 export type SubagentModelCatalogStatus = "ready" | "loading" | "unavailable";
 
@@ -243,8 +246,8 @@ export function resolveSubagentThoughtOptionState(params: {
   const modelSelection = parseModelPickerValue(persistedModel);
   const explicitThoughtLevel = params.thoughtLevel?.trim();
 
-  // Settings 只管理 Local Environment，模型能力与候选统一来自 Local Host View。
-  // Workspace presentation 的 configOptions 不是第二份模型目录，也不参与 reasoning 判断。
+  // Settings manages the Local Environment only; model capabilities and candidates come from the Local Host View.
+  // Workspace presentation configOptions are not a second model catalog and do not participate in reasoning checks.
   const metadataOption = params.modelSelectionView
     ? resolveModelThoughtOption({
         modelSelectionView: params.modelSelectionView,
@@ -259,8 +262,9 @@ export function resolveSubagentThoughtOptionState(params: {
       option: metadataOption,
     };
   }
-  // Bug 原因：旧实现只有"是否 ready"一个布尔值，读取失败与远端「用户」没有目录也显示加载中，
-  // 而这两种状态不会自行变成 ready，控件一直转圈。能力未知时按目录状态区分加载中与不可用。
+  // Bug cause: the old implementation had a single "is ready" boolean, so a failed read and a
+  // remote "User" without a catalog also showed as loading — states that never become ready,
+  // spinning the control forever. When capability is unknown, split loading vs unavailable by catalog status.
   if (params.modelCatalogStatus !== "ready") {
     return { kind: "unknown", status: params.modelCatalogStatus };
   }
@@ -302,7 +306,7 @@ export function isSubagentModelAvailable(
   if (!trimmedModel || trimmedModel === INHERIT_MODEL_VALUE) {
     return true;
   }
-  // 没有可用目录时无法判断模型是否失效，保留原意图。
+  // Without an available catalog we cannot tell whether the model is stale; keep the original intent.
   if (modelCatalogStatus !== "ready") {
     return true;
   }
@@ -351,8 +355,9 @@ function resolveSubagentModelLabel(params: {
   if (!trimmedModel || trimmedModel === INHERIT_MODEL_VALUE) {
     return params.inheritLabel;
   }
-  // Registry 只包含当前可选模型，但历史 Subagent 配置仍需展示原模型身份，
-  // 方便用户理解并修复失效配置。候选列表与保存校验继续以 Registry 为准。
+  // The Registry holds only currently selectable models, but historical Subagent configs still
+  // need to show the original model identity so users can understand and fix stale configs.
+  // The candidate list and save validation continue to follow the Registry.
   return resolveModelDisplayName(params.modelGroups, trimmedModel) ?? trimmedModel;
 }
 
@@ -391,7 +396,7 @@ function groupAgentsByScope(agents: readonly AgentSummary[]): AgentGroups {
   return groups;
 }
 
-/** 按完整插件 ID 分组，避免同名 marketplace 的子智能体互相合并。 */
+/** Group by full plugin ID so subagents from same-named marketplaces do not merge together. */
 export function groupPluginAgentsById(
   agents: readonly AgentSummary[],
 ): Array<[string, AgentSummary[]]> {
@@ -482,7 +487,7 @@ function AgentListRow({
   const showEnabledToggle = supportsEnabledToggle(agent);
   const rowEditable = editable && !isOperating;
   const hasModelOverrideControl = supportsModelOverride(agent);
-  // 有覆盖控件的行由控件本身表达模型，不再重复显示模型徽标。
+  // Rows with an override control express the model through the control itself; do not also show a model badge.
   const showModelBadge = !hasModelOverrideControl;
   const inheritModelLabel = intl.formatMessage({
     id: "settings.subagents.model.inherit",
@@ -615,7 +620,20 @@ function AgentListRow({
   );
 }
 
-/** 内置与插件 subagent 共用的行内 model / effort 覆盖控件，即改即存。 */
+/** Inline model / effort override control shared by built-in and plugin subagents; saves on every change. */
+interface SubagentOverrideConfig {
+  model?: string;
+  thoughtLevel?: string;
+}
+function toSubagentOverrideConfig(override: ModelSelection | undefined): SubagentOverrideConfig {
+  return {
+    model: override ? toSubagentModelValue(override) : undefined,
+    thoughtLevel: override?.options?.reasoningLevel,
+  };
+}
+function subagentOverrideConfigKey(config: SubagentOverrideConfig): string {
+  return JSON.stringify([config.model ?? null, config.thoughtLevel ?? null]);
+}
 function SubagentModelOverrideControl({
   agent,
   disabled,
@@ -637,15 +655,14 @@ function SubagentModelOverrideControl({
   const recommendStartPlan = useStartPlanRecommendation(modelSelectionView, "subagent");
   const { intl } = useZCodeIntl();
   const [pending, setPending] = useState(false);
-  const [config, setConfig] = useState<{
-    model?: string;
-    thoughtLevel?: string;
-  }>(() => ({
-    model: agent.modelSelectionOverride
-      ? toSubagentModelValue(agent.modelSelectionOverride)
-      : undefined,
-    thoughtLevel: agent.modelSelectionOverride?.options?.reasoningLevel,
-  }));
+  const overrideConfig = toSubagentOverrideConfig(agent.modelSelectionOverride);
+  const overrideConfigKey = subagentOverrideConfigKey(overrideConfig);
+  const [config, setConfig] = useState<SubagentOverrideConfig>(overrideConfig);
+  const [syncedOverrideConfigKey, setSyncedOverrideConfigKey] = useState(overrideConfigKey);
+  if (overrideConfigKey !== syncedOverrideConfigKey) {
+    setSyncedOverrideConfigKey(overrideConfigKey);
+    setConfig(overrideConfig);
+  }
   const defaultLabel = intl.formatMessage({
     id: "settings.subagents.model.defaultMain",
   });
@@ -666,8 +683,9 @@ function SubagentModelOverrideControl({
     modelAvailable &&
     !isSubagentThoughtLevelAvailable(thoughtLevelState, config.thoughtLevel),
   );
-  // Coding Plan 连接切换后，Builtin 的旧模型可能不再属于当前候选；仅隐藏 reasoning
-  // 会让用户误以为模型仍有效，因此触发器改用“选择模型”提示，候选列表仍只展示当前连接。
+  // After switching Coding Plan connections, a Builtin's saved model may no longer be a current
+  // candidate; merely hiding reasoning would make users think the model is still valid, so the
+  // trigger falls back to the "select model" label while the candidate list shows the current connection only.
   const triggerLabel =
     value === INHERIT_MODEL_VALUE
       ? defaultLabel
@@ -678,17 +696,9 @@ function SubagentModelOverrideControl({
             modelGroups,
             model: value,
           });
-  useEffect(() => {
-    setConfig({
-      model: agent.modelSelectionOverride
-        ? toSubagentModelValue(agent.modelSelectionOverride)
-        : undefined,
-      thoughtLevel: agent.modelSelectionOverride?.options?.reasoningLevel,
-    });
-  }, [agent.modelSelectionOverride]);
 
   const persistConfig = useCallback(
-    async (nextConfig: { model?: string; thoughtLevel?: string }) => {
+    async (nextConfig: SubagentOverrideConfig) => {
       if (pending) {
         return;
       }
@@ -741,8 +751,8 @@ function SubagentModelOverrideControl({
                 ?.options?.reasoningLevel
             : undefined,
       });
-      // 控件会展示 Registry 的正常默认档位，持久化必须保存同一个值，
-      // 不能让界面有值而执行 Selection 缺少 reasoningLevel。
+      // The control shows the Registry's normal default tier; persistence must save that same
+      // value, never leaving the UI with a value while the executed Selection lacks reasoningLevel.
       void persistConfig({
         model: nextModel,
         thoughtLevel: resolvedSubagentThoughtLevel(nextThoughtState),
@@ -849,7 +859,7 @@ function SubagentForm({
     () => createSubagentFormInitialState(initial),
     [initial, initialFormStateKey],
   );
-  const previousInitialFormStateKeyRef = useRef(initialFormStateKey);
+  const [syncedInitialFormStateKey, setSyncedInitialFormStateKey] = useState(initialFormStateKey);
   const [name, setName] = useState(initialFormState.name);
   const [description, setDescription] = useState(initialFormState.description);
   const [color, setColor] = useState<AgentColor>(initialFormState.color);
@@ -863,6 +873,24 @@ function SubagentForm({
   const [descriptionError, setDescriptionError] = useState<string | null>(null);
   const [promptError, setPromptError] = useState<string | null>(null);
   const [modelError, setModelError] = useState<string | null>(null);
+  // Re-sync during render (not in an effect) so a saved/refreshed agent snapshot overwrites
+  // local form state without a flash of stale values.
+  if (initialFormStateKey !== syncedInitialFormStateKey) {
+    setSyncedInitialFormStateKey(initialFormStateKey);
+    setName(initialFormState.name);
+    setDescription(initialFormState.description);
+    setColor(initialFormState.color);
+    setModel(initialFormState.model);
+    setThoughtLevel(initialFormState.thoughtLevel);
+    setInjectAgentsMd(initialFormState.injectAgentsMd);
+    setInheritAllTools(initialFormState.inheritAllTools);
+    setSelectedTools(initialFormState.selectedTools);
+    setSystemPrompt(initialFormState.systemPrompt);
+    setNameError(null);
+    setDescriptionError(null);
+    setPromptError(null);
+    setModelError(null);
+  }
   const inheritModelLabel = intl.formatMessage({
     id: "settings.subagents.model.inherit",
   });
@@ -884,8 +912,9 @@ function SubagentForm({
   );
   const persistedModel = toPersistedModel(model);
   const modelAvailable = isSubagentModelAvailable(modelSelectGroups, model, modelCatalogStatus);
-  // 候选已明确失效时仍展示原型号会误导用户；只改触发器文案，不清空草稿或补回候选。
-  // 非 ready 阶段由可用性函数保留原意图，不能把读取失败当成模型被删除。
+  // Showing the original model when it is confirmed stale would mislead; only the trigger label
+  // changes — the draft is not cleared and no candidate is injected.
+  // Non-ready phases keep the original intent via the availability function; a read failure must not be treated as model deletion.
   const modelTriggerLabel = modelAvailable
     ? resolveSubagentModelLabel({
         inheritLabel: inheritModelLabel,
@@ -929,30 +958,6 @@ function SubagentForm({
   );
   const selectedColorIndex = Math.max(0, AGENT_COLORS.indexOf(color));
 
-  useEffect(() => {
-    if (previousInitialFormStateKeyRef.current === initialFormStateKey) {
-      return;
-    }
-    previousInitialFormStateKeyRef.current = initialFormStateKey;
-    const nextInitialState = createSubagentFormInitialState(initial);
-
-    // 保存/刷新后表单组件可能复用旧实例；必须按最新 agent 快照回灌字段，
-    // 否则已写入 Markdown 的 model 会继续停留在本地 inherit 状态。
-    setName(nextInitialState.name);
-    setDescription(nextInitialState.description);
-    setColor(nextInitialState.color);
-    setModel(nextInitialState.model);
-    setThoughtLevel(nextInitialState.thoughtLevel);
-    setInjectAgentsMd(nextInitialState.injectAgentsMd);
-    setInheritAllTools(nextInitialState.inheritAllTools);
-    setSelectedTools(nextInitialState.selectedTools);
-    setSystemPrompt(nextInitialState.systemPrompt);
-    setNameError(null);
-    setDescriptionError(null);
-    setPromptError(null);
-    setModelError(null);
-  }, [initial, initialFormStateKey]);
-
   const validate = (): boolean => {
     const trimmedName = name.trim();
     let valid = true;
@@ -994,7 +999,7 @@ function SubagentForm({
     } else {
       setPromptError(null);
     }
-    // 不可用模型会展示为“选择模型”，保存时也必须阻止历史值被静默写回。
+    // An unavailable model displays as "select model"; saving must also block the stale value from being silently written back.
     if (!isSubagentModelAvailable(modelSelectGroups, model, modelCatalogStatus)) {
       setModelError(
         intl.formatMessage({
@@ -1145,8 +1150,8 @@ function SubagentForm({
                 id: "chat.toolbar.model.manageModels",
               })}
               onManageModels={onManageModels}
-              // 聊天工具栏的模型菜单默认向上弹；Subagents add/edit 表单位于设置页正文，
-              // 菜单项应贴着按钮下方展开，避免覆盖上面的表单字段。
+              // The chat toolbar model menu opens upward by default; the Subagents add/edit form sits
+              // in the settings page body, so the menu should expand below the button and not cover the form fields above.
               contentSide="bottom"
               focusSelectorOnClose={null}
               labelVisibilityClassName="inline-flex min-w-0"
@@ -1310,10 +1315,12 @@ export function SubagentsSection({
   const plugins = usePluginManagementStore((state) => state.plugins);
   const availablePlugins = usePluginManagementStore((state) => state.availablePlugins);
   const initializePlugins = usePluginManagementStore((state) => state.initialize);
-  // Scope 状态唯一 owner：默认选中当前 workspace 所在设备的「用户」。
-  // Bug 根因：旧实现把 User 固定为本机（避免远程 tab 下误写远端 home），用户在远程 tab 里看不出
-  // 也改不了远端 User 配置；现在 User 跟随菜单选中的设备：本机走 base services，远端走该设备的
-  // source-settings attachment，设备离线时 fail-closed，不回退本机。
+  // Single owner of Scope state: default to the "User" of the device hosting the current workspace.
+  // Bug root cause: the old implementation pinned User to the local machine (to avoid writing a
+  // remote home under a remote tab), so users could neither see nor edit the remote User config
+  // in a remote tab. Now User follows the menu-selected device: local goes through base services,
+  // remote through that device's source-settings attachment; when the device is offline it fails
+  // closed instead of falling back to the local machine.
   const scope = useSettingsScope({ workspacePath, workspaceIdentity });
   const selectedScopeKey = scope.toLocalScopeKey(scope.selectedScopeKey);
   const setSelectedScopeKey = (localKey: string) =>
@@ -1325,7 +1332,7 @@ export function SubagentsSection({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  // 表单归属打开它的设备（agent 为 null 表示新建），根因与修法见 useSettingsScopeForm。
+  // The form belongs to the device it was opened on (agent null means create); see useSettingsScopeForm for root cause and fix.
   const { form, openForm, closeForm } = useSettingsScopeForm<{ agent: AgentSummary | null }>(scope);
   const editingAgent = form?.agent ?? null;
   const showForm = form !== null && form.agent === null;
@@ -1351,7 +1358,7 @@ export function SubagentsSection({
   const scopeBlocked = resolveSettingsScopeBlock(scope, !selectedWorkspace);
   const targetWorkspacePath = selectedWorkspace?.workspacePath ?? userScope?.target.workspacePath;
   const targetWorkspaceIdentity = selectedWorkspace?.workspaceIdentity;
-  // 本机 User 沿用 "local-user" 缓存权威；远端 User 用 source-settings 权威，项目用 identity。
+  // Local User keeps the "local-user" cache authority; remote User uses the source-settings authority, project uses identity.
   const cacheAuthorityKey = selectedWorkspace
     ? undefined
     : (userScope?.cacheAuthorityKey ?? "local-user");
@@ -1372,19 +1379,23 @@ export function SubagentsSection({
       forceUnscoped: !selectedWorkspace,
     },
   );
-  // 设备离线或远端 attachment 未就绪时暂停全部 RPC（fail-closed），不借用其他 Host 的服务。
+  // Pause all RPC while the device is offline or the remote attachment is not ready (fail-closed); do not borrow another Host's services.
   const targetServiceResolution = scopeBlocked
     ? { ...resolvedTargetServices, rpcReady: false }
     : resolvedTargetServices;
-  // Bug 原因：Scope target 与 useServices() 的当前上下文可以属于不同远程 host，
-  // 子智能体及插件投影必须统一使用 target-scoped services，连接恢复前暂停 RPC。
+  // Bug cause: the Scope target and the current useServices() context can belong to different
+  // remote hosts; subagent and plugin projections must uniformly use target-scoped services and
+  // pause RPC until the connection recovers.
   const { pluginManagementService, subagentsService } = targetServiceResolution.services;
   const activeScope = selectedWorkspace ? "workspace" : "user";
-  // Provider/Model 事实属于目标 Environment：内置模型覆盖必须读 Scope target 自己的
-  // Registry 视图，等待远端连接期间不能回退到 Base Host 的模型列表。
-  // Bug 原因：远端「用户」的服务来自该设备的 source-settings attachment，Host 按 R3 §8.2 不注册
-  // model-selection；旧实现照常读取，Host 1s 后回 Unknown channel，页面显示"模型列表加载失败"且重试必败。
-  // 这类目标没有模型目录：不读取（状态为 unavailable，不报错），表单只能选「继承默认」。
+  // Provider/Model facts belong to the target Environment: built-in model overrides must read
+  // the Scope target's own Registry view and must not fall back to the Base Host model list
+  // while waiting for the remote connection.
+  // Bug cause: a remote "User"'s services come from that device's source-settings attachment,
+  // and per R3 §8.2 the Host does not register model-selection there; the old implementation
+  // read it anyway, the Host returned Unknown channel after 1s, the page showed "model list
+  // failed to load", and retries always failed.
+  // Such targets have no model catalog: do not read it (status unavailable, no error); the form offers "inherit default" only.
   const modelCatalogUnavailable = !selectedWorkspace && scope.device.kind === "remote";
   const modelSelectionRead = useModelSelectionServiceView(
     modelCatalogUnavailable ? null : targetServiceResolution.services.modelSelectionService,
@@ -1394,8 +1405,10 @@ export function SubagentsSection({
   const modelSelectionState = modelSelectionRead.state;
   const modelSelectionView =
     modelSelectionState.status === "ready" ? modelSelectionState.view : null;
-  // 非 Ready 生命周期均保留表单中的模型意图；error/unavailable 不能被误判成模型已失效。
-  // 只有首读中与等待远端连接的目录仍会到达；读取失败与没有目录（missing-target）算不可用。
+  // Non-Ready lifecycle states all keep the form's model intent; error/unavailable must not be
+  // mistaken for the model being deleted.
+  // Only catalogs still on first read or waiting for a remote connection will arrive; a failed
+  // read or no catalog (missing-target) counts as unavailable.
   const modelCatalogStatus: SubagentModelCatalogStatus =
     modelSelectionState.status === "ready"
       ? "ready"
@@ -1439,7 +1452,7 @@ export function SubagentsSection({
         if (requestId !== latestRequestIdRef.current) {
           return;
         }
-        // 插件 agent 是运行时 profile 的只读投影；设置页展示它们，但仍不展示工作区级编辑入口。
+        // Plugin agents are read-only projections of runtime profiles; the settings page shows them but still hides workspace-level edit entries.
         setAgents(projectSettingsSubagents(result));
         setCapability(result.capability);
         setLoadedAgentTargetKey(requestTargetKey);
@@ -1479,8 +1492,10 @@ export function SubagentsSection({
   useEffect(() => {
     if (!pluginInventoryWorkspacePath || !targetServiceResolution.rpcReady) return;
     let active = true;
-    // 冷启动 seed 晚于文件首读，旧用户页又跳过 inventory 初始化，导致插件直到重进才出现。
-    // 复用已有初始化完成事件刷新只读资源，不阻塞用户列表、不轮询，也不把项目配置带入用户页。
+    // Cold-start seeding happens after the first file read, and the old user page skipped
+    // inventory initialization, so plugins only appeared after re-entering the page.
+    // Reuse the existing initialization-completion event to refresh read-only resources:
+    // no blocking the user list, no polling, and no project config leaking into the user page.
     void (async () => {
       try {
         await initializePlugins({
@@ -1522,9 +1537,11 @@ export function SubagentsSection({
         workspaceIdentity: targetWorkspaceIdentity,
         subagentsService,
       }),
-      // Bug 根因：远端「用户」经 source-settings 服务读写，而已打开远程项目的斜杠建议缓存按项目服务
-      // 分桶，上面的刷新碰不到它们。修法：「用户」改动后再按该设备已打开项目各自的服务刷新；
-      // 本机项目没有 identity，会被跳过（本机仍由上面的刷新覆盖）。
+      // Bug root cause: a remote "User" is read/written via source-settings services, but the
+      // slash-suggestion caches of opened remote projects are bucketed per project service, so
+      // the refresh above never touches them. Fix: after a "User" change, refresh each opened
+      // project on that device through its own service; local projects have no identity and are
+      // skipped (local is still covered by the refresh above).
       activeScope === "user" ? refreshSubagentsStoreForRemoteWorkspaces(workspaceTabs) : undefined,
     ]);
   }, [activeScope, subagentsService, targetWorkspaceIdentity, targetWorkspacePath, workspaceTabs]);
@@ -1647,7 +1664,7 @@ export function SubagentsSection({
         if (agentName) {
           await subagentsService.setBuiltInModelOverride({ agentName, modelSelection });
         } else {
-          // 稳定 ID 不含插件版本；升级换目录后继续读取同一份用户 Selection 覆盖。
+          // The stable ID carries no plugin version; after an upgrade changes the directory, the same user Selection override keeps being read.
           await subagentsService.setPluginAgentModelOverride({ agentId: agent.id, modelSelection });
         }
       } catch (changeError) {
@@ -1658,7 +1675,7 @@ export function SubagentsSection({
       try {
         await Promise.all([refresh(), refreshMentionStore()]);
       } catch (refreshError) {
-        // 持久化成功即为提交点；后续投影刷新失败只能提示，不能让控件回滚磁盘状态。
+        // Successful persistence is the commit point; a later projection refresh failure can only show a toast, not roll the control back over on-disk state.
         toast(refreshError instanceof Error ? refreshError.message : String(refreshError));
       } finally {
         markAgentOperating(agent.id, false);

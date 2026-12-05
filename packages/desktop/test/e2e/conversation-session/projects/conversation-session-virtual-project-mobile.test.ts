@@ -1,4 +1,4 @@
-// 统一 runner 与旧手工入口均使用隔离 HOME；不能因 runId 前缀不同拒绝安全夹具。
+// Both the unified runner and the legacy manual entry use an isolated HOME; a safe fixture must not be rejected just because the runId prefix differs.
 import { isE2EHomeDirName } from "#e2e/helpers/e2e-runtime-paths";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -57,16 +57,16 @@ type VirtualProjectTestWindow = Window & {
   __vp13RestoreClipboard?: () => void;
 };
 
-/** 实际 touch 长按触发旧版 ContextMenu，不用桌面右键替代手机交互。 */
+/** A real touch long-press triggers the legacy ContextMenu; do not substitute a desktop right-click for the mobile interaction. */
 async function longPressGroup(page: Page, title: string) {
   const header = page.locator(`[data-task-group-title="${title}"] [data-grouped-group-header-id]`);
-  // CDP 坐标输入没有 Playwright 的可交互检查，先等折叠切换后的目标稳定且可接收触摸。
+  // CDP coordinate input has no Playwright actionability checks, so first wait for the target to settle after the collapse toggle and accept touches.
   await header.tap({ trial: true });
   const box = await header.boundingBox();
   if (!box) throw new Error("group header missing");
   const cdp = await page.context().newCDPSession(page);
-  // 只读记录真实触摸的命中目标和取消事件，区分坐标问题与产品处理器取消长按。
-  // Playwright 会直接序列化函数；字符串脚本避免构建器给嵌套回调插入不可见的 __name 引用。
+  // Read-only record of the real touch hit target and cancel events, to tell coordinate problems apart from the product handler cancelling the long-press.
+  // Playwright serializes functions directly; a string script avoids the bundler inserting invisible __name references into nested callbacks.
   await page.evaluate(`(() => {
     const probe = { events: [], dispose: () => {} };
     const types = ["pointerdown", "pointermove", "pointerup", "pointercancel", "contextmenu", "touchstart", "touchend"];
@@ -105,7 +105,7 @@ async function longPressGroup(page: Page, title: string) {
   }
 }
 
-// wdio fixture 以 VITE_ZCODE_E2E_STORE_BRIDGE=1 自动启动本仓 Web :5173（端口需空闲）；desktop URL 指向同一地址。
+// The wdio fixture auto-starts this repo's Web app on :5173 with VITE_ZCODE_E2E_STORE_BRIDGE=1 (the port must be free); the desktop URL points to the same address.
 describe("虚拟项目手机 shared-host 导航", () => {
   after(async () => {
     await restoreHandoffProbes();
@@ -131,7 +131,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
     await mkdir(additionalRoot, { recursive: true });
     await promisify(execFile)("git", ["init", "--initial-branch=main", cwd]);
     await writeFile(join(cwd, "E2E_VP13_FILES.txt"), "file-only target");
-    // 在项目登记目录前准备已迁移数据，避免直写绕过事件后 Controller 仍持有旧列表。
+    // Prepare the migrated data before registering the project directory, so a direct write that bypasses events does not leave the Controller holding a stale list.
     const db = new DatabaseSync(join(testHome, ".zcode/v2/tasks-index.sqlite"));
     try {
       seedLegacyProviderTasks(db, cwd);
@@ -156,7 +156,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
         .$('[data-testid="virtual-project-toggle"]')
         .getAttribute("aria-roledescription"),
     ).toBe("sortable");
-    // 只登记既有设备，不拨号；手机应能读取既有 Host，而无需 Source 管理权限。
+    // Only register the existing device without dialing; the phone should read the existing Host without needing Source management permission.
     await installHandoffRpcProbe();
     await callHandoffHost(ServiceChannels.RemoteProjects, "saveHost", [
       {
@@ -165,7 +165,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
       },
     ]);
     const hostCount = (await readHostProcesses()).length;
-    // 取证后关闭检查器：持续的 800ms 子进程查询会在 CLI 启动期间超时并回收 runtime。
+    // Close the inspector after collecting evidence: a continuous 800ms child-process query would time out during CLI startup and reclaim the runtime.
     await closeResourceManagerWindow();
     const desktopTabs = await browser.execute(
       () => (window as VirtualProjectTestWindow).__zcodeTabStoreE2E?.getState().tabs.length,
@@ -174,7 +174,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
     const pairing = new Promise<string>((resolve) => {
       receivePair = resolve;
     });
-    // 配对材料仅经过内存中的 loopback 接收器，避免 WDIO result 日志落下密码。
+    // Pairing material passes only through the in-memory loopback receiver, so no password lands in the WDIO result log.
     const pairReceiver = createServer(async (request, response) => {
       response.setHeader("Access-Control-Allow-Origin", "*");
       if (request.method === "OPTIONS") {
@@ -192,7 +192,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
     if (!address || typeof address === "string") throw new Error("pair receiver failed");
     let mobileBrowser: Browser | undefined;
     let mobilePage: Page | undefined;
-    // 页面重载会清空 window 内触摸探针；由测试进程保留导航来源，避免把启动/HMR 故障误判为菜单 bug。
+    // A page reload clears the in-window touch probe; the test process keeps the navigation source so a startup/HMR failure is not misread as a menu bug.
     const navigationDiagnostics: unknown[] = [];
     const publicUrl = (value: string) => {
       try {
@@ -239,7 +239,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
       const target = new URL(pairUrl);
       if (target.origin !== "http://127.0.0.1:5173")
         throw new Error("VP13 requires current local Web build");
-      // 本机抓包代理可能向 Chrome 签发不受信任证书；允许测试浏览器显式直连 relay。
+      // A local capture proxy may issue Chrome an untrusted certificate; allow the test browser to connect to the relay directly.
       mobileBrowser = await chromium.launch({
         ...e2eMobileBrowserLaunchOptions(),
         headless: true,
@@ -249,11 +249,11 @@ describe("虚拟项目手机 shared-host 导航", () => {
         viewport: { width: 390, height: 844 },
         isMobile: true,
         hasTouch: true,
-        locale: "zh-CN",
+        locale: "en-US",
       });
-      // 原因：旧用例依赖真实登录态，Personal-only 启动会停在配对门禁。
-      // 只替换外部账号/relay；Main、Host、手机 renderer 和应用 RPC 仍走真实链路。
-      // relay 由 fixture 启动的 Web 代理直连，测试内不再另做 HTTP/WS 转发。
+      // Reason: the legacy case depended on a real sign-in state, and a Personal-only startup stops at the pairing gate.
+      // Only the external account and relay are replaced; Main, Host, the phone renderer and app RPC still run the real path.
+      // The relay is reached directly through the Web proxy started by the fixture; the test no longer adds its own HTTP/WS forwarding.
       await context.addInitScript((credentials) => {
         if (sessionStorage.getItem("vp13-fixture-credentials-seeded")) return;
         sessionStorage.setItem("vp13-fixture-credentials-seeded", "1");
@@ -301,7 +301,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
               path: frame.path,
             });
         } catch {
-          // relay 的其他帧不是本诊断目标，不保存其内容或配对材料。
+          // Other relay frames are not the target of this diagnostic; their content and pairing material are not stored.
         }
       });
       cdp.on("Network.webSocketCreated", ({ url }) =>
@@ -318,7 +318,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
         socket.on("socketerror", () => process.stderr.write(`VP13 websocket error: ${origin}\n`));
         socket.on("close", () => process.stderr.write(`VP13 websocket closed: ${origin}\n`));
       });
-      // 只记录错误类别，不记录 URL/query 中的配对材料。
+      // Record only the error category; do not record pairing material from the URL or query.
       page.on("pageerror", (error) =>
         process.stderr.write(`VP13 page error: ${error.name}: ${error.message.split("http")[0]}\n`),
       );
@@ -336,7 +336,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
         expect(await page.getByTestId(`task-item-${id}`).count()).toBe(0);
       const imported = page.getByTestId(`task-item-${CURRENT_IMPORTED_TASK_ID}`);
       await imported.waitFor();
-      await imported.getByRole("button", { name: /取消置顶任务|Unpin task/ }).tap();
+      await imported.getByRole("button", { name: /Unpin task/ }).tap();
       await page
         .getByTestId("conversation-section")
         .getByTestId(`task-item-${CURRENT_IMPORTED_TASK_ID}`)
@@ -407,7 +407,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
           (value) => document.documentElement.classList.contains(`theme-${value}`),
           theme,
         );
-        // 手机输入框聚焦不能滚动滑动面板的裁切容器，否则整栏向左移出视口。
+        // Focusing the phone input must not scroll the clipping container of the sliding panel, or the whole column moves left out of the viewport.
         const groupLayout = await page
           .locator('[data-task-group-title="E2E_MOBILE_RENAMED"]')
           .evaluate((row) => {
@@ -451,7 +451,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
       expect(toolbar.searchHeight).toBe(24);
       expect(toolbar.filterHeight).toBe(24);
       expect(toolbar.right).toBeLessThanOrEqual(toolbar.width);
-      // 新侧栏交互走真实 touch 事件；下一次操作等待菜单退出动画结束。
+      // New sidebar interactions go through real touch events; the next action waits for the menu exit animation to finish.
       await page.getByTestId("sidebar-search-open").tap();
       await page.locator('[role="dialog"] [cmdk-input]').waitFor();
       await page.keyboard.press("Escape");
@@ -478,16 +478,16 @@ describe("虚拟项目手机 shared-host 导航", () => {
       await page.getByRole("menu").waitFor({ state: "hidden" });
       await mobileProject.waitFor();
       enterStage("mobile project editor");
-      // PCD03：先明确当前是草稿；从首页创建后应选择新项目并返回聊天。
+      // PCD03: first confirm the current state is a draft; creating from the home page should select the new project and return to chat.
       await mobileProject.getByTestId("virtual-project-create-task").tap();
       await page.locator('[data-mobile-page="chat"]').waitFor();
-      await page.getByRole("button", { name: /返回任务首页|Back to task home/ }).tap();
+      await page.getByRole("button", { name: /Back to task home/ }).tap();
       await page.getByTestId("virtual-project-add").tap();
       await page.getByTestId("virtual-project-name").waitFor();
       await page.screenshot({
         path: join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "VP19-mobile-form.png"),
       });
-      // 手机选择器使用真实触摸，并等待弹层关闭后再开始下一次选择。
+      // The phone pickers use real touches and wait for the popover to close before starting the next selection.
       await page.getByTestId("virtual-project-device").tap();
       const savedDevice = page.locator(`[role="option"][data-device-id="${SAVED_REMOTE_HOST}"]`);
       await savedDevice.waitFor();
@@ -495,9 +495,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
       expect(
         await savedDevice.getByTestId("virtual-project-device-status").getAttribute("data-status"),
       ).toBe("offline");
-      expect(
-        await page.getByRole("option", { name: /添加远程设备|Add remote device/ }).count(),
-      ).toBe(0);
+      expect(await page.getByRole("option", { name: /Add remote device/ }).count()).toBe(0);
       await savedDevice.tap();
       await page.getByRole("listbox").waitFor({ state: "hidden" });
       expect(await page.getByTestId("virtual-project-browse").textContent()).toMatch(
@@ -537,7 +535,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
       );
       await directoryPicker.locator("input").fill(cwd);
       await directoryPicker.locator("input").press("Enter");
-      await directoryPicker.getByRole("button", { name: /^(选择文件夹|Choose folder)$/ }).tap();
+      await directoryPicker.getByRole("button", { name: /^(Choose folder)$/ }).tap();
       await page.screenshot({
         path: join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "VP19-mobile-editor.png"),
       });
@@ -608,7 +606,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
       await page.screenshot({
         path: join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "PCD03-mobile-created-project.png"),
       });
-      await page.getByRole("button", { name: /返回任务首页|Back to task home/ }).tap();
+      await page.getByRole("button", { name: /Back to task home/ }).tap();
       enterStage("project draft");
       await browser.keys("Escape");
       await mobileProject.getByTestId("virtual-project-create-task").click();
@@ -629,7 +627,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
       });
       expect(await readDraft()).toEqual({ path: cwd, projectId, activeTaskId: null });
       enterStage("D3 mobile inherits active project draft");
-      await page.getByRole("button", { name: /返回任务首页|Back to task home/ }).tap();
+      await page.getByRole("button", { name: /Back to task home/ }).tap();
       await mobileProject.waitFor();
       await page.getByTestId("task-new-button").tap();
       await page.locator('[data-mobile-page="chat"]').waitFor();
@@ -637,8 +635,8 @@ describe("虚拟项目手机 shared-host 导航", () => {
       expect(await readDraft()).toEqual({ path: cwd, projectId, activeTaskId: null });
       enterStage("persist task");
       for (const theme of ["zai-light", "zai-dark"]) {
-        // 主题测试入口随首页卸载；从首页设置主题，再通过项目入口进入真实聊天页。
-        await page.getByRole("button", { name: /返回任务首页|Back to task home/ }).tap();
+        // The theme test entry unmounts with the home page; set the theme from the home page, then enter the real chat page through the project entry.
+        await page.getByRole("button", { name: /Back to task home/ }).tap();
         await mobileProject.waitFor();
         await page.evaluate(
           (theme) => (window as VirtualProjectTestWindow).__testActions!.setTheme(theme),
@@ -693,7 +691,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
           animations: "disabled",
         });
         await name.fill("E2E_MOBILE_EDIT_CANCELLED");
-        await page.getByRole("button", { name: /^(取消|Cancel)$/ }).tap();
+        await page.getByRole("button", { name: /^(Cancel)$/ }).tap();
         await name.waitFor({ state: "hidden" });
         expect(await trigger.textContent()).toContain("E2E_VP13_PROJECT");
         if (theme === "zai-light") {
@@ -730,7 +728,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
           await menu.getByTestId("composer-create-project").tap();
           await menu.waitFor({ state: "hidden" });
           await page.getByTestId("virtual-project-name").fill("E2E_COMPOSER_MOBILE_CANCELLED");
-          await page.getByRole("button", { name: /^(取消|Cancel)$/ }).tap();
+          await page.getByRole("button", { name: /^(Cancel)$/ }).tap();
           await page.getByTestId("virtual-project-name").waitFor({ state: "hidden" });
           expect(await readDraft()).toEqual(beforeCreate);
           expect(await page.getByTestId(TID_V4_COMPOSER_INPUT).textContent()).toBe(
@@ -748,7 +746,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
           });
           await page.getByTestId("virtual-project-save").tap();
           await page.getByTestId("virtual-project-name").waitFor({ state: "hidden" });
-          // PCD01：保存成功现已选择新项目，须等 shared-host 草稿交接完成后读取状态。
+          // PCD01: a successful save now selects the new project; read the state only after the shared-host draft handoff completes.
           await page
             .getByTestId(TID_COMPOSER_WORKSPACE_TRIGGER)
             .filter({ hasText: "E2E_COMPOSER_MOBILE_CREATED" })
@@ -775,7 +773,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
         await menu.waitFor({ state: "hidden" });
         if (theme === "zai-light") {
           await browser.waitUntil(async () => (await readDraft()).projectId === projectId);
-          // 普通手动切换仍恢复各工作区自身草稿。
+          // Ordinary manual switching still restores each workspace's own draft.
         }
       }
       await page
@@ -798,13 +796,13 @@ describe("虚拟项目手机 shared-host 导航", () => {
       const createdTaskId = projectTaskState.activeTaskId;
       expect(createdTaskId).toBeTruthy();
       enterStage("D3 mobile inherits persisted session project");
-      await page.getByRole("button", { name: /返回任务首页|Back to task home/ }).click();
+      await page.getByRole("button", { name: /Back to task home/ }).click();
       await page.getByTestId("task-new-button").click();
       await page.locator('[data-mobile-page="chat"]').waitFor();
       await browser.waitUntil(async () => (await readDraft()).activeTaskId === null);
       expect(await readDraft()).toEqual({ path: cwd, projectId, activeTaskId: null });
       enterStage("global draft");
-      await page.getByRole("button", { name: /返回任务首页|Back to task home/ }).click();
+      await page.getByRole("button", { name: /Back to task home/ }).click();
       await page.getByTestId("virtual-project-new-task").click();
       await page.locator('[data-mobile-page="chat"]').waitFor();
       await browser.waitUntil(async () => (await readDraft()).path !== cwd, { timeout: 30_000 });
@@ -815,7 +813,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
       enterStage("PD01/02/10 mobile pending task directory and draft recovery");
       const taskInput = page.getByTestId(TID_V4_COMPOSER_INPUT);
       await taskInput.fill("E2E_PD_MOBILE_DRAFT");
-      await page.getByRole("button", { name: /返回任务首页|Back to task home/ }).click();
+      await page.getByRole("button", { name: /Back to task home/ }).click();
       await page.reload({ waitUntil: "domcontentloaded" });
       await page.locator('[data-mobile-page="home"]').waitFor({ timeout: 30_000 });
       await page.getByTestId("virtual-project-new-task").click();
@@ -831,7 +829,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
       await page.getByTestId(TID_V4_COMPOSER_SEND).click();
       await page.getByText("E2E_VP13_HISTORY_READY", { exact: true }).waitFor({ timeout: 60_000 });
       expect((await readDraft()).activeTaskId).toBeTruthy();
-      await page.getByRole("button", { name: /返回任务首页|Back to task home/ }).click();
+      await page.getByRole("button", { name: /Back to task home/ }).click();
       await page.getByTestId("virtual-project-new-task").click();
       await taskInput.waitFor();
       expect((await readDraft()).path).not.toBe(globalDraft.path);
@@ -841,7 +839,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
           () => (window as VirtualProjectTestWindow).__zcodeTabStoreE2E?.getState().tabs.length,
         ),
       ).toBe(desktopTabs);
-      await page.getByRole("button", { name: /返回任务首页|Back to task home/ }).click();
+      await page.getByRole("button", { name: /Back to task home/ }).click();
       const toggle = mobileProject.getByTestId("virtual-project-toggle");
       if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
       const taskRow = page.getByTestId(testId(TID_TASK_ITEM, createdTaskId!));
@@ -855,7 +853,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
       await browser.waitUntil(
         async () => !(await desktopTask.$("[data-task-row-metadata]").isDisplayed()),
       );
-      // 桌面指针移出会重排的项目区，避免手机置顶后新行落在指针下并隐藏访问标记。
+      // Move the desktop pointer out of the project area that reflows, so a newly pinned row on the phone does not land under the pointer and hide the access marker.
       await $('[data-testid="task-new-button"]').moveTo();
       await desktopTask.$("[data-task-row-metadata]").waitForDisplayed();
       enterStage("mobile task list gestures");
@@ -880,7 +878,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
       expect(await page.getByTestId("project-drop-indicator").count()).toBe(0);
       expect(await mobileProject.evaluate((node) => getComputedStyle(node).transform)).toBe("none");
       await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-      // 触摸浏览器会在 click 前合成 mouseover/focus；布局不能先切换到桌面操作态。
+      // Touch browsers synthesize mouseover/focus before click; the layout must not switch to the desktop action state first.
       await taskRow.dispatchEvent("mouseover");
       await taskRow.focus();
       const metadata = taskRow.locator("[data-task-row-metadata]");
@@ -888,9 +886,9 @@ describe("虚拟项目手机 shared-host 导航", () => {
       await taskRow.tap();
       await page.locator('[data-mobile-page="chat"]').waitFor();
       expect((await readDraft()).activeTaskId).toBe(createdTaskId);
-      await page.getByRole("button", { name: /返回任务首页|Back to task home/ }).tap();
+      await page.getByRole("button", { name: /Back to task home/ }).tap();
       enterStage("file-only cross-workspace bridge");
-      // 手机远控原本关闭 session 原生拖拽；共享目标装饰不能意外开放该手势或改变容器尺寸。
+      // Phone remote control originally disables native session drag; shared target decorations must not accidentally enable that gesture or change the container size.
       expect(await taskRow.getAttribute("draggable")).toBe("false");
       for (const theme of ["zai-light", "zai-dark"]) {
         await page.evaluate(
@@ -917,10 +915,10 @@ describe("虚拟项目手机 shared-host 导航", () => {
         });
       }
       await taskRow.click({ button: "right" });
-      await page.getByRole("menuitem", { name: /^(置顶任务|Pin task)$/ }).click();
+      await page.getByRole("menuitem", { name: /^(Pin task)$/ }).click();
       await page.getByTestId(`task-files-${createdTaskId}`).waitFor();
       await page.getByTestId(`task-files-${createdTaskId}`).click();
-      // 文件入口已迁至右侧标签；旧侧栏 panel 不再挂载，但文件与 workspace 断言保持原义。
+      // The file entry has moved to the right-side tab; the old sidebar panel is no longer mounted, but the file and workspace assertions keep their original meaning.
       await page
         .getByTestId("workspace-file-tree-panel")
         .getByText("E2E_VP13_FILES.txt", { exact: true })
@@ -933,7 +931,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
       });
       await page.locator('[data-side-pane-tab-id][data-state="active"] button[aria-label]').click();
       await page.getByTestId("workspace-file-tree-panel").waitFor({ state: "detached" });
-      await page.getByRole("button", { name: /返回任务首页|Back to task home/ }).tap();
+      await page.getByRole("button", { name: /Back to task home/ }).tap();
       enterStage("reopen task");
       await page.getByTestId("sidebar-view-menu").tap();
       await page.getByTestId("sidebar-view-timeline").tap();
@@ -976,7 +974,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
       );
       expect((await readHostProcesses()).length).toBe(hostCount);
       await closeResourceManagerWindow();
-      await page.getByRole("button", { name: /返回任务首页|Back to task home/ }).click();
+      await page.getByRole("button", { name: /Back to task home/ }).click();
       await page.getByTestId("sidebar-view-menu").tap();
       await page.getByTestId("sidebar-view-projects").tap();
       await page.getByRole("menu").waitFor({ state: "hidden" });
@@ -1018,7 +1016,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
       }
       await page.getByTestId(testId(TID_TASK_ITEM, createdTaskId!)).tap();
       await page.getByText("E2E_VP13_HISTORY_READY", { exact: true }).waitFor();
-      await page.getByRole("button", { name: /返回任务首页|Back to task home/ }).tap();
+      await page.getByRole("button", { name: /Back to task home/ }).tap();
       await page.getByTestId("project-no-tasks").waitFor();
       expect(await page.getByTestId("project-no-tasks").textContent()).toMatch(
         /暂无未读任务|No unread tasks/,
@@ -1034,7 +1032,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
       await page.screenshot({
         path: join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "VP13-mobile-project-history.png"),
       });
-      // PCD01/02：同一隔离 Electron 内验证桌面两入口、深浅主题及已有会话隔离。
+      // PCD01/02: verify the two desktop entries, light and dark themes, and existing-session isolation within the same isolated Electron instance.
       const desktopConnection = await browser.getPuppeteer();
       const desktopResult = await promisify(execFile)(
         process.execPath,
@@ -1053,9 +1051,9 @@ describe("虚拟项目手机 shared-host 导航", () => {
       );
       enterStage("PDN01 mobile new task after peer deletes the active project");
       expect((await readDraft()).activeTaskId).toBe(createdTaskId);
-      // 从桌面 Host 的真实命令删除，手机保留当前历史，再经共享新建入口交接草稿。
+      // Delete through the real command on the desktop Host; the phone keeps the current history, then hands off the draft through the shared new-task entry.
       await callHandoffHost(ServiceChannels.Project, "deleteProject", [projectId, "local"]);
-      await page.getByRole("button", { name: /返回任务首页|Back to task home/ }).tap();
+      await page.getByRole("button", { name: /Back to task home/ }).tap();
       await page.getByTestId("task-new-button").tap();
       await page.locator('[data-mobile-page="chat"]').waitFor();
       await browser.waitUntil(async () => {
@@ -1097,7 +1095,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
         join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "VP13-navigation-events.json"),
         JSON.stringify(navigationDiagnostics, null, 2),
       );
-      // loopback 接收器仅用于本次用例；桌面 fetch 的 keep-alive 不能把原始失败盖成 Mocha 超时。
+      // The loopback receiver is only for this case; desktop fetch keep-alive must not mask the original failure as a Mocha timeout.
       pairReceiver.closeAllConnections();
       await new Promise<void>((resolve) => pairReceiver.close(() => resolve()));
       await browser.execute(() => {
@@ -1105,7 +1103,7 @@ describe("虚拟项目手机 shared-host 导航", () => {
         target.__vp13RestoreClipboard?.();
         delete target.__vp13RestoreClipboard;
       });
-      // 先释放带远控 WebSocket/CDP 监听的 context，再结束测试浏览器进程。
+      // Release the context that holds the remote-control WebSocket/CDP listeners first, then end the test browser process.
       enterStage("cleanup mobile context");
       await mobilePage?.context().close();
       enterStage("cleanup mobile browser");

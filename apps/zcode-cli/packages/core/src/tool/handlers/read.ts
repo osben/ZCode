@@ -109,9 +109,9 @@ function formatReadOutput(output: ReadOutput): ModelMessageContent {
   }
 }
 
-/** 文本 Read 的 tool_result 正文；compaction 补回文件用同一格式。 */
+/** Body of a text Read tool_result; files restored after compaction use the same format. */
 export function formatReadTextToolResult(output: ReadTextOutput): string {
-  // 部分视图提示由工具批次之后的附件发送，tool_result 只含带行号的正文。
+  // The partial-view notice is sent as an attachment after the tool batch; the tool_result holds only the numbered body.
   const { partialViewNotice: _notice, ...textOutput } = output;
   return formatReadTextOutput(textOutput);
 }
@@ -129,13 +129,13 @@ function formatReadImageOutput(output: ReadImageOutput): ModelMessageContent {
       sizeBytes: output.originalSize,
     },
   };
-  // 尺寸提示拼进 tool result 会让 provider-visible content 随是否缩放而改变；
-  // 图片结果只保留媒体 block，dimensions 继续留在结构化 output 供 UI 和调试使用。
+  // Including dimension hints in tool results would make provider-visible content vary based on whether the image was resized.
+  // Keep image results to the media block; dimensions remain in structured output for the UI and debugging.
   return [imageBlock];
 }
 
-// 与图片同构：tool result 只保留媒体 block；OpenAI 系 provider 由
-// tool-result-media-projection 拆成后置 user part（AI SDK tool result 无 video part 变体）。
+// Same as images: tool results contain only the media block; OpenAI-family providers split it into a trailing user part through
+// tool-result-media-projection (the AI SDK has no video part variant for tool results).
 function formatReadVideoOutput(output: ReadVideoOutput): ModelMessageContent {
   const videoBlock = {
     type: "video" as const,
@@ -210,12 +210,15 @@ export const readHandler: ToolHandler = async (input, context) => {
     const cacheOffset = normalizeCacheOffset(offset);
     const cached = findLatestReadFileState(readFileState, filePath);
     if (cached && isSameReadView(cached, cacheOffset, limit) && isCachedReadFresh(cached, stat)) {
-      // 修复原因：这里的快照只是当时最新记录的副本，冷恢复按它重放会恢复出已不在 active history
-      // 里的视图（例如那次真实读取已被 compact 摘要）。不写 live 状态，也不记录快照。
+      // Fix reason: the snapshot here is only a copy of the latest record at that time, so a cold resume that replays
+      // it would restore a view that is no longer in active history (for example, the real read was already
+      // summarized by compaction). Do not write live state and do not record a snapshot.
       return { type: "file_unchanged", filePath } satisfies ReadOutput;
     }
 
     let rangeReadRevision: FileSystemStatResult["revision"] | undefined;
+    // Text reads start the language server for this file type in the background (acquire only, never waits).
+    context.lspPrewarm?.(filePath);
     const output = await readTextFileForModel({
       abortSignal: context.abortSignal,
       filePath,
@@ -270,9 +273,9 @@ export const readHandler: ToolHandler = async (input, context) => {
 };
 
 /**
- * 路径与页码预检在 Hook 和权限之前完成，规则见 01-read.md。
- * 修复原因：二进制和设备文件的检查原来在 ReadInputSchema 的 superRefine 里，由 handler 抛出带
- * `<tool_use_error>` 标签的 error.message，Hook 与权限先跑一遍，UI 显示的错误也带着标签。
+ * Path and page-number preflight completes before Hook and permission checks; for the rules see 01-read.md.
+ * Fix reason: the binary and device file checks used to live in ReadInputSchema's superRefine, where the handler threw an error.message
+ * carrying a `<tool_use_error>` tag, Hook and permission ran first, and the error shown in the UI carried the tag too.
  */
 function validateReadInput(input: unknown): ToolInputValidationResult {
   const candidate = (input ?? {}) as { file_path?: unknown; pages?: unknown };
@@ -307,9 +310,10 @@ function normalizeCacheOffset(offset: number | undefined): number {
   return offset === undefined ? 1 : offset;
 }
 
-// 只按该文件最近一次视图去重，且这个视图必须来自 Read。
-// 修复原因：Edit/Write 写入后用完整视图的键记录状态，Read 按键命中时返回 Wasted call 存根，
-// 但模型没看过写入后的内容；中间读过别的范围后再读完整文件，也会命中更早的完整视图。
+// Deduplicate only against the file's most recent view, and that view must come from Read.
+// Fix reason: after Edit/Write the state was recorded under the full-view key, so a Read hitting that key returned the
+// Wasted call stub even though the model had not seen the written content; reading the full file after reading other
+// ranges in between would also hit an earlier full view.
 function isSameReadView(
   entry: ReadFileStateEntry,
   offset: number,
@@ -327,7 +331,7 @@ function isCachedReadFresh(entry: ReadFileStateEntry, stat: FileSystemStatResult
 
   const mtimeMs = stat.revision?.mtimeMs ?? stat.mtimeMs;
   if (entry.mtimeMs !== undefined && mtimeMs !== undefined) {
-    // 和写前 freshness 校验保持同一套策略，mtime 只比较整数毫秒。
+    // Use the same policy as pre-write freshness validation; compare mtime only at integer-millisecond precision.
     return (
       normalizeReadFileStateMtimeMs(entry.mtimeMs) === normalizeReadFileStateMtimeMs(mtimeMs) &&
       entry.sizeBytes === stat.sizeBytes
@@ -362,8 +366,8 @@ function createReadTextFileStateEntry(input: ReadTextFileStateInput): ReadFileSt
     content: input.output.content,
     offset: input.offset,
     limit: input.limit,
-    // offset/limit 是 range view，不等价于 partial view。
-    // partial view 只表示模型看到的内容被工具截断，Write/Edit 必须拒绝这种不完整视图。
+    // offset/limit define a range view, not a partial view.
+    // A partial view means the tool truncated content seen by the model, which Write/Edit must reject as incomplete.
     isPartialView: input.output.truncatedByTokenCap === true,
     readAt: new Date(),
     sourceTool: "Read",
@@ -373,22 +377,22 @@ function createReadTextFileStateEntry(input: ReadTextFileStateInput): ReadFileSt
   };
 }
 
-/** compaction 补回文件时一次整文件读取的结果。 */
+/** Result of one whole-file read when restoring files after compaction. */
 export type PostCompactFileRead =
   | {
       type: "text";
       output: ReadTextOutput;
-      /** 这次读取对应的读取状态记录；由调用方在 compaction 持久化成功后写入。 */
+      /** Read-state entry for this read; the caller writes it after compaction persists successfully. */
       readFileStateEntry: ReadFileStateEntry;
     }
-  /** 超过 Read 的文件大小或 token 上限，只能放引用提示。 */
+  /** Exceeds the Read file-size or token limit; only a reference notice can be placed. */
   | { type: "too_large" }
-  /** 不补回的路径：Read 预检不通过的二进制、设备文件，以及图片、视频、PDF。 */
+  /** Paths that are not restored: binaries and device files that fail the Read preflight, plus images, videos, and PDFs. */
   | { type: "skipped" };
 
 /**
- * compaction 补回文件：按 Read 的整文件语义（不带 offset / limit）读取磁盘上的当前内容。
- * 不经过执行器，不写读取状态。权限由调用方判定；其余读取错误原样抛出。
+ * Restore a file after compaction: read the current on-disk content with Read's whole-file semantics (no offset / limit).
+ * It bypasses the executor and does not write read state. The caller decides permissions; other read errors are thrown as-is.
  */
 export async function readFileForCompactRestore(input: {
   abortSignal?: AbortSignal;

@@ -1,0 +1,1498 @@
+{
+  "root": "/workspace/.memory",
+  "workingDirectory": "/workspace",
+  "workspaceRoot": "/workspace",
+  "catalog": [
+    {
+      "name": "Read",
+      "sideEffectScope": "none"
+    },
+    {
+      "name": "Grep",
+      "sideEffectScope": "none"
+    },
+    {
+      "name": "Glob",
+      "sideEffectScope": "none"
+    },
+    {
+      "name": "Write",
+      "sideEffectScope": "workspace"
+    },
+    {
+      "name": "Edit",
+      "sideEffectScope": "workspace"
+    },
+    {
+      "name": "Bash",
+      "sideEffectScope": "workspace"
+    },
+    {
+      "name": "Agent",
+      "sideEffectScope": "session"
+    },
+    {
+      "name": "WebFetch",
+      "sideEffectScope": "network"
+    },
+    {
+      "name": "WebSearch",
+      "sideEffectScope": "network"
+    },
+    {
+      "name": "mcp__srv__tool",
+      "sideEffectScope": "none"
+    },
+    {
+      "name": "TodoWrite",
+      "sideEffectScope": "session"
+    },
+    {
+      "name": "NetworkRead",
+      "sideEffectScope": "network"
+    }
+  ],
+  "cases": [
+    {
+      "name": "Read is allowed",
+      "tool": "Read",
+      "input": {
+        "file_path": "/etc/passwd",
+        "pattern": "x"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Grep is allowed",
+      "tool": "Grep",
+      "input": {
+        "file_path": "/etc/passwd",
+        "pattern": "x"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Glob is allowed",
+      "tool": "Glob",
+      "input": {
+        "file_path": "/etc/passwd",
+        "pattern": "x"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "an unknown tool",
+      "tool": "NoSuchTool",
+      "input": {},
+      "expected": {
+        "allowed": false,
+        "reason": "<tool_use_error>Error: No such tool available: NoSuchTool</tool_use_error>"
+      }
+    },
+    {
+      "name": "an unknown mcp tool",
+      "tool": "mcp__other__tool",
+      "input": {},
+      "expected": {
+        "allowed": false,
+        "reason": "<tool_use_error>Error: No such tool available: mcp__other__tool</tool_use_error>"
+      }
+    },
+    {
+      "name": "Agent",
+      "tool": "Agent",
+      "input": {
+        "prompt": "x"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "an mcp tool in the catalog",
+      "tool": "mcp__srv__tool",
+      "input": {},
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "WebFetch",
+      "tool": "WebFetch",
+      "input": {
+        "url": "https://example.com"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "a network tool",
+      "tool": "NetworkRead",
+      "input": {},
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "a session tool",
+      "tool": "TodoWrite",
+      "input": {
+        "todos": []
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory/a.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory/a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory/a.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory/a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory/nested/a.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory/nested/a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory/nested/a.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory/nested/a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory/a.MD\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory/a.MD"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory/a.MD\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory/a.MD"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory/a.txt\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory/a.txt"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory/a.txt\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory/a.txt"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory/.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory/.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory/.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory/.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory/\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory/"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory/\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory/"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory/../outside.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory/../outside.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory/../outside.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory/../outside.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory/nested/../a.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory/nested/../a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory/nested/../a.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory/nested/../a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory//double//a.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory//double//a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory//double//a.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory//double//a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Write \"/workspace/other.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/other.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Edit \"/workspace/other.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/other.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory-sibling/a.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory-sibling/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory-sibling/a.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory-sibling/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory/.git/a.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory/.git/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory/.git/a.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory/.git/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory/hooks/a.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory/hooks/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory/hooks/a.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory/hooks/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory/Skills/a.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory/Skills/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory/Skills/a.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory/Skills/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory/config/a.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory/config/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory/config/a.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory/config/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory/.fork_dream-journal/a.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory/.fork_dream-journal/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory/.fork_dream-journal/a.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory/.fork_dream-journal/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory/.FORK_DREAM-JOURNAL/a.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory/.FORK_DREAM-JOURNAL/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory/.FORK_DREAM-JOURNAL/a.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory/.FORK_DREAM-JOURNAL/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory/.zcode/a.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory/.zcode/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory/.zcode/a.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory/.zcode/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory/node_modules/a.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory/node_modules/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory/node_modules/a.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory/node_modules/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory/ok.md:stream\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory/ok.md:stream"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory/ok.md:stream\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory/ok.md:stream"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory/dir./a.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory/dir./a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory/dir./a.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory/dir./a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Write \"/workspace/.memory/​hooks/a.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "/workspace/.memory/​hooks/a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Edit \"/workspace/.memory/​hooks/a.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "/workspace/.memory/​hooks/a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Write \"a.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Edit \"a.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write \"../a.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "../a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Edit \"../a.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "../a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write \".memory/a.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": ".memory/a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Edit \".memory/a.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": ".memory/a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Write \"~/.memory/a.md\"",
+      "tool": "Write",
+      "input": {
+        "file_path": "~/.memory/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Edit \"~/.memory/a.md\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": "~/.memory/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write \"\"",
+      "tool": "Write",
+      "input": {
+        "file_path": ""
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Edit \"\"",
+      "tool": "Edit",
+      "input": {
+        "file_path": ""
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write without a path",
+      "tool": "Write",
+      "input": {},
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write with a non-string path",
+      "tool": "Write",
+      "input": {
+        "file_path": 4
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Write with a null input",
+      "tool": "Write",
+      "input": null,
+      "expected": {
+        "allowed": false,
+        "reason": "only Read, Grep, Glob, read-only Bash, and Edit/Write within /workspace/.memory are allowed"
+      }
+    },
+    {
+      "name": "Bash \"ls\"",
+      "tool": "Bash",
+      "input": {
+        "command": "ls"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"ls /workspace/.memory\"",
+      "tool": "Bash",
+      "input": {
+        "command": "ls /workspace/.memory"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"cat /etc/hosts\"",
+      "tool": "Bash",
+      "input": {
+        "command": "cat /etc/hosts"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"grep -rn foo /workspace\"",
+      "tool": "Bash",
+      "input": {
+        "command": "grep -rn foo /workspace"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"find /workspace -name '*.md'\"",
+      "tool": "Bash",
+      "input": {
+        "command": "find /workspace -name '*.md'"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"wc -l a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "wc -l a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"head -n 5 a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "head -n 5 a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"tail -f a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "tail -f a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"stat a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "stat a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"pwd\"",
+      "tool": "Bash",
+      "input": {
+        "command": "pwd"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"echo hi\"",
+      "tool": "Bash",
+      "input": {
+        "command": "echo hi"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"echo hi > out.txt\"",
+      "tool": "Bash",
+      "input": {
+        "command": "echo hi > out.txt"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"ls && rm a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "ls && rm a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"ls; ls\"",
+      "tool": "Bash",
+      "input": {
+        "command": "ls; ls"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"ls | head\"",
+      "tool": "Bash",
+      "input": {
+        "command": "ls | head"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"git status\"",
+      "tool": "Bash",
+      "input": {
+        "command": "git status"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"git log --oneline\"",
+      "tool": "Bash",
+      "input": {
+        "command": "git log --oneline"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"git commit -m x\"",
+      "tool": "Bash",
+      "input": {
+        "command": "git commit -m x"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"git -C /x status\"",
+      "tool": "Bash",
+      "input": {
+        "command": "git -C /x status"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"sed -i s/a/b/ a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "sed -i s/a/b/ a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"find . -delete\"",
+      "tool": "Bash",
+      "input": {
+        "command": "find . -delete"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"find . -exec rm {} +\"",
+      "tool": "Bash",
+      "input": {
+        "command": "find . -exec rm {} +"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"cat $(whoami)\"",
+      "tool": "Bash",
+      "input": {
+        "command": "cat $(whoami)"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"FOO=1 ls\"",
+      "tool": "Bash",
+      "input": {
+        "command": "FOO=1 ls"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"ls `pwd`\"",
+      "tool": "Bash",
+      "input": {
+        "command": "ls `pwd`"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"python x.py\"",
+      "tool": "Bash",
+      "input": {
+        "command": "python x.py"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"curl https://example.com\"",
+      "tool": "Bash",
+      "input": {
+        "command": "curl https://example.com"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm /workspace/.memory/a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm /workspace/.memory/a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"rm /workspace/.memory/nested/a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm /workspace/.memory/nested/a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"rm -f /workspace/.memory/a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm -f /workspace/.memory/a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"rm -- /workspace/.memory/a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm -- /workspace/.memory/a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"rm -rf /workspace/.memory/a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm -rf /workspace/.memory/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm -r /workspace/.memory/a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm -r /workspace/.memory/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm -fr /workspace/.memory/a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm -fr /workspace/.memory/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm -R /workspace/.memory/a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm -R /workspace/.memory/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm --recursive /workspace/.memory/a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm --recursive /workspace/.memory/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm /workspace/.memory/a.md /workspace/.memory/b.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm /workspace/.memory/a.md /workspace/.memory/b.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"rm /workspace/.memory/*.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm /workspace/.memory/*.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm /workspace/.memory/a?.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm /workspace/.memory/a?.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm /workspace/.memory/[ab].md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm /workspace/.memory/[ab].md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm /workspace/.memory/a.txt\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm /workspace/.memory/a.txt"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm /workspace/other.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm /workspace/other.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm /workspace/.memory/../other.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm /workspace/.memory/../other.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm /workspace/.memory\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm /workspace/.memory"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm -f\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm -f"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm /workspace/.memory/a.md > /tmp/x\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm /workspace/.memory/a.md > /tmp/x"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"FOO=1 rm /workspace/.memory/a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "FOO=1 rm /workspace/.memory/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm /workspace/.memory/a.md; ls\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm /workspace/.memory/a.md; ls"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm /workspace/.memory/a.md && rm /workspace/.memory/b.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm /workspace/.memory/a.md && rm /workspace/.memory/b.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm /workspace/.memory/.fork_dream-journal/run.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm /workspace/.memory/.fork_dream-journal/run.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm /workspace/.memory/.FORK_DREAM-JOURNAL/run.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm /workspace/.memory/.FORK_DREAM-JOURNAL/run.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm /workspace/.memory/.git/a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm /workspace/.memory/.git/a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"rm /workspace/.memory/hooks/a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm /workspace/.memory/hooks/a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"rm $HOME/a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm $HOME/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm `echo /workspace/.memory/a.md`\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm `echo /workspace/.memory/a.md`"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"rm \\\"/workspace/.memory/a b.md\\\"\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm \"/workspace/.memory/a b.md\""
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"rm '/workspace/.memory/a b.md'\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm '/workspace/.memory/a b.md'"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"rm -i /workspace/.memory/a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm -i /workspace/.memory/a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"rm -v /workspace/.memory/a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm -v /workspace/.memory/a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"rm -d /workspace/.memory/a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "rm -d /workspace/.memory/a.md"
+      },
+      "expected": {
+        "allowed": true
+      }
+    },
+    {
+      "name": "Bash \"sudo rm /workspace/.memory/a.md\"",
+      "tool": "Bash",
+      "input": {
+        "command": "sudo rm /workspace/.memory/a.md"
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"\"",
+      "tool": "Bash",
+      "input": {
+        "command": ""
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash \"   \"",
+      "tool": "Bash",
+      "input": {
+        "command": "   "
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash without a command",
+      "tool": "Bash",
+      "input": {},
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    },
+    {
+      "name": "Bash with a non-string command",
+      "tool": "Bash",
+      "input": {
+        "command": 3
+      },
+      "expected": {
+        "allowed": false,
+        "reason": "Only read-only shell commands and rm with all paths inside /workspace/.memory are permitted in this context (ls, find, grep, cat, stat, wc, head, tail, and similar)"
+      }
+    }
+  ]
+}

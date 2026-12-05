@@ -1,18 +1,16 @@
 // ============================================================
-// Workflow 并发治理器（进程级，按 provider key 分桶，**每个模型请求**准入）
+// Workflow concurrency governor (process-level, bucketed by provider key, admission for **each model request**).
 // ============================================================
-// 一个 CLI 进程里所有 run 加主代理
-// 共用一个 provider 配额，所以治理器是**进程级**的：每个 `${providerId}/${modelId}` 一个桶，
-// 桶里一台纯 AIMD 状态机（`ConcurrencyController`，@zcode/dynamic-workflow）+ 一条按 run 轮转的
-// 准入队列。
+// All runs and the main agent in one CLI process share a provider quota, so the governor is **process-level**: one bucket per `${providerId}/${modelId}`,
+// with a pure AIMD state machine (`ConcurrencyController`, @zcode/dynamic-workflow) and an admission queue that rotates across runs.
 //
-// 闸门粒度是**模型请求的每一次尝试**：runner 每次尝试前 `acquire`、尝试结束 `release`，
-// 退避 sleep 期间不持槽。ticket 就是该次尝试的状态事件汇：runner 把该尝试的
-// `ModelNetworkStatus` 事件同时投递给 ticket，治理器从 ticket 上读结果。本方案
-// **不**再用 adapter 级 `addStatusSink`——同一事件不能既经 ticket 又经 adapter sink 各喂一次。
+// Admission is **per model-request attempt**: the runner calls `acquire` before each attempt and `release` when it ends;
+// backoff sleep does not hold a slot. The ticket collects status events for that attempt: the runner sends its
+// `ModelNetworkStatus` events to the ticket, and the governor reads the result from it. Do **not** also use the adapter-level `addStatusSink`—
+// the same event must not be fed once through the ticket and again through the adapter sink.
 //
-// 这里是治理器里**唯一**会碰时钟与定时器的地方：控制器只收 `now`；冷却到期要唤醒等待者，
-// 所以需要一个 setTimeout（可注入，unref）。
+// This is the governor's **only** code that touches clocks and timers: the controller receives `now`; cooldown expiry must wake waiters,
+// so use setTimeout (injectable and unref'd).
 
 import { resolveWorkflowModelFailurePolicy, retryWaitJitterSpreadMs } from "@zcode/adapters/model";
 import {
@@ -34,25 +32,25 @@ import {
   WORKFLOW_CONCURRENCY_AUTO_GROWTH_FACTOR,
 } from "./workflow-default-concurrency.js";
 
-/** provider key：最具体的配额键。 */
+/** Provider key: the most specific quota key. */
 export function workflowConcurrencyKey(model: ModelRequestTarget): string {
   return `${String(model.providerId)}/${String(model.modelId)}`;
 }
 
 /**
- * driver 看到的窄端口（不是整个治理器）。
+ * Narrow port exposed to the driver (not the full governor).
  *
- * - `tryAdmit`：同步快路径——闸门开着**且没有任何人在排队**才给 ticket；否则 undefined，调用方再走
- *   `admit` 并报「等待槽位」。有等待者时不走快路径是公平性：否则一个请求密集的 run 会靠
- *   快路径越过别的 run 的队列。
- * - `admit`：排队（run 间轮转）直到 `inFlight < cap` 且不在 Retry-After 冷却；`signal` 被 abort 即
- *   出队并 reject（reject 原因是 `signal.reason`）。
- * - `subscribe`：本 run 触到的任何 key 上的 cap 变化。扇出只到**此刻在该 key 上有在飞或排队请求**的
- *   run（决策 8）。
- * - `setRunBound` / `clearRunBound`：本 run 自己的并发上界（launch 时登记、每次 retune 覆盖、launch
- *   结算时清掉）。它抬的是这个 run **用过的** key 的增长上限：`max(2D, 这些 run 的最大上界)`
- *   （docs/dynamic-workflow/concurrency.md「The governor」）——用户把一个 run 调到 40，桶的 cap 才
- *   爬得到 40，否则 40 个子代理会有一大半停在「等待槽位」。
+ * - `tryAdmit`: synchronous fast path—grant a ticket only when the gate is open **and nobody is queued**; otherwise return undefined so the caller uses
+ *   `admit` and reports "waiting for a slot." Skipping this path when waiters exist is a fairness rule; otherwise a request-heavy run could use
+ *   the fast path to jump ahead of other runs.
+ * - `admit`: queue (rotating across runs) until `inFlight < cap` and Retry-After cooldown has expired; aborting `signal` removes the request
+ *   from the queue and rejects it with `signal.reason`.
+ * - `subscribe`: cap changes for any key touched by this run. Fan out only to runs that **currently have an in-flight or queued request** on that key
+ *   (decision 8).
+ * - `setRunBound` / `clearRunBound`: this run's own concurrency bound (registered at launch, overwritten on each retune, cleared when the launch
+ *   settles). It raises the growth limit of the keys this run **has used**: `max(2D, the largest bound registered by those runs)`
+ *   (docs/dynamic-workflow/concurrency.md "The governor")—only if the user tunes a run to 40 can the bucket's cap climb
+ *   to 40; otherwise most of the 40 subagents would sit in "waiting for a slot."
  */
 export interface WorkflowConcurrencyPort {
   tryAdmit(runId: string, key: string): ModelRequestAdmissionTicket | undefined;
@@ -64,38 +62,40 @@ export interface WorkflowConcurrencyPort {
 
 interface WorkflowConcurrencyGovernor extends WorkflowConcurrencyPort {
   /**
-   * 主代理用的 admission：acquire 立即放行——不排队、不看冷却——但**计入 inFlight**
-   * 且喂信号（它的请求 provider 同样看得见）。主代理的 turn 永不被 workflow 流量阻塞。
-   * 只有它实现 `retryCooldownMs`：首次请求照常立刻发，重试时 runner 等到 max(本地退避, 剩余冷却)。
+   * Admission for the main agent: acquire immediately (no queue, no cooldown check) but **count it in inFlight**
+   * and feed its signals (its provider requests are visible too). Workflow traffic must never block the main agent's turn.
+   * Only it implements `retryCooldownMs`: the first request is still sent immediately, and on retry the runner waits max(local backoff, remaining cooldown).
    */
   observer(): ModelRequestAdmission;
   /**
-   * 主代理 subagent（`Agent` 工具，taskType `subagent_child`）用的 admission：和 workflow run 一样
-   * 排队、看冷却、喂信号。一个父会话的全部 subagent 共用**一条**队列（run 身份
-   * `\0subagents:<parentSessionId>`），在轮转里只占一份；不登记上界、不订阅、不进桶的 `runs`，
-   * 会话结束后不留状态（docs/dynamic-workflow/concurrency.md「Where the port is bound」）。
+   * Admission for main-agent subagents (`Agent` tool, taskType `subagent_child`): queued,
+   * cooldown-checked and signal-fed like a workflow run. All subagents of one parent session
+   * share **one** queue (run identity `\0subagents:<parentSessionId>`), taking a single slot in
+   * the rotation; they register no bound, subscribe to nothing, never enter the bucket's `runs`,
+   * and leave no state when the session ends (docs/dynamic-workflow/concurrency.md, "Where the
+   * port is bound").
    */
   sessionSubagents(parentSessionId: string): ModelRequestAdmission;
-  /** 控制器只读快照；没有这个 key 的桶时为 undefined。 */
+  /** Read-only controller snapshot; undefined if there is no bucket for this key. */
   snapshot(key: string): ConcurrencyControllerSnapshot | undefined;
 }
 
 interface WorkflowConcurrencyGovernorOptions {
-  /** 默认并发 D：桶创建时的初值与空闲重置的落点；自动增长到 `2 × D`。进程启动时算一次。 */
+  /** Default concurrency D: initial value when a bucket is created and the idle reset point; auto-grows to `2 × D`. Computed once at process startup. */
   defaultConcurrency: number;
-  /** 时钟（可注入）。 */
+  /** Clock (injectable). */
   now?: () => number;
-  /** 定时器（可注入）：冷却到期唤醒等待者。返回取消函数。 */
+  /** Timer (injectable): wake waiters when cooldown expires. Returns a cancel function. */
   schedule?: (callback: () => void, delayMs: number) => () => void;
 }
 
-/** 限流类 retry 原因 → 控制器的 throttled 信号。 */
+/** Map rate-limit retry reasons to the controller's throttled signal. */
 const THROTTLE_REASONS: ReadonlySet<string> = new Set<ConcurrencyThrottleReason>([
   "rate_limited",
   "provider_overloaded",
   "offpeak_queued",
 ]);
-/** 不是 provider 失败的 retry 原因：既不减 cap 也不清 streak——只当尝试终结。 */
+/** Retry reasons that are not provider failures: neither reduce cap nor clear the streak; only end the attempt. */
 const NON_FAILURE_RETRY_REASONS: ReadonlySet<string> = new Set([
   "reasoning_signature_repair",
   "auth_refresh",
@@ -112,15 +112,16 @@ interface Waiter {
 interface Bucket {
   readonly key: string;
   readonly controller: ConcurrencyController;
-  /** 每个 run 在飞（已准入未结算）的请求数（扇出的依据：有在飞或排队请求的 run 才收 cap 变化）。 */
+  /** Number of admitted but unsettled requests per run (fanout sends cap changes only to runs with in-flight or queued requests). */
   readonly inFlightByRun: Map<string, number>;
-  /** 等待者按 run 分队列（run 间轮转，大 fan-out 不能饿死后来的小 run）。 */
+  /** Waiters queued by run (rotate across runs so a large fan-out cannot starve a later small run). */
   readonly queues: Map<string, Waiter[]>;
-  /** 轮转游标：上一次放行的 run，下一次从它之后开始找。 */
+  /** Rotation cursor: the last run granted a slot; the next search starts after it. */
   lastGrantedRun?: string;
   /**
-   * 在这个 key 上请求过准入的 run（observer 与 subagent 池除外）。增长上限只看它们登记的上界：一个跑在别的
-   * 模型上的大 run 不该抬这个 key。run 清掉上界时一并移出。
+   * Runs that have requested admission on this key (observer and subagent pools excluded). Cap
+   * growth only looks at the bounds they registered: a large run on a different model must not
+   * raise this key. A run is removed from this set when it clears its bound.
    */
   readonly runs: Set<string>;
   cancelCooldownWake?: () => void;
@@ -135,26 +136,25 @@ interface Bucket {
   estimatedCooldownUntil?: number;
 }
 
-/** observer（主代理）的 run 身份：不排队、不订阅，只在扇出过滤里作为「不是任何 run」出现。 */
+/** Run identity for the observer (main agent): never queued or subscribed, and treated as "not a run" only during fanout filtering. */
 const OBSERVER_RUN_ID = "\0observer";
-/** 主代理 subagent 池的 run 身份前缀；`\0` 起头，和任何 workflow run id 都不会撞。 */
+/** Run identity prefix for the main-agent subagent pool; starts with `\0` so it can never collide with a workflow run id. */
 const SESSION_SUBAGENTS_RUN_PREFIX = "\0subagents:";
 /**
- * 估计冷却的上限：与 runner 采信 Retry-After 的上限（`MAX_REASONABLE_RETRY_AFTER_MS`）同值，runner 叠加冷却时
- * 也再封顶一次。
+ * Upper bound on the estimated cooldown: same value as the cap on Retry-After the runner trusts (`MAX_REASONABLE_RETRY_AFTER_MS`); the runner also caps again when it layers the cooldown.
  */
 const MAX_ESTIMATED_COOLDOWN_MS = 5 * 60_000;
 /**
- * 认「跟随者」时给的时间余量：runner 读冷却到 retry_scheduled 投递到 ticket 之间隔着日志与状态汇，
- * 实际只有几毫秒；留 1 秒足够，又远小于任何一次真实退避的增量。
+ * Time slack when deciding a "follower": between the runner reading the cooldown and retry_scheduled reaching the ticket there are logging and status hops,
+ * so the real gap is only a few milliseconds; 1 second is enough and far below the increment of any real backoff.
  */
 const ESTIMATE_FOLLOWER_SLACK_MS = 1_000;
-/** runner 没给 signal 时的占位：永不 abort（用户取消走请求自己的 signal）。 */
+/** Placeholder when the runner gives no signal: never aborts (user cancellation goes through the request's own signal). */
 const NEVER_ABORTED: AbortSignal = new AbortController().signal;
 
 const defaultSchedule = (callback: () => void, delayMs: number): (() => void) => {
   const timer = setTimeout(callback, delayMs);
-  // 不让一个等冷却的定时器把进程钉住：run 结束、进程要退出时它不该有投票权。
+  // Do not let a cooldown timer keep the process alive; when runs finish and the process exits, it should not hold up shutdown.
   if (typeof timer === "object" && timer !== null && "unref" in timer) timer.unref();
   return () => clearTimeout(timer);
 };
@@ -165,16 +165,16 @@ export function createWorkflowConcurrencyGovernor(
   const now = options.now ?? Date.now;
   const schedule = options.schedule ?? defaultSchedule;
   const buckets = new Map<string, Bucket>();
-  /** run 级订阅（不按 key）：扇出时按桶的 engaged 集合过滤。 */
+  /** Run-level subscription (not per key); fanout filters it by each bucket's engaged set. */
   const listeners = new Map<string, Set<(change: ConcurrencyChange) => void>>();
   const baseGrowthLimit = WORKFLOW_CONCURRENCY_AUTO_GROWTH_FACTOR * options.defaultConcurrency;
-  /** 在飞 run 登记的自有上界（setRunBound / clearRunBound）。 */
+  /** Own bounds registered by in-flight runs (setRunBound / clearRunBound). */
   const runBounds = new Map<string, number>();
 
   const bucketFor = (key: string): Bucket => {
     let bucket = buckets.get(key);
     if (bucket === undefined) {
-      // 惰性建桶，初值 = 默认并发；此后 run 来来去去都不重置它（只有空闲 5 分钟会，决策 19/20）。
+      // Create buckets lazily with the default concurrency as the initial value; runs starting/ending do not reset them (only five idle minutes do, decisions 19/20).
       bucket = {
         key,
         controller: new ConcurrencyController(key, options.defaultConcurrency, baseGrowthLimit),
@@ -194,8 +194,8 @@ export function createWorkflowConcurrencyGovernor(
   };
 
   /**
-   * 扇出：只给此刻在该 key 上有在飞或排队请求的 run（决策 8）；`alsoTo` 另加一批收件人（上界引起的
-   * 变化要到在这个 key 上登记着的 run，见 refreshGrowthLimit）。
+   * Fan out only to runs that currently have an in-flight or queued request on this key (decision 8); `alsoTo` adds another set of
+   * recipients (bound-driven changes must also reach runs registered on this key; see refreshGrowthLimit).
    */
   const fanOut = (
     bucket: Bucket,
@@ -216,13 +216,13 @@ export function createWorkflowConcurrencyGovernor(
   };
 
   /**
-   * 重算一个桶的增长上限：`max(2D, 用过它的 run 里登记过的最大上界)`，并在同一刻试着**起跳**到那个
-   * 最大上界（docs/dynamic-workflow/concurrency.md「Seeding」）：用户把 run 调到 32，cap 就当场是
-   * 32，而不是每四次成功爬一级。压低到 cap 之下时控制器当场拉低 cap（`limit_lowered`）；起跳在五分钟
-   * 内被拒过时由控制器拒绝（`seeded` 不发），cap 照常爬。
+   * Recompute a bucket's growth limit: `max(2D, the largest bound registered by runs that used it)`, and at the same moment try to **seed** up to that
+   * largest bound (docs/dynamic-workflow/concurrency.md "Seeding"): if the user tunes a run to 32, the cap becomes 32 on the spot
+   * rather than climbing one step every four successes. When the bound drops below the cap, the controller lowers the cap at once (`limit_lowered`);
+   * if seeding was rejected within the last five minutes, the controller refuses it (`seeded` is not emitted) and the cap climbs as usual.
    *
-   * 这两种变化的起因是某个 run 的上界，而不是某个请求，所以扇出除了此刻 engaged 的 run，还要到
-   * 每个在这个 key 上登记着的 run——retune 的那一刻，调高的那个 run 很可能一个请求都不在飞。
+   * Both kinds of changes originate from a run's bound rather than a request, so fanout must reach not only currently engaged runs but also
+   * every run registered on this key—at the moment of a retune, the newly raised run likely has no requests in flight.
    */
   const refreshGrowthLimit = (bucket: Bucket): void => {
     let largestBound: number | undefined;
@@ -241,7 +241,7 @@ export function createWorkflowConcurrencyGovernor(
     fanOut(bucket, changes, bucket.runs);
   };
 
-  /** 一个 run 第一次在这个 key 上请求准入：记下它，它登记过的上界从此算进这个桶。 */
+  /** A run's first admission request on this key: record it so its registered bound counts toward this bucket from then on. */
   const noteRunUsed = (bucket: Bucket, runId: string): void => {
     if (bucket.runs.has(runId)) return;
     bucket.runs.add(runId);
@@ -255,12 +255,12 @@ export function createWorkflowConcurrencyGovernor(
   };
 
   /**
-   * 记一次缺 Retry-After 的限流的估计冷却（见 `Bucket.estimatedCooldownUntil`）；封顶 5 分钟。
+   * Record the estimated cooldown of a rate limit that lacked Retry-After (see `Bucket.estimatedCooldownUntil`); capped at 5 minutes.
    *
-   * 不记「跟随者」：桶上已有冷却，而这次的等待落在「已有冷却 + 抖动档」之内。那是主代理按冷却等、再往后加了
-   * 抖动的重试（runner-retry.ts `retryDelayWithAdmissionCooldown`），它的 `delayMs` 不是新的限流证据。
-   * 记下来会让冷却每被跟随一次就往后推一段抖动，几个主会话互相跟随就能把冷却越推越远。代价是：一次真实退避
-   * 恰好只比已有冷却晚不到「抖动档 + 1 秒」时不被记下，最多少等这么一点。
+   * Do not record a "follower": the bucket already has a cooldown, and this wait falls within "existing cooldown + jitter tier". That is the main agent's
+   * retry that waited on the cooldown and then added jitter (runner-retry.ts `retryDelayWithAdmissionCooldown`); its `delayMs` is not new rate-limit evidence.
+   * Recording it would push the cooldown back by one jitter step each time it is followed, and several main sessions following each other could push it ever further out.
+   * The cost: a real backoff that is later than the existing cooldown by less than "jitter tier + 1 second" is not recorded, so at most that much extra wait is lost.
    */
   const noteEstimatedCooldown = (bucket: Bucket, delayMs: number): void => {
     if (!Number.isFinite(delayMs) || delayMs <= 0) return;
@@ -280,8 +280,8 @@ export function createWorkflowConcurrencyGovernor(
   };
 
   /**
-   * 主代理重试前还要等多久：控制器的 Retry-After 冷却与估计冷却取更晚者，减去 now，≤0 即 0。只读：不建桶、
-   * 不做空闲重置、不扇出。
+   * How long the main agent still has to wait before a retry: the later of the controller's Retry-After cooldown and the estimated cooldown, minus now, 0 if <= 0. Read-only: builds no bucket,
+   * does no idle reset, no fan-out.
    */
   const retryCooldownMs = (key: string): number => {
     const bucket = buckets.get(key);
@@ -294,9 +294,9 @@ export function createWorkflowConcurrencyGovernor(
   };
 
   /**
-   * 一次已准入尝试的 ticket：事件映射保持一致。任一终结映射后结算（幂等）；`release()`
-   * 未见终结事件即按 `ended` 处理。结算后的 publish / release 一律惰性——runner 在极少数路径上
-   * （尝试已结束后的兜底事件）可能仍会投递。
+   * Ticket for one admitted attempt; event mapping stays consistent. Settle on any terminal mapping (idempotently); if `release()`
+   * sees no terminal event, treat it as `ended`. Publish / release after settlement are no-ops because the runner may still send
+   * a fallback event in rare paths after the attempt has ended.
    */
   const mintTicket = (bucket: Bucket, runId: string, epoch: number): ModelRequestAdmissionTicket => {
     let settled = false;
@@ -304,11 +304,11 @@ export function createWorkflowConcurrencyGovernor(
       if (settled) return;
       settled = true;
       const changes = signal(now());
-      // 先扇出再减在飞：产生这条变化的请求正是本 run 的，它此刻仍算 engaged——否则一个 run 唯一的
-      // 在飞请求撞出的减半，会因为「已经不在飞」而漏发给它自己。
+      // Fan out before decrementing in-flight: the request that caused this change belongs to this run, which is still engaged now.
+      // Otherwise a halving caused by a run's only in-flight request could miss that run because it is "no longer in flight."
       fanOut(bucket, changes);
       bumpInFlight(bucket, runId, -1);
-      // 结算释放了一个名额（或改了 cap），排队者可能可以放行。
+      // Settlement freed a slot (or changed the cap), so queued requests may now be admitted.
       drain(bucket);
     };
     return {
@@ -316,7 +316,7 @@ export function createWorkflowConcurrencyGovernor(
         if (settled) return;
         switch (event.type) {
           case "model_request_started":
-            // 准入时已计入 inFlight，这里没有新信息。
+            // Already counted in inFlight at admission; no new information here.
             return;
           case "model_request_completed":
             settle((at) => bucket.controller.succeeded(at, epoch));
@@ -345,19 +345,21 @@ export function createWorkflowConcurrencyGovernor(
             return;
           }
           case "model_request_failed":
-            // retryable:true 的 failed 紧随一条 retry_scheduled——那条才是信号。
+            // A retryable:true failure is followed by retry_scheduled; that event carries the signal.
             if (event.retryable) return;
-            // Stop 集（配额、认证…）不是并发信号，只终结尝试。曾经配额 429 走下面的限流分支：
-            // 1308 带的 Retry-After 指到额度窗口结束（可达数小时），冷却冻住整个桶、活得比停下的 run
-            // 还久；用户用重置卡恢复额度后 resume，子代理全卡在闸门上一个请求不发，主代理（observer
-            // 不看冷却）却照常工作，换模型（换桶）才继续。何时再试由用户决定，与 driver 读同一张策略表。
+            // Stop-set failures (quota, auth, ...) are not concurrency signals; they only end the attempt. Quota 429s used to fall
+            // through to the rate-limit branch below: 1308's Retry-After points to the end of the quota window (possibly hours away),
+            // so the cooldown froze the whole bucket and outlived the stopped run. After the user restored quota with a reset card and
+            // resumed, sub-agents sat at the gate sending no requests, while the main agent (the observer, which ignores cooldown)
+            // kept working; only switching models (switching buckets) moved things along. When to retry is the user's decision, and
+            // the driver reads the same policy table.
             if (isWorkflowStopFailure(event)) {
               settle((at) => bucket.controller.ended(at));
               return;
             }
-            // 不可重试的限流：
-            // 主对话 / 工具侧撞上 3008 这类被分类器判终止的 429，仍是一次字面意义上的并发信号——
-            // 只当「链结束」会让 cap 从未因它降过。
+            // Non-retryable throttling:
+            // a 429 that the classifier marks as terminal on the main conversation / tool side, such as 3008, is still a literal
+            // concurrency signal; treating it only as "chain ended" would mean the cap never dropped because of it.
             if (event.reason === "rate_limited") {
               settle((at) =>
                 bucket.controller.throttled(at, epoch, "rate_limited", event.retryAfterMs),
@@ -376,7 +378,7 @@ export function createWorkflowConcurrencyGovernor(
     };
   };
 
-  /** 放行一个请求：`observe` 在前（准入也是一次「信号」），再 `admitted` 拿 epoch。 */
+  /** Grant a request: call `observe` first (admission is also a "signal"), then call `admitted` to get the epoch. */
   const grant = (bucket: Bucket, runId: string): ModelRequestAdmissionTicket => {
     fanOut(bucket, bucket.controller.observe(now()));
     const epoch = bucket.controller.admitted(now());
@@ -385,7 +387,7 @@ export function createWorkflowConcurrencyGovernor(
     return mintTicket(bucket, runId, epoch);
   };
 
-  /** 按轮转挑下一个有等待者的 run。 */
+  /** Select the next run with waiters using round-robin order. */
   const nextRunWithWaiters = (bucket: Bucket): string | undefined => {
     const runs = [...bucket.queues.keys()].filter((runId) => (bucket.queues.get(runId)?.length ?? 0) > 0);
     if (runs.length === 0) return undefined;
@@ -407,7 +409,7 @@ export function createWorkflowConcurrencyGovernor(
     }, delay);
   };
 
-  /** 放行尽可能多的等待者（闸门：inFlight < cap 且不在冷却），喂 waiters，必要时定冷却闹钟。 */
+  /** Admit as many waiters as possible (gate: inFlight < cap and no cooldown), resolve waiters, and schedule a cooldown timer if needed. */
   const drain = (bucket: Bucket): void => {
     fanOut(bucket, bucket.controller.observe(now()));
     for (;;) {
@@ -425,7 +427,7 @@ export function createWorkflowConcurrencyGovernor(
     armCooldownWake(bucket);
   };
 
-  /** 快路径的本体；`trackRun` 为 false 时（subagent 池）不把 run 记进桶的 `runs`。 */
+  /** Fast-path implementation; when `trackRun` is false (subagent pool) the run is not recorded in the bucket's `runs`. */
   const tryAdmitIn = (
     bucket: Bucket,
     runId: string,
@@ -437,7 +439,7 @@ export function createWorkflowConcurrencyGovernor(
     return grant(bucket, runId);
   };
 
-  /** 排队的本体；`trackRun` 同上。 */
+  /** Queued implementation; `trackRun` as above. */
   const admitIn = (
     bucket: Bucket,
     runId: string,
@@ -497,10 +499,10 @@ export function createWorkflowConcurrencyGovernor(
     }
   };
 
-  // 首次请求不排队、不看冷却（决策 37/47）：用户自己的对话永不排在 workflow 后面；observe 在 grant 里。
-  // 快路径总命中，所以 runner 永远不会为主代理的请求发 queued / admitted（决策 44）。
-  // 重试时参考冷却：runner 在退避里读 `retryCooldownMs`，等待取 max(本地退避, 剩余冷却)——冷却期里的重试
-  // 几乎一定还是 1302，只会白白耗掉重试次数（docs/dynamic-workflow/concurrency.md「Where the port is bound」）。
+  // The first request is not queued and does not check the cooldown (decisions 37/47): the user's own conversation never waits behind a workflow; observe happens in grant.
+  // The fast path always succeeds, so the runner never emits queued / admitted for main-agent requests (decision 44).
+  // On retry the cooldown is consulted: the runner reads `retryCooldownMs` in the backoff and waits max(local backoff, remaining cooldown), since a retry during the cooldown
+  // is almost certainly another 1302 and only burns retry attempts (docs/dynamic-workflow/concurrency.md "Where the port is bound").
   const observerAdmission: ModelRequestAdmission = {
     tryAcquire: ({ model }) => grant(bucketFor(workflowConcurrencyKey(model)), OBSERVER_RUN_ID),
     acquire: ({ model }) =>
@@ -508,10 +510,12 @@ export function createWorkflowConcurrencyGovernor(
     retryCooldownMs: ({ model }) => retryCooldownMs(workflowConcurrencyKey(model)),
   };
 
-  // 修复原因：subagent 曾继承父的 observer，一轮并行十个 Agent 调用就是十路既不排队也不看
-  // Retry-After 的请求，各自退避重试——线上 1302 的最大来源（2026-10-20 抽样占 46%），还连带把
-  // workflow 和用户自己的 turn 一起拒掉。subagent 是委派出去的工作，和 workflow subagent 同类，
-  // 所以过同一道闸门；用户自己的 turn 仍是 observer。
+  // Fix rationale: subagents used to inherit the parent's observer, so one turn with ten
+  // parallel Agent calls meant ten request paths that neither queued nor honored Retry-After,
+  // each retrying on its own backoff — the largest source of production 1302s (46% of a
+  // 2026-10-20 sample), which also rejected workflow runs and the user's own turn along the
+  // way. A subagent is delegated work, the same kind as a workflow subagent, so it passes
+  // through the same gate; the user's own turn stays an observer.
   const sessionSubagents = (parentSessionId: string): ModelRequestAdmission => {
     const runId = `${SESSION_SUBAGENTS_RUN_PREFIX}${parentSessionId}`;
     return {
@@ -536,9 +540,9 @@ export function createWorkflowConcurrencyGovernor(
 }
 
 /**
- * 不可重试的失败是否落在 workflow 策略表的 Stop 集里（docs/dynamic-workflow/concurrency.md
- * 「Retry budget and the model-error policy」）。runner 与 driver 读的是同一个函数，三层对 Stop 集的
- * 判断不会分叉；缺 `errorCode` 时按通用请求失败读，配额判定只看业务码。
+ * Whether a non-retryable failure falls in the Stop set of the workflow policy table (docs/dynamic-workflow/concurrency.md
+ * "Retry budget and the model-error policy"). The runner and the driver read the same function, so the three layers cannot
+ * diverge on the Stop set; when `errorCode` is missing, the failure is read as a generic request failure, and quota decisions look only at the business code.
  */
 function isWorkflowStopFailure(event: ModelRequestFailedStatusEvent): boolean {
   return (
@@ -562,8 +566,8 @@ function abortedError(signal: AbortSignal): Error {
 let processGovernor: WorkflowConcurrencyGovernor | undefined;
 
 /**
- * 进程级单例（决策 5）：默认并发在首次取用时算一次；此后每个 app（会话）的主 runtime 挂它的
- * observer，run service 拿同一个端口给 driver。
+ * Process-level singleton (decision 5): compute the default concurrency on first access. Each app (session) then attaches its main runtime observer,
+ * and the run service passes the same port to its driver.
  */
 export function getWorkflowConcurrencyGovernor(): WorkflowConcurrencyGovernor {
   processGovernor ??= createWorkflowConcurrencyGovernor({

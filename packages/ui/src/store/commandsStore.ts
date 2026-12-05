@@ -12,7 +12,7 @@ import type { ICommandsService } from "@zcode/services";
 interface CommandsStoreState {
   workspacePath: string | null;
   workspaceIdentity: string | null;
-  /** 远端「用户」的 cacheAuthorityKey（`source-settings:<id>`）；项目与本机为 null。 */
+  /** cacheAuthorityKey of a remote "User" (`source-settings:<id>`); null for project and local machine. */
   authorityKey: string | null;
   loadedWorkspacePath: string | null;
   loadedWorkspaceIdentity: string | null;
@@ -53,9 +53,10 @@ const inflightLists = new Map<string, Promise<void>>();
 
 type StoreGet = () => CommandsStoreState;
 
-// Bug 原因：请求键只看 identity / 路径。同 home 的两台远端「用户」都没有 identity、路径都是 home，
-// 于是 B 复用 A 的在途请求、A 的迟到结果通过 B 的判定，B 显示 A 的命令，开关经 B 的服务提交 A 的命令。
-// 修法：authority 进入请求键、迟到判定和 loaded 投影，Scope 目标整组参与比对。
+// Bug cause: the request key only looked at identity / path. Two remote "Users" with the same home have no identity
+// and identical paths, so B reused A's inflight request, A's late result passed B's checks, B displayed A's commands,
+// and toggles were submitted to A's commands through B's service.
+// Fix: authority joined the request key, the late-result check, and the loaded projection; the whole Scope target group is compared.
 function listKey(
   workspacePath: string | undefined,
   workspaceIdentity?: string,
@@ -64,9 +65,9 @@ function listKey(
   return `${authorityKey?.trim() || "workspace"}\0${workspaceIdentity?.trim() || workspacePath || "__no_workspace__"}`;
 }
 
-// store 是单例，Scope 菜单可在同一页面切换 target。任何异步结果写回之前都要比对
-// 发起时的 target key，否则慢 target 的列表会覆盖当前投影，随后 delete/toggle 会拿着旧 host
-// 的 filePath 在当前 target 的 host 上执行。
+// The store is a singleton, and the Scope menu can switch targets on the same page. Before writing any async result, compare it with
+// the target key from when the request started; otherwise, a slow target's list can overwrite the current projection, and delete/toggle will use an old host
+// to execute filePath on the current target's host.
 function currentListKey(get: StoreGet): string {
   const { workspacePath, workspaceIdentity, authorityKey } = get();
   return listKey(workspacePath ?? undefined, workspaceIdentity ?? undefined, authorityKey);
@@ -169,8 +170,8 @@ export const useCommandsStore = create<CommandsStoreState>((set, get) => ({
     set({ error: null });
     try {
       const { command } = await commandsService.writeCommandFile(params);
-      // 写入在发起时的 target host 上已完成，但期间若切了 Scope，
-      // 结果不能再合并进当前 target 的投影，否则列表混入别的 host 的命令。
+      // The write completed on the target host captured at request time, but if Scope changed in the meantime,
+      // do not merge the result into the current target's projection, or its list will contain commands from another host.
       if (currentListKey(get) !== key) return command;
       const { commands, userCommands } = get();
       set({

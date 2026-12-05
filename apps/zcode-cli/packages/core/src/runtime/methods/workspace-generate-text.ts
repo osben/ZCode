@@ -1,3 +1,4 @@
+import { assertNotExternalAgentModel } from "@zcode/contracts";
 import {
   SessionEventType,
   createChildTraceContext,
@@ -56,8 +57,8 @@ export async function testModelConnectivity(
   options?: { abortSignal?: AbortSignal; traceContext?: TraceContext },
 ): Promise<void> {
   const baseModel = createRuntimeModel(this, { selection: input.selection, scope: "workspace" });
-  // 1 Token 会被部分上游的输出下限校验拒绝；连接测试以独立的 512 预算为目标。
-  // 预算不能超过模型上限，否则合法的小容量模型会在本地 bind 时失败，无法发出请求。
+  // Connection probes do not need body text; reusing the 5,000-token auxiliary-generation budget waits for unnecessary reasoning and output.
+  // Set a separate limit of 1 token while keeping the lowest public tier; do not change budgets for other auxiliary calls.
   const model = baseModel.bind({
     reasoningLevel: baseModel.optionSpecs.reasoningLevel.values[0]!,
     maxOutputTokens: Math.min(
@@ -96,7 +97,7 @@ export async function testModelConnectivity(
       }),
     },
     async () => {
-      for await (const event of model.streamText(request)) {
+      for await (const event of assertNotExternalAgentModel(model, "connectivity test").streamText(request)) {
         if (event.type === "error") throw normalizeStreamError(event.error);
         if (event.type === "finish") finished = true;
       }
@@ -149,8 +150,8 @@ async function generateWorkspaceTextImpl(
   const requestedSelection = input.selection;
   const querySource = input.querySource.trim() || "workspace_generate_text";
   const baseModel = createRuntimeModel(this, { selection: requestedSelection, scope: "workspace" });
-  // 辅助请求需要的是最低公开档位，不是扫描 off/nothink 等名称后强制关闭。
-  // 输入预测按键触发、要求低延迟，同样走最低档位。
+  // Auxiliary requests need the lowest public tier, not forced disabling based on names such as off/nothink.
+  // Input prediction is key-triggered and latency-sensitive; it also uses the lowest tier.
   const model =
     querySource === GIT_COMMIT_MESSAGE_QUERY_SOURCE || querySource === INPUT_PREDICTION_QUERY_SOURCE
       ? baseModel.bind(auxiliaryModelOptions(baseModel))
@@ -186,8 +187,8 @@ async function generateWorkspaceTextImpl(
   const networkEventStartIndex = events.length;
   const abortSignal =
     options?.abortSignal ?? AbortSignal.timeout(WORKSPACE_GENERATE_TEXT_TIMEOUT_MS);
-  // Git Commit 调用方曾传入固定 256，Core 又按 querySource 丢弃，形成虚假接口。
-  // 通用生成入口只处理调用方真实提供的预算；Git 辅助调用不再由上游伪造固定上限。
+  // The Git Commit caller once supplied a fixed 256, which Core then discarded based on querySource, creating a fake interface.
+  // The general generation entry point handles only budgets actually supplied by callers; Git auxiliary calls no longer get a fabricated cap from upstream.
   const requestMaxOutputTokens =
     querySource === GIT_COMMIT_MESSAGE_QUERY_SOURCE ? undefined : input.maxOutputTokens;
 
@@ -221,7 +222,7 @@ async function generateWorkspaceTextImpl(
         traceContext: modelTraceContext,
       }),
     },
-    () => model.generateText(modelRequest),
+    () => assertNotExternalAgentModel(model, "workspace text").generateText(modelRequest),
   ).catch(async (error: unknown) => {
     await recordModelUsageFact(this, {
       error,

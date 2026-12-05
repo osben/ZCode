@@ -16,6 +16,7 @@ import {
   useMemo,
   useState,
   useSyncExternalStore,
+  type ReactNode,
 } from "react";
 import { ChevronRightIcon, EyeIcon } from "lucide-react";
 import {
@@ -30,7 +31,11 @@ import {
   TID_CHAT_LOADING,
   testId,
 } from "@zcode/shared/test-ids";
-import type { ApiRetryState, ConversationRowTarget } from "@zcode/shared/zcode-protocol-v4";
+import type {
+  ApiRetryState,
+  ConversationRowTarget,
+  ExternalAgentStallState,
+} from "@zcode/shared/zcode-protocol-v4";
 import { ChatLoading } from "@/components/ai-elements/chat-loading.js";
 import { ChatApiRetryStatus } from "@/chat-input-toolbar/display.js";
 import { cn } from "@/components/lib/utils.js";
@@ -101,6 +106,7 @@ import { readAssistantFeedback } from "@/v4/ConversationRowView.js";
 import type {
   AssistantFeedbackHandler,
   EditWorkspaceRewindAvailability,
+  RowPinChangeHandler,
 } from "@/v4/ConversationRowView.js";
 import { type ConversationRowRenderContext } from "@/v4/conversationRowContext.js";
 import type {
@@ -109,6 +115,12 @@ import type {
   ConversationTurnWorkSegment,
 } from "@/v4/conversationTurnRenderUnits.js";
 import { formatConversationWorkDuration } from "@/v4/conversationWorkDuration.js";
+import {
+  resolveSegmentStreamingContent,
+  useStreamingThroughput,
+} from "@/v4/conversationStreamingThroughput.js";
+import { formatTokensPerSecond, useSessionThroughput } from "@/hooks/useSessionThroughput.js";
+import { formatCompactTokenNumber } from "@/lib/tokenNumberFormat.js";
 import { ConversationTurnRow, resolveAssistantCopyText } from "@/v4/ConversationTurnRow.js";
 import { ConversationHookDetailsAction } from "@/v4/ConversationHookDetailsAction.js";
 import { toolCallRowToLegacyNode } from "@/v4/toolCallRowAdapter.js";
@@ -119,10 +131,13 @@ interface ConversationTurnGroupProps {
   nowMs?: number;
   /** 仅由 Timeline 注入给当前 live turn；历史 turn 永远不携带运行时 retry。 */
   apiRetry?: ApiRetryState | null;
+  /** S6: injected only into the live turn like apiRetry; history turns never carry a stall. */
+  externalAgentStall?: ExternalAgentStallState | null;
   context: ConversationRowRenderContext;
   onFork?: (target: ConversationRowTarget) => void;
   onRetry?: (target: ConversationRowTarget) => void;
   onFeedbackChange?: AssistantFeedbackHandler;
+  onPinChange?: RowPinChangeHandler;
   onEdit?: UserInputEditHandler;
 }
 
@@ -205,36 +220,119 @@ function toRetryStatus(apiRetry: ApiRetryState): ZCodeApiRetryStatus {
   };
 }
 
+function ExternalAgentStallStatus() {
+  const { intl } = useZCodeIntl();
+  const label = intl.formatMessage({ id: "chat.externalAgent.stalled" });
+  return (
+    <span
+      data-external-agent-stall="true"
+      role="status"
+      className="inline-flex h-7 items-center whitespace-nowrap px-1 text-ui-base"
+      title={label}
+    >
+      <span className="animated-gradient-text animated-gradient-text-subtle font-medium">
+        {label}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * Fork: live `tok/s` for a running work segment (specs/session-token-throughput.md). Renders nothing
+ * until one of the two sources has a value; never shows `0 tok/s`.
+ */
+function WorkingThroughput({
+  enabled,
+  context,
+  rows,
+}: {
+  enabled: boolean;
+  context: ConversationRowRenderContext;
+  rows: readonly AssistantWorkRow[];
+}) {
+  const { intl, locale } = useZCodeIntl();
+  const { tokensPerSecond } = useSessionThroughput({
+    enabled,
+    sessionId: context.sessionId,
+    workspaceIdentity: context.workspaceIdentity,
+    workspacePath: context.workspacePath,
+  });
+  const streamingContent = resolveSegmentStreamingContent(rows);
+  const streamingTokensPerSecond = useStreamingThroughput({
+    enabled,
+    contentKey: streamingContent.key,
+    text: streamingContent.text,
+  });
+  const isEstimate = streamingTokensPerSecond !== null;
+  const throughputTokensPerSecond = isEstimate ? streamingTokensPerSecond : tokensPerSecond;
+  if (!enabled || throughputTokensPerSecond === null) return null;
+  return (
+    <span
+      data-testid="chat-working-throughput"
+      data-throughput-estimated={isEstimate ? "true" : undefined}
+      title={intl.formatMessage({
+        id: isEstimate
+          ? "chat.history.workingThroughputEstimateTitle"
+          : "chat.history.workingThroughputTitle",
+      })}
+      className="ml-auto shrink-0 pl-2 text-ui-base tabular-nums text-foreground-subtle"
+    >
+      {isEstimate ? "~" : ""}
+      {formatTokensPerSecond(locale, throughputTokensPerSecond)} tok/s
+    </span>
+  );
+}
+
 function TurnChatLoadingSlot({
   apiRetry,
+  externalAgentStall,
   eligible,
   initialElapsedMs,
+  context,
+  throughputRows,
 }: {
   apiRetry: ApiRetryState | null;
+  externalAgentStall: ExternalAgentStallState | null;
   eligible: boolean;
   initialElapsedMs: number;
+  context: ConversationRowRenderContext;
+  throughputRows: readonly AssistantWorkRow[];
 }) {
   const { intl, locale } = useZCodeIntl();
   const retryStatus = useMemo(() => (apiRetry ? toRetryStatus(apiRetry) : null), [apiRetry]);
-  // 配置读取尚未发出模型请求，首次恢复就显示进度，避免用户误以为消息已发送。
-  // 其余前两次短暂恢复对用户等价于普通加载；保留 apiRetry 运行态，但只在
-  // 第三次重试开始后显示计数。必须在 retry/loading 分支前收敛，否则会留下空 slot，
-  // 而不是回退到 ChatLoading。
+  // The config read has not sent a model request yet, so show progress on the first recovery
+  // attempt to avoid the user thinking the message was already sent. Other short early recoveries
+  // look like normal loading to the user: keep the apiRetry runtime state, but only show the count
+  // once the third retry starts. This must converge before the retry/loading branches, otherwise
+  // an empty slot is left instead of falling back to ChatLoading.
   const visibleRetryStatus =
     retryStatus &&
     (apiRetry?.reasonCode === zcodeProviderRuntimeHeadersErrorCode.configNetwork ||
       retryStatus.attempt >= MIN_VISIBLE_API_RETRY_ATTEMPT)
       ? retryStatus
       : null;
+  // Same gate as loading: while an interaction (for example a permission card) owns the turn's
+  // progress, the agent is waiting on the user and a stall status would be misleading.
+  if (externalAgentStall && eligible) {
+    return (
+      <div data-zcode-chat-loading-slot="true" className="min-h-5">
+        <ExternalAgentStallStatus />
+      </div>
+    );
+  }
   if (!visibleRetryStatus && !eligible) return null;
   return (
     <div data-zcode-chat-loading-slot="true" className="min-h-5">
       {visibleRetryStatus ? (
         <ChatApiRetryStatus apiRetry={visibleRetryStatus} intl={intl} locale={locale} />
       ) : (
-        // running 是 ChatLoading 的权威事实；额外静默计时会让 projection
-        // 更新反复重启可见性，并使 UI 晚于真实状态。
-        <ChatLoading loading data-testid={TID_CHAT_LOADING} initialElapsedMs={initialElapsedMs} />
+        // running is the authoritative fact for ChatLoading; an extra silent timer would keep restarting
+        // visibility on projection updates and make the UI lag behind the real state.
+        <div className="flex items-center">
+          <ChatLoading loading data-testid={TID_CHAT_LOADING} initialElapsedMs={initialElapsedMs} />
+          {/* Fork: upstream hides the running "Working" row, so live tok/s rides on the loading row. */}
+          <WorkingThroughput enabled context={context} rows={throughputRows} />
+        </div>
       )}
     </div>
   );
@@ -546,6 +644,7 @@ function OffPeakTurnCards({
 function AssistantHistoryStatus({
   segment,
   open,
+  context,
   highspeed,
   highspeedMeta,
   sourceCommandIds,
@@ -553,6 +652,7 @@ function AssistantHistoryStatus({
 }: {
   segment: ConversationTurnWorkSegment;
   open: boolean;
+  context: ConversationRowRenderContext;
   highspeed: boolean;
   highspeedMeta?: HighspeedMessageMeta;
   sourceCommandIds: readonly string[];
@@ -565,6 +665,7 @@ function AssistantHistoryStatus({
     intl,
     locale,
   );
+  const isRunning = segment.workStatus?.state === "running";
   const savedDurationLabel =
     segment.workStatus?.state === "completed" &&
     highspeedMeta?.savedDurationMs !== undefined &&
@@ -631,6 +732,19 @@ function AssistantHistoryStatus({
             {intl.formatMessage({ id: "chat.highspeed.statusTag" })}
           </span>
         </div>
+      ) : isRunning ? (
+        <WorkingThroughput enabled context={context} rows={segment.assistantWorkRows} />
+      ) : !isRunning && segment.workStatus?.outputTokens !== undefined ? (
+        <span
+          data-testid="chat-worked-output-tokens"
+          title={intl.formatMessage({ id: "chat.history.outputTokensTitle" })}
+          className="ml-auto shrink-0 pl-2 text-ui-base tabular-nums text-foreground-subtle"
+        >
+          {intl.formatMessage(
+            { id: "chat.history.outputTokens" },
+            { count: formatCompactTokenNumber(locale, segment.workStatus.outputTokens) },
+          )}
+        </span>
       ) : null}
     </div>
   );
@@ -686,6 +800,7 @@ function ConversationWorkSegmentFlow({
   onFork,
   onRetry,
   onEdit,
+  onPinChange,
   editWorkspaceRewindAvailability,
   assistantCopyText,
   assistantPreviewCards,
@@ -696,6 +811,7 @@ function ConversationWorkSegmentFlow({
   canRetryLatestAssistant,
   highspeed,
   highspeedMeta,
+  afterUserInputs,
 }: {
   segment: ConversationTurnWorkSegment;
   turnRunning: boolean;
@@ -704,6 +820,7 @@ function ConversationWorkSegmentFlow({
   onFork?: (target: ConversationRowTarget) => void;
   onRetry?: (target: ConversationRowTarget) => void;
   onEdit?: ConversationTurnGroupProps["onEdit"];
+  onPinChange?: RowPinChangeHandler;
   editWorkspaceRewindAvailability: EditWorkspaceRewindAvailability;
   assistantCopyText?: string;
   assistantPreviewCards: AssistantPreviewCard[];
@@ -714,6 +831,8 @@ function ConversationWorkSegmentFlow({
   canRetryLatestAssistant: boolean;
   highspeed: boolean;
   highspeedMeta?: HighspeedMessageMeta;
+  /** Session-level context row (worktree) after the segment's user inputs; first segment only. */
+  afterUserInputs?: ReactNode;
 }) {
   // 外层过程收纳由工作段独立控制，不能由内部工具分组隐藏入口或强制展开。
   const [historyOpen, setHistoryOpen] = useState(segment.assistantHistoryDefaultOpen);
@@ -733,6 +852,14 @@ function ConversationWorkSegmentFlow({
   const firstAssistantFlowItemIndex = segment.flowItems.findIndex(
     (item) => item.kind !== "userInput",
   );
+  // Worktree context row: after the segment's last user input, before any assistant content,
+  // so the first message stays above it (specs/composer-worktree-setup-steps.md).
+  const afterUserInputsIndex = afterUserInputs
+    ? segment.flowItems.reduce(
+        (last, item, index) => (item.kind === "userInput" ? index : last),
+        -1,
+      )
+    : -2;
   let historyChunkIndex = 0;
   const open = turnRunning || segment.assistantHistoryDefaultOpen || historyOpen;
 
@@ -750,11 +877,28 @@ function ConversationWorkSegmentFlow({
         let content: React.ReactNode;
 
         if (item.kind === "userInput") {
-          const userRow = (
+          // The optimistic first-submission row (negative rowId) names no Host row: pin, edit and
+          // attachment reads would target nothing, so only those actions are withheld — the text
+          // stays readable to assistive tech (specs/first-submission-instant-ux.md).
+          const optimistic = item.row.rowId < 0;
+          const userRow = optimistic ? (
+            <div data-optimistic-first-input="true" className="contents">
+              <ConversationTurnRow
+                row={item.row}
+                context={{
+                  ...context,
+                  readAttachment: undefined,
+                  readAttachmentRange: undefined,
+                  onOpenCodeViewer: undefined,
+                }}
+              />
+            </div>
+          ) : (
             <ConversationTurnRow
               row={item.row}
               context={context}
               onEdit={item.row.actions?.canEdit === true ? onEdit : undefined}
+              onPinChange={onPinChange}
               editWorkspaceRewindAvailability={editWorkspaceRewindAvailability}
             />
           );
@@ -805,12 +949,14 @@ function ConversationWorkSegmentFlow({
               <AssistantHistoryStatus
                 segment={segment}
                 open={open}
+                context={context}
                 highspeed={highspeed}
                 highspeedMeta={highspeedMeta}
                 sourceCommandIds={sourceCommandIds}
               />
             ) : null}
             {content}
+            {index === afterUserInputsIndex ? afterUserInputs : null}
           </Fragment>
         );
       })}
@@ -819,6 +965,7 @@ function ConversationWorkSegmentFlow({
           segment={segment}
           sourceCommandIds={sourceCommandIds}
           open={open}
+          context={context}
           highspeed={highspeed}
           highspeedMeta={highspeedMeta}
         />
@@ -830,10 +977,12 @@ function ConversationWorkSegmentFlow({
 function ConversationTurnFlow({
   unit,
   apiRetry,
+  externalAgentStall,
   context,
   onFork,
   onRetry,
   onEdit,
+  onPinChange,
   editWorkspaceRewindAvailability,
   assistantCopyText,
   assistantCodeCommentCards,
@@ -844,10 +993,12 @@ function ConversationTurnFlow({
 }: {
   unit: ConversationTurnRenderUnit;
   apiRetry: ApiRetryState | null;
+  externalAgentStall: ExternalAgentStallState | null;
   context: ConversationRowRenderContext;
   onFork?: (target: ConversationRowTarget) => void;
   onRetry?: (target: ConversationRowTarget) => void;
   onEdit?: ConversationTurnGroupProps["onEdit"];
+  onPinChange?: RowPinChangeHandler;
   editWorkspaceRewindAvailability: EditWorkspaceRewindAvailability;
   assistantCopyText?: string;
   assistantCodeCommentCards: AssistantCodeCommentCard[];
@@ -882,6 +1033,8 @@ function ConversationTurnFlow({
   if (unit.timelineOnly) {
     return (
       <div className="flex flex-col gap-2">
+        {/* 会话级上下文行（worktree）：没有 transcript 行时自成单元，仍在冻结预览之下。 */}
+        {unit.afterFirstUserInputSlot}
         <ConversationAssistantWorkItems
           rows={unit.assistantWorkRows}
           context={context}
@@ -889,8 +1042,11 @@ function ConversationTurnFlow({
         />
         <TurnChatLoadingSlot
           apiRetry={apiRetry}
+          externalAgentStall={externalAgentStall}
           eligible={showLoading}
           initialElapsedMs={unit.workStatus?.durationMs ?? 0}
+          context={context}
+          throughputRows={unit.workSegments?.at(-1)?.assistantWorkRows ?? unit.assistantWorkRows}
         />
       </div>
     );
@@ -955,6 +1111,7 @@ function ConversationTurnFlow({
           onFork={onFork}
           onRetry={onRetry}
           onEdit={onEdit}
+          onPinChange={onPinChange}
           editWorkspaceRewindAvailability={editWorkspaceRewindAvailability}
           assistantCopyText={assistantCopyText}
           assistantPreviewCards={assistantPreviewCards}
@@ -965,12 +1122,16 @@ function ConversationTurnFlow({
           canRetryLatestAssistant={canRetryLatestAssistant}
           highspeed={highspeed}
           highspeedMeta={highspeedMeta}
+          afterUserInputs={segment === workSegments[0] ? unit.afterFirstUserInputSlot : undefined}
         />
       ))}
       <TurnChatLoadingSlot
         apiRetry={apiRetry}
+        externalAgentStall={externalAgentStall}
         eligible={showLoading}
         initialElapsedMs={unit.workStatus?.durationMs ?? 0}
+        context={context}
+        throughputRows={unit.workSegments?.at(-1)?.assistantWorkRows ?? unit.assistantWorkRows}
       />
     </div>
   );
@@ -1022,6 +1183,7 @@ function resolveWorkflowNotification(
 function ConversationBackgroundResultWork({
   unit,
   apiRetry,
+  externalAgentStall,
   context,
   onFork,
   onRetry,
@@ -1033,6 +1195,7 @@ function ConversationBackgroundResultWork({
 }: {
   unit: ConversationTurnRenderUnit;
   apiRetry: ApiRetryState | null;
+  externalAgentStall: ExternalAgentStallState | null;
   context: ConversationRowRenderContext;
   onFork?: (target: ConversationRowTarget) => void;
   onRetry?: (target: ConversationRowTarget) => void;
@@ -1084,7 +1247,8 @@ function ConversationBackgroundResultWork({
     fetchFileChanges: context.fetchFileChanges,
   });
 
-  // 后台唤醒轮与普通回复使用相同的完成态折叠；耗时只统计本次唤醒轮。
+  // Background wake-up turns use the same completed-state collapse as normal replies; the duration
+  // counts only this wake-up turn.
   //
   // workflow run 的 workflow 通知带结构化载荷时改渲染既有工具卡语法的通知行（替换裸标题行）；
   // 载荷缺席（批量轮、旧 transcript、bash/subagent）→ 原样退回标题行。
@@ -1149,6 +1313,7 @@ function ConversationBackgroundResultWork({
           segment={historySegment}
           collapsible={hasHistory}
           open={open}
+          context={context}
           highspeed={false}
           sourceCommandIds={unit.header?.sourceCommandId ? [unit.header.sourceCommandId] : []}
         />
@@ -1208,8 +1373,11 @@ function ConversationBackgroundResultWork({
       ) : null}
       <TurnChatLoadingSlot
         apiRetry={apiRetry}
+        externalAgentStall={externalAgentStall}
         eligible={showLoading}
         initialElapsedMs={unit.workStatus?.durationMs ?? 0}
+        context={context}
+        throughputRows={unit.workSegments?.at(-1)?.assistantWorkRows ?? unit.assistantWorkRows}
       />
     </Collapsible>
   );
@@ -1219,11 +1387,13 @@ function ConversationTurnGroupImpl({
   unit,
   nowMs = Date.now(),
   apiRetry = null,
+  externalAgentStall = null,
   context,
   onFork,
   onRetry,
   onFeedbackChange,
   onEdit,
+  onPinChange,
 }: ConversationTurnGroupProps) {
   const isOfficeMode = useIsOfficeMode();
   const { intl } = useZCodeIntl();
@@ -1514,12 +1684,15 @@ function ConversationTurnGroupImpl({
                     row={row}
                     context={context}
                     onEdit={row.actions?.canEdit === true ? onEdit : undefined}
+                    onPinChange={onPinChange}
                     editWorkspaceRewindAvailability={editWorkspaceRewindAvailability}
                   />
                 ))}
+                {unit.afterFirstUserInputSlot}
                 <ConversationBackgroundResultWork
                   unit={unit}
                   apiRetry={apiRetry}
+                  externalAgentStall={externalAgentStall}
                   context={assistantRowContext}
                   onFork={canForkLatestAssistant ? onFork : undefined}
                   onRetry={onRetry}
@@ -1538,10 +1711,12 @@ function ConversationTurnGroupImpl({
               <ConversationTurnFlow
                 unit={unit}
                 apiRetry={apiRetry}
+                externalAgentStall={externalAgentStall}
                 context={assistantRowContext}
                 onFork={canForkLatestAssistant ? onFork : undefined}
                 onRetry={onRetry}
                 onEdit={onEdit}
+                onPinChange={onPinChange}
                 editWorkspaceRewindAvailability={editWorkspaceRewindAvailability}
                 assistantCopyText={assistantCopyText}
                 assistantCodeCommentCards={assistantCodeCommentCards}
@@ -1599,17 +1774,19 @@ function ConversationTurnGroupImpl({
                 createdAt={latestAssistantTextRow.createdAt}
                 compactForRemoteControl={context.compactForRemoteControl}
                 feedback={readAssistantFeedback(latestAssistantTextRow)}
+                pinnedAt={latestAssistantTextRow.pinnedAt}
                 sessionId={context.sessionId}
                 onFork={canForkLatestAssistant ? onFork : undefined}
                 onRetry={canRetryLatestAssistant ? onRetry : undefined}
                 onFeedbackChange={onFeedbackChange}
+                onPinChange={onPinChange}
                 hookInvocations={unit.hookInvocations}
                 turnId={unit.turnId}
                 sourceCommandIds={deliverySourceCommandIds}
                 sourceMessageId={unit.header?.sourceCommandId}
                 className={cn(
                   "flex items-center gap-1",
-                  context.compactForRemoteControl
+                  context.compactForRemoteControl || latestAssistantTextRow.pinnedAt !== undefined
                     ? "opacity-100"
                     : "opacity-0 transition-opacity group-hover/assistant-turn:opacity-100 focus-within:opacity-100 has-[[data-bot-group-delivery]]:opacity-100",
                 )}
@@ -1665,8 +1842,10 @@ function ConversationTurnGroupImpl({
           <ConversationTurnFlow
             unit={unit}
             apiRetry={apiRetry}
+            externalAgentStall={externalAgentStall}
             context={assistantRowContext}
             onEdit={onEdit}
+            onPinChange={onPinChange}
             editWorkspaceRewindAvailability={editWorkspaceRewindAvailability}
             assistantCopyText={assistantCopyText}
             assistantCodeCommentCards={assistantCodeCommentCards}

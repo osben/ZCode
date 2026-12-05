@@ -6,6 +6,7 @@ import {
   typeSelectionComment,
 } from "#e2e/helpers/conversation-selection-comment";
 import {
+  TID_CHAT_MODEL_SELECT_TRIGGER,
   TID_PROMPT_SUGGESTION_PANEL,
   TID_SIDE_PANE_TOGGLE,
   TID_V4_COMPOSER_INPUT,
@@ -32,6 +33,37 @@ const SIDE_COMMENT_RUNNING = "E2E_SSC_SIDE_COMMENT_RUNNING";
 const SIDE_LIVE_PARA = "E2E_SSC_SIDE_LIVE_PARA";
 const SIDE_COMMENT_NOTE = "E2E side note";
 const SIDE_COMMENT_DISCARD = "E2E discard me";
+
+async function expectModelPickerCloseToRestoreComposerFocus(paneTestId: string): Promise<void> {
+  const trigger = $(
+    `[data-testid="${paneTestId}"] [data-testid="${TID_CHAT_MODEL_SELECT_TRIGGER}"]`,
+  );
+  await trigger.waitForClickable({ timeout: 15000 });
+  await trigger.click();
+  await browser.keys("Escape");
+  await browser.waitUntil(
+    async () =>
+      browser.execute(
+        (nextPaneTestId, triggerTestId, inputTestId) => {
+          const pane = document.querySelector<HTMLElement>(`[data-testid="${nextPaneTestId}"]`);
+          const input = pane?.querySelector<HTMLElement>(`[data-testid="${inputTestId}"]`);
+          return (
+            document.querySelector(`[data-testid="${triggerTestId}"][aria-expanded="true"]`) ===
+              null &&
+            input !== null &&
+            document.activeElement === input
+          );
+        },
+        paneTestId,
+        TID_CHAT_MODEL_SELECT_TRIGGER,
+        TID_V4_COMPOSER_INPUT,
+      ),
+    {
+      timeout: 10000,
+      timeoutMsg: `model picker close did not restore focus to ${paneTestId}`,
+    },
+  );
+}
 
 describe("框选文字副屏会话 manual review", () => {
   after(async () => {
@@ -85,8 +117,10 @@ describe("框选文字副屏会话 manual review", () => {
     await expectComposerState(reusedSide.paneTestId, SIDE_DRAFT, 2);
 
     await clickComposerSend(testId(TID_V4_SESSION_PANE, "workspace-main"));
-    // 修复原因：timeline 容器也含 Composer，旧草稿会在请求发出前满足“完成”检查。
-    // 先等本轮独有回答，再关闭副屏划词，避免新消息投影在拖选时移动文本。
+    // Fix rationale: the timeline container also includes the Composer, so an old draft would
+    // satisfy the "completed" check before the request is sent. Wait for this turn's unique
+    // answer first, then close the selection side pane, so new message projections do not move
+    // text while dragging the selection.
     await waitForV4AssistantMessageContaining("E2E_SSC_MAIN_DRAFT_DONE", 30000);
     await waitForV4ConversationState(
       (state) => state.state === "idle" && state.activeInputId === null,
@@ -105,8 +139,10 @@ describe("框选文字副屏会话 manual review", () => {
       { timeout: 30000, timeoutMsg: "关闭后 selection side tab 仍存在" },
     );
 
-    // 关闭最后一个标签会收起右侧面板；宽度动画持续触发时间线 scroll，scroll 会关闭选区浮层。
-    // 等实际面板收至零宽后再划词，不能把 tab DOM 消失当作布局已稳定。
+    // Closing the last tab collapses the side panel; the width animation keeps firing timeline
+    // scroll events, and scroll closes the selection overlay. Wait until the panel actually
+    // reaches zero width before text-selecting; the tab DOM disappearing does not mean the layout
+    // has settled.
     await browser.waitUntil(
       () =>
         browser.execute(() => {
@@ -131,6 +167,14 @@ describe("框选文字副屏会话 manual review", () => {
       "辅助对话 3",
     ]);
 
+    // SSC34: closing a picker in a secondary composer must restore focus to that composer,
+    // without moving it to the first (main) composer mounted in the document.
+    await expectModelPickerCloseToRestoreComposerFocus(
+      testId(TID_V4_SESSION_PANE, "workspace-main"),
+    );
+    await activateSidePaneTab(threeSides[2]!.tabId);
+    await expectModelPickerCloseToRestoreComposerFocus(threeSides[2]!.paneTestId);
+
     await activateSidePaneTab(recreatedSide.tabId);
     await selectMainTimelineText("E2E_SSC_PARENT");
     await clickSelectionAction("ask-in-side-chat");
@@ -149,7 +193,8 @@ describe("框选文字副屏会话 manual review", () => {
     if (!sideToClose || !survivingSibling) {
       throw new Error("multi-open sibling side panes missing");
     }
-    // 隐藏 tab 的输入框不可交互；先走真实切换，再验证关闭另一个 tab 不丢草稿。
+    // A hidden tab's input is not interactable; switch via the real UI first, then verify that
+    // closing the other tab does not lose the draft.
     await activateSidePaneTab(survivingSibling.tabId);
     await setComposerText(survivingSibling.paneTestId, "E2E_SSC_SIBLING_DRAFT");
     await closeSelectionSideTab(sideToClose.tabId);
@@ -175,7 +220,8 @@ describe("框选文字副屏会话 manual review", () => {
     }
     await expectComposerState(createdForSelection.paneTestId, "", 1);
 
-    // SSC28：/side 与 /btw App 层命令选中即开新辅助 tab，并移除输入中的命令 token。
+    // SSC28: the /side and /btw App-level commands open a new auxiliary tab as soon as selected, and remove the
+    // command token from the input.
     const mainPaneTestId = testId(TID_V4_SESSION_PANE, "workspace-main");
     const sidesBeforeSlashCommand = await waitForSelectionSidePanes(3);
     const knownChildIds = new Set(sidesBeforeSlashCommand.map((side) => side.childSessionId));
@@ -193,7 +239,7 @@ describe("框选文字副屏会话 manual review", () => {
     await waitForSelectionSidePanes(5);
     await expectComposerPlainText(mainPaneTestId, "");
 
-    // SSC30：带参数的 `/side` 直接创建 child，并把参数作为首条普通输入提交。
+    // SSC30: `/side` with an argument creates the child directly and submits the argument as the first plain input.
     const childrenBeforeArgument = await waitForSelectionSidePanes(5);
     const childrenBeforeArgumentIds = new Set(
       childrenBeforeArgument.map((side) => side.childSessionId),
@@ -212,12 +258,13 @@ describe("框选文字副屏会话 manual review", () => {
     );
     await expectComposerPlainText(mainPaneTestId, "");
 
-    // SSC31：父会话启动新 turn 后立即发送 `/btw <text>`，参数命令只启动 child，
-    // 不把父会话当前 turn 改成 queue/guide。
+    // SSC31: sending `/btw <text>` right after the parent session starts a new turn — the argument command only
+    // starts the child and does not change the parent session's current turn to queue/guide.
     await setComposerText(mainPaneTestId, "Reply with exactly E2E_SSC_RUNNING_PARENT");
     await clickComposerSend(mainPaneTestId);
     await waitForV4ConversationState(
-      // V4 运行态来自可见 Stop projection，不依赖旧 store 的 activeInputId 镜像。
+      // V4 running state comes from the visible Stop projection, not the legacy store's
+      // activeInputId mirror.
       (state) => state.state === "streaming",
       "SSC31 父轮没有实际运行",
     );
@@ -239,13 +286,14 @@ describe("框选文字副屏会话 manual review", () => {
     );
     await expectComposerPlainText(mainPaneTestId, "");
 
-    // SSC29：辅助对话自身 composer 的 `/` 面板不提供 /side、/btw，CLI 命令展示不受影响。
+    // SSC29: the secondary conversation's own composer `/` panel does not offer /side or /btw;
+    // CLI command display is unaffected.
     const activeSideAfterBtw = await waitForActiveSelectionSidePane();
     await typeIntoComposerByKeyboard(activeSideAfterBtw.paneTestId, "/");
     await expectSlashPanelWithoutSideCommands();
     await dismissSlashPanel(activeSideAfterBtw.paneTestId);
 
-    // SSC29：草稿态（未创建 session）不提供 /side、/btw。
+    // SSC29: draft state (no session created yet) does not offer /side or /btw.
     await openNewTaskDraft();
     await typeIntoComposerByKeyboard(mainPaneTestId, "/");
     await expectSlashPanelWithoutSideCommands();
@@ -406,10 +454,12 @@ async function selectMainTimelineText(
       },
     };
   });
-  // 上一次引用动作可能保留选区；在旧选区上拖动会变成 HTML 拖放，而不是重新划词。
+  // A previous reference action may have left a selection; dragging over the old selection
+  // becomes an HTML drag-and-drop instead of a fresh text selection.
   await browser.execute(() => window.getSelection()?.removeAllRanges());
-  // 旧 helper 直接改 DOM Range，再重试 mouseup；它绕过了原生选区与 pane 焦点更新。
-  // 这里只读取文本坐标，交互由真实 pointer drag 完成；滚动先于 pointerdown。
+  // The old helper mutated the DOM Range directly and retried mouseup, bypassing native
+  // selection and pane focus updates. Here we only read text coordinates; the interaction is a
+  // real pointer drag, and scrolling happens before pointerdown.
   const locator = (id: string, targetText: string, scroll: boolean) => {
     const pane = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
     if (!pane) throw new Error("缺少主 pane");
@@ -454,8 +504,10 @@ async function selectMainTimelineText(
         : [];
     });
   };
-  // 辅助面板收起后，主列还会跨断点做宽度过渡；动态测高会把文字再滚动 59px。
-  // 等实际布局过渡结束后才取坐标，避免用旧坐标拖选相邻行。
+  // After the secondary panel collapses, the main column still runs width transitions across
+  // breakpoints; dynamic height measurement can scroll the text by another 59px. Take coordinates
+  // only after the layout transitions actually finish, so stale coordinates do not drag a
+  // neighboring row.
   await browser.waitUntil(
     async () => (await browser.execute(readLayoutTransitions, paneTestId)).length === 0,
     { timeout: 10000, timeoutMsg: "主时间线布局过渡未结束，不能开始原生划词" },
@@ -538,7 +590,7 @@ async function waitForSelectableMainTimelineText(
       ),
     {
       timeout,
-      timeoutMsg: `时间线没有出现可选文本: ${text}`,
+      timeoutMsg: `The timeline has no selectable text: ${text}`,
     },
   );
 }
@@ -621,9 +673,9 @@ async function clickAddSelectionSideConversation(): Promise<void> {
 async function clickAddSidePaneItem(
   itemId: "selection-side-conversation" | "terminal",
 ): Promise<void> {
-  // 修复原因：Radix DropdownMenu trigger 依赖 pointerdown 手势，element.click()
-  // 或单独的 WebDriver click 在 Electron 下不稳定；与 e2ecase-regression 同口径，
-  // 派发完整 pointer/mouse/click 事件序列激活 trigger 与 menu item。
+  // Reason for the fix: the Radix DropdownMenu trigger depends on a pointerdown gesture; element.click() or a lone
+  // WebDriver click is unreliable under Electron. Same approach as e2ecase-regression: dispatch the full
+  // pointer/mouse/click event sequence to activate the trigger and menu item.
   const dispatchActivationScript = (selector: string) => {
     const target = document.querySelector<HTMLElement>(selector);
     if (!target) return false;
@@ -686,7 +738,8 @@ async function activateSidePaneTab(tabId: string): Promise<void> {
 }
 
 async function setComposerText(paneTestId: string, text: string): Promise<void> {
-  // 多 pane 共用 testid 时单点 Lexical bridge 可能不在目标输入上；通过真实键盘输入。
+  // With multiple panes sharing a testid, the single-point Lexical bridge may not be on the
+  // target input; type through the real keyboard.
   await clearComposerByKeyboard(paneTestId);
   await browser.keys(text.split(""));
   await expectComposerPlainText(paneTestId, text);
@@ -827,12 +880,13 @@ async function waitForSelectionSidePaneContaining(
   );
 }
 
-/** 斜杠面板由真实键盘事件触发，输入一次后等待可见正文收敛。 */
+/** Slash panels are triggered by real keyboard events; type once, then wait for the visible
+ *  body to settle. */
 async function typeIntoComposerByKeyboard(paneTestId: string, text: string): Promise<void> {
   await setComposerText(paneTestId, text);
 }
 
-/** 不依赖 bridge 的清空：全选 + Backspace（真实键序，Lexical 正常处理）。 */
+/** Bridge-free clearing: select all + Backspace (real key sequence, handled normally by Lexical). */
 async function clearComposerByKeyboard(paneTestId: string): Promise<void> {
   const inputSelector = `[data-testid="${paneTestId}"] [data-testid="${TID_V4_COMPOSER_INPUT}"]`;
   const input = $(inputSelector);
@@ -852,7 +906,7 @@ async function clearComposerByKeyboard(paneTestId: string): Promise<void> {
   );
 }
 
-/** 不依赖 bridge 的 composer 文本断言（bridge 在多 composer 场景可能脱落）。 */
+/** Bridge-free composer text assertion (the bridge can detach in multi-composer scenarios). */
 async function expectComposerPlainText(paneTestId: string, text: string): Promise<void> {
   const inputSelector = `[data-testid="${paneTestId}"] [data-testid="${TID_V4_COMPOSER_INPUT}"]`;
   await browser.waitUntil(
@@ -869,9 +923,10 @@ async function expectComposerPlainText(paneTestId: string, text: string): Promis
 }
 
 async function clickSlashSuggestionOption(optionId: string): Promise<void> {
-  // 修复原因：面板可能因编辑器失焦（新辅助 tab autofocus）瞬时关闭；"先查后点"两次
-  // 往返之间选项会消失。这里把查找与 mousedown 合成单个原子脚本并整体重试。
-  // MentionPanel 选项在 onMouseDown 触发 onSelect，element.click() 不会命中。
+  // Reason for the fix: the panel may close momentarily when the editor loses focus (new auxiliary tab autofocus);
+  // between the two round trips of "check first, then click", the option can disappear. Here the lookup and the
+  // mousedown are fused into a single atomic script and retried as a whole.
+  // MentionPanel options trigger onSelect in onMouseDown; element.click() does not hit it.
   await browser.waitUntil(
     async () =>
       browser.execute((nextOptionId) => {
@@ -897,7 +952,8 @@ async function expectSlashPanelWithoutSideCommands(): Promise<void> {
       ),
     { timeout: 15000, timeoutMsg: "斜杠面板没有打开" },
   );
-  // SSC29 只限制辅助对话入口；/plan 等后续加入的合法 App 命令不在禁止范围。
+  // SSC29 only restricts the secondary-conversation entry points; legitimate App commands added
+  // later, such as /plan, are not in scope for the ban.
   const appCommands = await browser.execute(() =>
     [...document.querySelectorAll('[data-option-id^="app-slash:"]')].map((node) =>
       node.getAttribute("data-option-id"),

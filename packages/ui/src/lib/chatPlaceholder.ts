@@ -13,7 +13,7 @@ export function resolveChatPlaceholderKey(options: {
 }): ChatPlaceholderMessageKey {
   const { compactNewTask = false, hasHistoryMessages, isTaskProcessing } = options;
 
-  // 首发已提交但消息投影尚未到达时仍是处理态，不能因空历史闪回新任务提示。
+  // Still processing while the first submission is committed but its message projection has not arrived; empty history must not flash back to the new-task hint.
   if (isTaskProcessing) return "chat.placeholder.followUpQueue";
   if (!hasHistoryMessages) {
     return compactNewTask ? "chat.placeholder.newTaskMobile" : "chat.placeholder.newTask";
@@ -28,8 +28,8 @@ export function shouldDeferChatPlaceholder(options: {
 }): boolean {
   const { hasBoundTask, taskStatus } = options;
 
-  // Bugfix: 切换历史 task 时会先经历 creating/restoring，再补齐消息和运行态。
-  // 这段过渡期如果继续渲染 placeholder，会出现“追问 -> 新任务 -> 追问”的闪变。
-  // 这里在任务进入可交互态前先隐藏 placeholder，等 runtime 就绪后再显示。
+  // Bugfix: Switching to a historical task first passes through creating/restoring before its messages and runtime state are ready.
+  // Rendering the placeholder during this transition causes a “follow-up -> new task -> follow-up” flicker.
+  // Hide the placeholder until the task becomes interactive, then show it once the runtime is ready.
   return hasBoundTask && (taskStatus === "creating" || taskStatus === "restoring");
 }

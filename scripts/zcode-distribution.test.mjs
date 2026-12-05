@@ -97,6 +97,60 @@ test("Web startup errors preserve a failing exit code", async (t) => {
   );
 });
 
+test("Web mode rejects --no-token on a non-loopback host before starting the server", async (t) => {
+  const { runner, directory } = await fixture(t);
+  await assert.rejects(
+    exec(process.execPath, [
+      runner,
+      "--web",
+      "--workspace",
+      directory,
+      "--host",
+      "0.0.0.0",
+      "--no-open",
+      "--no-token",
+    ]),
+    /--no-token is only allowed with a loopback --host/,
+  );
+});
+
+test("Web mode treats loopback host names case-insensitively for --no-token", async (t) => {
+  const { directory, runner } = await fixture(t);
+  const resultPath = join(directory, "web-result.json");
+  const child = spawn(
+    process.execPath,
+    [
+      runner,
+      "--web",
+      "--workspace",
+      directory,
+      "--host",
+      "LOCALHOST",
+      "--port",
+      "3042",
+      "--no-open",
+      "--no-token",
+    ],
+    { env: { ...process.env, FIXTURE_WEB_RESULT: resultPath }, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  t.after(() => {
+    if (child.exitCode === null) child.kill();
+  });
+  let result;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    result = await readFile(resultPath, "utf8")
+      .then(JSON.parse)
+      .catch(() => undefined);
+    if (result) break;
+    await setTimeout(20);
+  }
+  assert.equal(result?.host, "LOCALHOST");
+  assert.equal(result?.token, "");
+  const exited = once(child, "exit");
+  child.kill("SIGTERM");
+  await exited;
+});
+
 test("Web mode passes its runtime configuration and terminates its child on shutdown", async (t) => {
   const { directory, runner, root } = await fixture(t);
   const resultPath = join(directory, "web-result.json");
@@ -185,9 +239,10 @@ test("node-pty prebuild patch keeps the official native that matches the officia
   await mkdir(join(prebuilds, "darwin-arm64"), { recursive: true });
   await writeFile(join(prebuilds, "darwin-arm64/pty.node"), "official-1.1.0");
   await patchNodePtyPrebuilds(directory);
-  // Bug 回归：旧补丁用平台包 1.2.0-beta.10 的 darwin native 覆盖官方 1.1.0 native，
-  // 官方 JS 只传 3 个 resize 参数，新 native 要 5 个，macOS 终端 resize 必然失败。
+  // Bug regression: the old patch overwrote the official 1.1.0 darwin native with the platform
+  // package's 1.2.0-beta.10 native; the official JS passes only 3 resize args while the new
+  // native needs 5, so macOS terminal resize always failed.
   assert.equal(await readFile(join(prebuilds, "darwin-arm64/pty.node"), "utf8"), "official-1.1.0");
-  // 官方包缺失的平台仍由平台包补齐。
+  // Platforms missing from the official package are still filled in by the platform package.
   assert.ok((await readFile(join(prebuilds, "linux-x64/pty.node"))).length > 0);
 });

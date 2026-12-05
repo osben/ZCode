@@ -45,6 +45,24 @@ import {
   useRemotePaneSessionLookup,
 } from "@/v4/usePaneSessionPersistence.js";
 import { requestV4ComposerDraftWorkspaceTransfer } from "@/v4/composer/composerDraftWorkspaceTransfer.js";
+import {
+  ComposerDraftWorktreeIntentContext,
+  createComposerDraftWorktreeIntentSlot,
+} from "@/v4/composer/composerDraftWorktreeIntent.js";
+import {
+  selectDraftBranchIntent,
+  selectWorktreeIntentActive,
+  useDraftBranchIntentStore,
+} from "@/v4/composer/draftBranchIntent.js";
+import {
+  BranchSwitchGuardContext,
+  useBranchSwitchGuardShell,
+} from "@/v4/composer/branchSwitchGuard.js";
+import {
+  ComposerDestinationControl,
+  readComposerDestinationControlEnabled,
+} from "@/v4/composer/ComposerDestinationControl.js";
+import { shouldRenderComposerDestinationControl } from "@/v4/composer/destinationControlVisibility.js";
 import { ProjectComposerMenu, ProjectDirectoryProvider } from "@/project-sidebar/index.js";
 import { DesktopTopOverlay } from "@/DesktopTopOverlay.js";
 import { DesktopWindowFrame } from "@/DesktopWindowFrame.js";
@@ -73,6 +91,7 @@ import { PluginStorePage } from "@/settings/PluginStorePage.js";
 import { TaskFindDialog } from "@/quickpick/TaskFindDialog.js";
 import { WebRemoteControlMobileShell } from "@/WebRemoteControlMobileShell.js";
 import { resolveTopOverlayLeadingPaddingClass, WorkspaceHeader } from "@/WorkspaceHeader.js";
+import { PullRequestStatusProbes } from "@/PullRequestStatusProbes.js";
 import { WorkspaceSidebar, type SidebarFileTreeOpenRequest } from "@/WorkspaceSidebar.js";
 import { AnimatedSidePanePanel } from "@/app-shell/AnimatedSidePanePanel.js";
 import {
@@ -333,6 +352,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
 
   onCreateTask,
   onCreateConversationTask,
+  onCreateTaskInWorkspace,
   onCreateConversationTaskOnSource,
   onResolveConversationWorkspace,
   onOpenWorkspace,
@@ -393,6 +413,9 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   gitWorktreeChangeSummary,
   activeGitSourceId,
   gitState,
+  gitReviewState,
+  handleRefreshGitReview,
+  gitRepositoryWorkspacePath,
   browserNavigationRequest,
   browserRestoreUrls,
   providerConfigFile,
@@ -433,6 +456,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   handleCodeViewerFocusRequestApplied,
   handleOpenPluginMarket,
   handleOpenTerminalTab,
+  handleOpenModelTrajectory,
   handleToggleGit,
   handleOpenGitReview,
   handleToggleSidePane,
@@ -518,6 +542,10 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     },
   );
   const [isWebRemoteControlTaskSwitching, setIsWebRemoteControlTaskSwitching] = useState(false);
+  // Child sessions opened as read-only subagent views or selection side chats, keyed by workspace.
+  const [childSessionCapabilityByWorkspace, setChildSessionCapabilityByWorkspace] = useState<
+    Record<string, { sessionId: string; kind: "subagent_child" | "selection_side_chat" }>
+  >({});
   const [draftHeaderDropTargetController, registerDraftHeaderDropTarget] =
     useConversationDropTarget();
   const workspaceKey = workspaceIdentity?.trim() || workspaceAbsPath;
@@ -577,7 +605,26 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     draftFocusVersion: workspaceShellZCodeState.draftFocusVersion,
     enabled: !isWebRemoteControlShell,
     restoreOnStartup: Boolean(isDesktop && restorePaneSession),
-    selectSession: (sessionId) => handleSelectTask(workspaceAbsPath, sessionId, workspaceIdentity),
+    activeReadOnly:
+      childSessionCapabilityByWorkspace[workspaceKey]?.sessionId === activeTaskId &&
+      childSessionCapabilityByWorkspace[workspaceKey]?.kind === "subagent_child",
+    activeSelectionSideChat:
+      childSessionCapabilityByWorkspace[workspaceKey]?.sessionId === activeTaskId &&
+      childSessionCapabilityByWorkspace[workspaceKey]?.kind === "selection_side_chat",
+    selectSession: (sessionId, capabilities) => {
+      const kind = capabilities?.readOnly
+        ? "subagent_child"
+        : capabilities?.selectionSideChat
+          ? "selection_side_chat"
+          : null;
+      setChildSessionCapabilityByWorkspace((current) => {
+        const next = { ...current };
+        if (kind) next[workspaceKey] = { sessionId, kind };
+        else delete next[workspaceKey];
+        return next;
+      });
+      handleSelectTask(workspaceAbsPath, sessionId, workspaceIdentity);
+    },
     lookupSession: isDesktop ? lookupPaneSession : undefined,
     onSessionMissing: () => handleStartDraftInWorkspace(workspaceAbsPath, workspaceIdentity),
   });
@@ -745,7 +792,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       hovered = null;
       onPointerUp();
     };
-    // 捕获真实滚动，不切换 overflow/宽度；每个滚动容器独立计时，避免内容抖动。
+    // Capture real scrolling without switching overflow or width; each scroll container times itself independently to avoid content jitter.
     shell.addEventListener("scroll", onScroll, true);
     shell.addEventListener("mousemove", onPointerMove, true);
     shell.addEventListener("mousedown", onPointerDown, true);
@@ -1516,9 +1563,24 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
               ...(workspaceRemoteSessionId ? { remoteSessionId: workspaceRemoteSessionId } : {}),
             },
             sessionId: activeTaskId,
+            ...(childSessionCapabilityByWorkspace[workspaceKey]?.sessionId === activeTaskId &&
+            childSessionCapabilityByWorkspace[workspaceKey]?.kind === "subagent_child"
+              ? { readOnly: true }
+              : {}),
+            ...(childSessionCapabilityByWorkspace[workspaceKey]?.sessionId === activeTaskId &&
+            childSessionCapabilityByWorkspace[workspaceKey]?.kind === "selection_side_chat"
+              ? { selectionSideChat: true }
+              : {}),
           }
         : null,
-    [activeTaskId, workspaceAbsPath, workspaceIdentity, workspaceRemoteSessionId],
+    [
+      activeTaskId,
+      childSessionCapabilityByWorkspace,
+      workspaceKey,
+      workspaceAbsPath,
+      workspaceIdentity,
+      workspaceRemoteSessionId,
+    ],
   );
   // 切入草稿曾改变侧栏选任务回调，让全部项目重渲染；点击时使用最近已提交的绑定，保留分屏导航语义。
   const shellWorkbenchBindingRef = useRef(shellWorkbenchBinding);
@@ -1546,7 +1608,20 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       targetWorkspaceIdentity?: string,
       targetRemoteSessionId?: string,
       expectedUnreadAt?: number,
+      options?: { readOnly?: boolean; selectionSideChat?: boolean },
     ) => {
+      const childKind = options?.readOnly
+        ? "subagent_child"
+        : options?.selectionSideChat
+          ? "selection_side_chat"
+          : null;
+      const targetWorkspaceKey = targetWorkspaceIdentity?.trim() || targetWorkspacePath;
+      setChildSessionCapabilityByWorkspace((current) => {
+        const next = { ...current };
+        if (childKind) next[targetWorkspaceKey] = { sessionId: taskId, kind: childKind };
+        else delete next[targetWorkspaceKey];
+        return next;
+      });
       if (!isWebRemoteControlShell) {
         const workspaceResult = ensureTaskNavigationWorkspace({
           workspacePath: targetWorkspacePath,
@@ -1589,6 +1664,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
             : {}),
           ...(resolvedRemoteSessionId ? { remoteSessionId: resolvedRemoteSessionId } : {}),
           sessionId: taskId,
+          ...(options?.readOnly ? { readOnly: true } : {}),
         };
         selectWorkbenchSession(shellWorkbenchBindingRef.current, target);
       }
@@ -1737,6 +1813,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       },
       sessionId: string,
       origin?: "draft-promotion",
+      capabilities?: { selectionSideChat?: boolean },
     ) => {
       if (origin === "draft-promotion") handleSidePaneDraftPromotion(sessionId);
       handleSelectTaskInChat(
@@ -1744,6 +1821,8 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
         sessionId,
         scope.workspaceIdentity,
         scope.remoteSessionId,
+        undefined,
+        capabilities,
       );
     },
     [handleSelectTaskInChat, handleSidePaneDraftPromotion],
@@ -1833,10 +1912,26 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   );
   // 草稿头部保留项目菜单与 Git 分支；项目目录由共享 Provider 提供。
   // Shell 只连接既有导航回调，pane 不持有另一份项目列表或 cwd 归属推断。
+  // Fork: the draft branch intent (selection recorded for the future chat, disabled while the
+  // worktree setup owns the branch) and the unified destination control are wired here.
+  const draftWorktreeIntentSlot = useMemo(() => createComposerDraftWorktreeIntentSlot(), []);
+  const activeDraftWorkspaceKey = workspaceIdentity?.trim() || workspaceAbsPath;
+  const draftBranchIntent = useDraftBranchIntentStore((state) =>
+    selectDraftBranchIntent(state, activeDraftWorkspaceKey),
+  );
+  const worktreeIntentActive = useDraftBranchIntentStore((state) =>
+    selectWorktreeIntentActive(state, activeDraftWorkspaceKey),
+  );
+  const branchGuardShell = useBranchSwitchGuardShell({ workspaceTabs });
+  const [destinationControlEnabled] = useState(readComposerDestinationControlEnabled);
+  const canRenderGitDestinationControl = shouldRenderComposerDestinationControl({
+    activeWorkspaceKey: activeDraftWorkspaceKey,
+    gitState,
+  });
   const draftProjectId = useZCodeSessionStore(
     (state) => state.getWorkspaceState(workspaceAbsPath, workspaceIdentity).draftProjectId ?? null,
   );
-  // worktree 复选框只对本地桌面的 Git 项目草稿开放（docs/git/worktree.md §3.1）。
+  // The worktree checkbox is only offered for local desktop Git project drafts (docs/git/worktree.md section 3.1).
   const worktreeEligible =
     activeWorkspacePurpose === "project" &&
     !isOfficeMode &&
@@ -1860,7 +1955,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       state.getWorkspaceState(workspaceAbsPath, workspaceIdentity).draftWorktreeCreationId ?? null,
   );
   const worktreeCreations = useManagedWorktreeCreations();
-  // 结束事件先于记录列表推送到达（§3.3），此时列表里仍有这条记录；用 ref 在回调中读取最新列表。
+  // The settle event arrives before the record list push (section 3.3), so the list still holds this record; read the latest list through a ref in the callback.
   const worktreeCreationsRef = useRef(worktreeCreations);
   worktreeCreationsRef.current = worktreeCreations;
   const beginWorktreeHandoff = useZCodeSessionStore((state) => state.beginWorktreeHandoff);
@@ -1871,10 +1966,10 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     activeTaskId === null && viewedCreationId
       ? (worktreeCreations.find((creation) => creation.id === viewedCreationId) ?? null)
       : null;
-  // 会话首个快照到达前，创建视图盖在已挂载的会话上（§3.3）。
+  // Until the session's first snapshot arrives, the creation view covers the mounted session (section 3.3).
   const handoffCreation =
     worktreeHandoff && worktreeHandoff.sessionId === activeTaskId ? worktreeHandoff.creation : null;
-  // 创建结束：会话已启动则打开它；放弃则把首条消息放回新草稿（§3.5）。只处理当前展示的记录。
+  // Creation settled: open the session if it started; if abandoned, put the first message back into a new draft (section 3.5). Only the currently shown record is handled.
   const handleWorktreeSettlement = useCallback(
     (settlement: ManagedWorktreeCreationSettlement) => {
       const state = useZCodeSessionStore
@@ -1884,8 +1979,8 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       const creation = worktreeCreationsRef.current.find(
         (entry) => entry.id === settlement.creationId,
       );
-      // Bug 原因：曾在结束事件时直接卸载创建视图并打开会话，会话首个快照要几百毫秒后才到，
-      // 中间主区一片空白。现在保留最后一份记录，盖在会话上，直到时间线出现内容（§3.3）。
+      // Cause: the creation view used to be unmounted on the settle event and the session opened, but the session's first snapshot arrives a few hundred ms later,
+      // leaving the main area blank in between. Now the last record is kept over the session until the timeline has content (section 3.3).
       if (settlement.outcome === "session-started" && creation)
         beginWorktreeHandoff(
           settlement.workspacePath,
@@ -1938,12 +2033,12 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
             activeWorkspacePurpose === "project" &&
             draftWorktree &&
             draftProjectId ? (
-            // worktree 模式：分支只决定新 worktree 的起点，不切换主目录（§3.2）。
+            // Worktree mode: the branch only sets the start point of the new worktree and does not switch the main directory (section 3.2).
             <WorktreeBranchPicker
               projectId={draftProjectId}
               selectedRef={draftWorktree.ref}
-              // Bug 原因：这里曾用 branchName ?? "HEAD"，GitBranchSwitcher 用 resolveGitBranchTriggerLabel；
-              // 游离 HEAD 时一个显示"HEAD"、一个显示"游离 HEAD"，勾选 worktree 时胶囊文字和宽度跳变（WT-34）。
+              // Cause: this used to be branchName ?? "HEAD" while GitBranchSwitcher uses resolveGitBranchTriggerLabel;
+              // with a detached HEAD one showed "HEAD" and the other the detached label, so the pill text and width jumped when the worktree box was ticked (WT-34).
               currentBranchLabel={resolveGitBranchTriggerLabel({
                 headRefType: gitState.summary.headRefType,
                 currentBranchName: gitState.summary.branchName ?? null,
@@ -1951,28 +2046,65 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                 fallbackLabel: intl.formatMessage({ id: "git.branchSwitcher.label" }),
               })}
               onSelect={draftWorktreeCallbacks.onSelect}
-              // Bug 原因：两个分支胶囊的外层间距不同（px-1 pt-2 与 px-0 pt-0），勾选 worktree 时
-              // composer 头部变高 4px、复选框右移 8px，看起来抖动。两者使用同一外层间距。
+              // Cause: the two branch pills had different outer spacing (px-1 pt-2 vs px-0 pt-0), so ticking worktree made the
+              // composer header 4px taller and the checkbox 8px further right (jitter). Both use the same outer spacing now.
               className="px-0 pt-0"
             />
-          ) : !isOfficeMode && activeWorkspacePurpose === "project" ? (
+          ) : !isOfficeMode &&
+            activeWorkspacePurpose === "project" &&
+            canRenderGitDestinationControl &&
+            destinationControlEnabled ? (
+            <ComposerDestinationControl
+              remoteSessionId={workspaceRemoteSessionId ?? undefined}
+              workspacePath={workspaceAbsPath}
+              {...(workspaceIdentity ? { workspaceIdentity } : {})}
+              gitSummary={gitState.summary}
+              dirtyFileCount={gitDirtyFileCount}
+              onRefreshGit={handleRefreshGit}
+              compactForRemoteControl={isWebRemoteControlShell}
+            />
+          ) : !isOfficeMode &&
+            activeWorkspacePurpose === "project" &&
+            canRenderGitDestinationControl ? (
             <GitBranchSwitcher
               workspacePath={workspaceAbsPath}
               gitSummary={gitState.summary}
               dirtyFileCount={gitDirtyFileCount}
               onRefreshGit={handleRefreshGit}
+              // Draft intent mode: selection records the branch for the future chat (applied at
+              // send); disabled while the worktree setup owns the draft's branch.
+              disabled={worktreeIntentActive}
+              triggerTitle={
+                worktreeIntentActive
+                  ? intl.formatMessage({
+                      id: "git.branchSwitcher.worktreeIntentHint",
+                    })
+                  : undefined
+              }
+              selectionIntent={
+                worktreeIntentActive
+                  ? undefined
+                  : {
+                      branchName: draftBranchIntent,
+                      onSelect: (branchName) => {
+                        useDraftBranchIntentStore
+                          .getState()
+                          .setDraftBranchIntent(activeDraftWorkspaceKey, branchName);
+                      },
+                    }
+              }
               compactForRemoteControl={isWebRemoteControlShell}
               className="px-0 pt-0"
               popoverClassName="w-72"
               branchListClassName="max-h-48"
-              // Bugfix（旧注释保真）：输入框区域在底部，Radix 碰撞避让会把分支菜单翻到下方。
-              // 这里锁定上方弹出，避免菜单遮挡输入区并保持操作方向稳定。
+              // Bugfix: the input area is at the bottom, and Radix collision avoidance would flip the branch menu below.
+              // Lock it to open upward so the menu does not cover the input area and the direction stays stable.
               avoidPopoverCollisions={false}
             />
           ) : null}
         </ProjectComposerMenu>
-        {/* worktree 复选框固定贴在头部最右端（docs/git/worktree.md §3.2）：渲染在项目菜单之后，
-            ml-auto 吃掉中间剩余空间。高度跟随其他胶囊的 h-7，避免三个 hover 容器高度不一致。 */}
+        {/* The worktree checkbox is pinned to the far right of the header (docs/git/worktree.md section 3.2): rendered after the project menu,
+            ml-auto takes the remaining space. Height follows the other pills' h-7 so the three hover containers stay equal. */}
         {worktreeEligible && worktreeSupport.visible ? (
           <WorktreeToggle
             className="ml-auto"
@@ -1990,17 +2122,23 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       handleSelectComposerPlugin,
       allowRemoteWorkspace,
       activeWorkspacePurpose,
+      activeDraftWorkspaceKey,
+      canRenderGitDestinationControl,
+      destinationControlEnabled,
+      draftBranchIntent,
       gitDirtyFileCount,
       gitState.summary,
       handleRefreshGit,
       handleSelectConversationWorkspace,
       handleCreateTaskInChat,
+      intl,
       isWebRemoteControlShell,
       onOpenRemoteWorkspace,
       onConnectRemote,
       onCancelRemoteProject,
       workspaceAbsPath,
       workspaceIdentity,
+      worktreeIntentActive,
       worktreeEligible,
       worktreeSupport.available,
       worktreeSupport.visible,
@@ -2190,6 +2328,23 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       });
     }
   }, [activeTaskId, workspaceKey]);
+  // The launcher entry targets the active task only; the tab owner dedupes by `model-trajectory:<taskId>`.
+  const handleOpenModelTrajectoryLauncher = useCallback(() => {
+    if (!activeTaskId) return;
+    handleOpenModelTrajectory({
+      taskId: activeTaskId,
+      title: resolvedActiveTaskMeta?.title ?? null,
+    });
+  }, [activeTaskId, handleOpenModelTrajectory, resolvedActiveTaskMeta]);
+  // The v2 launcher entry targets the active task only; its tab dedupes by `model-trajectory-v2:<taskId>` independently of v1.
+  const handleOpenModelTrajectoryV2Launcher = useCallback(() => {
+    if (!activeTaskId) return;
+    handleOpenModelTrajectory({
+      taskId: activeTaskId,
+      title: resolvedActiveTaskMeta?.title ?? null,
+      kind: "v2",
+    });
+  }, [activeTaskId, handleOpenModelTrajectory, resolvedActiveTaskMeta]);
   const hasUpdateStatusButton =
     updateReadyVersion !== null ||
     updateState?.kind === "update-available" ||
@@ -2256,7 +2411,8 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       workspaceRemoteSessionId={workspaceRemoteSessionId}
       activeTaskId={activeTaskId}
       sidePaneOwnerId={sidePaneOwnerId}
-      gitState={gitState}
+      gitState={gitReviewState}
+      gitRepositoryWorkspacePath={gitRepositoryWorkspacePath}
       activeGitSourceId={activeGitSourceId}
       panelRef={options.mobileOverlay ? mobileSidePanePanelRef : sidePanePanelRef}
       panelElementRef={
@@ -2290,19 +2446,24 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       onCreateTask={handleCreateTaskInChat}
       isMacDesktop={isMacDesktop}
       onOpenTerminalTab={handleOpenTerminalTab}
+      onOpenModelTrajectory={handleOpenModelTrajectoryLauncher}
+      onOpenModelTrajectoryV2={handleOpenModelTrajectoryV2Launcher}
       onOpenReviewTab={handleToggleGit}
       onOpenSelectionSideConversation={handleOpenSelectionSideConversationLauncher}
+      onOpenPlanDetail={handleOpenPlanDetail}
       onRevealGitFileInTree={handleRevealGitFileInTree}
       onOpenBrowserUrl={handleOpenBrowserUrl}
       onOpenCodeViewer={handleOpenCodeViewer}
       onOpenFileLink={handleOpenMarkdownFileLink}
       onOpenBackgroundBash={handleOpenBackgroundBash}
       onOpenSubagentSession={handleOpenSubagentSession}
+      onOpenSubagentDirectory={handleOpenSubagentDirectory}
+      onSyncSubagentSessionTabs={handleSyncSubagentSessionTabs}
       onOpenWorkflowActorSession={handleOpenWorkflowActorSession}
       onOpenWorkflowWorkspace={handleOpenWorkflowWorkspace}
       onOpenWorkflowArtifact={handleOpenWorkflowArtifact}
       onOpenWorkflowRun={handleOpenWorkflowRun}
-      onRefreshGit={handleRefreshGit}
+      onRefreshGit={handleRefreshGitReview}
       onBrowserNavigationRequestHandled={handleBrowserNavigationRequestHandled}
       onBrowserUrlChange={handleBrowserUrlChange}
       onBrowserPageMetadataChange={handleBrowserPageMetadataChange}
@@ -2593,8 +2754,18 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                   allowEscapeStopOutsidePane={
                     isWorkspaceVisible && !isSidePaneOpen && !isSidePaneVisible
                   }
-                  readOnly={Boolean(workspaceReadOnlyReason)}
+                  readOnly={
+                    Boolean(workspaceReadOnlyReason) ||
+                    Boolean(
+                      childSessionCapabilityByWorkspace[workspaceKey]?.sessionId === activeTaskId &&
+                      childSessionCapabilityByWorkspace[workspaceKey]?.kind === "subagent_child",
+                    )
+                  }
                   readOnlyReason={workspaceReadOnlyReason}
+                  selectionSideChat={
+                    childSessionCapabilityByWorkspace[workspaceKey]?.sessionId === activeTaskId &&
+                    childSessionCapabilityByWorkspace[workspaceKey]?.kind === "selection_side_chat"
+                  }
                   workspacePath={workspaceAbsPath}
                   workspaceIdentity={workspaceIdentity}
                   isDesktop={isDesktop === true}
@@ -2603,6 +2774,8 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                   provider={activeTaskProvider ?? undefined}
                   onSessionCreated={handleV4SessionCreated}
                   onSessionDeleted={handleV4SessionDeleted}
+                  onCreateTaskInWorkspace={onCreateTaskInWorkspace}
+                  remoteSessionId={workspaceRemoteSessionId ?? undefined}
                   draftComposerHeader={draftComposerHeader}
                   gitSummary={gitState.summary}
                   gitDirtyFileCount={gitDirtyFileCount}
@@ -3049,6 +3222,18 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                                     isWorkspaceVisible && !isSidePaneOpen && !isSidePaneVisible
                                   }
                                   readOnly={Boolean(workspaceReadOnlyReason)}
+                                  readOnlySessionId={
+                                    childSessionCapabilityByWorkspace[workspaceKey]?.kind ===
+                                    "subagent_child"
+                                      ? childSessionCapabilityByWorkspace[workspaceKey].sessionId
+                                      : null
+                                  }
+                                  selectionSideChatSessionId={
+                                    childSessionCapabilityByWorkspace[workspaceKey]?.kind ===
+                                    "selection_side_chat"
+                                      ? childSessionCapabilityByWorkspace[workspaceKey].sessionId
+                                      : null
+                                  }
                                   readOnlyReason={workspaceReadOnlyReason}
                                   foregroundEnabled={isWorkspaceVisible}
                                   workspacePath={workspaceAbsPath}
@@ -3063,6 +3248,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                                   provider={activeTaskProvider ?? undefined}
                                   onSessionCreated={handleV4SessionCreated}
                                   onSessionDeleted={handleV4SessionDeleted}
+                                  onCreateTaskInWorkspace={onCreateTaskInWorkspace}
                                   draftComposerHeader={draftComposerHeader}
                                   onPrimaryDraftDropTargetControllerChange={
                                     registerDraftHeaderDropTarget
@@ -3132,6 +3318,9 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                       )}
                       services={services}
                       workspaceAbsPath={workspaceAbsPath}
+                      terminalCwd={
+                        resolvedActiveTaskMeta?.executionWorktree?.path ?? workspaceAbsPath
+                      }
                       workspaceIdentity={workspaceIdentity}
                       openWorkspaceKeys={openWorkspaceKeys}
                       isVisible={isTerminalVisible}
@@ -3183,6 +3372,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
             onGoBack={primaryNavigationBack}
             onGoForward={handleTaskNavForward}
             hideTaskNavigationButtons={simplifyHeaderForNarrowRemote}
+            showWebSidebarToggle={!isDesktop && !isWebRemoteControlShell}
           />
         </ScopedErrorBoundary>
 
@@ -3204,15 +3394,24 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     </SavedWorkflowHubProvider>
   );
   return (
-    <DesktopWindowFrame
-      title={`ZCode / ${getPathLeaf(workspaceAbsPath)}`}
-      showHeader
-      isDesktop={isDesktop}
-      isMacDesktop={isMacDesktop}
-      isWindowsDesktop={isWindowsDesktop}
-      headerTestId={TID_APP_HEADER}
-    >
-      {isWebRemoteControlShell ? renderRemoteShell(wideContent) : wideContent}
-    </DesktopWindowFrame>
+    // Empty-state "New worktree" first-send interception slot: must wrap the subtree that contains ConversationComposer.
+    <ComposerDraftWorktreeIntentContext.Provider value={draftWorktreeIntentSlot}>
+      <BranchSwitchGuardContext.Provider value={branchGuardShell.confirm}>
+        <DesktopWindowFrame
+          title={`ZCode / ${getPathLeaf(workspaceAbsPath)}`}
+          showHeader
+          isDesktop={isDesktop}
+          isMacDesktop={isMacDesktop}
+          isWindowsDesktop={isWindowsDesktop}
+          headerTestId={TID_APP_HEADER}
+        >
+          {/* Mounted once at shell level so desktop, collapsed-sidebar and web-remote mobile
+              all feed the same PR status store (specs/sidebar-pr-status.md). */}
+          <PullRequestStatusProbes workspaceTabs={workspaceTabs} sortBy="updated" />
+          {isWebRemoteControlShell ? renderRemoteShell(wideContent) : wideContent}
+        </DesktopWindowFrame>
+        {branchGuardShell.dialog}
+      </BranchSwitchGuardContext.Provider>
+    </ComposerDraftWorktreeIntentContext.Provider>
   );
 });

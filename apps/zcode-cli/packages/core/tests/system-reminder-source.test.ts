@@ -30,6 +30,7 @@ const EXPECTED_SOURCES = [
   "hook_context",
   "task_status",
   "tool_result_warning",
+  "nested_agents_md",
   "resume_referenced_session_context",
   "compact_file_reference",
   "plan_file_reference",
@@ -86,6 +87,7 @@ describe("system reminder source descriptors", () => {
       "hook_context",
       "task_status",
       "tool_result_warning",
+      "nested_agents_md",
       "resume_referenced_session_context",
       "compact_file_reference",
       "plan_file_reference",
@@ -151,7 +153,7 @@ describe("system reminder source descriptors", () => {
     });
     expect(isSystemReminderMetaSource("target_continuation")).toBe(false);
 
-    // compaction 附件与 runtime_mode/environment/model 同属 current_turn：一起冒泡，保持生成顺序。
+    // Compaction attachments belong to current_turn like runtime_mode/environment/model: bubble up together, preserving generation order.
     expect(getSystemReminderDescriptor("plan_file_reference")).toMatchObject({
       channel: "current_turn",
       evidenceLabel: "sr.plan_file_reference",
@@ -177,6 +179,7 @@ describe("system reminder source descriptors", () => {
       "selection_side_chat",
       "target_continuation",
       "tool_result_warning",
+      "nested_agents_md",
       "goal_completion_verification",
       "resume_referenced_session_context",
     ]);

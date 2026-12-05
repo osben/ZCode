@@ -20,7 +20,7 @@ async function hashReleaseTree(root: string, relativeRoot = ""): Promise<string>
   const hash = createHash("sha256");
   const visit = async (relativeDirectory: string): Promise<void> => {
     const entries = await readdir(join(root, relativeDirectory), { withFileTypes: true });
-    entries.sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
+    entries.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
     for (const entry of entries) {
       const relativePath = join(relativeDirectory, entry.name);
       if (relativePath === RELEASE_INTEGRITY_FILE) continue;
@@ -47,10 +47,12 @@ function immutableReleaseConflict(releaseDir: string, error: unknown): Error {
 }
 
 /**
- * 已存在的同 id release 只有两种合法结论：与本次 archive 一致可复用，或是本次 archive 的损坏副本。
- * Bug 原因（A2）：旧实现把“完整性记录与本次 archive 一致、但磁盘内容已偏离记录”也判成冲突，
- * 同一 archive 强制重装永远失败，用户只能手动删除 releases/<id>。记录缺失或指向别的身份时
- * 无法证明它是本 release 的副本，仍按冲突失败。
+ * An existing same-id release has exactly two legal outcomes: it matches this archive and can be
+ * reused, or it is a damaged copy of this archive. The old implementation also reported a conflict
+ * when the integrity record matched this archive but the on-disk content had drifted from the
+ * record, so force-reinstalling the same archive failed forever and the only way out was manually
+ * deleting releases/<id>. A missing record, or one pointing at a different identity, still cannot
+ * be proven to be a copy of this release and fails as a conflict.
  */
 async function inspectExistingRelease(
   releaseDir: string,
@@ -98,8 +100,10 @@ async function assertExistingReleaseMatches(
 }
 
 async function replaceDamagedRelease(incomingDir: string, targetDir: string): Promise<void> {
-  // 调用方持有 update.lock；先把损坏副本移到同目录的隐藏名，再 rename 已校验的 incoming，
-  // 两步都是同一文件系统内的 rename。第二步失败时移回，保持与修复前相同的磁盘状态。
+  // The caller holds the update lock. Move the damaged copy aside to a hidden sibling name first,
+  // then rename the verified incoming directory into place; both steps are same-filesystem
+  // renames. If the second step fails, move the damaged copy back to preserve the pre-repair
+  // on-disk state.
   const damagedDir = join(
     dirname(targetDir),
     `.damaged-${basename(targetDir)}-${process.pid}-${randomUUID()}`,
@@ -111,9 +115,11 @@ async function replaceDamagedRelease(incomingDir: string, targetDir: string): Pr
     try {
       await rename(damagedDir, targetDir);
     } catch (rollbackError) {
-      // Bug 原因（CR-01）：移回失败曾被吞掉，只报第二步错误；此时 releases/<id> 已缺失而
-      // current.json 仍指向它，用户看不到目录缺失和损坏副本位置。两步之间没有原子交换，
-      // 不能保证旧目录回到原位，只能如实报告；再次重装时目标不存在，走普通 promote 恢复。
+      // A failed rollback used to be swallowed, reporting only the second error while releases/<id>
+      // was already missing and current.json still pointed at it: the user saw neither the missing
+      // directory nor where the damaged copy ended up. There is no atomic exchange between the two
+      // steps, so the old directory is not guaranteed to return to its place — report honestly. A
+      // later reinstall finds no target and recovers through the normal promote path.
       throw new AggregateError(
         [error, rollbackError],
         `Failed to replace damaged release ${targetDir}: ${error instanceof Error ? error.message : String(error)}; ` +
@@ -158,7 +164,9 @@ export async function promoteImmutableReleaseDirectory(options: {
     const existingKind = await existingPathKind(options.targetDir);
     if (existingKind !== null) {
       if (existingKind !== "directory") {
-        throw new Error(`Existing immutable release conflict at ${options.targetDir}: target is not a directory`);
+        throw new Error(
+          `Existing immutable release conflict at ${options.targetDir}: target is not a directory`,
+        );
       }
       if ((await inspectExistingRelease(options.targetDir, integrity)) === "match") return;
       await replaceDamagedRelease(options.incomingDir, options.targetDir);
@@ -169,14 +177,14 @@ export async function promoteImmutableReleaseDirectory(options: {
       await rename(options.incomingDir, options.targetDir);
       promoted = true;
     } catch (error) {
-      // 并发发布可能都先看到目标不存在。rename 失败后仅当目标确实已由
-      // 另一发布者创建时才进入校验复用；Windows 的普通 EPERM 不能伪装成命中。
+      // Concurrent publishers may all see the target as missing first. After rename fails, validate and reuse only if another publisher actually created the target;
+      // a generic Windows EPERM must not be mistaken for a hit.
       const racedKind = await existingPathKind(options.targetDir);
       if (racedKind !== "directory") throw error;
       await assertExistingReleaseMatches(options.targetDir, integrity);
     }
   } finally {
-    // 复用和失败都不会消费 incoming，必须统一清理，避免每次重试留下完整 release。
+    // Reuse and failure both leave incoming untouched, so always clean it up to avoid leaving a full release after every retry.
     if (!promoted) await rm(options.incomingDir, { recursive: true, force: true });
   }
 }

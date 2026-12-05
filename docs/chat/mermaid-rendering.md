@@ -1,38 +1,38 @@
-# Mermaid 渲染
+# Mermaid Rendering
 
-## 范围
+## Scope
 
-- 聊天消息、Markdown 预览、工具输出里标记为 `mermaid` / `mmd` 的 fenced code block 会渲染为 Mermaid 图表；未标语言但首行明显是 Mermaid 图表语法的纯文本 code block 也会自动渲染。
-- 右侧代码查看器识别 `.mmd` / `.mermaid` 文件时也会直接展示图表。
+- Fenced code blocks marked `mermaid` / `mmd` in chat messages, Markdown preview and tool output render as Mermaid diagrams. An unlabeled plain-text code block whose first line is clearly Mermaid diagram syntax also renders automatically.
+- The right-side code viewer shows the diagram directly for `.mmd` / `.mermaid` files.
 
-## 实现
+## Implementation
 
-- 语言识别统一走 `packages/ui/src/lib/mermaidLanguage.ts`，避免不同入口手写判断。
-- 图表渲染组件为 `packages/ui/src/components/ai-elements/mermaid-block.tsx`，使用 `@streamdown/mermaid` 的 Mermaid 实例，并读取当前主题 token 生成 Mermaid `themeVariables`。
-- Mermaid 渲染通过模块级队列串行执行，避免多个图表同时初始化 Mermaid 全局配置时互相覆盖主题。
+- Language detection goes through `packages/ui/src/lib/mermaidLanguage.ts` so entry points do not hand-write the check.
+- The diagram component is `packages/ui/src/components/ai-elements/mermaid-block.tsx`. It uses the Mermaid instance from `@streamdown/mermaid` and builds Mermaid `themeVariables` from the current theme tokens.
+- Mermaid rendering runs through a module-level serial queue so several diagrams initializing Mermaid global config at once do not overwrite each other's theme.
 
-## 放大预览
+## Zoom preview
 
-- Mermaid 图表渲染入口放在代码块 header 操作区，位于复制按钮左侧，桌面端和移动端都常驻显示；图表尚未渲染完成时按钮禁用。点击入口或双击图表区域打开预览弹窗。
-- 预览弹窗由通用图表预览组件承载，桌面端使用接近全屏的 Dialog，移动端占满可用视口。弹窗只展示已渲染的 SVG，不重新解释 Markdown，也不改变流式消息边界。
-- 预览打开后默认按弹窗可视区域和 SVG 可见图形边界执行 zoom-to-fit；小图也会在缩放上限内放大，Mermaid 外层背景画布不参与 fit。工具栏提供放大、缩小、缩放比例菜单（zoom to 50% / 100% / 200%、zoom to fit、reset zoom）和关闭；快捷键支持 `Esc` 关闭、`+` / `-` 缩放。
-- 预览视口支持鼠标拖拽平移、滚轮平移、按指针位置缩放。macOS 触摸板捏合在浏览器里表现为 `ctrlKey` wheel 事件，弹窗内将其解释为以当前指针为中心的缩放；普通双指滚动保持为平移。
-- 移动 Web 端通过 Pointer Events 支持单指拖拽平移和双指捏合缩放。所有手势只在弹窗内容区接管，避免影响聊天列表、远控 replayable 消息恢复和桌面 continuous 主链路。
-- 图表主题继续复用当前 Mermaid themeVariables，预览容器使用 `--color-popover` / `--color-border` / `--color-foreground` 等设计 token，兼容亮色、暗色和 Zai 主题。
+- The entry sits in the code block header action area, left of the copy button, always visible on desktop and mobile; disabled until the diagram has rendered. Clicking it or double-clicking the diagram area opens the preview dialog.
+- The dialog is hosted by the generic diagram preview component: a near-fullscreen Dialog on desktop, the full available viewport on mobile. It shows only the rendered SVG; it does not re-interpret Markdown or change streaming message boundaries.
+- On open it zoom-to-fits the dialog viewport and the SVG's visible graphic bounds (small diagrams also scale up within the zoom cap; the outer Mermaid background canvas is excluded from fit). The toolbar offers zoom in, zoom out, a zoom menu (zoom to 50% / 100% / 200%, zoom to fit, reset zoom) and close. Shortcuts: `Esc` closes, `+` / `-` zoom.
+- The viewport supports mouse-drag pan, wheel pan and zoom at the pointer position. A macOS trackpad pinch arrives in the browser as a `ctrlKey` wheel event and is interpreted as zoom centered on the pointer; an ordinary two-finger scroll stays pan.
+- Mobile Web supports one-finger drag pan and two-finger pinch zoom via Pointer Events. All gestures are captured only inside the dialog content area, so the chat list, remote replayable message recovery and the desktop continuous main path are unaffected.
+- The diagram theme keeps reusing the current Mermaid themeVariables; the preview container uses design tokens such as `--color-popover` / `--color-border` / `--color-foreground`, compatible with light, dark and Zai themes.
 
-## 流式边界
+## Mermaid code block SVG style
 
-聊天消息仍在 streaming 时，`mermaid` code block 先保留源码展示；消息完成后再切换为图表渲染。这样可以避免未闭合或半截 Mermaid 源码在流式更新中反复触发渲染错误。
+Diagrams are still shown as inline SVG by `packages/ui/src/components/ai-elements/mermaid-block.tsx`; `code-block.tsx` removes the outer backing plate and the language title only in the Mermaid render branch.
 
-## Mermaid 代码块 SVG 样式
+- Diagrams use SVG text labels; default node and edge labels use the existing surface, border and foreground colors, and lines stay thin. Text reuses the host sans-serif font and body size.
+- The diagram area and the outer code block have no separate background, border or rounded plate; they blend into the message body. No language name or file icon is shown; copy and zoom stay on the right. Ordinary code blocks and streaming source keep their title and plate.
+- Colors and shapes that the source sets explicitly are kept.
+- A diagram shrinks to the code block's available width, keeping proportions and selectable text; Chinese, multi-line and narrow screens cause no horizontal overflow outside the code block. Large diagrams can use the existing zoom preview.
+- Existing copy, zoom preview, streaming boundary, render queue and error fallback are kept.
+- No change to the global theme, theme sync, Gen UI or visualize; no new theme layer, render framework, cache or layout engine.
 
-图表继续由 `packages/ui/src/components/ai-elements/mermaid-block.tsx` 内嵌 SVG 展示；`code-block.tsx` 仅在 Mermaid 渲染分支移除外层底板和语言标题。
+Acceptance: flowchart, sequence and explicit color/shape samples in light and dark themes and at desktop/mobile width; check SVG text, edge labels, size, source fallback and the existing zoom preview. Commit only after runtime evidence and code checks are done.
 
-- 图表使用 SVG 文本标签；默认节点与边标签使用现有表面色、边框色和前景色，连线保持细线。文字复用宿主无衬线字体与正文档位。
-- 图表区域和外层代码块均无独立背景、边框或圆角底板，直接融入消息正文；不显示语言名称和文件图标，复制和放大入口保持在右侧。普通代码块及流式源码展示保持原有标题和底板。
-- 保留源码显式指定的颜色和形状。
-- 图表按代码块可用宽度缩小展示，保持比例和文字可选；中文、多行和窄屏不产生代码块外的横向溢出。大图可使用现有放大预览阅读。
-- 保留现有复制、放大预览、流式边界、渲染队列和错误回退。
-- 不修改全局主题、主题同步、Gen UI 或 visualize；不新增主题层、渲染框架、缓存或布局引擎。
+## Streaming boundary
 
-验收使用深浅主题、桌面/手机宽度的流程图、时序图及显式颜色/形状样本；核对 SVG 文本、边标签、尺寸、源码回退和现有放大预览。运行证据与代码检查完成后才提交。
+While a chat message is still streaming, a `mermaid` code block shows its source; once the message completes it switches to the diagram. This avoids unclosed or half-written Mermaid source repeatedly triggering render errors during streaming updates.

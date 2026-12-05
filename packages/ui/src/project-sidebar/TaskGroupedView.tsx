@@ -1,3 +1,4 @@
+import type { ChildSessionSelectOptions } from "@/components/TaskChildSessionRows.js";
 import { buildTaskWorkspaceKey } from "@/lib/taskQueryCache.js";
 import { useComposerClientNamespace } from "@/hooks/useServices.js";
 import { readComposerWorkspaceScope } from "@/v4/composer/composerDraftStore.js";
@@ -249,12 +250,29 @@ export function TaskGroupedView({
       ? intl.formatMessage({ id: "workspaceSidebar.conversationsSection" })
       : task.workspacePath.split(/[\\/]/).filter(Boolean).at(-1) || task.workspacePath;
   const rowActions = {
-    onSelectTask: (path: string, id: string, identity?: string) => {
+    onSelectTask: (
+      path: string,
+      id: string,
+      identity?: string,
+      options?: ChildSessionSelectOptions,
+    ) => {
       const task = findTaskInGroupedView(
         authoritativeView,
-        taskKey({ workspacePath: path, taskId: id, workspaceIdentity: identity }),
+        taskKey({
+          workspacePath: path,
+          taskId: options?.parentTaskId ?? id,
+          workspaceIdentity: identity,
+        }),
       );
-      onSelect(path, id, identity, task ? getTaskRemoteSessionId(task) : undefined, task?.unreadAt);
+      // Child sessions are not grouped rows: forward their capability so a subagent opens read-only.
+      onSelect(
+        path,
+        id,
+        identity,
+        task ? getTaskRemoteSessionId(task) : undefined,
+        task?.unreadAt,
+        options,
+      );
     },
     onCloseTask: (task: ProjectTask) =>
       action(() => mutate(task, { kind: "archive", archived: true }), "taskList.archiveFailed"),
@@ -273,8 +291,8 @@ export function TaskGroupedView({
     onMarkTaskAsUnread: (task: ProjectTask) =>
       action(() => mutate(task, { kind: "mark-unread" }), "taskList.markAsUnreadFailed"),
   };
-  // Bug 根因：一条任务活动会重建整组行回调，击穿所有未变任务的 memo。
-  // 行事件只转发到最近已提交的实现，既稳定引用，也不捕获过期的任务/分组和远端地址。
+  // Bug cause: one task activity rebuilt the whole group's row callbacks, defeating the memo of every unchanged task.
+  // Row events forward only to the latest committed implementation, keeping references stable and not capturing stale task/group or remote addresses.
   const rowActionsRef = useRef(rowActions);
   useLayoutEffect(() => {
     rowActionsRef.current = rowActions;
@@ -300,8 +318,8 @@ export function TaskGroupedView({
     groups,
     tooltipsDisabled: drag.dragging,
   };
-  // Bug 根因：首发接纳改变全局 activeTaskId，传到每行会连未选中行的外层一起刷新。
-  // 在列表装配时派生行自身选中状态，保持整条无关行的 memo 输入不变。
+  // Bug cause: first-send admission changes the global activeTaskId; passing it to every row also refreshes the outer scope of unselected rows.
+  // Derive each row's own selection state while assembling the list, keeping the memo inputs of unrelated rows unchanged.
   const rowSelection = (task: ProjectTask) => {
     const key = buildTaskWorkspaceKey(task.workspacePath, task.workspaceIdentity);
     return {
@@ -438,6 +456,10 @@ export function TaskGroupedView({
         onConfirm={() =>
           action(async () => {
             if (!renamingTask) return;
+            if (renameDraft.trim().length === 0) {
+              setRenamingTask(null);
+              return;
+            }
             await mutate(renamingTask, { kind: "rename", title: renameDraft.trim() });
             setRenamingTask(null);
           }, "taskList.renameFailed")
@@ -467,7 +489,6 @@ export function TaskGroupedView({
                     mobileActiveTaskKey={presentation.mobileActiveTaskKey}
                     node={node}
                     getTaskRemoteSessionId={getTaskRemoteSessionId}
-                    getTaskWorkspaceLabel={getWorkspaceLabel}
                     onCreateTask={() => createTask(node.group.id)}
                     hasDraftTask={draftGroupId === node.group.id}
                     draftTaskActive={!activeTaskId}
@@ -496,7 +517,6 @@ export function TaskGroupedView({
                   {...rowSelection(node.task)}
                   task={node.task}
                   remoteSessionId={getTaskRemoteSessionId(node.task)}
-                  workspaceLabel={getWorkspaceLabel(node.task)}
                   dragId={taskKey(node.task)}
                   dragging={drag.activeTaskKey === taskKey(node.task)}
                 />
@@ -526,7 +546,6 @@ export function TaskGroupedView({
                   {...rowSelection(activeTask)}
                   task={activeTask}
                   remoteSessionId={getTaskRemoteSessionId(activeTask)}
-                  workspaceLabel={getWorkspaceLabel(activeTask)}
                   dragId={drag.activeTaskKey ?? undefined}
                   dragOverlay
                 />

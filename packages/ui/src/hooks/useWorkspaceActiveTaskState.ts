@@ -53,7 +53,12 @@ function areResolvedTaskMetasEqual(left: ZCodeTaskMeta | null, right: ZCodeTaskM
     areTaskMetaJsonFieldsEqual(left.lastError, right.lastError) &&
     areTaskMetaJsonFieldsEqual(left.repairState, right.repairState) &&
     areTaskMetaJsonFieldsEqual(left.changeSummary, right.changeSummary) &&
-    areTaskMetaJsonFieldsEqual(left.target, right.target)
+    areTaskMetaJsonFieldsEqual(left.target, right.target) &&
+    // Fork: worktree markers and the missing-directory state read these fields
+    // (specs/execution-worktree-missing-handling.md, specs/incognito-session.md).
+    areTaskMetaJsonFieldsEqual(left.executionWorktree, right.executionWorktree) &&
+    (left.executionWorktreeMissing ?? false) === (right.executionWorktreeMissing ?? false) &&
+    (left.incognito ?? false) === (right.incognito ?? false)
   );
 }
 
@@ -100,8 +105,9 @@ export function useIndexedTaskMeta({
     const refresh = async () => {
       const request = ++serial;
       try {
-        // Bugfix: 旧列表退场后，标题 fallback 的 readSession 早于 V4 冷恢复而报
-        // Session is not active。标题只读 Host 索引；正文恢复不再决定标题是否可用。
+        // Bugfix: after the legacy list retired, the title fallback's readSession ran before V4
+        // cold recovery and threw "Session is not active". The title reads the Host index only;
+        // body recovery no longer decides title availability.
         const meta = await service.getTaskMeta(target);
         if (!disposed && request === serial) setIndexed({ service, targetKey, meta });
       } catch (error) {
@@ -109,7 +115,7 @@ export function useIndexedTaskMeta({
           logger.warn("[active-task-meta] 读取 Host 任务元数据失败", { ...target, error });
       }
     };
-    // 先订阅再查询，避免读取与订阅之间漏掉重命名/归档；同目标的迟到结果也不能覆盖新结果。
+    // Subscribe before querying so a rename/archive between read and subscribe is not missed; a late result for the same target must not overwrite a newer one.
     const events = service.onDynamicWorkspaceEvent(target)((event) => {
       if (event.type === "workspace_task_list_changed") void refresh();
     });
@@ -131,7 +137,7 @@ export function useIndexedTaskMeta({
     targetKey,
     version,
   ]);
-  // 同 ID 可存在于不同远端；渲染时即拒绝旧目标，不能等 effect 才清标题。
+  // The same ID can exist on different remotes; reject a stale target at render time, not by waiting for an effect to clear the title.
   const indexedMeta =
     indexed?.service === service && indexed.targetKey === targetKey ? indexed.meta : null;
   return indexedMeta;
@@ -168,8 +174,9 @@ export function useWorkspaceActiveTaskState({
   });
   const activeTaskMeta = indexedMeta ?? optimisticMeta;
   const resolvedActiveTaskMeta = useStableResolvedActiveTaskMeta(activeTaskMeta);
-  // M5② store 收尾：taskMessagesByTaskId 已无写入方（旧 ChatView/bot 消息回放均退役），
-  // 由消息流派生的实时改动摘要恒为空；摘要展示回落到 task meta.changeSummary（持久化侧）。
+  // M5② store wrap-up: taskMessagesByTaskId has no writers left (legacy ChatView/bot message
+  // replay are both retired), so the live change summary derived from the message flow is always
+  // empty; summary display falls back to task meta.changeSummary (persisted side).
   const activeTaskChangeSummary = null;
   const activeTraceId = resolvedActiveTaskMeta?.traceId ?? null;
   const activeSessionId = resolvedActiveTaskMeta?.taskId ?? null;
@@ -178,8 +185,9 @@ export function useWorkspaceActiveTaskState({
     activeTaskProvider,
     selectedProvider,
   );
-  // 切换任务后 Host 元数据异步返回；用“新建任务”填补空标题会先闪占位再跳成真标题。
-  // 等待时保持标题为空，不保留上个任务的标题，也不增加另一份标题缓存。
+  // After a task switch the Host meta arrives asynchronously; filling the empty title with "new
+  // task" would flash a placeholder before jumping to the real title.
+  // Keep the title empty while waiting — do not keep the previous task's title or add a second title cache.
   const activeTaskTitle = resolvedActiveTaskMeta?.title?.trim()
     ? resolvedActiveTaskMeta.title
     : resolvedActiveTaskMeta?.forkedFromTaskId

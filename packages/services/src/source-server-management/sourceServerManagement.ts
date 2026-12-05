@@ -24,9 +24,9 @@ export interface UpdateConnectionProfileInput {
 export interface ISourceServerManagementService {
   readonly onDidChangeState: Event<SourceServerManagementStateDelta>;
   readonly onDidChangeDirectory: Event<SourceServerManagementDirectoryDelta>;
-  /** Desktop Host 的连接/更新日志变更通知；历史由 Host 内存 owner 保留。 */
+  /** Connection/update log append notifications from the Desktop Host; history is kept by the in-Host memory owner. */
   readonly onDidAppendOperationLog?: Event<SourceServerOperationLog>;
-  /** 显式进入/刷新页面时请求更新统计；事件刷新只读取已有投影，避免反馈轮询。 */
+  /** Request fresh statistics on explicit page entry/refresh; event-driven refreshes only read the existing projection, avoiding feedback polling. */
   getSnapshot(
     options?: SourceServerManagementSnapshotRequest,
   ): Promise<SourceServerManagementSnapshot>;
@@ -36,6 +36,11 @@ export interface ISourceServerManagementService {
     options?: { retainedOnly?: boolean },
   ): Promise<SourceServerManagementSnapshot>;
   confirmIdentityChange(profileId: string): Promise<SourceServerManagementSnapshot>;
+  /**
+   * Appends the unknown SSH host key the user accepted for this profile to known_hosts. Only the fingerprint the last
+   * connect attempt observed is accepted; the caller connects again afterwards.
+   */
+  trustHostKey(profileId: string, fingerprint: string): Promise<SourceServerManagementSnapshot>;
   disconnectSource(sourceServerId: string): Promise<SourceServerManagementSnapshot>;
   ensureConversationWorkspace(sourceServerId: string): Promise<{
     path: string;
@@ -44,25 +49,28 @@ export interface ISourceServerManagementService {
   }>;
   updateSource(input: SourceServerUpdateRequest): Promise<SourceServerManagementSnapshot>;
   /**
-   * 取消该线路处于本机阶段（快照带 `updateCancelable`）的更新，`canceled` 表示 Host 是否取消了更新；
-   * 已进入远端阶段或没有更新时为空操作并返回 false（R3 §6.3）。被取消的 `updateSource` 以
-   * `remote-connection-canceled` 拒绝。只对桌面 Renderer 开放。
+   * Cancels the update on this route while it is still in the local phase (the snapshot carries `updateCancelable`). `canceled` reports whether the Host canceled the update;
+   * once the update is in the remote phase, or when there is no update, this is a no-op returning false (R3 §6.3). A canceled `updateSource` rejects with
+   * `remote-connection-canceled`. Exposed to the Desktop Renderer only.
    */
   cancelSourceUpdate(profileId: string): Promise<{ canceled: boolean }>;
   /**
-   * 停止设备上的远端服务（RDLC-01）：Host 先断开并删除恢复意图，再在远端执行 `stop --wait`。
-   * 成功和失败后设备都保持未连接；失败抛出带 code 的错误。只对桌面 Renderer 开放。
+   * Stop the remote service on the device (RDLC-01): the Host disconnects and drops the resume
+   * intent first, then runs `stop --wait` remotely.
+   * The device stays disconnected after both success and failure; failure throws an error with a code. Exposed to the Desktop Renderer only.
    */
   stopSource(sourceServerId: string): Promise<SourceServerManagementSnapshot>;
   /**
-   * 重启设备上的远端服务（RDLC-01）：Host 登记生命周期操作 flight（期间显示连接中），在远端执行
-   * `restart`，成功后走现有连接流程并发出重连。失败抛出带 code 的错误。只对桌面 Renderer 开放。
+   * Restart the remote service on the device (RDLC-01): the Host registers a lifecycle operation
+   * flight (shown as connecting meanwhile), runs `restart` remotely, and on success follows the
+   * existing connect flow and emits reconnect. Failure throws an error with a code. Exposed to the Desktop Renderer only.
    */
   restartSource(sourceServerId: string): Promise<SourceServerManagementSnapshot>;
   /**
-   * 停止 / 重启确认前读取设备上的运行中任务（RDLC-01），路由与凭据规则同上两者。设备未提供可信清单
-   * 时返回 `{ available: false }`，不当作没有任务；凭据不可静默取得时抛 `credentials-required`。
-   * 只对桌面 Renderer 开放。
+   * Read the running tasks on the device before stop / restart confirmation (RDLC-01); routing
+   * and credential rules match the two methods above. When the device provides no trusted
+   * listing, returns `{ available: false }` rather than "no tasks"; throws `credentials-required`
+   * when credentials cannot be obtained silently. Exposed to the Desktop Renderer only.
    */
   getSourceRunningTasks(sourceServerId: string): Promise<SourceServerRunningTasksResult>;
   renameSource(

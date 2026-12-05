@@ -1,12 +1,12 @@
-// M5 门禁：composer 工具条（模型选择器 / 思考深度 / 模式 / slash 候选面板）。
-// 证据层 L3：
-// 1) slash 面板——展示 CLI builtin 与 App Composer-only catalog（compact/goal/init/plan；无 resume-goal）、模糊过滤、选中插入命令 pill；
-// 2) 模型选择器——切到另一注册模型 + 思考深度后，Composer Draft 立即更新；
-// 3) 模式选择——ChatModeSwitchControl 立即更新同一 Composer Draft；
-// 4) context usage——首轮 ModelComplete 后 usage.contextWindow 投影（data-usage-used>0）。
-// 5) task → draft——已有模型目录时仍独立重新水合 slash 目录，自定义命令继续出现。
-// 6) draft → 已知 task——同一 workspace 的 slash 目录不被 task 导航清空。
-import { skipOccupationOnboardingIfPresent } from "#e2e/helpers/occupation-onboarding";
+// M5 gate: the composer toolbar (model selector / thought level / mode / voice entry / slash candidate panel).
+// Evidence tier L3:
+// 1) slash panel — shows the CLI builtin and App Composer-only catalog (compact/goal/init/plan; no resume-goal), fuzzy filtering, and inserting a command pill on selection;
+// 2) model selector — after switching to another registered model + thought level, the Composer Draft updates immediately;
+// 3) mode selection — ChatModeSwitchControl immediately updates the same Composer Draft;
+// 4) context usage — the usage.contextWindow projection after the first ModelComplete (data-usage-used>0).
+// 5) task -> draft — even with a model catalog present, the slash catalog rehydrates independently and custom commands keep appearing.
+// 6) draft -> known task — the same workspace's slash catalog is not cleared by task navigation;
+// 7) voice entry — enabled dictation stays in the primary toolbar and exposes a separate shortcut hint.
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -32,11 +32,12 @@ import {
   TID_CHAT_MODE_SELECT_TRIGGER,
   TID_CHAT_MODEL_SELECT_TRIGGER,
   TID_CHAT_THOUGHT_LEVEL_SELECT_TRIGGER,
-  TID_V4_COMPOSER_INPUT,
-  TID_V4_MODEL_CONFIG,
-  TID_SETTINGS_PAGE,
   TID_SETTINGS_BACK_BUTTON,
-} from "@zcode/shared/test-ids";
+  TID_SETTINGS_PAGE,
+  TID_V4_COMPOSER_INPUT,
+  TID_V4_COMPOSER_SEND,
+  TID_V4_COMPOSER_VOICE_ENTRY,
+} from "@zcode/shared";
 import {
   clickV4SlashOption,
   getV4ComposerText,
@@ -51,7 +52,6 @@ import {
   sendV4Prompt,
   selectV4TaskById,
   startNewV4Draft,
-  switchV4Mode,
   switchV4Model,
   waitForV4Pane,
   waitForV4SlashOption,
@@ -76,6 +76,7 @@ const CUSTOM_SLASH_COMMAND_PATH = join(CUSTOM_SLASH_COMMAND_DIR, `${CUSTOM_SLASH
 const COMPOSER_PICKER_TRIGGER_IDS = {
   mode: TID_CHAT_MODE_SELECT_TRIGGER,
   model: TID_CHAT_MODEL_SELECT_TRIGGER,
+  thought: TID_CHAT_THOUGHT_LEVEL_SELECT_TRIGGER,
 } as const;
 
 type ComposerPicker = keyof typeof COMPOSER_PICKER_TRIGGER_IDS;
@@ -269,7 +270,6 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
   }
 
   before(async () => {
-    await skipOccupationOnboardingIfPresent();
     await mkdir(CUSTOM_SLASH_COMMAND_DIR, { recursive: true });
     await writeFile(
       CUSTOM_SLASH_COMMAND_PATH,
@@ -286,7 +286,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
   });
 
   afterEach(async () => {
-    // 某条交互断言失败时仍关闭其菜单，避免下一条点击被当成关闭旧弹层。
+    // Close the menu even when an interaction assertion fails, so the next click is not treated as closing the old popover.
     const open = await browser.execute(() =>
       Boolean(document.querySelector('[role="menu"], [data-testid="composer-model-panel"]')),
     );
@@ -302,55 +302,45 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
   it("slash 面板：/ 触发目录候选，过滤后选中插入命令", async () => {
     await prepareV4ConversationE2E();
 
-    // `/` 触发：CLI protocol catalog 的内建命令全部出现，UI 私有 alias 不出现。
+    // `/` trigger: all builtin commands of the CLI protocol catalog appear; UI-private aliases do not.
     await setInputValueByTestIdDom(TID_V4_COMPOSER_INPUT, "/", {
       timeout: 15000,
       timeoutMsg: "v4 composer 输入框没有出现或不可输入",
     });
     await waitForV4SlashOption("slash:compact");
     await waitForV4SlashOption("slash:init");
-    await waitForV4SlashOption("app-slash:plan");
+    await waitForV4SlashOption("slash:plan");
     const optionIds = await getV4SlashOptionIds();
     expect(optionIds).toContain("slash:compact");
     expect(optionIds).toContain("slash:goal");
     expect(optionIds).toContain("slash:init");
-    expect(optionIds).toContain("app-slash:plan");
-    expect(optionIds).not.toContain("slash:plan");
+    expect(optionIds).toContain("slash:plan");
     expect(optionIds).not.toContain("slash:resume-goal");
 
-    // /plan 已是本地模式操作；旧断言等待 CLI pill，无法覆盖实际的模式切换。
+    // The App-only `/plan` is still inserted as an ordinary slash catalog mention, letting the user keep filling in task parameters.
     await setInputValueByTestIdDom(TID_V4_COMPOSER_INPUT, "/plan", {
       timeout: 15000,
       timeoutMsg: "v4 composer 输入框没有出现或不可输入",
     });
-    await waitForV4SlashOption("app-slash:plan");
-    expect(await clickV4SlashOption("app-slash:plan")).toBe(true);
-    await browser.waitUntil(
-      async () =>
-        (await $(`[data-testid="${TID_V4_MODEL_CONFIG}"]`).getAttribute("data-plan-enabled")) ===
-        "true",
-      {
-        timeout: 15000,
-        timeoutMsg: "选中 /plan 后草稿没有进入计划模式",
-      },
-    );
-    expect((await getV4ComposerText()) ?? "").toBe("");
-    expect((await getV4PaneSnapshot()).sessionId).toBe("draft");
-    // Plan 菜单项是复选框；再次点击同一项关闭，而不是选择不存在的 plan-off 项。
-    await switchV4Mode("plan");
+    await waitForV4SlashOption("slash:plan");
+    expect(await clickV4SlashOption("slash:plan")).toBe(true);
+    await browser.waitUntil(async () => ((await getV4ComposerText()) ?? "").startsWith("/plan"), {
+      timeout: 15000,
+      timeoutMsg: "选中 /plan 后命令没有插入 composer",
+    });
     await setInputValueByTestIdDom(TID_V4_COMPOSER_INPUT, "", {
       timeout: 15000,
       timeoutMsg: "选中 /plan 后没有清空 composer",
     });
 
-    // 模糊过滤：/goa → goal 仍在候选中
+    // Fuzzy filtering: /goa -> goal still among candidates
     await setInputValueByTestIdDom(TID_V4_COMPOSER_INPUT, "/goa", {
       timeout: 15000,
       timeoutMsg: "v4 composer 输入框没有出现或不可输入",
     });
     await waitForV4SlashOption("slash:goal");
 
-    // 选中：插入 `/goal ` 命令文本（mention pill 的 markdown），面板关闭
+    // On selection: the `/goal ` command text is inserted (the mention pill's markdown) and the panel closes
     expect(await clickV4SlashOption("slash:goal")).toBe(true);
     await browser.waitUntil(async () => ((await getV4ComposerText()) ?? "").startsWith("/goal"), {
       timeout: 15000,
@@ -361,7 +351,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
       timeoutMsg: "选中 slash 候选后面板没有关闭",
     });
 
-    // 清空草稿，避免影响后续用例
+    // Clear the draft so later cases are unaffected
     await setInputValueByTestIdDom(TID_V4_COMPOSER_INPUT, "", {
       timeout: 15000,
       timeoutMsg: "v4 composer 输入框没有出现或不可输入",
@@ -370,27 +360,8 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
 
   it("模型选择器/思考深度/模式切换 → config 投影更新；usage 投影非零", async () => {
     await ensureCompletedTask();
-    await browser.execute(() => {
-      const probe = { empty: 0, disabled: 0, samples: 0, stop: () => {} };
-      const observer = new MutationObserver(() => {
-        const list = document.querySelector("[data-composer-model-list]");
-        if (!list) return;
-        probe.samples++;
-        if (!list.textContent?.trim()) probe.empty++;
-        if (document.querySelector<HTMLButtonElement>("[data-composer-combined-model]")?.disabled)
-          probe.disabled++;
-      });
-      observer.observe(document.body, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ["disabled"],
-      });
-      probe.stop = () => observer.disconnect();
-      (window as Window & { __composerCatalogProbe?: typeof probe }).__composerCatalogProbe = probe;
-    });
 
-    // 带最新投影值的分段等待（超时报文里带上 config 现值，便于定位卡在哪一段）。
+    // Segmented waits carrying the latest projection values (the timeout message includes the config's current value, making it easy to locate which segment is stuck).
     const waitForModelConfig = async (
       predicate: (cfg: {
         provider: string | null;
@@ -410,7 +381,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
           { timeout: 30000, timeoutMsg: label },
         );
       } catch (error) {
-        // 失败诊断：v4 命令 ack 环形缓冲（生产 renderer 日志关闭，这是唯一 probe 面）。
+        // Failure diagnostics: the v4 command ack ring buffer (production renderer logging is off; this is the only probe surface).
         const acks = await browser
           .execute(() =>
             JSON.stringify(
@@ -425,7 +396,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
       }
     };
 
-    // 模型选择器：切到已注册的第二个模型 + thought=max
+    // Model selector: switch to the second registered model + thought=max
     await switchV4Model(UPSTREAM_PROVIDER_ID, UPSTREAM_SECONDARY_MODEL, "max");
     await waitForModelConfig(
       (cfg) => cfg.model === UPSTREAM_SECONDARY_MODEL,
@@ -446,7 +417,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
     });
     await expectPersistedThought(completedTaskId!, (await getV4ModelConfig()).thought!);
 
-    // 已有会话选模后保留面板，ACK 后在原面板继续调档。
+    // Keep the merged menu open after choosing a model so settings can be tuned further; choosing the current model again also keeps it open.
     for (const selected of [false, true]) {
       await openComposerPicker("model");
       const option = $(
@@ -457,7 +428,10 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
         "chat-model-select-item-".length,
       );
       await option.click();
-      await waitForOnlyComposerPickerOpen("model", selected ? "重复选择当前模型" : "选择其他模型");
+      await waitForOnlyComposerPickerOpen(
+        "model",
+        selected ? "reselect current model" : "select another model",
+      );
       await browser.waitUntil(
         async () =>
           (await $(`[data-testid="${TID_CHAT_MODEL_SELECT_TRIGGER}"]`).getAttribute(
@@ -468,7 +442,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
       await closeComposerPicker();
     }
 
-    // 只点击 Provider、不发送：必须确认 Session 配置，飞书才会立即读到新选择。
+    // Click only the Provider without sending: the session config must be confirmed so the Feishu side reads the new selection immediately.
     await browser.execute(() => {
       (window as Window & { __zcodeV4CommandAcksE2E?: unknown[] }).__zcodeV4CommandAcksE2E = [];
     });
@@ -481,26 +455,38 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
       (value) =>
         value.provider === UPSTREAM_ALTERNATE_PROVIDER_ID &&
         value.model === UPSTREAM_ALTERNATE_MODEL,
-      "Provider 点击后未自动选择目标模型",
+      "Target model was not auto-selected after clicking the Provider",
     );
-    await waitForOnlyComposerPickerOpen("model", "已有会话切换 Provider 后保留弹层");
+    await waitForOnlyComposerPickerOpen(
+      "model",
+      "Existing session keeps the popover after switching the Provider",
+    );
     await browser.waitUntil(
       async () => {
         const slider = $('[data-testid="composer-thought-slider"]');
         const levels = JSON.parse((await slider.getAttribute("data-levels")) ?? "[]") as string[];
         return levels.includes((await getV4ModelConfig()).thought ?? "");
       },
-      { timeout: 15000, timeoutMsg: "Provider 切换后 Think 没有同步为有效档位" },
+      {
+        timeout: 15000,
+        timeoutMsg: "Think did not sync to a valid level after switching the Provider",
+      },
     );
     await browser.waitUntil(
       async () => (await getLatestV4CommandAck("switchModelConfig"))?.status === "accepted",
-      { timeout: 15000, timeoutMsg: "Provider 切换未得到会话配置成功回执" },
+      {
+        timeout: 15000,
+        timeoutMsg: "Provider switch did not get a successful session-config receipt",
+      },
     );
-    await waitForOnlyComposerPickerOpen("model", "配置确认后仍保留原弹层");
+    await waitForOnlyComposerPickerOpen(
+      "model",
+      "Original popover stays open after config confirmation",
+    );
     await closeComposerPicker();
     await switchV4Model(UPSTREAM_PROVIDER_ID, UPSTREAM_SECONDARY_MODEL, "max");
 
-    // Plan 已独立为开关，开启后仍保留 build 模式，不能断言旧的 mode=plan。
+    // Plan is now an independent toggle; with it on, build mode is kept, so the old mode=plan must not be asserted.
     const catalogProbe = await browser.execute(() => {
       const target = window as Window & {
         __composerCatalogProbe?: { empty: number; disabled: number; samples: number; stop(): void };
@@ -512,7 +498,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
     });
     expect(catalogProbe.samples).toBeGreaterThan(0);
     expect(catalogProbe.empty).toBe(0);
-    // 面板保持挂载，因此能观察到 ACK 期间的禁用帧；目录仍不应清空。
+    // The panel stays mounted, so the disabled frames during the ACK can be observed; the catalog must still not be cleared.
     expect(catalogProbe.disabled).toBeGreaterThan(0);
     const modeTrigger = await $(`[data-testid="${TID_CHAT_MODE_SELECT_TRIGGER}"]`);
     await browser.execute((id) => {
@@ -533,64 +519,107 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
       probe.stop = () => observer.disconnect();
       (window as Window & { __modeRollProbe?: typeof probe }).__modeRollProbe = probe;
     }, TID_CHAT_MODE_SELECT_TRIGGER);
+    let latestMode: string | null = null;
     try {
-      // Edit 只保留历史兼容，不再是菜单候选；用现有 Guarded 模式验证同一翻滚交互。
-      await switchV4Mode("guarded");
       await browser.waitUntil(
         async () => {
-          const label = await modeTrigger.$("span[title]");
-          return (await label.getText()) === (await label.getAttribute("title"));
+          latestMode = (await getV4ModelConfig()).mode;
+          return latestMode === "plan";
         },
-        { timeout: 5000, timeoutMsg: "mode rolling label did not settle" },
+        { timeout: 30000, timeoutMsg: "模式切换后 config.mode 投影没有更新为 plan" },
       );
-      expect((await $(`[data-testid="${TID_CHAT_MODE_SELECT_TRIGGER}"]`)).elementId).toBe(
-        modeTrigger.elementId,
-      );
-      const motion = await browser.execute(() => {
-        const probe = (
-          window as Window & { __modeRollProbe?: { animated: boolean; reduced: boolean } }
-        ).__modeRollProbe!;
-        return { animated: probe.animated, reduced: probe.reduced };
+    } catch (error) {
+      throw new Error(`模式切换后 config.mode 投影没有更新为 plan; latest=${latestMode}`, {
+        cause: error,
       });
-      expect(motion.animated).toBe(!motion.reduced);
-    } finally {
-      await browser.execute(() => {
-        const target = window as Window & { __modeRollProbe?: { stop: () => void } };
-        target.__modeRollProbe?.stop();
-        delete target.__modeRollProbe;
-      });
-      await switchV4Mode("build");
     }
-    await switchV4Mode("plan");
-    await browser.waitUntil(
-      () =>
-        browser.execute(
-          (testId) =>
-            document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)?.dataset
-              .planEnabled === "true",
-          TID_V4_MODEL_CONFIG,
-        ),
-      { timeout: 15000, timeoutMsg: "Plan 开关没有写回 Composer" },
-    );
-    expect((await getV4ModelConfig()).mode).toBe("build");
-    expect(await $('[data-testid="v4-composer-plan-marker"]').isDisplayed()).toBe(true);
 
-    // context usage：首轮 ModelComplete 后 usage.contextWindow 投影非零
+    // context usage: the usage.contextWindow projection is non-zero after the first ModelComplete
     const projection = await getV4ConfigProjection();
     expect(projection.usageUsed).toBeGreaterThan(0);
   });
 
-  it("合并模型/思考弹层与模式 picker 互斥", async () => {
-    await ensureCompletedTask();
-    expect(await $(`[data-testid="${TID_CHAT_THOUGHT_LEVEL_SELECT_TRIGGER}"]`).isExisting()).toBe(
-      false,
+  it("enabled voice dictation stays in the primary toolbar with a separate shortcut hint", async () => {
+    await prepareV4ConversationE2E({ skipProvider: true });
+
+    const voiceButton = $(`[data-testid="${TID_V4_COMPOSER_VOICE_ENTRY}"]`);
+    await voiceButton.waitForDisplayed({ timeout: 15000 });
+    const control = await browser.execute((voiceTestId) => {
+      const button = document.querySelector<HTMLButtonElement>(`[data-testid="${voiceTestId}"]`);
+      return {
+        inPrimaryToolbar: Boolean(button?.closest("[data-composer-trailing-actions]")),
+        inLeadingActions: Boolean(button?.closest("[data-composer-leading-actions]")),
+        accessibleName: button?.getAttribute("aria-label") ?? null,
+        phase: button?.getAttribute("data-voice-phase") ?? null,
+      };
+    }, TID_V4_COMPOSER_VOICE_ENTRY);
+
+    expect(control.inPrimaryToolbar).toBe(true);
+    expect(control.inLeadingActions).toBe(false);
+    expect(control.accessibleName).toBeTruthy();
+    expect(control.phase).toBe("idle");
+    const sendButton = $(`[data-testid="${TID_V4_COMPOSER_SEND}"]`);
+    expect(await voiceButton.getSize()).toEqual(await sendButton.getSize());
+
+    await $(`[data-testid="${TID_V4_COMPOSER_INPUT}"]`).moveTo();
+    await browser.waitUntil(
+      async () =>
+        browser.execute(
+          () =>
+            !Array.from(
+              document.querySelectorAll<HTMLElement>('[data-slot="tooltip-content"]'),
+            ).some((element) => element.getClientRects().length > 0),
+        ),
+      { timeoutMsg: "previous composer tooltip did not close before hovering voice dictation" },
     );
+    await voiceButton.moveTo();
+
+    const readVoiceTooltip = () =>
+      browser.execute((accessibleName) => {
+        const visible = Array.from(
+          document.querySelectorAll<HTMLElement>('[data-slot="tooltip-content"]'),
+        ).find((element) => {
+          const style = window.getComputedStyle(element);
+          return (
+            style.display !== "none" &&
+            style.visibility !== "hidden" &&
+            Number(style.opacity || "1") > 0 &&
+            element.getClientRects().length > 0 &&
+            element.querySelector("span")?.textContent?.trim() === accessibleName
+          );
+        });
+        return visible
+          ? {
+              label: visible.querySelector("span")?.textContent?.trim() ?? null,
+              shortcut: visible.querySelector('kbd[data-slot="kbd"]')?.textContent?.trim() ?? null,
+            }
+          : null;
+      }, control.accessibleName);
+    await browser.waitUntil(
+      async () => {
+        const tooltip = await readVoiceTooltip();
+        return Boolean(tooltip?.label && tooltip.shortcut);
+      },
+      {
+        timeout: 5000,
+        timeoutMsg: "voice dictation tooltip did not show separate action and shortcut hints",
+      },
+    );
+
+    const tooltip = await readVoiceTooltip();
+    expect(tooltip?.label).toBe(control.accessibleName);
+    expect(tooltip?.shortcut).toBeTruthy();
+  });
+
+  it("模式/模型/思考深度 picker 互斥，后打开者保持唯一可见", async () => {
+    await ensureCompletedTask();
+
     await openComposerPicker("mode");
     await waitForOnlyComposerPickerOpen("mode", "打开模式 picker");
     const originalWidth = (await $(`[data-testid="${TID_CHAT_MODEL_SELECT_TRIGGER}"]`).getSize())
       .width;
     await openComposerPicker("model");
-    await waitForOnlyComposerPickerOpen("model", "模式→合并菜单");
+    await waitForOnlyComposerPickerOpen("model", "mode -> combined menu");
     expect(
       await $('[data-testid="composer-provider-trigger"] [data-provider-access-badge]').getText(),
     ).toBe("API");
@@ -751,30 +780,29 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
     expect(motion.gradient).toBe(motion.reduced ? "0s" : "0.2s");
     if (!motion.reduced) expect(motion.gradientProperty).toBe("opacity");
     await closeComposerPicker();
-    await openComposerPicker("model");
-    await openComposerPicker("mode");
-    await waitForOnlyComposerPickerOpen("mode", "合并菜单→模式");
-    await browser.waitUntil(
-      async () => !(await combinedTrigger.$('[data-composer-trigger-frame="open"]').isExisting()),
-      { timeout: 3000 },
-    );
-    expect(await combinedTrigger.$('[data-composer-trigger-frame="closed"]').isExisting()).toBe(
-      true,
-    );
-    expect((await $("[data-composer-combined-model]")).elementId).toBe(combinedTrigger.elementId);
 
+    await openComposerPicker("model");
+    await waitForOnlyComposerPickerOpen("model", "打开模型 picker");
+    await openComposerPicker("thought");
+    await waitForOnlyComposerPickerOpen("thought", "Dropdown→Select");
+    await closeComposerPicker();
+
+    await openComposerPicker("mode");
+    await waitForOnlyComposerPickerOpen("mode", "重新打开模式 picker");
+    await openComposerPicker("thought");
+    await waitForOnlyComposerPickerOpen("thought", "Select→Select");
     await closeComposerPicker();
   });
 
   it("draft: slider dots grow on hover and remain white on the filled track", async () => {
-    // 用命名模型的独立回放声明预期，避免测试复用产品的名称匹配实现。
+    // Declare expectations through the named model's own replay, so the test does not reuse the product's name-matching implementation.
     const highspeed = process.env.E2E_COMPOSER_EXPECT_HIGHSPEED === "1";
     await ensureCompletedTask();
-    // 未绑定草稿没有配置 ACK，连续调档仍保留弹层；已有会话的门禁由 CPG02 验证。
+    // An unbound draft has no config ACK, so consecutive tuning keeps the popover open; the existing-session gate is verified by CPG02.
     await startNewV4Draft();
     await switchV4Model(UPSTREAM_PROVIDER_ID, UPSTREAM_SECONDARY_MODEL, "max");
     if (highspeed) {
-      // 回放请求继续使用录制模型；命名模型只验证展示，不发送请求。
+      // Replay requests keep using the recorded model; the named model is only checked for display and sends no request.
       const model = process.env.E2E_COMPOSER_ANIMATION_MODEL || "GLM-5.3-FlashX";
       await seedPersonalProviderConfig(getE2EAppDataPaths().configFile, {
         id: "e2e-animation-model",
@@ -878,7 +906,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
     });
     expect(gradientColors.gradient).toContain(gradientColors.accent);
     if (highspeed) {
-      // Chromium 序列化默认 OKLab 时省略 in oklab；检查真实紫色端点和无色相插值。
+      // Chromium omits 'in oklab' when serializing the default OKLab; check the real purple endpoints and the hue-free interpolation.
       expect(gradientColors.gradient).toContain(gradientColors.purple);
       expect(gradientColors.gradient).not.toContain("in oklch");
     } else expect(gradientColors.gradient).toContain("in oklch");
@@ -916,7 +944,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
     if (highspeed) await switchV4Model(UPSTREAM_PROVIDER_ID, UPSTREAM_MODEL, "high");
   });
 
-  it("模型管理入口位于 Provider 子菜单并打开模型设置", async () => {
+  it("the model management entry sits in the Provider submenu and opens model settings", async () => {
     await ensureCompletedTask();
     await openComposerPicker("model");
     expect(await $('[data-model-footer-action="manage-models"]').isExisting()).toBe(false);
@@ -925,7 +953,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
     await provider.click();
     const providerMenu = await $('[data-testid="composer-provider-panel"]');
     await providerMenu.waitForDisplayed();
-    // 入场缩放期间外框坐标尚未稳定，等待菜单自身动画结束后再验证对齐。
+    // Outer-frame coordinates are not stable during the entrance zoom; wait for the menu's own animation to finish before checking alignment.
     await browser.waitUntil(() =>
       browser.execute(() =>
         Array.from(
@@ -985,7 +1013,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
     await manage.click();
     await $(`[data-testid="${TID_SETTINGS_PAGE}"]`).waitForDisplayed();
     await $(`[data-testid="${TID_SETTINGS_BACK_BUTTON}"]`).click();
-    await waitForNoComposerPickerOpen("模型设置返回后菜单关闭");
+    await waitForNoComposerPickerOpen("menu closed after returning from model settings");
   });
 
   it("completed task 的 picker 不跨 scope 自动弹到新 draft", async () => {
@@ -998,19 +1026,23 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
   });
 
   it("completed task → draft 后独立重新水合自定义 slash command", async () => {
-    // Bug 原因：task → draft 会保留模型目录但清空 slashCommands；旧水合门禁只检查
-    // 模型目录，导致真实 user-scope 自定义命令永远不会重新进入 composer 候选。
+    // Bug cause: task -> draft kept the model catalog but cleared slashCommands; the old
+    // hydration gate only checked the model catalog, so real user-scope custom commands never
+    // re-entered the composer candidates.
     await ensureCompletedTask();
     await ensureCustomSlashHydratedInDraft();
   });
 
   it("draft → 已知 completed task 后保留自定义 slash command", async () => {
-    // Bug 原因：Mocha grep 会跳过负责建 task 与水合 draft 的前置 it；依赖 describe 内
-    // 变量会让本 case 无法独立回放。这里幂等补齐 S03 自身的前置状态，整组运行仍复用已有状态。
+    // Bug cause: Mocha grep skips the prerequisite its that build the task and hydrate the draft;
+    // depending on describe-scoped variables made this case impossible to replay independently.
+    // Here S03's own prerequisite state is idempotently completed, while a full-group run still
+    // reuses the existing state.
     const taskId = await ensureCompletedTask();
     await ensureCustomSlashHydratedInDraft();
-    // Bug 原因：旧 task 导航把 workspace 级 slashCommands 清空，但 session projection
-    // 只恢复会话状态，不会回填 composer 消费的 workspace catalog。
+    // Bug cause: the old task navigation cleared the workspace-level slashCommands, but the
+    // session projection only restores session state and never back-fills the workspace catalog
+    // the composer consumes.
     await selectV4TaskById(taskId);
     await setInputValueByTestIdDom(TID_V4_COMPOSER_INPUT, "/", {
       stabilizeLexicalCaretAtEnd: true,
@@ -1049,7 +1081,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
   });
   it("draft: dismisses with one outside click after using the effort slider", async () => {
     await ensureCompletedTask();
-    // 未绑定草稿没有配置 ACK，连续调档仍保留弹层；已有会话的门禁由 CPG02 验证。
+    // An unbound draft has no config ACK, so consecutive tuning keeps the popover open; the existing-session gate is verified by CPG02.
     await startNewV4Draft();
     await switchV4Model(UPSTREAM_PROVIDER_ID, UPSTREAM_SECONDARY_MODEL, "max");
     for (const gesture of ["click", "drag"]) {
@@ -1059,7 +1091,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
         const levels = JSON.parse((await slider.getAttribute("data-levels")) ?? "[]") as string[];
         expect(levels.length).toBeGreaterThan(1);
         await slider.click();
-        // 点击本身可能触发目录重读；等真实交互门禁恢复后再发送 Home，避免按键被吞。
+        // The click itself may trigger a catalog reread; send Home only after the real interaction gate recovers, so the keypress is not swallowed.
         await browser.waitUntil(
           async () => (await slider.getAttribute("aria-disabled")) === "false",
           { timeout: 15000 },
@@ -1068,7 +1100,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
         await browser.waitUntil(async () => (await getV4ModelConfig()).thought === levels[0]);
         const before = await getV4ModelConfig();
         const targetIndex = gesture === "click" ? 1 : levels.length - 1;
-        // 中点可能正好落在两个离散档位的分界线上；按目标档位中心点击，避免像素取整歧义。
+        // The midpoint may fall exactly on the boundary between two discrete levels; click the target level's center to avoid pixel rounding ambiguity.
         const rect = await browser.execute((target) => {
           const input = document.querySelector<HTMLInputElement>(
             '[data-testid="composer-thought-slider"]',
@@ -1103,7 +1135,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
           },
         ]);
         await browser.releaseActions();
-        // 先证明真实手势已经调档，避免滑杆失效时仅验证菜单关闭而产生假阳性。
+        // First prove the real gesture has adjusted the level, so a dead slider does not produce a false pass by only checking the menu closed.
         await browser.waitUntil(
           async () =>
             Number(await slider.getValue()) === targetIndex &&
@@ -1154,7 +1186,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
   });
   it("draft: keeps the open model picker responsive when the composer shrinks and expands", async () => {
     await ensureCompletedTask();
-    // 未绑定草稿没有配置 ACK，连续调档仍保留弹层；已有会话的门禁由 CPG02 验证。
+    // An unbound draft has no config ACK, so consecutive tuning keeps the popover open; the existing-session gate is verified by CPG02.
     await startNewV4Draft();
     await switchV4Model(UPSTREAM_PROVIDER_ID, UPSTREAM_SECONDARY_MODEL, "max");
     await openComposerPicker("model");
@@ -1163,7 +1195,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
     const menu = await $('[data-testid="composer-model-panel"]');
     const levels = JSON.parse((await slider.getAttribute("data-levels")) ?? "[]") as string[];
     expect(levels.length).toBeGreaterThan(1);
-    // 鼠标移出面板，以键盘 Tab 场景验证 resize 前后的原生控件焦点。
+    // The mouse leaves the panel; use a keyboard Tab scenario to verify native control focus before and after the resize.
     await browser.performActions([
       {
         type: "pointer",
@@ -1231,7 +1263,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
             }, Boolean(width)),
           { timeout: 5000, timeoutMsg: `open picker failed to fit ${width || "restored width"}` },
         );
-        // 仅检查 aria-expanded 会漏掉重建菜单或丢焦点；保留 WebDriver 节点身份并验证键盘路径。
+        // Checking only aria-expanded would miss a rebuilt menu or lost focus; keep the WebDriver node identity and verify the keyboard path.
         expect((await $('[data-testid="chat-model-select-trigger"]')).elementId).toBe(
           trigger.elementId,
         );
@@ -1270,7 +1302,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
       await closeComposerPicker();
     }
   });
-  it("CPG02: 配置 ACK 挂起时保留面板并禁用配置，跨会话 pending 独立", async function () {
+  it("CPG02: while the config ACK is pending, keep the panel and disable config; pending is independent across sessions", async function () {
     this.timeout(120000);
     await ensureCompletedTask();
     await seedAckProvider();
@@ -1280,7 +1312,11 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
     await sendV4Prompt("E2E_V4_COMPOSER_TOOLBAR_SEED");
     await waitForV4TimelineContaining("V4_COMPOSER_TOOLBAR_SEED_OK", 45000);
     const taskB = (
-      await waitForV4Pane((p) => !p.canStop && Boolean(p.sessionId), "B 未完成", 45000)
+      await waitForV4Pane(
+        (p) => !p.canStop && Boolean(p.sessionId),
+        "session B not finished",
+        45000,
+      )
     ).sessionId!;
     await switchV4Model(ACK_PROVIDER, "GLM-5.3", "max");
     await selectV4TaskById(taskA);
@@ -1311,7 +1347,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
               ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
               : null;
         const wire = bytes ? new TextDecoder().decode(bytes) : "";
-        // 控制真实配置 RPC 的发送，令调用方持续等待 ACK；不伪造 Session 或回执。
+        // Control sending of the real config RPC so the caller keeps waiting for the ACK; do not fabricate a session or receipt.
         if (
           wire.includes("sendConversationCommandV4") &&
           wire.includes('"type":"switchModelConfig"')
@@ -1346,9 +1382,9 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
       const trigger = $(`[data-testid="${TID_CHAT_MODEL_SELECT_TRIGGER}"]`);
       await browser.waitUntil(async () => !(await trigger.isEnabled()), {
         timeout: 5000,
-        timeoutMsg: "ACK 在途仍允许选模",
+        timeoutMsg: "model selection still allowed while the ACK is in flight",
       });
-      // 跨会话导航可以关闭菜单；当前操作产生的 ACK 不得主动关闭。
+      // Cross-session navigation may close the menu; the ACK from the current action must not close it.
       if ((await trigger.getAttribute("aria-expanded")) === "true") {
         expect(
           await $('[data-testid="composer-thought-slider"]').getAttribute("aria-disabled"),
@@ -1363,7 +1399,10 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
       await changeThought();
       await browser.waitUntil(async () => (await count()) === 1, { timeout: 10000 });
       await expectLocked();
-      await waitForOnlyComposerPickerOpen("model", "滑杆 ACK 在途保持面板");
+      await waitForOnlyComposerPickerOpen(
+        "model",
+        "keep the panel while the slider ACK is in flight",
+      );
       await browser.keys(["Control", "t"]);
       await browser.keys(["Control", "m"]);
       await expectLocked();
@@ -1373,10 +1412,13 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
       await changeThought();
       await browser.waitUntil(async () => (await count()) === 2, {
         timeout: 10000,
-        timeoutMsg: "B 被 A 的屏障阻塞",
+        timeoutMsg: "B blocked by A's barrier",
       });
       await expectLocked();
-      await waitForOnlyComposerPickerOpen("model", "B 滑杆 ACK 在途保持面板");
+      await waitForOnlyComposerPickerOpen(
+        "model",
+        "B keep the panel while the slider ACK is in flight",
+      );
       await closeComposerPicker();
       await selectV4TaskById(taskA);
       await expectLocked();
@@ -1393,7 +1435,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
       await selectV4TaskById(taskA);
       await browser.waitUntil(async () => ((await getV4ComposerText()) ?? "").includes(marker), {
         timeout: 10000,
-        timeoutMsg: "返回 A 后正文丢失",
+        timeoutMsg: "draft body lost after returning to A",
       });
       const displayed = await getV4ModelConfig();
       const send = $('[data-testid="v4-composer-send"]');
@@ -1427,19 +1469,19 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
       );
     }
   });
-  it("CPG01: 手机远控切同名 Provider，挂起期间不发送，完成后使用目标 Provider", async function () {
+  it("CPG01: mobile remote switches a same-named Provider, does not send while pending, uses the target Provider after completion", async function () {
     this.timeout(120000);
     await ensureCompletedTask();
-    // A/B 使用同一 workspace；手机导航会重建 bridge，晚到回执必须从 Session 恢复。
+    // A and B use the same workspace; mobile navigation rebuilds the bridge, so a late receipt must be recovered from the session.
     await startDraftFromProject(DEFAULT_WORKSPACE);
     await sendV4Prompt("E2E_V4_COMPOSER_TOOLBAR_SEED");
     await waitForV4TimelineContaining("V4_COMPOSER_TOOLBAR_SEED_OK", 45000);
     completedTaskId = (
-      await waitForV4Pane((p) => !p.canStop && Boolean(p.sessionId), "手机 A 未完成", 45000)
+      await waitForV4Pane((p) => !p.canStop && Boolean(p.sessionId), "mobile A not finished", 45000)
     ).sessionId!;
     await switchV4Model(UPSTREAM_PROVIDER_ID, UPSTREAM_ALTERNATE_MODEL, "high");
     const endpoint = process.env.ZCODE_WEB_REMOTE_CONTROL_URL;
-    if (!endpoint) throw new Error("CPG01 缺少手机 fixture");
+    if (!endpoint) throw new Error("CPG01 is missing the mobile fixture");
     await $(
       'button[aria-label="移动端远程控制"], button[aria-label="Mobile remote control"]',
     ).waitForClickable({ timeout: 10000 });
@@ -1571,7 +1613,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
       expect(await readDraft()).toContain("E2E_PROVIDER_PENDING_SEND_MOBILE");
       release();
       await browser.waitUntil(() => send.isEnabled(), { timeout: 30000 });
-      // 手机仅切档位也应在发送前提交 Session，而非只更新本端草稿。
+      // Mobile level-only changes must also commit the session before sending, not only update the local draft.
       await page.getByTestId(TID_CHAT_MODEL_SELECT_TRIGGER).click();
       const thoughtSlider = page.getByTestId("composer-thought-slider");
       const thoughtLevels = JSON.parse(
@@ -1581,7 +1623,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
       await thoughtSlider.press("Home");
       await expectPersistedThought(completedTaskId!, thoughtLevels[0]!);
       await page.keyboard.press("Escape");
-      // 手机配置 ACK 门禁：保留面板、禁用配置与快捷键，未确认前不发送。
+      // Mobile config ACK gate: keep the panel, disable config and shortcuts, and do not send until confirmed.
       const modelTrigger = page.getByTestId(TID_CHAT_MODEL_SELECT_TRIGGER);
       await modelTrigger.click();
       holdConfig = true;
@@ -1620,7 +1662,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
         { timeout: 45000 },
       );
       expect(sends).toBe(1);
-      await waitForV4Pane((pane) => !pane.canStop, "CPG01 手机请求未结束", 30000);
+      await waitForV4Pane((pane) => !pane.canStop, "CPG01 mobile request did not finish", 30000);
       const db = new DatabaseSync(
         join(getE2EAppDataPaths().storageRoot, "cli", "db", "db.sqlite"),
         { readOnly: true },
@@ -1639,13 +1681,17 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
       } finally {
         db.close();
       }
-      // 手机也保留未发送正文，离开后才放行原会话配置，再返回抓实际请求。
+      // Mobile also keeps the unsent body; release the original session config only after leaving, then return and capture the actual request.
       await seedAckProvider();
       await startDraftFromProject(DEFAULT_WORKSPACE);
       await sendV4Prompt("E2E_V4_COMPOSER_TOOLBAR_SEED");
       await waitForV4TimelineContaining("V4_COMPOSER_TOOLBAR_SEED_OK", 45000);
       const taskB = (
-        await waitForV4Pane((p) => !p.canStop && Boolean(p.sessionId), "手机验证 B 未完成", 45000)
+        await waitForV4Pane(
+          (p) => !p.canStop && Boolean(p.sessionId),
+          "手机验证 session B not finished",
+          45000,
+        )
       ).sessionId!;
       await modelTrigger.click();
       await page.getByTestId("composer-provider-trigger").click();
@@ -1661,7 +1707,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
       const marker = "E2E_PROVIDER_PENDING_SEND_CROSS_SESSION_MOBILE";
       await input.fill(marker);
       await modelTrigger.click();
-      // 放行命令，仅延迟 A bridge 的下行配置回执与投影，避免向已销毁 bridge 重发命令。
+      // Release the command; only delay A bridge's downstream config receipt and projection, so the command is not resent to a destroyed bridge.
       holdConfigReply = true;
       await thoughtSlider.focus();
       await thoughtSlider.press("Home");
@@ -1695,7 +1741,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
       await openTask(completedTaskId!);
       await browser.waitUntil(async () => (await readDraft()).includes(marker), {
         timeout: 10000,
-        timeoutMsg: "手机返回 A 后正文丢失",
+        timeoutMsg: "手机draft body lost after returning to A",
       });
       await send.click();
       const capture = await waitForUpstreamNetworkCapture(marker);
@@ -1728,7 +1774,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
     [430, false],
     [1280, true],
   ] as const) {
-    it(`CPG01: ${width}px 同名模型切 Provider 时禁止发送且保留草稿${changeScope ? "（切换会话）" : ""}`, async function () {
+    it(`CPG01: at ${width}px, switching Provider for a same-named model blocks sending and keeps the draft${changeScope ? " (switching session)" : ""}`, async function () {
       this.timeout(120000);
       await ensureCompletedTask();
       let nextTaskId: string | undefined;
@@ -1738,7 +1784,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
         await waitForV4TimelineContaining("V4_COMPOSER_TOOLBAR_SEED_OK", 45000);
         const next = await waitForV4Pane(
           (pane) => !pane.canStop && Boolean(pane.sessionId) && pane.sessionId !== "draft",
-          "scope 补验未创建 B 会话",
+          "scope backfill check did not create session B",
           45000,
         );
         nextTaskId = next.sessionId!;
@@ -1786,7 +1832,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
           const forward = () => Reflect.apply(original, this, args);
           if (wire.includes("sendConversationCommandV4") && wire.includes('"type":"sendText"'))
             probe.sends++;
-          // 挂起真实目录 RPC，不修改模型选择、ACK 或服务端状态。
+          // Suspend the real catalog RPC without changing the model selection, ACK, or server state.
           if (holding && wire.includes("model-selection") && wire.includes("getView")) {
             probe.held++;
             held.push(forward);
@@ -1813,7 +1859,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
         const send = $('[data-testid="v4-composer-send"]');
         await browser.waitUntil(async () => !(await send.isEnabled()), {
           timeout: 5000,
-          timeoutMsg: "Provider 刷新中仍允许发送",
+          timeoutMsg: "sending still allowed while Provider refreshes",
         });
         await $(`[data-testid="${TID_V4_COMPOSER_INPUT}"]`).click();
         // 窄窗口点击会把光标放到正文中部；明确移到末尾，避免正常换行截断 marker。
@@ -1847,7 +1893,7 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
           await closeComposerPicker();
           await browser.waitUntil(async () => await send.isEnabled(), {
             timeout: 30000,
-            timeoutMsg: "B 会话再次切 Provider 后 pending 未解除",
+            timeoutMsg: "pending not cleared after switching Provider again in session B",
           });
         }
         await browser.execute(() =>
@@ -1868,11 +1914,11 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
           (value) =>
             !value.canStop &&
             value.timelineText.split("PROVIDER_PENDING_SEND_OK").length > repliesBefore,
-          "CPG01 新请求未结束",
+          "CPG01 new request did not finish",
           45000,
         );
         expect((await readProbe()).sends).toBe(1);
-        // Node SQLite 只提供同步接口；只读一条实际请求归属，不以工具栏展示替代请求断言。
+        // Node SQLite only offers a sync interface; read the owner of one actual request, and do not replace the request assertion with the toolbar display.
         const db = new DatabaseSync(
           join(getE2EAppDataPaths().storageRoot, "cli", "db", "db.sqlite"),
           { readOnly: true },

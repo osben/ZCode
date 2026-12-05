@@ -1,0 +1,252 @@
+{
+  "version": 1,
+  "caseName": "official-auth-image-search",
+  "spec": "./test/e2e/plugins/official-auth/official-auth-image-search.test.ts",
+  "fixtures": [
+    {
+      "id": "official-auth-image-search-call-1",
+      "description": "Turn 1: the model calls the image search tool.",
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_OFFICIAL_AUTH_IMAGE_SEARCH_SIGNED_IN"],
+        "bodyIncludes": ["E2E_OFFICIAL_AUTH_IMAGE_SEARCH_SIGNED_IN"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "replay": {
+        "consumeOnce": true
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "id": "toolu_e2e_official_auth_image_1",
+          "name": "mcp__plugin_image-search_image_search__search_images",
+          "input": {
+            "query": "cats 1"
+          }
+        }
+      },
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "Hand-written turns: a tool call, then a final text. The real agent, plugin, MCP transport and Host identity chain are exercised by the spec."
+      }
+    },
+    {
+      "id": "official-auth-image-search-final-1",
+      "description": "Turn 1: final text after the tool result.",
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": [
+          "E2E_OFFICIAL_AUTH_IMAGE_SEARCH_SIGNED_IN",
+          "toolu_e2e_official_auth_image_1"
+        ],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "replay": {
+        "consumeOnce": true
+      },
+      "response": {
+        "statusCode": 200,
+        "text": "E2E_OFFICIAL_AUTH_IMAGE_SEARCH_SIGNED_IN_DONE"
+      },
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "Hand-written turns: a tool call, then a final text. The real agent, plugin, MCP transport and Host identity chain are exercised by the spec."
+      }
+    },
+    {
+      "id": "official-auth-image-search-call-2",
+      "description": "Turn 2: the model calls the image search tool.",
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_OFFICIAL_AUTH_IMAGE_SEARCH_SIGNED_OUT"],
+        "bodyIncludes": ["E2E_OFFICIAL_AUTH_IMAGE_SEARCH_SIGNED_OUT"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "replay": {
+        "consumeOnce": true
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "id": "toolu_e2e_official_auth_image_2",
+          "name": "mcp__plugin_image-search_image_search__search_images",
+          "input": {
+            "query": "cats 2"
+          }
+        }
+      },
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "Hand-written turns: a tool call, then a final text. The real agent, plugin, MCP transport and Host identity chain are exercised by the spec."
+      }
+    },
+    {
+      "id": "official-auth-image-search-final-2",
+      "description": "Turn 2: final text after the tool result.",
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": [
+          "E2E_OFFICIAL_AUTH_IMAGE_SEARCH_SIGNED_OUT",
+          "toolu_e2e_official_auth_image_2"
+        ],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "replay": {
+        "consumeOnce": true
+      },
+      "response": {
+        "statusCode": 200,
+        "text": "E2E_OFFICIAL_AUTH_IMAGE_SEARCH_SIGNED_OUT_DONE"
+      },
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "Hand-written turns: a tool call, then a final text. The real agent, plugin, MCP transport and Host identity chain are exercised by the spec."
+      }
+    },
+    {
+      "id": "official-auth-image-search-call-3",
+      "description": "Turn 3: the model calls the image search tool.",
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_OFFICIAL_AUTH_IMAGE_SEARCH_RELOGIN"],
+        "bodyIncludes": ["E2E_OFFICIAL_AUTH_IMAGE_SEARCH_RELOGIN"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "replay": {
+        "consumeOnce": true
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "id": "toolu_e2e_official_auth_image_3",
+          "name": "mcp__plugin_image-search_image_search__search_images",
+          "input": {
+            "query": "cats 3"
+          }
+        }
+      },
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "Hand-written turns: a tool call, then a final text. The real agent, plugin, MCP transport and Host identity chain are exercised by the spec."
+      }
+    },
+    {
+      "id": "official-auth-image-search-final-3",
+      "description": "Turn 3: final text after the tool result.",
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": [
+          "E2E_OFFICIAL_AUTH_IMAGE_SEARCH_RELOGIN",
+          "toolu_e2e_official_auth_image_3"
+        ],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "replay": {
+        "consumeOnce": true
+      },
+      "response": {
+        "statusCode": 200,
+        "text": "E2E_OFFICIAL_AUTH_IMAGE_SEARCH_RELOGIN_DONE"
+      },
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "Hand-written turns: a tool call, then a final text. The real agent, plugin, MCP transport and Host identity chain are exercised by the spec."
+      }
+    },
+    {
+      "id": "official-auth-image-search-call-4",
+      "description": "Turn 4: the model calls the image search tool.",
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_OFFICIAL_AUTH_IMAGE_SEARCH_EXPIRED"],
+        "bodyIncludes": ["E2E_OFFICIAL_AUTH_IMAGE_SEARCH_EXPIRED"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "replay": {
+        "consumeOnce": true
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "id": "toolu_e2e_official_auth_image_4",
+          "name": "mcp__plugin_image-search_image_search__search_images",
+          "input": {
+            "query": "cats 4"
+          }
+        }
+      },
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "Hand-written turns: a tool call, then a final text. The real agent, plugin, MCP transport and Host identity chain are exercised by the spec."
+      }
+    },
+    {
+      "id": "official-auth-image-search-final-4",
+      "description": "Turn 4: final text after the tool result.",
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": [
+          "E2E_OFFICIAL_AUTH_IMAGE_SEARCH_EXPIRED",
+          "toolu_e2e_official_auth_image_4"
+        ],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "replay": {
+        "consumeOnce": true
+      },
+      "response": {
+        "statusCode": 200,
+        "text": "E2E_OFFICIAL_AUTH_IMAGE_SEARCH_EXPIRED_DONE"
+      },
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "Hand-written turns: a tool call, then a final text. The real agent, plugin, MCP transport and Host identity chain are exercised by the spec."
+      }
+    },
+    {
+      "id": "official-auth-image-search-title",
+      "metadata": {
+        "kind": "common",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "Fixed helper title so the case does not depend on a shared fixture pool."
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["Generate a concise title", "E2E_OFFICIAL_AUTH_IMAGE_SEARCH"]
+      },
+      "response": {
+        "statusCode": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"id\":\"msg_upstream_e2e_text\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"deepseek-v4-flash\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"title\\\":\\\"Image search\\\"}\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":128,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":12,\"service_tier\":\"standard\"}}"
+      }
+    }
+  ]
+}

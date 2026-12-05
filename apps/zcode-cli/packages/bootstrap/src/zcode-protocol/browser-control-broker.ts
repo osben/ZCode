@@ -13,14 +13,18 @@ import {
 } from "./server-types.js";
 
 /**
- * 一个 server context 的 broker 状态。同一 context 里 broker 被造两次——进程级 node_repl broker 用的
- * 那个（server.ts）与每个 app 的 runtime 端口（server-operations.ts）——状态必须共享。
+ * Broker state for one server context. The broker is created twice within the same context—the
+ * process-level node_repl broker (server.ts) and the per-app runtime port
+ * (server-operations.ts)—so the state must be shared.
  *
- * Bug 根因（2026-09-30）：连接记忆原来存在各自的闭包里。node_repl 的 execute 记在进程级实例，
- * runtime 的 turnEnded / closeSession 走 app 实例，那里只见过 app 实例自己发的命令（轮尾截图），
- * 于是生命周期只在恰好截过图的轮次才到达桌面（桌面日志 2026-09-30：会话 sess_fc6b0f61 用了
- * Browser，一条 turnEnded 都没有）。子会话登记同理：actor runtime 在 app 实例上登记，actor 的浏览器
- * 请求却经进程级实例到达。
+ * Root cause of a bug (2026-09-30): connection memory used to live in separate closures.
+ * node_repl's execute recorded on the process-level instance, while runtime's turnEnded /
+ * closeSession went through the app instance, which had only seen the commands the app instance
+ * itself sent (end-of-turn screenshots). Lifecycle therefore reached the desktop only on turns
+ * that happened to take a screenshot (desktop log 2026-09-30: session sess_fc6b0f61 used
+ * Browser but not a single turnEnded arrived). Child-session registration had the same problem:
+ * the actor runtime registered on the app instance while the actor's browser requests arrived via
+ * the process-level instance.
  */
 type BrowserRoute = Omit<ReturnType<typeof buildBrowserRequestContext>, "requestId" | "turnId">;
 interface BrowserConnection {
@@ -35,9 +39,9 @@ interface BrowserConnection {
 interface ProtocolBrowserBrokerState {
   scopedBackends: Set<string>;
   connectionsBySession: Map<string, Map<string, BrowserConnection>>;
-  /** 客户端不认识的子会话（dwf / core Agent 子代理）→ 发起它的客户端会话。只由 forChildSession 写入。 */
+  /** Child sessions the client does not know about (dwf / core Agent subagents) → the client session that spawned them. Written only by forChildSession. */
   childSessionParents: Map<string, { parentSessionId: string }>;
-  /** 以父会话为 tab 归属的子会话（core Agent 子代理，tabOwner: "parent"）。 */
+  /** Child sessions whose tabs are owned by the parent session (core Agent subagents, tabOwner: "parent"). */
   parentTabOwnerChildren: Set<string>;
 }
 
@@ -61,11 +65,12 @@ function brokerState(context: ZCodeProtocolAgentServerContext): ProtocolBrowserB
 }
 
 /**
- * ProtocolBrowserControlBroker —— agent 侧 BrowserControlPort 实现。
+ * ProtocolBrowserControlBroker — agent-side BrowserControlPort implementation.
  *
- * browser-client 的 agent.browsers.* 每个调用经此把一条 BrowserCommand 变成
- * ZCode Protocol 的 interaction/browserExecute 反向请求，由 app（host→main webview/CDP）
- * 执行并返回结果。与 permission broker 并列注入（server-operations 的 createWorkspaceZCodeApp options）。
+ * Each browser-client agent.browsers.* call goes through here to turn a BrowserCommand into a
+ * ZCode Protocol interaction/browserExecute reverse request, executed by the app
+ * (host→main webview/CDP) with the result returned. Injected alongside the permission broker
+ * (createWorkspaceZCodeApp options in server-operations).
  */
 export function createProtocolBrowserControlBroker(
   context: ZCodeProtocolAgentServerContext,
@@ -84,7 +89,7 @@ export function createProtocolBrowserControlBroker(
   ) => {
     const connections = connectionsBySession.get(route.sessionId) ?? new Map();
     const backendKey = `${browserId}\u0000${browserGeneration}`;
-    // 路由也是资源身份的一部分；手机/桌面、远端作用域不能相互覆盖。
+    // Routing is part of the resource identity; mobile/desktop and remote scopes must not overwrite each other.
     const key = JSON.stringify([
       browserId,
       browserGeneration,
@@ -120,7 +125,7 @@ export function createProtocolBrowserControlBroker(
           result.scope?.state === "open"
         )
           return;
-        // 只有建立被明确拒绝才撤销记录；超时/丢响应不能证明 Main 没有登记。
+        // Revoke the record only when establishment is explicitly rejected; a timeout or lost response does not prove Main failed to register.
         if (
           result.scope?.id === connection.controlScopeId &&
           result.scope?.state === "rejected" &&
@@ -132,7 +137,7 @@ export function createProtocolBrowserControlBroker(
         }
         throw new Error(result.error?.message ?? "Browser scope admission was not confirmed");
       })().catch((error) => {
-        // 未知结果仍保留原 ID 的释放责任；失败 flight 不代表永久失败，下一次业务可幂等重试。
+        // An unknown outcome keeps the release duty on the original id; a failed flight is not a permanent failure and the next business call can retry idempotently.
         connection.opening = undefined;
         throw error;
       });
@@ -153,7 +158,7 @@ export function createProtocolBrowserControlBroker(
       [...connections].map(async ([key, connection]) => {
         const { browserId, browserGeneration, route, controlScopeId } = connection;
         if (command.method === "closeSession") connection.closing = true;
-        // 先等待建立结果；拒绝建立已删除记录，结果未知仍交给 owner 确认释放。
+        // Wait for the establishment result first; a rejected establishment already deleted the record, an unknown outcome still leaves release confirmation to the owner.
         if (connection.opening) await connection.opening.catch(() => undefined);
         if (connections.get(key) !== connection) return;
         const result = await context.requestClient(
@@ -182,7 +187,7 @@ export function createProtocolBrowserControlBroker(
         ) {
           throw new Error("Browser scope release was not confirmed by owner");
         }
-        // allSettled 不能吞掉失败，也不能让旧关闭回调删掉后续登记的新控制资源。
+        // allSettled must neither swallow failures nor let an old close callback delete a newer control resource registered afterwards.
         if (command.method === "closeSession" && connections.get(key) === connection) {
           connections.delete(key);
         }
@@ -226,8 +231,10 @@ export function createProtocolBrowserControlBroker(
         turnId,
         traceContext,
       });
-      // 先过会话校验再记连接：被拒的请求（未登记 / 已关闭的子会话）不得在共享状态里留下条目。
-      // 连接记在实际下发的 tab 归属下：共用父会话 tab 的子代理，其连接要由父会话的生命周期收尾。
+      // Validate the session before recording the connection: rejected requests (unregistered /
+      // closed child sessions) must not leave entries in the shared state.
+      // Record the connection under the tab owner actually sent: a subagent sharing the parent
+      // session's tab has its connections cleaned up by the parent session's lifecycle.
       const connection = rememberConnection(requestContext, browserId, browserGeneration);
       if (connection.closing) throw new Error("Browser control scope is closing");
       if (connection.opening) await connection.opening;
@@ -236,14 +243,15 @@ export function createProtocolBrowserControlBroker(
         ? { controlScopeId: connection.controlScopeId }
         : {};
       const cancelBackendRequest = () => {
-        // 只取消 agent 侧 requestClient 会让 host/main 的 CDP 动作继续执行。
-        // 这里用同一 backend/generation 发送内部 cancelRequest，main 再按原 requestId 中断 waiter；
-        // 已下发动作无法证明无副作用时由 manager 返回 uncertain 标记。
+        // Cancelling only the agent-side requestClient would leave the host/main CDP action running.
+        // Send an internal cancelRequest with the same backend/generation so main interrupts the
+        // waiter by the original requestId. If the dispatched action cannot be proven side-effect
+        // free, the manager returns an uncertain marker.
         void context
           .requestClient(
             zcodeProtocolMethods.interactionBrowserExecute,
             {
-              // 取消属于已准入请求；即使 runtime 已 stopping，也必须能取消桌面端动作。
+              // Cancellation belongs to admitted requests; even with the runtime already stopping, desktop-side actions must remain cancellable.
               ...requestContext,
               ...scopeContext,
               requestId: randomUUID(),
@@ -294,8 +302,9 @@ export function createProtocolBrowserControlBroker(
       };
       if (tabOwner === "parent") {
         state.parentTabOwnerChildren.add(childSessionId);
-        // tab 属于当前对话：子代理的轮次结束或运行结束都不能替父会话结束 / 关闭 tab，
-        // 那会把用户正在看的 tab 释放掉。收尾由父会话自己的 turnEnded / closeSession 负责。
+        // The tab belongs to the current conversation: neither the subagent's turn end nor its run
+        // end may end / close the tab on the parent session's behalf—that would release the tab
+        // the user is watching. Cleanup is the parent session's own turnEnded / closeSession job.
         return {
           list: port.list,
           execute: port.execute,
@@ -312,7 +321,7 @@ export function createProtocolBrowserControlBroker(
         turnEnded: port.turnEnded,
         async closeSession({ sessionId, turnId }) {
           if (childSessionParents.get(childSessionId) !== binding) return;
-          // 独立子会话的临时 tab 要关闭；失败时保留资源和绑定供 owner 最终收尾重试。
+          // The standalone child session's temporary tab must be closed; on failure keep the resource and binding for the owner's final cleanup retry.
           await sendLifecycle(sessionId, turnId, { method: "closeSession", closeTabs: true });
           release();
         },
@@ -331,9 +340,11 @@ function buildBrowserRequestContext(
     traceContext?: TraceContext;
   },
 ) {
-  // 子会话的 workspace / clientMode 取发起它的客户端会话；下发的 sessionId 是桌面 browser scope 的
-  // tab 归属，不是路由身份（docs/zcode-protocol-model-backed-control-requests.md 契约 4）：dwf 子代理用
-  // 子会话自己的，core Agent 子代理用父会话的。没有登记就按原 id 找，找不到即拒。
+  // A child session's workspace / clientMode come from the client session that spawned it; the
+  // sessionId sent is the tab owner for the desktop browser scope, not the routing identity
+  // (docs/zcode-protocol-model-backed-control-requests.md contract 4): dwf subagents use the
+  // child session's own, core Agent subagents use the parent session's. Without a registration,
+  // look up by the original id and reject if not found.
   const parentSessionId = state.childSessionParents.get(input.sessionId)?.parentSessionId;
   const record = requireSession(context, parentSessionId ?? input.sessionId);
   const workspaceIdentity = record.workspace.workspaceIdentity?.trim() || undefined;
@@ -342,8 +353,9 @@ function buildBrowserRequestContext(
 
   return {
     requestId: randomUUID(),
-    // core Agent 子代理共用父会话的 tab：桌面按 sessionId 判断 tab 归属与面板展开，
-    // 子会话 id 桌面不认识，用它开的 tab 既不展开面板、也不出现在任何对话里。
+    // core Agent subagents share the parent session's tab: the desktop decides tab ownership and
+    // panel expansion by sessionId, and it does not know the child session id—a tab opened with it
+    // neither expands the panel nor shows up in any conversation.
     sessionId:
       parentSessionId !== undefined && state.parentTabOwnerChildren.has(input.sessionId)
         ? parentSessionId
@@ -351,8 +363,8 @@ function buildBrowserRequestContext(
     ...((input.turnId ?? input.traceContext?.turnId)
       ? { turnId: String(input.turnId ?? input.traceContext?.turnId) }
       : {}),
-    // workspacePath 可能在不同 remote workspace 中相同，隔离 key 必须优先使用
-    // workspaceIdentity，避免 browser backend/tab ownership 跨工作区串线。
+    // workspacePath may be the same in different remote workspaces. Prefer workspaceIdentity as the
+    // isolation key so browser backend/tab ownership cannot cross between workspaces.
     workspaceKey: workspaceIdentity ?? workspacePath,
     workspacePath,
     ...(workspaceIdentity ? { workspaceIdentity } : {}),

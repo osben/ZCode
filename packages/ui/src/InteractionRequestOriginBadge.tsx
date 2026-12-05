@@ -14,8 +14,8 @@ export function InteractionRequestOriginBadge({
     return null;
   }
 
-  // description 点名是哪个子代理在问（动态工作流子代理为 `<名字> (<siteId>@<ordinal>)`，
-  // docs/dynamic-workflow/launch.md「Permissions inside a run」）；来源描述完整换行显示。
+  // description names which subagent is asking (dynamic-workflow subagents use `<name> (<siteId>@<ordinal>)`,
+  // see docs/dynamic-workflow/launch.md "Permissions inside a run"); the origin description wraps in full.
   const description = origin.description?.trim();
   const label = description
     ? intl.formatMessage({ id: "chat.interactionOrigin.subagent.named" }, { description })

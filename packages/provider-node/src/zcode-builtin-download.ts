@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   resolveClientConfigRefreshIntervalMs,
   resolveOptionalZCodeAuthorization,
+  stripZcodeForkVersionSuffix,
   type ZCodeJwtTokenResolver,
 } from "@zcode/shared";
 import { decodeZCodeBuiltinRelease, type ZCodeBuiltinRelease } from "./zcode-builtin-release.js";
@@ -18,7 +19,7 @@ const clientConfigSchema = z
               .url()
               .refine((value) => {
                 const url = new URL(value);
-                // 内网和测试部署也会提供 HTTP 配置地址；协议准入不按产品环境区分。
+                // Intranet and test deployments also serve HTTP config URLs; protocol admission does not depend on the product environment.
                 return (
                   (url.protocol === "https:" || url.protocol === "http:") &&
                   !url.username &&
@@ -44,7 +45,7 @@ export interface ZCodeBuiltinDownloadOptions {
   readonly reuseUrl?: string;
 }
 
-/** 每种结果都带第一跳下发的刷新间隔，供同步器排下一轮。 */
+/** Every result carries the refresh interval delivered by the first hop, so the synchronizer can schedule the next round. */
 export type ZCodeBuiltinDownloadResult =
   | {
       readonly kind: "release";
@@ -55,7 +56,7 @@ export type ZCodeBuiltinDownloadResult =
   | { readonly kind: "not-modified"; readonly url: string; readonly refreshIntervalMs: number }
   | { readonly kind: "missing"; readonly refreshIntervalMs: number };
 
-/** App/CLI 共用下载边界。总预算包含两次请求正文，不依赖 ApiClient 的响应头超时。 */
+/** Shared download boundary for App/CLI. The total budget includes both response bodies and does not depend on ApiClient's response-header timeout. */
 export async function downloadZCodeBuiltinRelease(
   options: ZCodeBuiltinDownloadOptions,
 ): Promise<ZCodeBuiltinDownloadResult> {
@@ -72,7 +73,10 @@ export async function downloadZCodeBuiltinRelease(
   let stage = "client-config";
   try {
     const url = new URL("/api/v1/client/configs", options.endpointOrigin);
-    url.searchParams.set("app_version", options.appVersion);
+    // Send only the upstream baseline externally: appVersion is also used for local cache
+    // directory naming (which keeps the full fork version); here the prerelease suffix is
+    // stripped from the outbound query only.
+    url.searchParams.set("app_version", stripZcodeForkVersionSuffix(options.appVersion));
     url.searchParams.set("platform", options.platform);
     const authorization = await resolveOptionalZCodeAuthorization(options.resolveZcodeJwtToken);
     const payload = clientConfigSchema.parse(await readJson(url, authorization));
@@ -87,7 +91,7 @@ export async function downloadZCodeBuiltinRelease(
     const release = decodeZCodeBuiltinRelease(await readJson(new URL(downloadUrl)));
     return { kind: "release", release, url: downloadUrl, refreshIntervalMs };
   } catch (error) {
-    // 不能把带 query 的 URL、响应正文或 Schema 输入（可能含凭据）交给上层日志。
+    // Do not pass URLs with query strings, response bodies, or Schema input (which may contain credentials) to higher-level logs.
     const reason = signal.aborted
       ? timedOut
         ? "timeout"
@@ -104,7 +108,8 @@ export async function downloadZCodeBuiltinRelease(
 
   async function readJson(url: URL, authorization?: string | null): Promise<unknown> {
     signal.throwIfAborted();
-    // 只有第一跳配置请求接收可选登录头；CDN 调用不传入，避免向资源源站泄露 JWT。
+    // Only the first-hop config request receives the optional login header; CDN calls do not pass it, so the JWT is not leaked to the resource origin.
+    // Create fresh request options each time without inheriting control-plane authentication; do not follow redirects and turn the download into an arbitrary new source.
     const response = await abortable(
       options
         .request(url, {
@@ -144,7 +149,7 @@ export async function downloadZCodeBuiltinRelease(
       signal.throwIfAborted();
       return JSON.parse(chunks.join("")) as unknown;
     } catch (error) {
-      // cancel 不得成为新的无期限等待；释放 reader 后底层请求仍由同一 signal 取消。
+      // cancel must not introduce a new indefinite wait; after releasing the reader, the underlying request is still cancelled by the same signal.
       void reader.cancel().catch(() => {});
       throw error;
     } finally {

@@ -5,6 +5,15 @@ import { dirname, join, posix, win32 } from "node:path";
 import { promisify } from "node:util";
 import type { GitContext } from "@zcode/contracts";
 import { getWindowsEnvValue, splitWindowsPath } from "../exec/windows-executable.js";
+import {
+  automaticGitArgs,
+  automaticGitEnv,
+  isFullPathEntry,
+  WINDOWS_SPAWNABLE_EXTENSIONS,
+  type ConfigPair,
+} from "./git-automatic-env.js";
+
+export { automaticGitEnv };
 
 const DEFAULT_GIT_COMMAND_TIMEOUT_MS = 3000;
 const DEFAULT_COMMAND_MAX_BUFFER_BYTES = 1024 * 1024;
@@ -20,7 +29,7 @@ const GIT_DIRECTORY_ENTRY = ".git";
 const execFile = promisify(execFileCallback);
 
 interface GitCommandResult {
-  // git 自己的退出码；timeout、取消、无法启动时没有退出码。
+  // git's own exit code; absent on timeout, cancellation, or failure to spawn.
   code: number | undefined;
   stderr: string;
   stdout: string;
@@ -31,28 +40,33 @@ interface ExecFileFailure extends Error {
 }
 
 /**
- * 从目录向上走到文件系统根，返回第一个含 `.git` 的目录。`.git` 是目录或文件都算
- * （worktree / submodule 的 gitdir 文件）；symlink 按目标判断，目标不存在不算。
- * 修复原因：原来用 git rev-parse 判定，超时、取消、没装 git 都没有结论，调用方只能把
- * 结论写成"不是仓库"或每次请求重跑 git。是否在仓库只是一个文件系统事实，不需要启动 git。
+ * Walk from the directory up to the filesystem root and return the first directory containing
+ * `.git` (a directory or a worktree/submodule gitdir file both count). Symlinks are judged by
+ * their target; a missing target does not count.
+ * Fix rationale: the old git rev-parse check had no answer on timeout, cancellation, or missing
+ * git, so callers had to record "not a repository" or re-run git on every request. Being in a
+ * repository is a filesystem fact and does not require spawning git.
  */
 export async function findGitRoot(directory: string): Promise<string | undefined> {
   for (let current = directory; ; current = dirname(current)) {
     if (await hasGitEntry(current)) return current;
-    // 盘符根、UNC 根与 POSIX 根的 dirname 都是它自己。
+    // Drive-letter, UNC, and POSIX roots are their own dirname.
     if (dirname(current) === current) return undefined;
   }
 }
 
 /**
- * 是否在仓库：从目录的真实路径向上查找 `.git`，git 自己也在真实路径下运行。
- * 修复原因：原来从打开时的路径（链接本身的位置）向上查找。指向仓库子目录的链接被判为"不是仓库"；
- * 仓库里指向外部的链接被判为仓库，git 命令全部失败，模型看到默认值拼成的假快照。
- * 真实路径读不到（例如目录已删除）时按打开时的路径查找。
+ * Whether inside a repository: search upward from the directory's real path, where git itself runs.
+ * Fix rationale: the old code searched from the path at open time (the link's own location). Links
+ * pointing into a repository subdirectory were judged "not a repository"; links inside a repository
+ * pointing outside were judged as repositories and every git command failed, leaving the model with
+ * a fake snapshot assembled from defaults. If the real path cannot be read (e.g. the directory was
+ * deleted), fall back to the path at open time.
  */
 export async function resolveIsGitRepository(
   workingDirectory: string,
-  // 调用方已从打开时的路径查找过时传入结果；真实路径与它相同时直接复用，不再查找。
+  // Pass the result when the caller already searched from the open-time path; reuse it directly
+  // when the real path equals it, skipping the search.
   givenPathGitRoot?: string | null,
 ): Promise<boolean> {
   const realPath = await realpath(workingDirectory).catch(() => workingDirectory);
@@ -65,24 +79,21 @@ export async function resolveIsGitRepository(
 export async function resolveGitSnapshot(
   workingDirectory: string,
   signal?: AbortSignal,
-  // 调用方已经查找过 `.git` 时传入结论，不再向上查找。
+  // Pass the conclusion when the caller already searched for `.git`; skip the upward search.
   isGitRepository?: boolean,
 ): Promise<GitContext> {
   if (!(isGitRepository ?? (await resolveIsGitRepository(workingDirectory)))) {
     return { isGitRepository: false, gitStatus: GIT_STATUS_NOT_REPO };
   }
 
-  // 修复原因：命令串行时，git 卡住的仓库要等 7–9 次 3 秒超时。命令互不依赖，并行执行，
-  // 结果按固定字段组装，字节与串行时相同。
+  // Fix rationale: with serial commands, a repository where git hangs had to wait through 7–9
+  // three-second timeouts. The commands are independent; run them in parallel and assemble the
+  // results into fixed fields — the bytes are identical to the serial version.
   const [gitBranch, gitMainBranch, gitUser, statusOutput, recentCommitOutput] = await Promise.all([
     resolveGitBranch(workingDirectory, signal),
     resolveMainBranch(workingDirectory, signal),
     resolveGitUser(workingDirectory, signal),
-    readGitOutput(
-      ["--no-optional-locks", "status", "--short", "--ignore-submodules=dirty"],
-      workingDirectory,
-      signal,
-    ),
+    readHardenedGitStatusOutput(workingDirectory, signal),
     readGitOutput(
       ["--no-optional-locks", "log", "--oneline", "-n", String(MAX_RECENT_COMMITS)],
       workingDirectory,
@@ -116,8 +127,9 @@ async function resolveGitBranch(
   workingDirectory: string,
   signal: AbortSignal | undefined,
 ): Promise<string | undefined> {
-  // 修复原因：无提交时 rev-parse --abbrev-ref HEAD 以 128 退出，分支名丢失为 HEAD。
-  // symbolic-ref 只读符号引用，不要求有提交；detached 时没有符号引用，仍退回 HEAD。
+  // Fix rationale: with no commits, rev-parse --abbrev-ref HEAD exits 128 and the branch name
+  // degrades to HEAD. symbolic-ref only reads the symref and needs no commits; when detached
+  // there is no symref, so still fall back to HEAD.
   const branch = await readTrimmedGitOutput(
     ["symbolic-ref", "--short", "-q", "HEAD"],
     workingDirectory,
@@ -190,11 +202,12 @@ async function readGitOutput(
   return result.stdout;
 }
 
-// 找到的 git 在进程内复用；没找到不记住，装好 git 后下一次读取就能用上。
+// Reuse a found git within the process; a miss is not cached, so git installed later is picked up.
 let gitExecutable: Promise<string | undefined> | undefined;
 
 function resolveGitExecutable(): Promise<string | undefined> {
-  // 查找不会失败：唯一会抛错的进程目录读取只在相对条目上发生，读不到就跳过该条目。
+  // The lookup cannot fail: the only throwing read of the process directory happens for relative
+  // entries, and an unreadable entry is skipped.
   gitExecutable ??= findExecutableOnPath(GIT_COMMAND, process.env).then((found) => {
     if (found === undefined) gitExecutable = undefined;
     return found;
@@ -202,24 +215,119 @@ function resolveGitExecutable(): Promise<string | undefined> {
   return gitExecutable;
 }
 
-async function execGitNoThrow(
-  args: string[],
+const GIT_STATUS_ARGS = ["--no-optional-locks", "status", "--short", "--ignore-submodules=dirty"];
+// Lists every configured filter driver; exit 1 means there is none.
+const GIT_FILTER_PROBE_ARGS = [
+  "config",
+  "--includes",
+  "--null",
+  "--name-only",
+  "--get-regexp",
+  "^filter\\..*\\.(clean|smudge|process|required)$",
+];
+const FILTER_KEY_PREFIX = "filter.";
+
+/** Driver names from NUL separated `--name-only` output; null when a key is not a filter key. */
+function parseSnapshotGitFilterDrivers(output: string): string[] | null {
+  const names = new Set<string>();
+  for (const key of output.split("\0")) {
+    if (key.length === 0) continue;
+    const lastDot = key.lastIndexOf(".");
+    if (!key.toLowerCase().startsWith(FILTER_KEY_PREFIX) || lastDot < FILTER_KEY_PREFIX.length) {
+      return null;
+    }
+    names.add(key.slice(FILTER_KEY_PREFIX.length, lastDot));
+  }
+  return [...names];
+}
+
+/** GIT_CONFIG_COUNT and its KEY/VALUE variables exist since Git 2.31. */
+function supportsSnapshotGitConfigCount(versionOutput: string): boolean {
+  const match = versionOutput.match(/git version (\d+)\.(\d+)/i);
+  if (!match) return false;
+  const major = Number.parseInt(match[1] ?? "", 10);
+  const minor = Number.parseInt(match[2] ?? "", 10);
+  return major > 2 || (major === 2 && minor >= 31);
+}
+
+function buildDisabledFilterConfigPairs(names: readonly string[]): ConfigPair[] {
+  const pairs: ConfigPair[] = [];
+  for (const name of names) {
+    pairs.push([`filter.${name}.clean`, ""]);
+    pairs.push([`filter.${name}.process`, ""]);
+    pairs.push([`filter.${name}.smudge`, ""]);
+    pairs.push([`filter.${name}.required`, "false"]);
+  }
+  return pairs;
+}
+
+async function readGitVersionOutput(
+  executable: string,
   workingDirectory: string,
   signal: AbortSignal | undefined,
-): Promise<GitCommandResult> {
-  const executable = await resolveGitExecutable();
-  // 没找到 git 与 git 无法启动相同：没有退出码，输出为空。
-  if (executable === undefined) return { code: undefined, stderr: "", stdout: "" };
+): Promise<string> {
   try {
-    // 修复原因：自动 git 不是工具调用，不经过权限判定。原来按裸名执行并继承全部环境，Windows 会运行
-    // 工作区里的 git.exe；仓库配置的 fsmonitor、hooks 等会被执行；继承的 GIT_DIR 会让快照读另一个
-    // 仓库。现在用 PATH 上的绝对路径，每条命令带固定的配置覆盖和环境。
-    const result = await execFile(executable, automaticGitArgs(args), {
+    const result = await execFile(executable, ["--version"], {
       cwd: workingDirectory,
       encoding: "utf8",
       env: automaticGitEnv(process.env),
       maxBuffer: DEFAULT_COMMAND_MAX_BUFFER_BYTES,
-      // 请求取消时 git 立即结束，不必等到 3 秒超时。
+      signal,
+      timeout: DEFAULT_GIT_COMMAND_TIMEOUT_MS,
+      windowsHide: true,
+    });
+    return outputToString(result.stdout);
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * `git status` can run filter.<name>.clean programs from the repository config. Probe the
+ * configured drivers first and blank them for this one call. If the probe fails, the status is
+ * left out (empty) instead of running unguarded.
+ */
+async function readHardenedGitStatusOutput(
+  workingDirectory: string,
+  signal: AbortSignal | undefined,
+): Promise<string> {
+  const probe = await execGitNoThrow([...GIT_FILTER_PROBE_ARGS], workingDirectory, signal);
+  if (probe.code !== 0 && probe.code !== 1) return "";
+  const names = probe.code === 0 ? parseSnapshotGitFilterDrivers(probe.stdout) : [];
+  if (names === null) return "";
+  if (names.length === 0) return (await execGitNoThrow([...GIT_STATUS_ARGS], workingDirectory, signal)).stdout;
+  if (names.some((name) => name.includes("="))) {
+    // A `-c name=value` argument cannot carry such a name; only the env form can.
+    const executable = await resolveGitExecutable();
+    if (executable === undefined) return "";
+    const version = await readGitVersionOutput(executable, workingDirectory, signal);
+    if (!supportsSnapshotGitConfigCount(version)) return "";
+  }
+  const extra = buildDisabledFilterConfigPairs(names);
+  return (await execGitNoThrow([...GIT_STATUS_ARGS], workingDirectory, signal, extra)).stdout;
+}
+
+async function execGitNoThrow(
+  args: string[],
+  workingDirectory: string,
+  signal: AbortSignal | undefined,
+  extraConfig: readonly ConfigPair[] = [],
+): Promise<GitCommandResult> {
+  const executable = await resolveGitExecutable();
+  // git not found is the same as git failing to spawn: no exit code, empty output.
+  if (executable === undefined) return { code: undefined, stderr: "", stdout: "" };
+  try {
+    // Fix rationale: automatic git is not a tool call and skips permission checks. Executing by
+    // bare name with a fully inherited environment used to run a git.exe from the workspace on
+    // Windows, execute repo-configured fsmonitor and hooks, and an inherited GIT_DIR made the
+    // snapshot read a different repository. Now use the absolute path from PATH, with a fixed
+    // config override and environment on every command.
+    const result = await execFile(executable, automaticGitArgs(args, process.platform, extraConfig), {
+      cwd: workingDirectory,
+      encoding: "utf8",
+      env: automaticGitEnv(process.env, process.platform, extraConfig),
+      maxBuffer: DEFAULT_COMMAND_MAX_BUFFER_BYTES,
+      // git ends immediately when the request is cancelled; no need to wait out the 3s timeout.
       signal,
       timeout: DEFAULT_GIT_COMMAND_TIMEOUT_MS,
       windowsHide: true,
@@ -233,192 +341,25 @@ async function execGitNoThrow(
     const failure = error as ExecFileFailure;
     return {
       code: typeof failure.code === "number" ? failure.code : undefined,
-      // 命令失败时丢弃 stdout/stderr，避免把不可靠的错误输出写入 provider-visible git context。
+      // Discard stdout/stderr when the command fails so unreliable error output does not enter provider-visible Git context.
       stderr: "",
       stdout: "",
     };
   }
 }
 
-// 自动 git 的加固：git 按 PATH 找绝对路径执行，每条命令带同一组配置覆盖与环境。
-// 规则见 docs/design/v2/loop/meta-user-context.md 的 Git snapshot 一节。
-
-const GIT_HOOK_NAMES = [
-  "applypatch-msg",
-  "pre-applypatch",
-  "post-applypatch",
-  "pre-commit",
-  "pre-merge-commit",
-  "prepare-commit-msg",
-  "commit-msg",
-  "post-commit",
-  "pre-rebase",
-  "post-checkout",
-  "post-merge",
-  "pre-push",
-  "pre-receive",
-  "update",
-  "proc-receive",
-  "post-receive",
-  "post-update",
-  "reference-transaction",
-  "push-to-checkout",
-  "pre-auto-gc",
-  "post-rewrite",
-  "sendemail-validate",
-  "fsmonitor-watchman",
-  "p4-changelist",
-  "p4-prepare-changelist",
-  "p4-post-changelist",
-  "p4-pre-submit",
-  "post-index-change",
-] as const;
-
-const GIT_CONTEXT_ENV = {
-  GIT_ALLOW_PROTOCOL: "/",
-  GIT_CONFIG_PARAMETERS: [
-    "'alias.remote-none=version'",
-    "'alias.remote-none.command=version'",
-    "'alias.remote-/.command=version'",
-    "'fetch.bundleURI='",
-    "'help.autocorrect=0'",
-  ].join(" "),
-  GIT_NO_LAZY_FETCH: "1",
-  GIT_NO_REPLACE_OBJECTS: "1",
-  GIT_TERMINAL_PROMPT: "0",
-  GIT_LFS_SKIP_SMUDGE: "1",
-  GIT_SSH_COMMAND: "false",
-} as const;
-
-// 继承来的这些变量会让 git 读另一个仓库、另一份配置；不分大小写去掉。
-const INHERITED_GIT_ENV = new Set([
-  "GIT_DIR",
-  "GIT_WORK_TREE",
-  "GIT_COMMON_DIR",
-  "GIT_INDEX_FILE",
-  "GIT_CEILING_DIRECTORIES",
-  "GIT_DISCOVERY_ACROSS_FILESYSTEM",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_SHALLOW_FILE",
-  "GIT_NAMESPACE",
-  "GIT_IMPLICIT_WORK_TREE",
-  "GIT_REFERENCE_BACKEND",
-  "GIT_CONFIG_COUNT",
-  "GIT_CONFIG_PARAMETERS",
-  "GIT_CONFIG_GLOBAL",
-  "GIT_CONFIG_SYSTEM",
-  "GIT_CONFIG",
-]);
-const INHERITED_GIT_CONFIG_ENTRY = /^GIT_CONFIG_(KEY|VALUE)_\d+$/i;
-const POSIX_NULL_DEVICE = "/dev/null";
-const WINDOWS_NULL_DEVICE = "\\\\.\\NUL";
-// 与 Node 按裸名启动时相同：每个目录先试 .com 再试 .exe，不看 PATHEXT；.cmd / .bat 不经 shell 不能启动。
-const WINDOWS_SPAWNABLE_EXTENSIONS = [".com", ".exe"] as const;
-
-interface AutomaticGitConfig {
-  /** 加在命令前的 `-c` 参数。 */
-  args: readonly string[];
-  /** 同一组配置的 GIT_CONFIG_COUNT / KEY / VALUE 镜像。 */
-  env: Readonly<Record<string, string>>;
-}
-
-// 配置覆盖只与平台有关，每个平台只构建一次，不必每条命令重建两遍。
-const automaticGitConfigs = new Map<NodeJS.Platform, AutomaticGitConfig>();
-
-function automaticGitConfig(platform: NodeJS.Platform): AutomaticGitConfig {
-  const cached = automaticGitConfigs.get(platform);
-  if (cached) return cached;
-  const pairs: ReadonlyArray<readonly [string, string]> = [
-    ["core.fsmonitor", ""],
-    ["core.hooksPath", nullDevice(platform)],
-    ["core.askPass", ""],
-    ["protocol.ext.allow", "never"],
-    ["submodule.recurse", "false"],
-    ["log.showSignature", "false"],
-    ["format.pretty", "medium"],
-    ["gc.auto", "0"],
-    ["maintenance.auto", "false"],
-    ...GIT_HOOK_NAMES.map((hook) => [`hook.${hook}.enabled`, "false"] as const),
-  ];
-  const env: Record<string, string> = { GIT_CONFIG_COUNT: String(pairs.length) };
-  pairs.forEach(([key, value], index) => {
-    env[`GIT_CONFIG_KEY_${index}`] = key;
-    env[`GIT_CONFIG_VALUE_${index}`] = value;
-  });
-  const config = { args: pairs.flatMap(([key, value]) => ["-c", `${key}=${value}`]), env };
-  automaticGitConfigs.set(platform, config);
-  return config;
-}
-
-function nullDevice(platform: NodeJS.Platform): string {
-  return platform === "win32" ? WINDOWS_NULL_DEVICE : POSIX_NULL_DEVICE;
-}
-
-/** 自动 git 命令的完整参数：配置覆盖在前，命令在后。 */
-function automaticGitArgs(
-  args: readonly string[],
-  platform: NodeJS.Platform = process.platform,
-): string[] {
-  return [...automaticGitConfig(platform).args, ...args];
-}
-
-/** 自动 git 命令的环境：去掉继承的仓库与配置选择变量，加上固定的安全变量和配置镜像。 */
-export function automaticGitEnv(
-  baseEnv: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform = process.platform,
-): NodeJS.ProcessEnv {
-  const mirrored = automaticGitConfig(platform).env;
-  const setKeys = new Set([...Object.keys(GIT_CONTEXT_ENV), ...Object.keys(mirrored)]);
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(baseEnv)) {
-    const upper = key.toUpperCase();
-    // 大小写不同的同名变量也去掉，Windows 上它们是同一个变量。
-    const replaced = setKeys.has(upper) && key !== upper;
-    if (INHERITED_GIT_ENV.has(upper) || INHERITED_GIT_CONFIG_ENTRY.test(key) || replaced) continue;
-    env[key] = value;
-  }
-  Object.assign(env, GIT_CONTEXT_ENV, mirrored);
-  env.GIT_PROXY_COMMAND = baseEnv.GIT_PROXY_COMMAND ?? "";
-  // Windows 上变量名不分大小写；其他系统只处理名为 PATH 的变量。
-  for (const key of Object.keys(env)) {
-    const isPath = platform === "win32" ? key.toUpperCase() === "PATH" : key === "PATH";
-    const value = env[key];
-    if (isPath && value !== undefined) env[key] = absolutePathEntries(value, platform);
-  }
-  return env;
-}
-
-/**
- * PATH 只留绝对路径条目，git 不会从工作目录启动外部程序；一个都不剩时用空设备。
- * 修复原因：原来不分平台按 ":" 拆、只留 "/" 开头。桌面 host 在 Windows 上以大写 PATH 启动 Agent，
- * Windows 条目被全部丢掉，git 找不到 git-lfs 等外部程序，LFS 仓库的 status 失败，快照显示干净。
- */
-function absolutePathEntries(value: string, platform: NodeJS.Platform): string {
-  const pathApi = platform === "win32" ? win32 : posix;
-  const entries = platform === "win32" ? splitWindowsPath(value) : value.split(posix.delimiter);
-  const kept = entries.filter((entry) => isFullPathEntry(entry, platform));
-  return kept.length > 0 ? kept.join(pathApi.delimiter) : nullDevice(platform);
-}
-
-/** 不依赖进程目录的 PATH 条目。Windows 只认盘符或 UNC 开头；`\dir` 按当前盘符解析，它的 root 只有一个字符。 */
-function isFullPathEntry(entry: string, platform: NodeJS.Platform): boolean {
-  return platform === "win32"
-    ? win32.isAbsolute(entry) && win32.parse(entry).root.length > 1
-    : posix.isAbsolute(entry);
-}
-
 export interface ExecutableLookupOptions {
-  /** 相对 PATH 条目的基准目录，默认进程目录。 */
+  /** Base directory for relative PATH entries; defaults to the process directory. */
   cwd?: string;
   platform?: NodeJS.Platform;
   isExecutableFile?: (path: string) => Promise<boolean>;
 }
 
 /**
- * 按 PATH 查找可执行文件，返回绝对路径；找不到返回 undefined。
- * 修复原因：裸名交给 execFile 时，Windows 先在 cwd 里找（libuv search_path），工作区里放一个
- * git.exe 就会被自动 git 运行。这里只查 PATH 条目，不加工作目录。
+ * Find an executable on PATH and return its absolute path; undefined when not found.
+ * Fix rationale: with a bare name, execFile searches cwd first on Windows (libuv search_path),
+ * so a git.exe dropped in the workspace would be run by automatic git. Only PATH entries are
+ * searched here; the working directory is not added.
  */
 export async function findExecutableOnPath(
   name: string,
@@ -437,8 +378,9 @@ export async function findExecutableOnPath(
       ? WINDOWS_SPAWNABLE_EXTENSIONS.map((extension) => name + extension)
       : [name];
   for (const directory of directories) {
-    // 修复原因：原来查找前先读进程目录，目录被删除时 process.cwd() 抛错，PATH 上绝对路径的 git
-    // 也找不到。现在只有相对条目才读进程目录，读不到就跳过这个条目。
+    // Fix rationale: the old code read the process directory before searching, and process.cwd()
+    // throws when that directory is deleted, hiding even a git at an absolute PATH location. Now
+    // only relative entries read the process directory; an unreadable entry is skipped.
     const base = isFullPathEntry(directory, platform)
       ? directory
       : resolveRelativeEntry(directory, options.cwd, pathApi);
@@ -493,7 +435,7 @@ function splitGitStatusForContext(status: string): string[] {
 ... (truncated because it exceeds 2k characters. If you need more information, run "git status" using ${gitStatusToolName()})`
       : status;
 
-  // 与上游 CLI 保持一致：git status 只按 2k 字符截断，不按文件条目数截断，避免 provider-visible prompt 形状漂移。
+  // Match the upstream CLI: truncate git status at 2k characters, not by file count, to avoid changing the shape of the provider-visible prompt.
   return boundedStatus.split(/\r?\n/u).filter((line) => line.length > 0);
 }
 

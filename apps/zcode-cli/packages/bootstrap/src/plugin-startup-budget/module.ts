@@ -12,6 +12,7 @@ function fallback(): PluginLoadOutcome {
       },
     ],
     hooks: {},
+    lspServers: [],
     mcpServers: {},
     plugins: [],
     skillRoots: [],

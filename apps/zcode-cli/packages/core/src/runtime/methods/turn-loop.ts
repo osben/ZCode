@@ -36,6 +36,7 @@ import {
 } from "../../agent/message-history.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import { runModelBackedTurnStep } from "./turn-model-step.js";
+import { settleLspPreferences } from "./lsp.js";
 import { latestContextTokens, querySourceForTask } from "./turn-model-step-usage.js";
 import { inputRoleOf, isRealUserPrompt } from "../helpers/provider-entry-origins.js";
 import {
@@ -73,14 +74,15 @@ export async function runRegularTurnLoop(
     throwIfTurnAborted(state.turnAbortSignal);
     refreshOffPeakTurnAfterTakeover(this, state);
     const outputTokenRecoveryActive = state.turnRequestState.outputTokenContinuationCount > 0;
-    // guide 只允许由完整 tool result batch 设置这个一次性诊断；普通 queue 不在
-    // model roundtrip 起点消费，避免把未来 turn 错并入当前 product turn。
+      // Only a complete tool-result batch may set this one-time guide diagnostic; ordinary queue items are not consumed
+      // at the start of a model roundtrip, preventing a future turn from being incorrectly merged into the current product turn.
     const drainedSteerForNextRequest = state.drainedSteerForNextRequest;
     state.drainedSteerForNextRequest = undefined;
 
-    // 通知只在带新输入的请求前取出：完整工具批次之后、文本回复后续上 guide，与输入附件同一时机。
-    // 修复原因：每次迭代都取时，Stop hook 续跑、流重试、降级等重发同一份输入的请求也被插入通知；
-    // 所以其余时候通知留在队列里，本轮结束后开新一轮。
+    // Drain notifications only before a request that carries new input: after a complete tool batch, or after a guide
+    // follows a text reply, the same moment as input attachments.
+    // Fix reason: draining on every iteration also injected notifications into requests that resend the same input
+    // (Stop hook continuation, stream retry, fallback); otherwise they stay queued and start a new turn after this one.
     if (
       state.normalInputPreparationPending &&
       state.modelStepCount > 0 &&
@@ -94,13 +96,14 @@ export async function runRegularTurnLoop(
       if (drainedRuntimeCommands.drained > 0) {
         state.repeatedToolCallSignature = undefined;
         state.repeatedToolCallStreakCount = 0;
+        state.toolLoopHistory = undefined;
       }
     }
 
     const finishMcp = beginLocalTurnPreparation(state.turnTraceContext, "mcp");
-    // 只有正常新请求才应用最新 MCP 列表；断流重试、准入重试、续写等恢复请求沿用原请求的工具列表。
+    // Only a normal new request applies the latest MCP list; recovery requests (stream-break retry, admission retry, continuation) keep the original request's tool list.
     const mcpToolListRefreshed = state.normalInputPreparationPending;
-    // 自动任务（automation / 闲时）无人交互，即使会话策略是 background 也等启动结束。
+    // Automated tasks (automation / off-peak) have no one interacting, so they wait for startup to finish even if the session policy is background.
     const mcpBackground =
       this.mcpStartupPolicy === "background" &&
       !isAutomationMutationRestrictedTurn(state) &&
@@ -122,6 +125,9 @@ export async function runRegularTurnLoop(
     finishMcp();
     throwIfTurnAborted(state.turnAbortSignal);
     const finishTools = beginLocalTurnPreparation(state.turnTraceContext, "tools");
+    // The initial LSP availability check runs unawaited at construction. Settle it so the LSP tool
+    // cannot join the tool list (the head of the cached prompt prefix) after the first request.
+    await settleLspPreferences.call(this);
     const tools = getTurnTools(this, state);
     finishTools();
 
@@ -150,7 +156,7 @@ export async function runRegularTurnLoop(
 
     if (state.completedRealToolResultBatch && !outputTokenRecoveryActive) {
       state.completedRealToolResultBatch = false;
-      // memory prefetch 排在输入附件之后。
+      // Memory prefetch comes after input attachments.
       const recallEntry = consumeSettledProjectMemoryRecall(
         this,
         ACTIVE_PROJECT_MEMORY_RETRIEVAL_BRANCH,
@@ -198,8 +204,8 @@ export async function runRegularTurnLoop(
     }
     throwIfTurnAborted(state.turnAbortSignal);
 
-    // 请求前公告在 compaction 之后运行，
-    // 不受输入附件跳过规则影响；按类型对历史去重，通常为空。
+    // Pre-request announcements run after compaction and ignore the input-attachment skip rules;
+    // they deduplicate against history by type and are usually empty.
     await appendRequestAnnouncements(
       this,
       state.turnRequestState,
@@ -234,8 +240,9 @@ export async function runRegularTurnLoop(
       catalogSize: prepared.toolSearch.catalog.length,
       schemaCount: prepared.request.tools.length,
     });
-    // 能力标签取本次主循环请求的生效模式，在模型调用前打，本次请求就带上。请求准备环节本身不写状态，
-    // 所以在调用方打；compact、目标校验、Memory 的请求准备不经过这里。
+    // The capability tag takes the effective mode of this main-loop request and is recorded before the model call, so
+    // this request already carries it. Request preparation itself writes no state, so the caller records it; request
+    // preparation for compact, target verification and Memory does not pass through here.
     recordSessionFeatureFromToolSearchExposure.call(
       this,
       prepared.toolSearch,
@@ -252,8 +259,8 @@ export async function runRegularTurnLoop(
       ),
     );
 
-    // 生产包需要知道 Turn 是否已经跨过 provider 边界；这里只记录请求元数据，
-    // 不记录 prompt、消息内容或 streaming chunk，避免泄露内容并控制日志量。
+      // Production needs to know whether a Turn crossed the provider boundary. Record request metadata only;
+      // do not log prompts, message content, or streaming chunks, to avoid content exposure and control log volume.
     this.logger?.info("Model request started", {
       ...traceContextToLogContext(state.turnTraceContext),
       event: "model.request.started",
@@ -282,17 +289,19 @@ export async function runRegularTurnLoop(
 }
 
 /**
- * 新轮通知与 peer 消息开启的轮次，首个请求不收集输入附件。
- * 请求前公告不受影响，照常运行并在投影时冒泡到通知之前。只看历史判断，resume/fork/rewind 后
- * 自然一致；调用工具后最后一条变成 tool result，后续请求照常收集。
+ * Turns opened by a new-turn notification or a peer message skip input attachments on their first request.
+ * Pre-request announcements are unaffected: they still run and bubble before the notification during projection.
+ * The check reads history only, so it stays consistent after resume/fork/rewind; once a tool is called the latest
+ * entry becomes a tool result and later requests collect as usual.
  */
 function isNewTurnInput(latestMessage: RuntimeMessageEntry | undefined): boolean {
   return latestMessage !== undefined && inputRoleOf(latestMessage) === "new_turn";
 }
 
 /**
- * 输入附件收集，按固定顺序依次执行；各项保留自己的触发条件。
- * 全部写入历史，resume 后前缀不变。todo 提醒先提交再落盘，其余先持久化成功再提交。
+ * Input attachment collection runs in a fixed order; each item keeps its own trigger condition.
+ * Everything is written to history so the prefix is unchanged after resume. The todo reminder is committed before it
+ * is persisted; every other item is committed only after it is persisted.
  */
 async function collectInputAttachments(
   runtime: AgentRuntimeInternal,
@@ -309,7 +318,7 @@ async function collectInputAttachments(
     state.turnTraceContext,
     state.turnAbortSignal,
   );
-  // ToolSearch 公告（deferred tools 增量）在模型之后、agent listing 之前。
+  // The ToolSearch announcement (deferred tools delta) comes after the model and before the agent listing.
   await appendToolSearchAnnouncement(runtime, state, tools);
   await appendRuntimeAgentListing(runtime, state.turnRequestState, tools, state.turnTraceContext);
   await appendRuntimeSkillsAnnouncement(
@@ -318,7 +327,19 @@ async function collectInputAttachments(
     tools,
     state.turnTraceContext,
   );
-  // 上一代 runtime 退出时中断的后台 Agent：恢复时只记下，随下一轮落盘送达（不为它单独开轮）。
+  // Only runtimes with a language-server service pay for this step; others keep the exact previous microtask sequence.
+  if (runtime.lspService) {
+    // Post-edit LSP diagnostics: returns at once unless a file was mutated since the previous request (spec §6).
+    const lspDiagnosticsBody = await runtime.collectLspEditDiagnosticsBody(state.turnAbortSignal);
+    throwIfTurnAborted(state.turnAbortSignal);
+    if (lspDiagnosticsBody) {
+      commitTurnRequestEntries(runtime, state.turnRequestState, [
+        systemReminderAttachmentEntry("diagnostics", lspDiagnosticsBody),
+      ]);
+    }
+  }
+  // A background agent interrupted when the previous runtime exited: recovery only records it, and it is
+  // delivered with the next persisted turn (no separate turn is opened for it).
   const previousRuntimeAgentNotice = runtime.pendingPreviousRuntimeAgentNotice;
   if (previousRuntimeAgentNotice) {
     await persistAnnouncements(
@@ -329,8 +350,8 @@ async function collectInputAttachments(
     );
     runtime.pendingPreviousRuntimeAgentNotice = undefined;
   }
-  // 退出提醒由历史推导（最近的 plan 提醒之后没有退出提醒），内存标记只是额外触发。
-  // 修复原因：只看内存标记时，冷恢复后标记丢失，计划模式的退出提醒不会发出。
+  // The exit reminder is derived from history (no exit reminder after the latest plan reminder); the in-memory flag is
+  // only an extra trigger. Fix reason: with only the flag, a cold resume lost it and the plan-mode exit reminder never fired.
   if (
     !runtime.getPlanEnabled() &&
     (runtime.needsPlanModeExitReminder || isPlanModeExitPending(state.turnRequestState.entries))
@@ -353,7 +374,8 @@ async function collectInputAttachments(
     },
   );
   if (runtimeModeReminderBody) {
-    // 只写内存会在冷恢复时丢失提醒与计数边界；复用动态公告的持久化和 hydration。
+    // Writing only to memory loses the reminder and its counting boundary on cold resume; reuse the persistence and
+    // hydration of dynamic announcements.
     await persistAnnouncements(
       runtime,
       state.turnRequestState,
@@ -384,8 +406,8 @@ async function collectInputAttachments(
       ? buildSilentTurnReminderBody(state.turnRequestState.entries, runtime.now().getTime())
       : null;
   if (silentReminderBody) {
-    // 历史是判定的唯一来源；先持久化再提交，避免失败后留下已提醒的虚假标记。
-    // 条目与持久化行是同一个时间，冷恢复后下一次计时从同一点开始。
+    // History is the only source of the decision; persist before committing so a failure leaves no false "already reminded" mark.
+    // The entry and the persisted row share the same time, so after cold recovery the next timer starts from the same point.
     await persistAnnouncements(
       runtime,
       state.turnRequestState,
@@ -399,8 +421,9 @@ async function collectInputAttachments(
   // output_style 每次收集都产出，不去重。修复原因：只在首步发且不落 session 时，
   // 工具批次后的请求缺少它，resume 后的前缀也会变化。
   const outputStyleReminderBody = buildRuntimeOutputStyleReminderBody(state.turnOutputStyle);
-  // Dream 可能在同一 turn 的首个模型请求期间完成；每次收集都检查，把一次性更新放进紧随其后的请求。
-  // 修复原因：作为只属于单次请求的 entry 时，后续请求缺少它，同一会话内的请求前缀因此变化。
+  // Dream may finish during the first model request of the same turn; check on every collection so the one-time update
+  // goes into the next request. Fix reason: as an entry owned by a single request, later requests lacked it and the
+  // request prefix within the same session changed.
   const pendingMemoryUpdate = runtime.pendingMemoryUpdate;
   const memoryUpdate = consumePendingProjectMemoryUpdate(runtime);
   try {
@@ -416,8 +439,8 @@ async function collectInputAttachments(
       state.turnTraceContext,
     );
   } catch (error) {
-    // 修复原因：更新先取出再写库，写库失败时这条一次性更新会永久丢失。
-    // 放回去由下一次收集再发；期间 Dream 产生了更新的版本时保留新的。
+    // Fix reason: the update is taken before the database write, so a failed write lost this one-time update forever.
+    // Put it back for the next collection to resend; if Dream produced a newer version meanwhile, keep the newer one.
     runtime.pendingMemoryUpdate ??= pendingMemoryUpdate;
     throw error;
   }
@@ -484,7 +507,8 @@ async function appendToolSearchAnnouncement(
     entries: state.turnRequestState.entries,
     mcp: runtime.mcpServerStatusFacts,
   });
-  // 公告正文和增量事实必须先一起落盘；否则 fork/resume 会把已公告工具重新当成首次出现。
+  // The announcement body and its delta facts must be persisted together first; otherwise fork/resume treats already
+  // announced tools as appearing for the first time.
   await persistAnnouncements(
     runtime,
     state.turnRequestState,

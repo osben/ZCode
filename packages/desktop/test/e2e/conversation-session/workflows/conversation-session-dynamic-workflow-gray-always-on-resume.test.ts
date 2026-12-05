@@ -37,6 +37,7 @@ import { isOutsideClosedHistory, openClosedHistoryFolds } from "#e2e/helpers/v4-
 const COUNT_FILE = join(DEFAULT_WORKSPACE, ".e2e-dwu-a-count");
 const RELEASE_FILE = join(DEFAULT_WORKSPACE, ".e2e-dwu-b-release");
 const HELD_RETRY_FIXTURE = "dwu-a-agent-held-retry";
+const GROUP_ASK_FIXTURE = "dwu-c-agent-group";
 const SUBAGENT_LINE = "You are a subagent inside a dynamic workflow run";
 const DIGEST = '[data-workflow-run-digest="true"]';
 const NOTIFICATION_ROW = '[data-testid^="chat-workflow-notification-row-"]';
@@ -540,15 +541,21 @@ describe("动态工作流 · 恢复停下的 run", () => {
         (await getLatestUpstreamToolResultByToolCallId("toolu_dwu_c_fill"))?.isError === false,
       { timeout: 60_000, timeoutMsg: "恢复后的 FillWorkflowHole 未执行成功" },
     );
-    // Windows 上 Workflow 可能在 FillWorkflowHole 返回前结束，结果被 active-loop 吸收，
-    // 不产生独立通知行。此用例验证独立通知，必须先让主轮结束，再释放真实汇总子任务。
+    // The one ask inside the fill body is held by a gate, so the fill turn ends first and only then does the run finish:
+    // the completion notification wakes its own turn and draws its own notification row. Without the gate the run
+    // would finish inside the fill turn and the notification would be steered into that turn (transcript-and-notifications.md
+    // "Delivery adds nothing new"), leaving no notification row (W9h: flaky on the Linux box).
+    // On Windows the Workflow may also finish before FillWorkflowHole returns and its result be absorbed by the active loop,
+    // so no separate notification row is produced. This case verifies the separate notification: the main turn must end first,
+    // and only then is the real summary subtask released.
+    await waitForV4AssistantMessageContaining("E2E_DWU_C_FILLED", 60_000);
+    await waitForV4Pane((pane) => !pane.canStop, "The fill turn did not end", 60_000);
+    await releaseControlledReplay(GROUP_ASK_FIXTURE);
     await waitForUpstreamRequest(
       subagentAsk("E2E_DWU_C_COMPLETION_GATE"),
-      "汇总子任务未进入受控等待",
+      "The summary subtask did not enter the controlled wait",
       60000,
     );
-    await waitForV4AssistantMessageContaining("E2E_DWU_C_FILLED", 60000);
-    await waitForV4Pane((pane) => !pane.canStop, "补全主轮没有结束", 60000);
     expect(await countUpstreamRequests(terminalNotice(runId, "completed"))).toBe(0);
     await releaseControlledReplay("dwu-c-agent-completion-gate");
     await waitForDigest(runId, (card) => card.status === "completed", "补全后 run 没有跑完");

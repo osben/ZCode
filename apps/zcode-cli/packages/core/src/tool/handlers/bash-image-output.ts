@@ -48,8 +48,8 @@ export async function prepareBashImageOutput(
     };
   } catch (error) {
     if (context.abortSignal.aborted) throw error;
-    // 任何 resize 失败都回退文本。原来解码失败后只凭 magic bytes 放行：截断或损坏的图片
-    // 头部完好，会作为 image block 发出，provider 拒绝后坏图随会话历史重放，后续请求全部失败。
+    // Any resize failure falls back to text. Previously, after a decode failure only magic bytes let it through: a truncated or corrupted image
+    // with an intact header was sent as an image block, the provider rejected it, and the bad image was replayed with session history so every later request failed.
     return undefined;
   }
 }
@@ -62,12 +62,12 @@ async function readBashImageSource(stdout: BashImageSource): Promise<string> {
     if (size > MAX_IMAGE_FILE_BYTES) return stdout.inline;
     return await readFile(stdout.artifactPath, "utf8");
   } catch {
-    // 图片识别是 provider-visible 增强；artifact 临时文件缺失时回退 inline 输出，保留 Bash 原始结果。
+    // Image recognition is a provider-visible enhancement; if the temporary artifact file is missing, fall back to inline output and preserve the original Bash result.
     return stdout.inline;
   }
 }
 
-// 调用前 magic bytes 已确认是 WebP，数据至少 12 字节，可以安全读取长度字段。
+// Magic bytes already confirmed WebP before this call, and the data is at least 12 bytes, so the length field can be read safely.
 function isTruncatedRiff(data: Uint8Array): boolean {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   return data.byteLength < view.getUint32(RIFF_SIZE_OFFSET, true) + RIFF_HEADER_BYTES;

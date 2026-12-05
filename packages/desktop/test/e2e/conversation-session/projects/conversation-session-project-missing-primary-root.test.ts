@@ -9,9 +9,13 @@ const PROJECT = '[data-project-name="E2E_MISSING_PRIMARY"]';
 const SINGLE_PROJECT = '[data-project-name="E2E_SINGLE_PRIMARY"]';
 const HISTORY_ID = "sess_e2e_missing_primary_history";
 const HISTORY_BODY = "E2E_MISSING_PRIMARY_HISTORY_BODY";
-const REASON = "该项目主文件夹已被删除或移动";
+const REASON = "This project's main folder has been deleted or moved";
+const REASON_ZH = "该项目主文件夹已被删除或移动";
 type TestWindow = Window & {
-  __testActions?: { setLocale(locale: "zh-CN" | "en-US"): void; setTheme(theme: string): void };
+  __testActions?: {
+    setLocale(locale: "en-US" | "uk-UA" | "zh-CN"): void;
+    setTheme(theme: string): void;
+  };
   __zcodeTabStoreE2E?: { getState(): { activeWorkspacePath: string | null } };
   __zcodeSessionStoreE2E?: {
     getState(): {
@@ -24,17 +28,18 @@ type TestWindow = Window & {
   };
 };
 
-describe("项目主目录失效", () => {
-  it("VP-ROOT-01：移走主目录仍可展开历史但禁用新建与查看文件，恢复后重新可用", async function () {
+describe("project primary folder unavailable", () => {
+  it("VP-ROOT-01: history stays expandable after the primary folder is moved; new session and file view are disabled; re-enabled after restore", async function () {
     if (process.platform === "win32") {
-      // 暂时跳过原因：Agent 进程以主目录为 cwd 常驻，Windows 不允许重命名任一进程的 cwd
-      // 目录（rename 报 EBUSY），本例“运行中移走主目录”的前置条件在 Windows 上无法构造。
-      // 是否调整 Agent cwd 策略待产品决策，见 docs/conversation-session-case-catalog.md VP-ROOT-01。
+      // Temporarily skipped: the Agent process stays resident with the primary folder as its cwd, and Windows does not
+      // allow renaming any process's cwd directory (rename fails with EBUSY), so the "move the primary folder while running"
+      // precondition cannot be built on Windows.
+      // Whether to change the Agent cwd policy is pending a product decision; see docs/conversation-session-case-catalog.md VP-ROOT-01.
       this.skip();
     }
     this.timeout(150_000);
     await waitForWorkspaceApp(DEFAULT_WORKSPACE, 45_000);
-    await browser.execute(() => (window as TestWindow).__testActions!.setLocale("zh-CN"));
+    await browser.execute(() => (window as TestWindow).__testActions!.setLocale("en-US"));
     const root = join(DEFAULT_WORKSPACE, ".zcode-e2e", "missing-primary");
     const primary = join(root, "primary");
     const extra = join(root, "extra");
@@ -62,11 +67,11 @@ describe("项目主目录失效", () => {
     let single = $(SINGLE_PROJECT);
     await single.waitForDisplayed();
     expect(await single.$('[data-testid="virtual-project-files"]').isEnabled()).toBe(true);
-    // 先回到本例要验证的主项目再冷启动准备历史；不让第二个对照项目的空草稿决定恢复目标。
+    // Return to the primary project under test before the cold-start history seeding; the empty draft of the second control project must not decide the restore target.
     await project.$('[data-testid="virtual-project-create-task"]').click();
     await waitForWorkspaceApp(primary, 30_000);
-    // PCD01 创建后会自动选择项目并准备目录；零 root 对照必须是从未进入的持久项目。
-    // 同时在 Host 退出后写历史，两库准备完成再冷启，不能写运行中的索引假装快照已刷新。
+    // After PCD01 creation the project is auto-selected and its folder prepared; the zero-root control must be a persistent project that was never entered.
+    // Write history after the Host exits and cold-start once both databases are ready; do not write the running index and pretend the snapshot has refreshed.
     await restartIntoWorkspacePreservingProfile(primary, {
       afterElectronProcessExit: async () => {
         seedHistory(primary);
@@ -82,7 +87,7 @@ describe("项目主目录失效", () => {
         }
       },
     });
-    // WebDriver 元素绑定旧 session；完整重启后必须从新 renderer 重新取得引用。
+    // WebDriver element references are bound to the old session; after the full restart they must be re-acquired from the new renderer.
     project = $(PROJECT);
     single = $(SINGLE_PROJECT);
     toggle = project.$('[data-testid="virtual-project-toggle"]');
@@ -95,7 +100,7 @@ describe("项目主目录失效", () => {
     if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
     const activeBefore = await readActive();
     try {
-      // 真实文件系统变更后触发窗口 focus；不注入 availability 或替换项目服务结果。
+      // Trigger window focus after a real filesystem change; do not inject availability or replace project service results.
       await rename(primary, moved);
       await rename(singlePrimary, singleMoved);
       await browser.execute(() => window.dispatchEvent(new Event("focus")));
@@ -103,7 +108,7 @@ describe("项目主目录失效", () => {
         async () => (await project.getAttribute("data-primary-root-status")) === "missing",
         {
           timeout: 15_000,
-          timeoutMsg: "主目录移走后未更新目录状态",
+          timeoutMsg: "folder status did not update after the primary folder was moved",
         },
       );
       await project.moveTo();
@@ -163,7 +168,7 @@ describe("项目主目录失效", () => {
           expect(await readActive()).toBe(activeBefore);
         }
       }
-      // 目录失效阻止新建和文件入口；标题仍通过原折叠状态打开真实历史。
+      // Directory invalidity blocks the new-task and file entries; the title still opens the real history through the original collapsed state.
       await browser.execute((selector) => {
         document
           .querySelector<HTMLButtonElement>(
@@ -194,15 +199,14 @@ describe("项目主目录失效", () => {
       await browser.saveScreenshot(
         join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "missing-primary-history.png"),
       );
-      // 旧 E2E 只验证项目行禁用；顶部按钮和原生菜单仍会请求创建，必须独立断言可见失败反馈。
+      // The old E2E only verified that the project row was disabled; the top button and native menu still request creation, so visible failure feedback must be asserted independently.
       const beforeNewTask = await readTaskState(primary);
       for (const locale of ["zh-CN", "en-US"] as const) {
         await browser.execute(
           (value) => (window as TestWindow).__testActions!.setLocale(value),
           locale,
         );
-        const reason =
-          locale === "zh-CN" ? REASON : "This project's main folder has been deleted or moved";
+        const reason = locale === "zh-CN" ? REASON_ZH : REASON;
         for (const theme of ["zai-dark", "zai-light"]) {
           await browser.execute(
             (value) => (window as TestWindow).__testActions!.setTheme(value),
@@ -231,7 +235,8 @@ describe("项目主目录失效", () => {
         }
       }
       await waitForNewTaskToastToClose();
-      await browser.execute(() => (window as TestWindow).__testActions!.setLocale("zh-CN"));
+      // Restore the baseline locale this case's English assertions depend on (REASON, toggle labels).
+      await browser.execute(() => (window as TestWindow).__testActions!.setLocale("en-US"));
       await project.$('[data-testid="virtual-project-row"]').click({ button: "right" });
       const contextCreate = $('[data-testid="virtual-project-context-create-task"]');
       await contextCreate.waitForDisplayed();
@@ -269,7 +274,7 @@ describe("项目主目录失效", () => {
         async () => $(PROJECT).$('[data-testid="virtual-project-create-task"]').isEnabled(),
         {
           timeout: 15_000,
-          timeoutMsg: "主目录恢复后项目仍被禁用",
+          timeoutMsg: "project still disabled after the primary folder was restored",
         },
       );
       await $(PROJECT).moveTo();
@@ -296,10 +301,10 @@ describe("项目主目录失效", () => {
         async () => (await $(PROJECT).getAttribute("data-primary-root-status")) === "missing",
       );
       expect(await toggle.isEnabled()).toBe(true);
-      // 共享侧栏的窄布局检查，不把设备尺寸模拟计为实际手机 shared-host 链路覆盖。
+      // Narrow-layout check for the shared sidebar; device-size emulation does not count as real phone shared-host link coverage.
       await emulateViewport(390);
       await browser.waitUntil(() => browser.execute(() => innerWidth === 390));
-      // 窄布局会自动收起侧栏；通过原切换入口展开后，再验证标题和提示布局。
+      // The narrow layout collapses the sidebar automatically; after expanding it through the original toggle, verify the title and hint layout.
       await browser.waitUntil(() =>
         browser.execute(() =>
           document
@@ -308,7 +313,7 @@ describe("项目主目录失效", () => {
         ),
       );
       await browser.execute(() =>
-        document.querySelector<HTMLButtonElement>('button[aria-label="切换侧边栏"]')!.click(),
+        document.querySelector<HTMLButtonElement>('button[aria-label="Toggle sidebar"]')!.click(),
       );
       await browser.waitUntil(() =>
         browser.execute(() => {
@@ -333,7 +338,7 @@ describe("项目主目录失效", () => {
           await browser.waitUntil(() =>
             browser.execute(() => !document.querySelector('[data-slot="tooltip-content"]')),
           );
-          // CDP 尺寸模拟后 WebDriver 的指针坐标仍受原生窗口缩放影响；直接发送 CSS 视口坐标。
+          // After CDP size emulation, WebDriver pointer coordinates are still affected by native window scaling; send CSS viewport coordinates directly.
           const point = await browser.execute(
             ({ selector, testId }) => {
               const rect = document
@@ -377,7 +382,7 @@ describe("项目主目录失效", () => {
         }
       }
     } finally {
-      // 不删除已成为活动 cwd 的主目录；runner 回收整个隔离 HOME。
+      // Do not delete the primary folder, which has become the active cwd; the runner reclaims the whole isolated HOME.
       await emulateViewport();
       await browser.execute(() => (window as TestWindow).__testActions!.setTheme("system"));
     }
@@ -414,7 +419,7 @@ async function invokeNewTaskShortcut() {
       ?.items.flatMap((menu) => menu.submenu?.items ?? [])
       .find((entry) => entry.accelerator === "CmdOrCtrl+N");
     if (!item) throw new Error("Missing CmdOrCtrl+N binding");
-    // WebDriver DOM 按键不经过系统菜单；验证真实 accelerator 绑定并执行相同命令。
+    // WebDriver DOM key presses bypass the system menu; verify the real accelerator binding and run the same command.
     item.click(undefined as never, window, undefined as never);
   }, url);
 }
@@ -444,7 +449,7 @@ async function chooseRoot(path: string) {
 }
 
 async function expectNoReason() {
-  // 负向 hover 断言需停留超过 Tooltip 延迟，防止在提示尚未打开时误判通过。
+  // The negative hover assertion must dwell past the Tooltip delay, so it is not falsely passed before the hint opens.
   await browser.pause(1_000);
   const hints = await browser.execute(() =>
     [...document.querySelectorAll('[data-slot="tooltip-content"]:not([data-state="closed"])')].map(
@@ -455,8 +460,8 @@ async function expectNoReason() {
 }
 
 async function waitForReason() {
-  // 同文案提示切换时旧节点会保留到退出动画结束；只验收已展开、动画完成的可见提示。
-  // Radix 的 role=tooltip 是裁剪的读屏副本，用户可见文字在 tooltip-content。
+  // When a hint with the same text switches, the old node stays until the exit animation ends; only accept a visible hint that is expanded with its animation finished.
+  // Radix's role=tooltip is a clipped screen-reader copy; the user-visible text lives in tooltip-content.
   await browser
     .waitUntil(() =>
       browser.execute((reason) => {
@@ -493,7 +498,7 @@ async function waitForReason() {
 }
 
 async function leaveTooltip() {
-  // 关闭上一提示并移出，再独立验证下个入口的 hover，避免同文案旧提示造成假阳性。
+  // Close the previous hint and move away, then verify the next entry's hover independently, so a stale hint with the same text cannot cause a false positive.
   if (await $('[data-slot="tooltip-content"]').isExisting()) await browser.keys("Escape");
   await $(
     '[data-project-name="E2E_EMPTY_PRIMARY"] [data-testid="virtual-project-toggle"]',
@@ -502,7 +507,7 @@ async function leaveTooltip() {
 }
 
 function seedHistory(workspacePath: string) {
-  // 只写 runner 的隔离 HOME；复用真实 Host/CLI 两库数据合同，不 mock 消息或目录状态。
+  // Write only to the runner's isolated HOME; reuse the real Host/CLI two-database data contract without mocking messages or directory state.
   const home = process.env.ZCODE_E2E_HOME_DIR;
   if (!home || !DEFAULT_WORKSPACE.startsWith(home)) throw new Error("isolated HOME required");
   const app = new DatabaseSync(join(home, ".zcode/v2/tasks-index.sqlite"));

@@ -1,19 +1,19 @@
 import { z } from "zod";
 import { parsePluginStoreOrder, type PluginStoreOrder } from "./pluginStoreOrder.js";
 
-/** 气泡文案：语言标签 → 纯文本；只含校验通过的条目，客户端没有默认文案。 */
+/** Bubble copy: language tag → plain text; contains only entries that passed validation, and the client has no default copy. */
 export type DraftModelMigrationNotice = Readonly<Record<string, string>>;
 
-/** 运营下发的草稿模型迁移规则；语义见 docs/chat/draft-model-migration.md。 */
+/** Draft model migration rule delivered by operations; see docs/chat/draft-model-migration.md for semantics. */
 export interface DraftModelMigrationRule {
   revision: number;
   targetModelId: string;
   sourceModelIds?: string[];
-  /** 缺省或没有合法条目时不弹气泡，迁移照常。 */
+  /** When absent or without a valid entry, no bubble is shown and the migration proceeds as usual. */
   notice?: DraftModelMigrationNotice;
 }
 
-/** 只允许显式接入的公开字段进入服务快照，不透传账户或 Provider 配置。 */
+/** Only explicitly supported public fields may enter the service snapshot; account or Provider configuration is not forwarded. */
 export interface ClientConfigSnapshot {
   pluginStoreOrder: PluginStoreOrder | null;
   zsrcUrl: string | null;

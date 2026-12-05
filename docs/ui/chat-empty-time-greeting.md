@@ -1,39 +1,28 @@
-# Chat Empty Time Greeting
+# Chat Empty-State Time-based Greeting
 
-新建对话草稿态的空态标题不再展示 workspace 或项目名，而是按用户本地时间显示一条欢迎词。该文案用于降低“系统已经创建任务”的误解，也避免把入口语义绑定到具体项目。
+In the draft state for a new conversation, the empty-state heading no longer shows the workspace or project name. Instead, it displays a greeting based on the user's local time. This copy reduces the chance that users think a task has already been created and avoids tying the entry point to a particular project.
 
-## 行为
+## Behavior
 
-- 使用用户设备上的浏览器/renderer 当前本地小时数选择文案，不使用服务端、workspace 或远程主机时区。
-- 时段划分：
-  - `05:00-08:59`：早上
-  - `09:00-11:59`：上午
-  - `12:00-13:59`：中午
-  - `14:00-17:59`：下午
-  - `18:00-22:59`：晚上
-  - `23:00-04:59`：夜深
-- 文案必须走 `packages/ui` 的 i18n locale，不在组件内硬编码用户可见字符串。
-- 标题文案不插入 workspace/project 名称，避免和当前工作区、远程 workspace identity 或手机远控上下文混淆。
-- 中午文案使用“休息一下”语义，避免继续强调推进任务。
-- 下午文案使用“接下来交给助手处理”的轻松语义，不使用“摸鱼”等可能弱化工作场景专业度的网络表达。
-- 夜深文案简洁提醒用户照顾自己，不预设用户已经困倦。
+- Select the copy using the current local hour in the user's device browser/Renderer; do not use the server, workspace, or remote host timezone.
+- Time ranges:
+  - `05:00-08:59`: Early morning
+  - `09:00-11:59`: Morning
+  - `12:00-13:59`: Noon
+  - `14:00-17:59`: Afternoon
+  - `18:00-22:59`: Evening
+  - `23:00-04:59`: Late night
+- Copy must come from the i18n locale in `packages/ui`; do not hard-code user-visible strings in the component.
+- Do not insert workspace/project names in the heading, which could cause confusion with the current workspace, remote `workspaceIdentity`, or mobile remote-control context.
+- The noon greeting should suggest taking a break instead of emphasizing continuing work.
+- The afternoon greeting should have a relaxed tone suggesting that the assistant can take it from here; avoid internet slang such as “slacking off” that could undermine professionalism in a work context.
+- The late-night greeting should briefly remind users to take care of themselves without assuming they are already tired.
 
-## 简体中文文案
+## English Copy
 
-| 时段 | 文案                           |
-| ---- | ------------------------------ |
-| 早上 | 早上好呀，新的一天开始啦       |
-| 上午 | 上午好呀，有什么想让我帮忙的吗 |
-| 中午 | 中午好呀，要不要先休息一下     |
-| 下午 | 下午好呀，接下来交给我吧       |
-| 晚上 | 晚上好呀，今天辛苦啦           |
-| 夜深 | 夜深啦，别忘了照顾好自己哦     |
+Preserve the intent for each time of day and use natural local phrasing rather than translating Chinese particles word for word.
 
-## 英文文案
-
-英文保留相同时段意图，使用自然的本地表达，不逐字翻译中文语气词。
-
-| 时段          | 文案                                         |
+| Time period   | Copy                                         |
 | ------------- | -------------------------------------------- |
 | Early morning | Morning, ready when you are                  |
 | Morning       | Morning, how can I help?                     |
@@ -42,30 +31,43 @@
 | Evening       | Evening, nice work today                     |
 | Late night    | It's late—remember to take care of yourself. |
 
-## 视觉
+## Simplified Chinese Copy Requirements (English Glosses)
 
-- 标题使用 UI 默认无衬线字体，不使用 `font-serif`。
-- 桌面端保留原有较大标题层级，手机远控草稿态保留紧凑标题层级。
-- 文案需要兼容中英文长度差异，不依赖项目名拼接或固定宽度。
-- 空态 Logo 在浅色主题继续使用内联线框图形；深色主题使用 `packages/ui/src/assets/Z.svg`，并通过主题类互斥渲染，避免两套图形同时占位或被读屏器识别。浅色线框图形保留底部渐隐遮罩和 `opacity-70`；深色资源自带渐变与透明度，不得再次叠加公共遮罩或透明度。
+The Simplified Chinese strings are defined in `packages/ui/src/i18n/locales/zh-CN.ts`. These English glosses preserve their meanings; they are references, not literal UI copy.
 
-## 容器变宽与变窄
+| Time period   | Intended meaning of the Simplified Chinese copy             |
+| ------------- | ----------------------------------------------------------- |
+| Early morning | Good morning, a new day is beginning.                       |
+| Morning       | Good morning, is there anything you'd like me to help with? |
+| Noon          | Hi, it's noon—would you like to take a break first?         |
+| Afternoon     | Good afternoon, I'll take it from here.                     |
+| Evening       | Good evening, you've worked hard today.                     |
+| Late night    | It's late—remember to take good care of yourself.           |
 
-桌面标题沿用 20–30px 的现有适配范围，依据标题自身可用宽度与原始文案宽度测量；手机远控沿用 20px。达到最小字号后允许长文案自然换行，不裁切、不省略。切换语言、职业模式和时段时重新测量。
+## Visuals
 
-标题字号只属于 DOM 布局投影。容器改变宽度时，必须在绘制前完成适配，不能先以旧字号换行、撑高标题和下方输入框，再在后续帧缩回。不得用延时或额外尺寸动画掩盖该中间状态。
+- Use the UI's default sans-serif font for the heading; do not use `font-serif`.
+- Keep the existing larger heading hierarchy on desktop and the compact hierarchy in the mobile remote-control draft state.
+- The copy must accommodate length differences between Chinese and English; do not rely on project-name concatenation or a fixed width.
+- For the empty-state logo, continue using the inline outline graphic in light theme and `packages/ui/src/assets/Z.svg` in dark theme. Render them mutually exclusively through theme classes so they do not both occupy space or appear to screen readers. Keep the bottom fade mask and `opacity-70` on the light outline. The dark asset includes its own gradient and opacity; do not apply another shared mask or opacity.
+
+## Container widening and narrowing
+
+The desktop heading keeps the existing 20-30px fitting range, measured from the heading's own available width and the original copy width; mobile remote keeps 20px. At the minimum size long copy wraps naturally, with no clipping or ellipsis. Re-measure when language, profession mode or time period changes.
+
+The heading font size belongs only to the DOM layout projection. When the container width changes, fitting must finish before paint. The heading must not first wrap at the old size, grow taller and push the input down, and shrink back in a later frame. No delay or extra size animation may hide that intermediate state.
 
 ```text
-侧栏开关 / 拖动 → 容器宽度变化 → 同次布局通知测量并更新字号 → 绘制
-语言 / 时段 / 职业模式 → React 提交文案 → layout effect 测量 → 绘制
+sidebar toggle / drag -> container width changes -> same layout notification measures and updates font size -> paint
+language / period / profession mode -> React commits copy -> layout effect measures -> paint
 ```
 
-## 回归验收
+## Regression acceptance
 
-| ID    | 场景                                                          | 断言                                                                                                   |
-| ----- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| DGJ01 | 真实桌面空草稿，右侧面板展开、收起及拖动；中英文、深浅主题    | 全过程标题按当前宽度适配；本来能以适配字号单行显示的标题不得短暂变成两行；输入框不得出现额外下移后回弹 |
-| DGJ02 | 真实标题组件，容器直接收窄、连续变宽/变窄、快速反向、切换语言 | 绘制前布局采样无旧字号导致的多余行高；恢复宽度后字号恢复；无 ResizeObserver 循环错误                   |
-| DGJ03 | 手机 Web 紧凑标题，390px 及更窄宽度，中英文、深浅主题         | 保持 20px；长文案可自然换行，全部文字可见，无横向溢出                                                  |
+| ID    | Scenario                                                                                                                | Assertion                                                                                                                                                                                   |
+| ----- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DGJ01 | Real desktop empty draft, right panel expand, collapse and drag; zh/en, light/dark                                      | The heading fits the current width throughout; a heading that could fit on one line at the fitted size never briefly becomes two lines; the input shows no extra downward shift and rebound |
+| DGJ02 | Real heading component, container narrowed directly, continuously widened/narrowed, quickly reversed, language switched | Pre-paint layout sampling shows no extra line height from an old font size; the size is restored when width is restored; no ResizeObserver loop error                                       |
+| DGJ03 | Mobile Web compact heading, 390px and narrower, zh/en, light/dark                                                       | Stays 20px; long copy wraps naturally, all text visible, no horizontal overflow                                                                                                             |
 
-DGJ01 使用 `ui-shell/composer/draft-greeting-layout.test.ts`；DGJ02/03 使用 `packages/ui/test/browser/manual-review/pending/draft-greeting-layout.test.mjs`。运行证据与平台边界记在 [Side Pane 覆盖矩阵](../testing/side-pane-tabs-e2e-coverage-matrix.md)。
+DGJ01 uses `ui-shell/composer/draft-greeting-layout.test.ts`; DGJ02/03 use `packages/ui/test/browser/manual-review/pending/draft-greeting-layout.test.mjs`. Run evidence and platform limits are recorded in the [Side Pane coverage matrix](../testing/side-pane-tabs-e2e-coverage-matrix.md).

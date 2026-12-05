@@ -28,7 +28,7 @@ export function selectAppShutdownPolicy(
   requestedKind: AppShutdownKind,
   platform: NodeJS.Platform,
 ): AppShutdownPolicySelection {
-  // 普通退出与更新共用严格上界；更新意图只增不减，不另开一次退出计时。
+  // Ordinary quit and update share the same strict upper bound; update intent can only increase and does not start a second quit timer.
   const kind =
     activeKind === "update-install" || requestedKind === "update-install"
       ? "update-install"

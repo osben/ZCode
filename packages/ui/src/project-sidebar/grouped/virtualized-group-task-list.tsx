@@ -1,3 +1,4 @@
+import type { ChildSessionSelectOptions } from "@/components/TaskChildSessionRows.js";
 import { buildTaskWorkspaceKey } from "@/lib/taskQueryCache.js";
 import type { ProjectTask as ZCodeTaskMeta } from "@/project-sidebar/contract.js";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -50,7 +51,6 @@ export function VirtualizedGroupedTaskList({
   activeTaskId,
   mobileActiveTaskKey,
   getTaskRemoteSessionId,
-  getTaskWorkspaceLabel,
   onSelectTask,
   onCloseTask,
   onOpenFileTree,
@@ -70,8 +70,12 @@ export function VirtualizedGroupedTaskList({
   activeTaskId: string | null;
   mobileActiveTaskKey?: string | null;
   getTaskRemoteSessionId: (task: ZCodeTaskMeta) => string | undefined;
-  getTaskWorkspaceLabel: (task: ZCodeTaskMeta) => string;
-  onSelectTask: (workspacePath: string, taskId: string, workspaceIdentity?: string) => void;
+  onSelectTask: (
+    workspacePath: string,
+    taskId: string,
+    workspaceIdentity?: string,
+    options?: ChildSessionSelectOptions,
+  ) => void;
   onCloseTask: (task: ZCodeTaskMeta) => void;
   onOpenFileTree?: (task: ZCodeTaskMeta) => void;
   onMoveTaskToGroup: (task: ZCodeTaskMeta, groupId: string | null) => void;
@@ -160,7 +164,6 @@ export function VirtualizedGroupedTaskList({
         groupId={groupId}
         groups={groups}
         remoteSessionId={getTaskRemoteSessionId(task)}
-        workspaceLabel={getTaskWorkspaceLabel(task)}
         isActive={
           activeTaskId === task.taskId &&
           buildTaskWorkspaceKey(activeWorkspacePath, activeWorkspaceIdentity) ===
@@ -188,7 +191,6 @@ export function VirtualizedGroupedTaskList({
       activeWorkspaceIdentity,
       activeWorkspacePath,
       getTaskRemoteSessionId,
-      getTaskWorkspaceLabel,
       groupId,
       groups,
       mobileActiveTaskKey,

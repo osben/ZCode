@@ -58,8 +58,8 @@ export function createServiceDescriptor(options: {
     return {
       kind: "launchd",
       name,
-      // 正常 stop 会让 Supervisor 以 0 退出；只按异常退出重启，避免 launchd 的无条件
-      // KeepAlive 把用户主动停止的 daemon 立即拉起。Supervisor 自身仍负责 Core 崩溃退避。
+      // A normal stop exits Supervisor with code 0; restart only after abnormal exits so launchd's unconditional
+      // KeepAlive does not immediately relaunch a daemon the user stopped. Supervisor still handles backoff for Core crashes.
       content: `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>Label</key><string>${name}</string><key>ProgramArguments</key><array>${[options.command, ...args].map((value) => `<string>${escapeXml(value)}</string>`).join("")}</array><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict></dict></plist>`,
     };
   }
@@ -195,8 +195,9 @@ export async function isServiceManagerAvailable(
 }
 
 /**
- * systemd 注册失败的阶段：load 为 daemon-reload / enable，本次没有启动任何 unit；
- * start 为 unit 已启用后的 start。launchd 与 Task Scheduler 的注册错误不带阶段。
+ * Stage of a failed systemd registration: "load" covers daemon-reload / enable, where no unit has
+ * been started yet; "start" covers start after the unit is already enabled. launchd and
+ * Task Scheduler registration errors carry no stage.
  */
 type ServiceRegistrationStage = "load" | "start";
 
@@ -212,7 +213,7 @@ export async function registerService(
   let stage: ServiceRegistrationStage | undefined;
   try {
     if (descriptor.kind === "launchd") {
-      // Label 稳定但 plist 内容可能变化；先卸载旧 job，避免 load 失败后 start 唤醒旧参数。
+      // The label is stable but plist contents may change; unload the old job first so a failed load cannot make start wake it with stale arguments.
       try {
         await executor.run("launchctl", ["unload", "-w", descriptorPath]);
       } catch (error: unknown) {
@@ -221,13 +222,16 @@ export async function registerService(
       await executor.run("launchctl", ["load", "-w", descriptorPath]);
       await executor.run("launchctl", ["start", descriptor.name]);
     } else if (descriptor.kind === "systemd") {
-      // Bug 原因：`enable --now` 把装载和启动合成一次调用，失败时无法知道 unit 是否已启动，
-      // 调用方只能一律报错。拆开后按失败阶段决定：装载失败时没有启动任何 unit，可以安全回退。
+      // Bug cause: `enable --now` merged load and start into one call, so on failure there was no
+      // way to tell whether the unit had been started and the caller could only fail uniformly.
+      // Split it and decide by failure stage: a load-stage failure has started no unit and can
+      // safely fall back detached.
       stage = "load";
       await executor.run("systemctl", ["--user", "daemon-reload"]);
       await executor.run("systemctl", ["--user", "enable", descriptorPath]);
       stage = "start";
-      // enable 按文件名创建 unit；用完整文件名 start，不依赖 systemd 补全后缀。
+      // enable creates the unit by file name; start with the full file name instead of relying on
+      // systemd to complete the suffix.
       await executor.run("systemctl", ["--user", "start", basename(descriptorPath)]);
     } else {
       const parsed = JSON.parse(descriptor.content) as {
@@ -340,8 +344,8 @@ export async function unregisterService(
       await executor.run("schtasks", ["/Delete", "/TN", descriptor.name, "/F"]);
     }
   } catch (error) {
-    // 注册命令可能在写 descriptor 后失败，卸载时 OS 中并不存在对应服务。
-    // 仅容忍“未注册/不存在”，权限或命令执行等真实失败仍需阻止删除运行数据。
+    // Registration commands may fail after writing the descriptor, leaving no corresponding OS service to uninstall.
+    // Tolerate only "not registered/not found"; real failures such as permission or command execution errors must still block data deletion.
     if (!isServiceMissingError(error, descriptor.kind === "task-scheduler")) throw error;
   }
 }

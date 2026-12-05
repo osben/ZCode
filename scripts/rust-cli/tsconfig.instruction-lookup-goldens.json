@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "baseUrl": "../..",
+    "paths": {
+      "@zcode/contracts": ["scripts/rust-cli/stubs/contracts-context-source.ts"]
+    }
+  }
+}

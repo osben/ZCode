@@ -56,7 +56,7 @@ export async function withOfficialPluginSeedLock<T>(
   }
 }
 
-/** 稳定错误码判定（项目规范：不靠错误文本分流），供调用方把等锁超时按降级处理。 */
+/** Stable error-code check (project convention: do not branch on error text), used by callers to treat lock-wait timeouts as degradable. */
 export function isOfficialPluginSeedLockTimeoutError(
   error: unknown,
 ): error is NodeJS.ErrnoException {
@@ -107,7 +107,7 @@ function isProcessAlive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    // Windows/Unix 都可能因权限返回 EPERM；这代表进程存在，只是不可探测。
+    // Windows and Unix may both return EPERM because of permissions; this means the process exists but cannot be inspected.
     return errorCode(error) === "EPERM";
   }
 }

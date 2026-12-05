@@ -113,8 +113,8 @@ async function refreshAccountProviderAccesses(params: {
         const resolved = resolveAccountProviderInspectionAccess(view, providerId);
         if (!resolved) return [];
         const access = resolved.access;
-        // 登录/启动检查属于套餐只读查询。静态 mode 会经执行期 current 解析，
-        // 把未选中或 pending 的 Start 当作当前 Coding 查询；此处必须明确查询套餐自身。
+        // Login/startup checks are read-only plan queries. Static mode is resolved through runtime current,
+        // which can treat an unselected or pending Start plan as the current Coding plan; explicitly query the plan itself here.
         const query: ZCodeProviderAccountAccess | ZCodeAccountAccess =
           access.mode === "start-plan" || access.mode === "individual-coding-plan"
             ? { type: "zhipu-account", family: access.accountType, planKind: access.mode }
@@ -193,7 +193,7 @@ export async function refreshLatestModelProviderFamilySelectionAfterLogin(params
     reason: "oauth-login-entitlement",
   });
   if (!refreshed) return null;
-  // 登录后的刷新也可能仍在等待旧 Team 补组织；未知不是可按排序重选的首次连接。
+  // A post-login refresh may still be waiting for the old Team's organization details; unknown is not a first connection that may be reselected by sorting.
   if (
     !currentSettings.providerFamilyConnectionSelections?.[domain] &&
     codingPlanProviderIds.every((id) => states.get(id)?.availability === "unknown")
@@ -287,7 +287,7 @@ export async function refreshRestoredOAuthProviderFamilyAfterStartup(params: {
     return saved;
   }
   try {
-    // 仅真正没有选择才沿用首次初始化；该入口保留旧连接待迁移的 unknown 保护及条件写入。
+    // Use first-time initialization only when there is truly no selection; this entry point preserves the unknown-state guard for old connections awaiting migration and conditional writes.
     const selection = await refreshLatestModelProviderFamilySelectionAfterLogin({
       provider: params.activeProvider,
       services: params.services,

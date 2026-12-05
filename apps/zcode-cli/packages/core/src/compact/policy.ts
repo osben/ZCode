@@ -1,15 +1,24 @@
-import { DEFAULT_ZCODE_MODEL_CONTEXT_BUDGET_STRATEGY as DEFAULT_BUDGET_STRATEGY } from "@zcode/shared";
+import {
+  AUTOCOMPACT_BUFFER_TOKENS,
+  AUTOCOMPACT_OUTPUT_RESERVE_CONTEXT_WINDOW_RATIO,
+  DEFAULT_AUTOCOMPACT_OUTPUT_RESERVE_TOKENS,
+  DEFAULT_COMPACT_CONTEXT_WINDOW,
+  DEFAULT_ZCODE_MODEL_CONTEXT_BUDGET_STRATEGY as DEFAULT_BUDGET_STRATEGY,
+  PREFLIGHT_AUTOCOMPACT_OUTPUT_RESERVE_TOKENS,
+} from "@zcode/shared";
 import type { CompactModelMessage } from "./manual.js";
 import { estimateMessageTokens, hasEnoughMessagesToCompact } from "./manual.js";
 import type { LocalMicrocompactPolicyConfig } from "./microcompact.js";
 
-export const DEFAULT_COMPACT_CONTEXT_WINDOW = 200_000;
-// 正常请求默认输出已收敛到 32K，auto compact 必须预留同一目标；
-// 否则请求预算和压缩窗口会继续按两套常量计算。
-export const DEFAULT_AUTOCOMPACT_OUTPUT_RESERVE_TOKENS = 32_000;
-export const PREFLIGHT_AUTOCOMPACT_OUTPUT_RESERVE_TOKENS = 21_000;
-export const AUTOCOMPACT_OUTPUT_RESERVE_CONTEXT_WINDOW_RATIO = 0.08;
-export const AUTOCOMPACT_BUFFER_TOKENS = 13_000;
+// The compaction threshold constants live in @zcode/shared (consumed there by the composer
+// context meter); re-exported here so existing core import paths keep working.
+export {
+  AUTOCOMPACT_BUFFER_TOKENS,
+  AUTOCOMPACT_OUTPUT_RESERVE_CONTEXT_WINDOW_RATIO,
+  DEFAULT_AUTOCOMPACT_OUTPUT_RESERVE_TOKENS,
+  DEFAULT_COMPACT_CONTEXT_WINDOW,
+  PREFLIGHT_AUTOCOMPACT_OUTPUT_RESERVE_TOKENS,
+};
 export const DEFAULT_AUTOCOMPACT_THRESHOLD_PERCENT = 100;
 export const MAX_CONSECUTIVE_AUTOCOMPACT_FAILURES = 3;
 
@@ -66,8 +75,8 @@ export interface AutoCompactDecision {
 
 export function getEffectiveContextWindowSize(config: AutoCompactPolicyConfig = {}): number {
   const contextWindow = positiveInt(config.contextWindow) ?? DEFAULT_COMPACT_CONTEXT_WINDOW;
-  // provider 的 context window 是 input + output 共享窗口；自动压缩只能让出输入侧，
-  // 因此阈值分母必须先扣掉当前模型允许的 output token，而不是继续吃完整 contextWindow。
+  // The provider context window is shared by input and output; auto compact can only free the input side,
+  // so the threshold denominator must first subtract the output tokens the current model allows.
   const reserve = Math.min(getAutoCompactOutputReserveTokens(config), contextWindow);
   return Math.max(0, contextWindow - reserve);
 }
@@ -75,10 +84,12 @@ export function getEffectiveContextWindowSize(config: AutoCompactPolicyConfig = 
 export function getAutoCompactOutputReserveTokens(config: AutoCompactPolicyConfig = {}): number {
   const maxOutputTokens = positiveInt(config.maxOutputTokens);
   const contextWindow = positiveInt(config.contextWindow) ?? DEFAULT_COMPACT_CONTEXT_WINDOW;
-  // 旧 legacy 分支为完整模型输出预留窗口，既过早压缩又要求远端选择；现在至少保留 21K。
-  // 修复原因：reserve 曾固定 21K、摘要固定封顶 20K，1M 窗口模型在约 96 万输入时才压缩，
-  // 推理和摘要挤在 20K 里常被 length 截断。摘要上限现在等于 reserve，所以大窗口按窗口
-  // 比例加大 reserve；不超过 262.5K 的窗口仍是 21K。
+  // The old legacy branch reserved the full model output from the window, which compacted too early and
+  // required a remote choice; now at least 21K is reserved.
+  // Fix reason: the reserve used to be a fixed 21K and the summary was capped at a fixed 20K, so a 1M-window
+  // model only compacted at about 960K input, and reasoning plus the summary squeezed into 20K were often
+  // cut off by length. The summary cap now equals the reserve, so large windows grow the reserve by a window
+  // ratio; windows up to 262.5K still reserve 21K.
   const windowReserve = Math.max(
     PREFLIGHT_AUTOCOMPACT_OUTPUT_RESERVE_TOKENS,
     Math.floor(contextWindow * AUTOCOMPACT_OUTPUT_RESERVE_CONTEXT_WINDOW_RATIO),

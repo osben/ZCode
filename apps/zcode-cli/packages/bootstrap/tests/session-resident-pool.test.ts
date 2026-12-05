@@ -1,15 +1,18 @@
-// Session 常驻池验收网（spec: apps/zcode-cli/docs/design/v2/session-idle-deactivation.md）：
-// 单个 app-server 以 idle TTL 主动回收长期空闲 runtime，并用 high/low water LRU
-// 限制突发 resident 数量；运行、后台 work、订阅和协议操作必须优先保活。
+// Session residency pool acceptance net (spec: apps/zcode-cli/docs/design/v2/session-idle-deactivation.md):
+// a single app-server proactively reclaims long-idle runtimes on an idle TTL and bounds burst
+// residency with a high/low-water LRU; running turns, background work, subscriptions, and
+// protocol operations must take keep-alive precedence.
 //
-// 三层覆盖：
-// - pool 单元（fake host）：TTL、high/low water LRU、保护条件、operation lease、
-//   fresh facts 二次校验、waitForDeactivation 闸门和失败隔离。
-// - 执行面单元（stub context）：内存摘除在同一同步片完成（unsubscribe → gateway 去激活 →
-//   sessions.delete），app.close 后置异步；重复调用幂等。
-// - 集成（真 sqlite + ZCodeProtocolAgentServer + binder）：subscribe → unsubscribe →
-//   容量 rebalance 去激活 → sessions-index 订阅者收不到 session.removed → 再订阅冷恢复出完整
-//   snapshot；再激活闸门在 app.close 收尾完成前挂住并发 subscribe。
+// Three layers of coverage:
+// - Pool unit (fake host): TTL, high/low-water LRU, protection conditions, operation leases,
+//   fresh-facts re-check, the waitForDeactivation gate, and failure isolation.
+// - Executor unit (stub context): in-memory removal completes in one synchronous slice
+//   (unsubscribe → gateway deactivation → sessions.delete), with app.close deferred async;
+//   repeated calls are idempotent.
+// - Integration (real sqlite + ZCodeProtocolAgentServer + binder): subscribe → unsubscribe →
+//   capacity-rebalance deactivation → sessions-index subscribers receive no session.removed →
+//   resubscribe cold-resumes into the full snapshot; the reactivation gate holds concurrent
+//   subscribes until app.close finishes its teardown.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -59,7 +62,7 @@ import { ZCodeProtocolAgentServer } from "../src/zcode-protocol/server.js";
 import { createFakeApp } from "./helpers/fake-zcode-app.js";
 import type { ZCodeApp } from "../src/app/types.js";
 
-// ── 常驻池单元（fake host）──────────────────────────────────────────────────
+// ── Residency pool unit (fake host) ──────────────────────────────────────
 
 function idleFacts(overrides: Partial<SessionResidencyFacts> = {}): SessionResidencyFacts {
   return {
@@ -514,7 +517,7 @@ describe("SessionResidentPool", () => {
   });
 });
 
-// ── 执行面单元（stub context）───────────────────────────────────────────────
+// ── Executor unit (stub context) ─────────────────────────────────────────
 
 interface ExecutorHarness {
   context: ZCodeProtocolAgentServerContext;
@@ -537,7 +540,7 @@ function makeExecutorHarness(sessionId: string): ExecutorHarness {
         await closeGate;
       },
     },
-    // 去激活后内存 event store 必须与“从未加载”等价（session-event-store-retention.md）。
+    // After deactivation the in-memory event store must be equivalent to "never loaded" (session-event-store-retention.md).
     eventStore: {
       deleteSession: async (id: string) => {
         calls.push(`eventStore.deleteSession:${id}`);
@@ -610,8 +613,9 @@ describe("deactivateSessionRecord（执行面）", () => {
   it("内存摘除在同一同步片完成，app.close 后置异步等待", async () => {
     const harness = makeExecutorHarness("sess-exec");
     const promise = deactivateSessionRecord(harness.context, "sess-exec");
-    // 调用返回瞬间（未 await）：unsubscribe、gateway 去激活、注册表删除必须已完成——
-    // JS 单线程下这保证 subscribe/命令不可能命中"校验通过但还没摘除"的窗口。
+    // The moment the call returns (not yet awaited): unsubscribe, gateway deactivation, and
+    // registry removal must all be done — under JS single-threading this guarantees no
+    // subscribe/command can hit the "validated but not yet removed" window.
     expect(harness.calls).toEqual([
       "unsubscribe",
       "gateway.deactivateSession:sess-exec",
@@ -624,11 +628,11 @@ describe("deactivateSessionRecord（执行面）", () => {
       settled = true;
     });
     await Promise.resolve();
-    expect(settled).toBe(false); // close 收尾未完成前不结算
+    expect(settled).toBe(false); // does not settle until close finalization completes
     harness.releaseClose();
     await promise;
     expect(settled).toBe(true);
-    // 内存 event store 在 app.close 之后释放，属于同一次去激活事务的收尾。
+    // The in-memory event store is released after app.close — part of the same deactivation transaction's teardown.
     expect(harness.calls.at(-1)).toBe("eventStore.deleteSession:sess-exec");
   });
 
@@ -641,8 +645,9 @@ describe("deactivateSessionRecord（执行面）", () => {
   });
 
   /**
-   * 真实 gateway 的 deactivate 与执行面 preflight 必须复用同一纯校验；这样当前实现会在
-   * unsubscribe 后由 deactivate 拒绝，而修复后会在第一个副作用前由 preflight 拒绝。
+   * The real gateway's deactivate and the executor preflight must share the same pure check; so
+   * the current implementation gets rejected by deactivate after unsubscribe, while the fixed one
+   * gets rejected by preflight before the first side effect.
    */
   function makeThrowingGatewayHarness(sessionId: string): ExecutorHarness {
     const harness = makeExecutorHarness(sessionId);
@@ -674,14 +679,15 @@ describe("deactivateSessionRecord（执行面）", () => {
       "Session command inbox is still pinned",
     );
 
-    // Bug 根因：可抛出的 gateway 校验曾位于 unsubscribe 之后，导致 resident record
-    // 仍在注册表里但 runtime event subscription 已拆除；预检失败必须完整保留可用状态。
+    // Bug root cause: the throwing gateway check used to run after unsubscribe, leaving the
+    // resident record in the registry while the runtime event subscription was already torn
+    // down; a preflight failure must preserve the usable state intact.
     expect(harness.context.sessions.has("sess-pinned")).toBe(true);
     expect(harness.calls).not.toContain("unsubscribe");
   });
 });
 
-// ── 集成（真 sqlite + server + binder）─────────────────────────────────────
+// ── Integration (real sqlite + server + binder) ──────────────────────────
 
 const WORKSPACE_PATH = "/workspace/idle-deactivation";
 const SESSION_ID = "sess_idle_deactivate" as SessionId;
@@ -803,8 +809,9 @@ async function bootServer(
   return { server, store, createdApps, sessions };
 }
 
-// subscribe response 严格 ACK-only；initial snapshot 走 request-scoped post-response
-// outbox（response line 之后的 owned notification），此处解析出来一并返回。
+// The subscribe response is strictly ACK-only; the initial snapshot travels via the
+// request-scoped post-response outbox (an owned notification after the response line) and is
+// parsed out and returned here as well.
 async function subscribeConversation(
   server: ZCodeProtocolAgentServer,
   requestId: string,
@@ -855,7 +862,7 @@ describe("session resident pool（集成：真 sqlite + server + binder）", () 
     });
     const indexFrames: unknown[] = [];
     server.setNotificationSink((message) => {
-      // 挂 sink 后冷恢复会真发 runtime preferences 反向请求并等待响应，自动应答避免超时。
+      // With the sink attached, cold resume really issues the runtime-preferences reverse request and awaits a reply; auto-answer to avoid a timeout.
       if (
         "id" in message &&
         "method" in message &&
@@ -875,7 +882,7 @@ describe("session resident pool（集成：真 sqlite + server + binder）", () 
       }
     });
     try {
-      // 侧边栏列表订阅者：验证去激活不产生 session.removed 增量帧。
+      // Sidebar list subscriber: verifies that deactivation produces no session.removed delta frame.
       const indexResult = await requestResult(server, {
         id: "idx-sub",
         method: V4_METHODS.conversationSubscribe,
@@ -892,7 +899,7 @@ describe("session resident pool（集成：真 sqlite + server + binder）", () 
       expect(sessions.has(SESSION_ID)).toBe(true);
       expect(createdApps).toHaveLength(1);
 
-      // conversation 订阅者在场时不得开始 idle TTL。
+      // The idle TTL must not start while a conversation subscriber is present.
       server.rebalanceResidentSessions();
       expect(sessions.has(SESSION_ID)).toBe(true);
 
@@ -906,7 +913,7 @@ describe("session resident pool（集成：真 sqlite + server + binder）", () 
         },
       });
 
-      // 订阅者离开只开始新的 idle TTL，未超 highWater 时保留热 runtime。
+      // The subscriber leaving merely starts a new idle TTL; below highWater the hot runtime is kept.
       expect(sessions.has(SESSION_ID)).toBe(true);
       clock.advance(99);
       server.rebalanceResidentSessions();
@@ -920,7 +927,7 @@ describe("session resident pool（集成：真 sqlite + server + binder）", () 
         }
       ).context.sessionResidentPool?.waitForDeactivation(SESSION_ID);
 
-      // 列表订阅者没有收到 session.removed（侧边栏项必须原样保留）。
+      // The list subscriber received no session.removed (the sidebar item must stay as is).
       const removedFrames = indexFrames
         .map((frame) => sessionsIndexTopicFrameSchema.parse(frame))
         .filter(
@@ -930,7 +937,7 @@ describe("session resident pool（集成：真 sqlite + server + binder）", () 
         );
       expect(removedFrames).toEqual([]);
 
-      // 再订阅：走冷恢复重建 record（新建第二个 app），snapshot 含历史。
+      // Resubscribe: goes through cold resume to rebuild the record (a second app is created), snapshot includes history.
       const resubscribed = await subscribeConversation(server, "conv-resub", "conn-desktop-2");
       if (resubscribed.initialFrame.payload.kind !== "snapshot") {
         throw new Error("Expected cold-resume snapshot");
@@ -964,7 +971,7 @@ describe("session resident pool（集成：真 sqlite + server + binder）", () 
       appOverrides: {
         close: async () => {
           closeCount += 1;
-          if (closeCount === 1) await closeGate; // 只挂第一次去激活的收尾
+          if (closeCount === 1) await closeGate; // only hold the first deactivation's finalization
         },
       },
     });
@@ -979,7 +986,7 @@ describe("session resident pool（集成：真 sqlite + server + binder）", () 
           subscriptionId: subscribed.ack.subscriptionId,
         },
       });
-      expect(sessions.has(SESSION_ID)).toBe(false); // 同步段已摘除，close 收尾挂起中
+      expect(sessions.has(SESSION_ID)).toBe(false); // removed in the synchronous slice, close finalization pending
 
       let resubscribeSettled = false;
       const resubscribePromise = subscribeConversation(server, "gate-resub", "conn-gate-2").then(
@@ -989,7 +996,7 @@ describe("session resident pool（集成：真 sqlite + server + binder）", () 
         },
       );
       await new Promise((resolve) => setTimeout(resolve, 10));
-      expect(resubscribeSettled).toBe(false); // 闸门：收尾未完成不物化新 record
+      expect(resubscribeSettled).toBe(false); // gate: no new record materializes before finalization completes
       expect(createdApps).toHaveLength(1);
 
       releaseClose?.();
@@ -1003,7 +1010,7 @@ describe("session resident pool（集成：真 sqlite + server + binder）", () 
   });
 });
 
-// ── server 装配层配置回退 ──────────────────────────────────────────────────
+// ── Server assembly-layer config fallback ────────────────────────────────
 
 describe("SessionResidentPool 配置回退", () => {
   function makeServer(deps: Partial<ZCodeProtocolAgentDependencies>) {
@@ -1037,18 +1044,19 @@ describe("SessionResidentPool 配置回退", () => {
 
     context.sessionResidentPool!.rebalance();
 
-    // Bug 根因：legacy low-water 曾同时覆盖 high-water，3 个 resident 会立即被砍到 2，
-    // 让默认 16/low-water 2 的迟滞窗口退化为零宽窗口。
+    // Bug root cause: the legacy low-water used to override the high-water too, immediately
+    // cutting 3 residents to 2 and collapsing the default 16/low-water-2 hysteresis window to
+    // zero width.
     expect(context.sessions.size).toBe(3);
   });
 
   it("只覆盖 targetCount 且高于默认 high-water 时不让 server 构造失败", () => {
-    // 装配层应解析出有效 high-water；测试只约束 CLI 可启动，不锁死具体推导策略。
+    // The assembly layer should resolve a valid high-water; the test only constrains that the CLI starts, not the exact derivation strategy.
     expect(() => makeServer({ sessionResidentPoolOptions: { targetCount: 20 } })).not.toThrow();
   });
 });
 
-// 生命周期协议使用真实 store/server，验证查询和变更并非仅有一个独立状态机。
+// The lifecycle protocol runs against a real store/server, verifying that queries and mutations are not just one isolated state machine.
 describe("session lifecycle protocol", () => {
   let root: string;
   let harness: IntegrationHarness;
@@ -1320,7 +1328,7 @@ describe("session lifecycle protocol", () => {
     await call(harness, "session/lifecycle/ensureReady");
     const emitOld = emit!;
     await call(harness, "session/lifecycle/restart");
-    // 未消费的旧 callback 不能解析事件，更不能写入新 publisher。
+    // An unconsumed old callback must not resolve events, let alone write into the new publisher.
     expect(() =>
       emitOld({
         get type() {

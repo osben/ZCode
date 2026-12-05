@@ -14,7 +14,7 @@ describe("session facade shutdown", () => {
       );
       const facade = createSessionFacade({
         configResult: { config: { ui: { locale: "en" } } },
-        runtime: { beginShutdown() {}, closeOwnedWork: drain, closeBrowserSession: browser },
+        runtime: { beginShutdown() {}, closeOwnedWork: drain, drainBackgroundDreams: async () => {}, runSessionEndHooks: async () => {}, closeBrowserSession: browser },
         ownsSessionStore: false,
         ownsExecutionPort: false,
         ownsMcpPort: false,
@@ -97,7 +97,7 @@ describe("session facade shutdown", () => {
     const drain = vi.fn(() => gate.promise);
     const facade = createSessionFacade({
       configResult: { config: { ui: { locale: "en" } } },
-      runtime: { beginShutdown() {}, closeOwnedWork: drain, closeBrowserSession: browser },
+      runtime: { beginShutdown() {}, closeOwnedWork: drain, drainBackgroundDreams: async () => {}, runSessionEndHooks: async () => {}, closeBrowserSession: browser },
       ownsSessionStore: false,
       ownsExecutionPort: false,
       ownsMcpPort: false,
@@ -141,7 +141,7 @@ describe("session facade shutdown", () => {
             void facade.close!();
           }
         },
-        closeOwnedWork: drain,
+        closeOwnedWork: drain, drainBackgroundDreams: async () => {}, runSessionEndHooks: async () => {},
         closeBrowserSession: async () => {},
       },
       ownsSessionStore: false,

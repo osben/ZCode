@@ -69,4 +69,68 @@ describe("stdio tap credential boundary", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it("hides the Host's identity headers in the reply to an official auth request", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "stdio-tap-official-"));
+    const request = JSON.stringify({
+      jsonrpc: "2.0",
+      id: "helper-auth-1",
+      method: "interaction/requestOfficialMcpAuthHeaders",
+      params: { requestId: "official-mcp-auth:1", pluginId: "image-search@zcode-plugins-official" },
+    });
+    const response = JSON.stringify({
+      jsonrpc: "2.0",
+      id: "helper-auth-1",
+      result: { ok: true, headers: { Authorization: "Bearer SYNTHETIC_JWT_A" } },
+    });
+    const normal = JSON.stringify({ jsonrpc: "2.0", method: "runtime/status", params: {} });
+    try {
+      const childCode = `process.stdout.write(${JSON.stringify(`${request}\n${normal}\n`)}); let input = ''; process.stdin.on('data', c => input += c); process.stdin.on('end', () => { if (input !== ${JSON.stringify(`${response}\n`)}) process.exitCode = 42; });`;
+      const child = spawn(
+        process.execPath,
+        [
+          resolve("scripts/dev/zcode-stdio-tap.mjs"),
+          "--workspace-key",
+          "test",
+          "--log-dir",
+          dir,
+          "--",
+          process.execPath,
+          "-e",
+          childCode,
+        ],
+        { stdio: ["pipe", "pipe", "pipe"] },
+      );
+      let stdout = "";
+      let replied = false;
+      child.stdout.on("data", (chunk) => {
+        stdout += chunk.toString();
+        if (!replied && stdout.includes(normal)) {
+          replied = true;
+          child.stdin.end(`${response}\n`);
+        }
+      });
+      const code = await new Promise<number | null>((done, reject) => {
+        child.once("error", reject);
+        child.once("close", done);
+      });
+      // The child saw the exact reply bytes: only the log is redacted.
+      expect(code).toBe(0);
+      const workspace = join(dir, (await readdir(dir))[0]!);
+      const latest = (await readFile(join(workspace, "latest.txt"), "utf8")).trim();
+      const rawLog = await readFile(latest, "utf8");
+      expect(rawLog).not.toContain("SYNTHETIC_JWT_A");
+      expect(rawLog).not.toContain("Authorization");
+      const records = rawLog
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(
+        records.some((record) => record.method === "interaction/requestOfficialMcpAuthHeaders"),
+      ).toBe(true);
+      expect(records.find((record) => record.method === "runtime/status").raw).toBe(normal);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
