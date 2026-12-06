@@ -30,6 +30,12 @@ export {
   type OllamaModelSummary,
 } from "./model-provider/ollamaDetection.js";
 export {
+  discoverProviderModels,
+  type DiscoveredProviderModel,
+  type ProviderModelDiscoveryInput,
+  type ProviderModelDiscoveryResult,
+} from "./model-provider/providerModelDiscovery.js";
+export {
   createAccountRequestAuthService,
   type IAccountRequestAuthService,
   type AccountRequestAuthInput,

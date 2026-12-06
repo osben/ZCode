@@ -39,6 +39,11 @@ import {
   type OllamaDetectInput,
   type OllamaDetectionResult,
 } from "./ollamaDetection.js";
+import {
+  discoverProviderModels,
+  type ProviderModelDiscoveryInput,
+  type ProviderModelDiscoveryResult,
+} from "./providerModelDiscovery.js";
 
 export type {
   ProviderSettingsProviderView,
@@ -94,6 +99,8 @@ export interface IProviderSettingsService {
   getAcpAgentCatalog(input: AcpAgentCatalogInput): Promise<AcpAgentCatalogResult>;
   /** Probe an Ollama server on this host (read-only; specs/ollama-local-provider.md). */
   detectOllama(input?: OllamaDetectInput): Promise<OllamaDetectionResult>;
+  /** List models from a custom provider base URL (read-only; specs/fork-provider-model-discovery.md). */
+  discoverProviderModels(input: ProviderModelDiscoveryInput): Promise<ProviderModelDiscoveryResult>;
   /** Replace the model values an ACP agent hides from the composer's agent Model select. */
   setAcpAgentHiddenModels(input: AcpAgentHiddenModelsInput): Promise<AcpAgentHiddenModelsResult>;
   /** Run a full ACP roundtrip (spawn → initialize → session/new → prompt) and return the raw frames. */
@@ -261,6 +268,7 @@ export function createProviderSettingsService(
     getAcpAgentCatalog: async (input) =>
       acpAgents ? acpAgents.catalog(input) : { supported: false },
     detectOllama: async (input) => detectOllama(input),
+    discoverProviderModels: async (input) => discoverProviderModels(input),
     setAcpAgentHiddenModels: async (input) =>
       acpAgents ? acpAgents.setHiddenModels(input) : { supported: false },
     testAcpAgent: async (input) =>
