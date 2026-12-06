@@ -2700,6 +2700,14 @@ exceptions:
       - packages/ui/src/hooks/useAcpAgentHiddenModels.ts
       - packages/ui/src/hooks/useOllamaDetection.ts
     reason: Review fixes extract the ACP hidden-models write queue and the workspace-routed Ollama detection probe into hooks under packages/ui/src/hooks, so the settings components access services through hooks per packages/ui/AGENTS.md and the probe resolves the workspace's host per specs/ollama-local-provider.md while provider mutations keep the Local Host. Same unmanaged packages/ui tree as acp-agent-brand-mark-unmanaged-files; adopting it needs a separate module boundary refactor.
+  - id: provider-model-discovery-unmanaged-files
+    rule: unmanaged-new-file
+    paths:
+      - packages/services/src/model-provider/providerModelDiscovery.ts
+      - packages/ui/src/hooks/useProviderModelDiscovery.ts
+      - packages/ui/src/settings/model-provider-section/ProviderModelDiscoveryDialog.tsx
+      - packages/ui/src/settings/model-provider-section/providerModelDiscovery.ts
+    reason: The read-only GET <baseUrl>/models probe (specs/fork-provider-model-discovery.md) sits next to ollamaDetection.ts in the unmanaged services model-provider directory and is exposed through the existing provider settings service. Its hook, picker dialog and pure add plan sit next to the Ollama hook and settings files in the unmanaged packages/ui tree and write only through the existing addPersonalModel mutation. Same placement as ollama-local-provider-unmanaged-files; adopting those directories needs a separate module boundary refactor.
   - id: acp-settings-workspace-host-unmanaged-file
     rule: unmanaged-new-file
     paths:
