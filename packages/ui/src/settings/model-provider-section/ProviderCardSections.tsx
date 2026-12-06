@@ -387,6 +387,9 @@ export function ProviderModelsSection({
     baseUrl: string;
     apiKey?: string;
     auto: boolean;
+    /** Workspace whose host runs the probe; empty means the local Host. */
+    workspacePath: string;
+    workspaceIdentity?: string;
   };
   onTestModel?: (model: string) => Promise<ModelConnectivityResult>;
   onModelCommit: (
@@ -415,7 +418,13 @@ export function ProviderModelsSection({
     discover: discoverProviderModels,
     loading: discoveryLoading,
     result: discoveryResult,
-  } = useProviderModelDiscovery(discoveryInput);
+  } = useProviderModelDiscovery(
+    {
+      path: discovery?.workspacePath ?? "",
+      ...(discovery?.workspaceIdentity ? { identity: discovery.workspaceIdentity } : {}),
+    },
+    discoveryInput,
+  );
   const [discoveryDialogOpen, setDiscoveryDialogOpen] = useState(false);
   const presentModelIds = models.map((model) => model.modelId);
   const newModelCount =

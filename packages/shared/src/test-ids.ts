@@ -637,6 +637,8 @@ export const TID_MODEL_PROVIDER_DISCOVERY_CHOOSE_BUTTON = "model-provider-discov
 export const TID_MODEL_PROVIDER_DISCOVERY_DIALOG = "model-provider-discovery-dialog";
 /** Row in the model discovery picker (suffix is model id). */
 export const TID_MODEL_PROVIDER_DISCOVERY_ROW = "model-provider-discovery-row";
+/** Add the checked models from the discovery picker. */
+export const TID_MODEL_PROVIDER_DISCOVERY_ADD_BUTTON = "model-provider-discovery-add-button";
 
 /** Visible toast notification item. */
 export const TID_TOAST = "toast";

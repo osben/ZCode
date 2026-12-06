@@ -157,6 +157,7 @@ export function InlineEditableProviderCard({
   headerVisible = true,
   headerActionsVisible,
   settingsRevision,
+  discoveryWorkspace,
 }: {
   provider: ProviderSettingsFormProvider;
   onSave: (config: ProviderSettingsFormProvider) => void | Promise<void>;
@@ -178,6 +179,8 @@ export function InlineEditableProviderCard({
   onReorderModelIds?: (modelIds: string[]) => Promise<void>;
   readOnlyEndpoints?: boolean;
   presetApiKeyUrl?: string;
+  /** Workspace whose host fetches `<baseUrl>/models`; omitted means the local Host. */
+  discoveryWorkspace?: { path: string; identity?: string };
   onOpenPresetApiKey?: () => void;
   statusSection?: ReactNode;
   nameEditable?: boolean;
@@ -783,8 +786,19 @@ export function InlineEditableProviderCard({
         modelCount: models.length,
         isApiKeyProvider,
       }),
+      workspacePath: discoveryWorkspace?.path ?? "",
+      ...(discoveryWorkspace?.identity ? { workspaceIdentity: discoveryWorkspace.identity } : {}),
     };
-  }, [apiFormat, apiKeyValue, baseUrlValue, isApiKeyProvider, models.length, provider.templateId]);
+  }, [
+    apiFormat,
+    apiKeyValue,
+    baseUrlValue,
+    discoveryWorkspace?.identity,
+    discoveryWorkspace?.path,
+    isApiKeyProvider,
+    models.length,
+    provider.templateId,
+  ]);
   const effectiveHeaderVisible = headerVisible && statusSection === undefined;
 
   return (

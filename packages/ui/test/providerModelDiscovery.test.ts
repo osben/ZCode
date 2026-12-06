@@ -58,12 +58,9 @@ describe("planDiscoveredModelAdds", () => {
       planDiscoveredModelAdds({
         presentModelIds: ["b"],
         discovered,
-        checked: new Set(["a", "b", "c"]),
+        checked: new Set(["b", "c"]),
       }),
-    ).toEqual([
-      { modelId: "a", config: { properties: { contextWindow: 100 } } },
-      { modelId: "c", config: { properties: { contextWindow: 200 } } },
-    ]);
+    ).toEqual([{ modelId: "c", config: { properties: { contextWindow: 200 } } }]);
   });
 
   it("omits contextWindow when the server did not report it", () => {

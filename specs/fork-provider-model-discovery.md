@@ -26,7 +26,9 @@ provider card asks the server for its list and offers the models it does not hav
   disabled with an "Added" tag. A "Select all" toggle covers the selectable rows. **Add selected**
   adds the checked new models in server order, one at a time. A failure stops, shows the error and keeps
   the dialog open; running it again adds only what is still missing (the plan is computed from the
-  provider's current models, so it is idempotent).
+  provider's current models, so it is idempotent). While a batch is adding, the dialog cannot be
+  closed (Escape, outside click, close button), so a later failure stays visible. While a fetch is
+  running, Add selected is hidden: the previous list is not on screen and must not be added.
 - A discovered model is added with `useRecommendedConfig: true` (smart rule: the catalog still fills
   known models) and, when the server reported it, `properties.contextWindow`. Nothing else is guessed.
 - Discovery never removes or edits models.
@@ -38,10 +40,18 @@ provider card asks the server for its list and offers the models it does not hav
 `DiscoveredProviderModel = { id, name?, contextWindow? }`.
 
 - Read-only; never writes settings or files. Runs on the host's services assembly with Node `fetch`, like
-  `detectOllama`, so a remote workspace's call reaches the host that owns the workspace.
+  `detectOllama`, so a remote workspace's call reaches the host that owns the workspace. The UI resolves
+  the service for the Settings workspace target (`useWorkspaceServices`), not the local Host that
+  Settings uses for provider mutations.
 - The renderer passes the values the card currently shows (the draft), so discovery works before the
   connection fields are saved.
-- Request: `GET <baseUrl without trailing slashes>/models`, timeout 5 s, `accept: application/json`.
+- Address: an http(s) URL. An address without a scheme is read as `http://` only for a loopback host
+  (`localhost`, `127.x.x.x`, `[::1]`); any other address without a scheme is `invalid address`, so a key
+  is never sent in plain text to a remote host the user did not mark as `http://`.
+- Request: `GET <baseUrl without trailing slashes>/models`, timeout 5 s per request,
+  `accept: application/json`, redirects refused (a cross-origin redirect would carry `x-api-key`).
+- Pagination (Anthropic shape): while a page has `has_more: true` and a string `last_id`, the next page
+  is `GET .../models?after_id=<last_id>`, at most 10 pages; the lists are joined in order.
   - `openai-chat-completions` and `openai-responses`: `Authorization: Bearer <apiKey>` when a key is given.
   - `anthropic-messages`: `x-api-key: <apiKey>` and `Authorization: Bearer <apiKey>` when a key is
     given, plus `anthropic-version: 2023-06-01`.
@@ -52,7 +62,9 @@ provider card asks the server for its list and offers the models it does not hav
   `meta.n_ctx`, `top_provider.context_length`. Duplicate ids keep the first entry; order is the
   server's.
 - Errors: `invalid address` (not an http(s) URL), `HTTP <status>`, `timed out`, a network error code
-  (`ECONNREFUSED` ...), `invalid response` (not JSON or no model array).
+  (`ECONNREFUSED` ...), `invalid response` (not JSON or no model array), and `request failed` for any
+  other error. A raw error message is never returned or logged: fetch puts header values, the key
+  included, into some messages.
 - Logging: `info` once per call with ok/model count or the error. Never the address or the key.
 
 ## Ownership and order

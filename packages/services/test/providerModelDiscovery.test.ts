@@ -49,6 +49,17 @@ describe("joinProviderModelsUrl", () => {
       "http://127.0.0.1:9999/v1/models",
     );
   });
+
+  it("reads a scheme-less loopback address as http", () => {
+    expect(joinProviderModelsUrl("127.0.0.1:9999/v1")).toBe("http://127.0.0.1:9999/v1/models");
+    expect(joinProviderModelsUrl("localhost:8080")).toBe("http://localhost:8080/models");
+    expect(joinProviderModelsUrl("[::1]:8080/v1")).toBe("http://[::1]:8080/v1/models");
+  });
+
+  it("refuses a scheme-less remote address so a key never goes out over plain http", () => {
+    expect(joinProviderModelsUrl("api.example.com/v1")).toBeNull();
+    expect(joinProviderModelsUrl("192.168.1.50:9999/v1")).toBeNull();
+  });
 });
 
 describe("buildProviderModelsRequestHeaders", () => {
@@ -98,6 +109,12 @@ describe("parseProviderModelsPayload", () => {
       { id: "vllm-1", contextWindow: 8192 },
       { id: "dup", name: "A" },
       { id: "ollama-only-name" },
+    ]);
+  });
+
+  it("reads meta.n_ctx when it is the only context field", () => {
+    expect(parseProviderModelsPayload({ data: [{ id: "m", meta: { n_ctx: 32768 } }] })).toEqual([
+      { id: "m", contextWindow: 32768 },
     ]);
   });
 
@@ -161,6 +178,65 @@ describe("discoverProviderModels", () => {
     expect(redirect).toBe("error");
   });
 
+  it("follows Anthropic pagination with after_id", async () => {
+    const base = "https://api.example.com/v1";
+    const fetch = fakeFetch({
+      [`${base}/models`]: () => ({ data: [{ id: "a" }], has_more: true, last_id: "a" }),
+      [`${base}/models?after_id=a`]: () => ({ data: [{ id: "b" }], has_more: false, last_id: "b" }),
+    });
+    expect(
+      await discoverProviderModels(
+        { apiType: "anthropic-messages", baseUrl: base, apiKey: "k" },
+        { fetch },
+      ),
+    ).toEqual({ ok: true, models: [{ id: "a" }, { id: "b" }] });
+  });
+
+  it("stops paginating after 10 pages", async () => {
+    let calls = 0;
+    const fetch = vi.fn(async () => {
+      calls += 1;
+      return new Response(
+        JSON.stringify({ data: [{ id: `m${calls}` }], has_more: true, last_id: `m${calls}` }),
+        { status: 200 },
+      );
+    }) as unknown as typeof globalThis.fetch;
+    const result = await discoverProviderModels(
+      { apiType: "anthropic-messages", baseUrl: "https://api.example.com/v1" },
+      { fetch },
+    );
+    expect(calls).toBe(10);
+    expect(result.ok && result.models).toHaveLength(10);
+  });
+
+  it("passes a timeout signal to every request", async () => {
+    let signal: AbortSignal | null | undefined;
+    const fetch = fakeFetch(
+      { "http://localhost/v1/models": () => ({ data: [] }) },
+      (_url, init) => {
+        signal = init?.signal;
+      },
+    );
+    await discoverProviderModels(
+      { apiType: "openai-chat-completions", baseUrl: "http://localhost/v1" },
+      { fetch },
+    );
+    expect(signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("never returns or logs a raw fetch error message", async () => {
+    const secret = "sk-line\nbreak";
+    const fetch = vi.fn(async () => {
+      throw new TypeError(`Headers.append: "Bearer ${secret}" is an invalid header value.`);
+    }) as unknown as typeof globalThis.fetch;
+    const result = await discoverProviderModels(
+      { apiType: "openai-chat-completions", baseUrl: "http://localhost/v1", apiKey: secret },
+      { fetch },
+    );
+    expect(result).toEqual({ ok: false, error: "request failed" });
+    expect(JSON.stringify(info.mock.calls)).not.toContain("sk-line");
+  });
+
   it("reports HTTP status errors", async () => {
     const fetch = vi.fn(
       async () => new Response("nope", { status: 503 }),
@@ -214,6 +290,16 @@ describe("discoverProviderModels", () => {
     const fetch = vi.fn(
       async () => new Response("not json", { status: 200 }),
     ) as unknown as typeof fetch;
+    expect(
+      await discoverProviderModels(
+        { apiType: "openai-chat-completions", baseUrl: "http://localhost/v1" },
+        { fetch },
+      ),
+    ).toEqual({ ok: false, error: "invalid response" });
+  });
+
+  it("reports invalid response for valid JSON without a model array", async () => {
+    const fetch = fakeFetch({ "http://localhost/v1/models": () => ({ object: "list" }) });
     expect(
       await discoverProviderModels(
         { apiType: "openai-chat-completions", baseUrl: "http://localhost/v1" },

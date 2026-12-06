@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ProviderModelDiscoveryInput, ProviderModelDiscoveryResult } from "@zcode/services";
-import { useServices } from "@/hooks/useServices.js";
+import { useWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { logger } from "@/logger.js";
 
 const AUTO_DISCOVER_DEBOUNCE_MS = 500;
@@ -10,16 +10,27 @@ interface ProviderModelDiscoveryState {
   readonly result: ProviderModelDiscoveryResult | null;
 }
 
-export function useProviderModelDiscovery(autoInput?: {
-  readonly enabled: boolean;
-  readonly apiType: string;
-  readonly baseUrl: string;
-  readonly apiKey?: string;
-}): ProviderModelDiscoveryState & {
+/**
+ * The probe runs on the host that owns the workspace (like useOllamaDetection): a remote workspace
+ * reaches a provider on its own loopback or LAN. Provider mutations stay on the local Host.
+ */
+export function useProviderModelDiscovery(
+  workspace: { readonly path: string; readonly identity?: string },
+  autoInput?: {
+    readonly enabled: boolean;
+    readonly apiType: string;
+    readonly baseUrl: string;
+    readonly apiKey?: string;
+  },
+): ProviderModelDiscoveryState & {
   discover: (input: ProviderModelDiscoveryInput) => Promise<ProviderModelDiscoveryResult>;
   reset: () => void;
 } {
-  const { providerSettingsService } = useServices();
+  const { providerSettingsService } = useWorkspaceServices(
+    workspace.path,
+    null,
+    workspace.identity,
+  );
   const [state, setState] = useState<ProviderModelDiscoveryState>({ loading: false, result: null });
   const sequenceRef = useRef(0);
 

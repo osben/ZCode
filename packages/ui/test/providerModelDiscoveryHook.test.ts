@@ -8,8 +8,8 @@ const fake = vi.hoisted(() => ({
   discover: null as null | ((input: { baseUrl: string }) => Promise<unknown>),
 }));
 
-vi.mock("@/hooks/useServices.js", () => ({
-  useServices: () => ({
+vi.mock("@/hooks/useWorkspaceServices.js", () => ({
+  useWorkspaceServices: () => ({
     providerSettingsService: {
       discoverProviderModels: (input: { baseUrl: string }) => fake.discover!(input),
     },
@@ -21,11 +21,14 @@ import { useProviderModelDiscovery } from "@/hooks/useProviderModelDiscovery.js"
 let latest: ReturnType<typeof useProviderModelDiscovery> | null = null;
 
 function Probe(props: { baseUrl: string }) {
-  latest = useProviderModelDiscovery({
-    enabled: true,
-    apiType: "openai-chat-completions",
-    baseUrl: props.baseUrl,
-  });
+  latest = useProviderModelDiscovery(
+    { path: "" },
+    {
+      enabled: true,
+      apiType: "openai-chat-completions",
+      baseUrl: props.baseUrl,
+    },
+  );
   return null;
 }
 

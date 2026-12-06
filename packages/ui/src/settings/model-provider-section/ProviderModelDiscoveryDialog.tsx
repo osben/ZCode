@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ModelConfigObject } from "@zcode/provider";
 import type { DiscoveredProviderModel, ProviderModelDiscoveryResult } from "@zcode/services";
 import {
+  TID_MODEL_PROVIDER_DISCOVERY_ADD_BUTTON,
   TID_MODEL_PROVIDER_DISCOVERY_DIALOG,
   TID_MODEL_PROVIDER_DISCOVERY_ROW,
   testId,
@@ -80,6 +81,15 @@ export function ProviderModelDiscoveryDialog({
   const plan = useMemo(
     () => planDiscoveredModelAdds({ presentModelIds, discovered: models, checked }),
     [presentModelIds, models, checked],
+  );
+
+  // A batch writes models one by one; closing mid-batch would hide a later failure.
+  const handleOpenChange = useCallback(
+    (next: boolean) => {
+      if (!next && adding) return;
+      onOpenChange(next);
+    },
+    [adding, onOpenChange],
   );
 
   const addSelected = useCallback(async () => {
@@ -192,7 +202,7 @@ export function ProviderModelDiscoveryDialog({
   })();
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         className="max-h-[min(40rem,calc(100vh-4rem))] max-w-lg grid-rows-[auto_minmax(0,1fr)_auto]"
         data-testid={TID_MODEL_PROVIDER_DISCOVERY_DIALOG}
@@ -204,7 +214,8 @@ export function ProviderModelDiscoveryDialog({
           </DialogTitle>
         </DialogHeader>
         <div className="min-h-0 overflow-y-auto">{body}</div>
-        {result?.ok && models.length > 0 ? (
+        {/* While a refetch runs the previous list is hidden, so it must not be addable. */}
+        {!loading && result?.ok && models.length > 0 ? (
           <DialogFooter>
             <Button
               type="button"
@@ -216,6 +227,7 @@ export function ProviderModelDiscoveryDialog({
             </Button>
             <Button
               type="button"
+              data-testid={TID_MODEL_PROVIDER_DISCOVERY_ADD_BUTTON}
               disabled={adding || plan.length === 0}
               onClick={() => void addSelected()}
             >

@@ -25,6 +25,8 @@ export interface ProviderModelDiscoveryDependencies {
 }
 
 const REQUEST_TIMEOUT_MS = 5_000;
+const MAX_PAGES = 10;
+const LOOPBACK_HOSTS = new Set(["localhost", "[::1]"]);
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -36,18 +38,26 @@ function positiveInt(value: unknown): number | undefined {
   return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
 }
 
-/** Builds `GET` URL; null when the address is not http(s). */
+function isLoopbackHost(hostname: string): boolean {
+  return LOOPBACK_HOSTS.has(hostname) || /^127(?:\.\d{1,3}){3}$/.test(hostname);
+}
+
+/**
+ * Builds `GET` URL; null when the address is not http(s). A scheme-less address is read as http
+ * only for a loopback host, so a key is never sent in plain text to a remote host by guesswork.
+ */
 export function joinProviderModelsUrl(baseUrl: string): string | null {
   const trimmed = baseUrl.trim();
   if (!trimmed) return null;
-  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed);
   let url: URL;
   try {
-    url = new URL(withScheme);
+    url = new URL(hasScheme ? trimmed : `http://${trimmed}`);
   } catch {
     return null;
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (!hasScheme && !isLoopbackHost(url.hostname)) return null;
   const path = url.pathname.replace(/\/+$/, "");
   return `${url.protocol}//${url.host}${path}/models`;
 }
@@ -71,14 +81,17 @@ export function buildProviderModelsRequestHeaders(
   return headers;
 }
 
+/**
+ * Maps a fetch failure to a fixed category. Raw messages are never returned: fetch puts header values
+ * (the api key included) into some of them, for example an invalid header value with a newline.
+ */
 function describeError(error: unknown): string {
   if (error instanceof Error) {
     if (error.name === "TimeoutError" || error.name === "AbortError") return "timed out";
     const cause = asRecord((error as { cause?: unknown }).cause);
-    if (typeof cause?.code === "string") return cause.code;
-    return error.message;
+    if (typeof cause?.code === "string" && /^[A-Z][A-Z0-9_]*$/.test(cause.code)) return cause.code;
   }
-  return String(error);
+  return "request failed";
 }
 
 function resolveModelId(entry: Record<string, unknown>): string | null {
@@ -156,45 +169,47 @@ export async function discoverProviderModels(
     });
     return { ok: false, error: "invalid address" };
   }
+  const fail = (error: string): ProviderModelDiscoveryResult => {
+    log.info(undefined, "Provider model discovery finished", { ok: false, error });
+    return { ok: false, error };
+  };
+  const headers = buildProviderModelsRequestHeaders(input.apiType, input.apiKey);
   try {
-    const response = await fetchImpl(modelsUrl, {
-      method: "GET",
-      headers: buildProviderModelsRequestHeaders(input.apiType, input.apiKey),
-      // A cross-origin redirect keeps custom headers such as x-api-key; never follow one with credentials.
-      redirect: "error",
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-    if (!response.ok) {
-      const error = `HTTP ${response.status}`;
-      log.info(undefined, "Provider model discovery finished", { ok: false, error });
-      return { ok: false, error };
-    }
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      log.info(undefined, "Provider model discovery finished", {
-        ok: false,
-        error: "invalid response",
+    const listed: DiscoveredProviderModel[] = [];
+    let pageUrl: string | null = modelsUrl;
+    for (let page = 0; pageUrl !== null && page < MAX_PAGES; page += 1) {
+      const response = await fetchImpl(pageUrl, {
+        method: "GET",
+        headers,
+        // A cross-origin redirect keeps custom headers such as x-api-key; never follow one with credentials.
+        redirect: "error",
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
-      return { ok: false, error: "invalid response" };
+      if (!response.ok) return fail(`HTTP ${response.status}`);
+      let body: unknown;
+      try {
+        body = await response.json();
+      } catch {
+        return fail("invalid response");
+      }
+      const models = parseProviderModelsPayload(body);
+      if (models === null) return fail("invalid response");
+      listed.push(...models);
+      // Anthropic's /v1/models pages its list (20 per page by default).
+      const record = asRecord(body);
+      pageUrl =
+        record?.has_more === true && typeof record.last_id === "string" && record.last_id
+          ? `${modelsUrl}?after_id=${encodeURIComponent(record.last_id)}`
+          : null;
     }
-    const models = parseProviderModelsPayload(body);
-    if (models === null) {
-      log.info(undefined, "Provider model discovery finished", {
-        ok: false,
-        error: "invalid response",
-      });
-      return { ok: false, error: "invalid response" };
-    }
+    const seen = new Set<string>();
+    const models = listed.filter((model) => !seen.has(model.id) && seen.add(model.id));
     log.info(undefined, "Provider model discovery finished", {
       ok: true,
       modelCount: models.length,
     });
     return { ok: true, models };
   } catch (error) {
-    const message = describeError(error);
-    log.info(undefined, "Provider model discovery finished", { ok: false, error: message });
-    return { ok: false, error: message };
+    return fail(describeError(error));
   }
 }

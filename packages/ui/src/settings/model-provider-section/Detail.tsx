@@ -258,9 +258,14 @@ export function ModelProviderSectionDetail({
   onCodingPlanPurchaseComplete,
   onSelectNavItem,
   providerSettingsView: providerSettingsViewOverride,
+  workspacePath = "",
+  workspaceIdentity,
 }: {
   selectedNavItem: ModelProviderNavItem | null;
   navigationItems?: ModelProviderNavItem[];
+  /** Workspace whose host runs custom-provider model discovery. */
+  workspacePath?: string;
+  workspaceIdentity?: string;
   connectionSettingsFailed?: boolean;
   connectionSelections?: ProviderFamilyConnectionSelectionSettings;
   activeProviderFamily?: ProviderFamilyDomain | null;
@@ -873,6 +878,10 @@ export function ModelProviderSectionDetail({
       onTestModel={onTestModel}
       presetApiKeyUrl={customApiKeyUrl}
       readOnlyEndpoints={false}
+      discoveryWorkspace={{
+        path: workspacePath,
+        ...(workspaceIdentity ? { identity: workspaceIdentity } : {}),
+      }}
       nameEditable
       onOpenPresetApiKey={
         customApiKeyUrl
