@@ -61,11 +61,19 @@ export function useProviderModelDiscovery(
     setState({ loading: false, result: null });
   }, []);
 
-  // A new address, format or key makes any running or finished result describe another server.
-  // Not keyed on `enabled`: adding the first model turns auto off while the picker still shows the list.
+  // A new host, address, format or key makes any running or finished result describe another
+  // server (loopback on another host is another machine). Not keyed on `enabled`: adding the first
+  // model turns auto off while the picker still shows the list.
   useEffect(() => {
     reset();
-  }, [autoInput?.apiType, autoInput?.baseUrl, autoInput?.apiKey, reset]);
+  }, [
+    workspace.path,
+    workspace.identity,
+    autoInput?.apiType,
+    autoInput?.baseUrl,
+    autoInput?.apiKey,
+    reset,
+  ]);
 
   useEffect(() => {
     if (!autoInput?.enabled) return;

@@ -20,9 +20,9 @@ import { useProviderModelDiscovery } from "@/hooks/useProviderModelDiscovery.js"
 
 let latest: ReturnType<typeof useProviderModelDiscovery> | null = null;
 
-function Probe(props: { baseUrl: string }) {
+function Probe(props: { baseUrl: string; workspacePath?: string }) {
   latest = useProviderModelDiscovery(
-    { path: "" },
+    { path: props.workspacePath ?? "" },
     {
       enabled: true,
       apiType: "openai-chat-completions",
@@ -57,6 +57,30 @@ describe("useProviderModelDiscovery", () => {
     view.rerender(createElement(Probe, { baseUrl: "http://new.local/v1" }));
     await act(async () => {
       pending[0]!.resolve({ ok: true, models: [{ id: "stale-model" }] });
+    });
+
+    expect(latest?.result).toBeNull();
+  });
+
+  it("drops a response from the previous workspace host", async () => {
+    vi.useFakeTimers();
+    const pending: { resolve: (value: ProviderModelDiscoveryResult) => void }[] = [];
+    fake.discover = () =>
+      new Promise((resolve) => {
+        pending.push({ resolve });
+      });
+    const baseUrl = "http://127.0.0.1:9999/v1";
+
+    const view = render(createElement(Probe, { baseUrl, workspacePath: "/local/repo" }));
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(pending).toHaveLength(1);
+
+    // Same address, another host: loopback now means a different machine.
+    view.rerender(createElement(Probe, { baseUrl, workspacePath: "/remote/repo" }));
+    await act(async () => {
+      pending[0]!.resolve({ ok: true, models: [{ id: "local-model" }] });
     });
 
     expect(latest?.result).toBeNull();

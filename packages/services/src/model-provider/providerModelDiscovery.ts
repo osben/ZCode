@@ -26,6 +26,7 @@ export interface ProviderModelDiscoveryDependencies {
 
 const REQUEST_TIMEOUT_MS = 5_000;
 const MAX_PAGES = 10;
+const PAGE_LIMIT = 1000;
 const LOOPBACK_HOSTS = new Set(["localhost", "[::1]"]);
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -195,13 +196,15 @@ export async function discoverProviderModels(
       const models = parseProviderModelsPayload(body);
       if (models === null) return fail("invalid response");
       listed.push(...models);
-      // Anthropic's /v1/models pages its list (20 per page by default).
+      // Anthropic's /v1/models pages its list (20 per page by default, up to 1000 with `limit`).
       const record = asRecord(body);
       pageUrl =
         record?.has_more === true && typeof record.last_id === "string" && record.last_id
-          ? `${modelsUrl}?after_id=${encodeURIComponent(record.last_id)}`
+          ? `${modelsUrl}?after_id=${encodeURIComponent(record.last_id)}&limit=${PAGE_LIMIT}`
           : null;
     }
+    // A partial list would look complete in the picker.
+    if (pageUrl !== null) return fail("too many models");
     const seen = new Set<string>();
     const models = listed.filter((model) => !seen.has(model.id) && seen.add(model.id));
     log.info(undefined, "Provider model discovery finished", {

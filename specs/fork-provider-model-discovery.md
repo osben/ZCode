@@ -42,7 +42,8 @@ provider card asks the server for its list and offers the models it does not hav
 - Read-only; never writes settings or files. Runs on the host's services assembly with Node `fetch`, like
   `detectOllama`, so a remote workspace's call reaches the host that owns the workspace. The UI resolves
   the service for the Settings workspace target (`useWorkspaceServices`), not the local Host that
-  Settings uses for provider mutations.
+  Settings uses for provider mutations. A change of workspace host drops the current result and any request in
+  flight, like a change of address.
 - The renderer passes the values the card currently shows (the draft), so discovery works before the
   connection fields are saved.
 - Address: an http(s) URL. An address without a scheme is read as `http://` only for a loopback host
@@ -51,7 +52,8 @@ provider card asks the server for its list and offers the models it does not hav
 - Request: `GET <baseUrl without trailing slashes>/models`, timeout 5 s per request,
   `accept: application/json`, redirects refused (a cross-origin redirect would carry `x-api-key`).
 - Pagination (Anthropic shape): while a page has `has_more: true` and a string `last_id`, the next page
-  is `GET .../models?after_id=<last_id>`, at most 10 pages; the lists are joined in order.
+  is `GET .../models?after_id=<last_id>&limit=1000`, at most 10 pages; the lists are joined in order.
+  A list that still has more after 10 pages is `too many models`, never a partial list.
   - `openai-chat-completions` and `openai-responses`: `Authorization: Bearer <apiKey>` when a key is given.
   - `anthropic-messages`: `x-api-key: <apiKey>` and `Authorization: Bearer <apiKey>` when a key is
     given, plus `anthropic-version: 2023-06-01`.
@@ -62,7 +64,7 @@ provider card asks the server for its list and offers the models it does not hav
   `meta.n_ctx`, `top_provider.context_length`. Duplicate ids keep the first entry; order is the
   server's.
 - Errors: `invalid address` (not an http(s) URL), `HTTP <status>`, `timed out`, a network error code
-  (`ECONNREFUSED` ...), `invalid response` (not JSON or no model array), and `request failed` for any
+  (`ECONNREFUSED` ...), `invalid response` (not JSON or no model array), `too many models`, and `request failed` for any
   other error. A raw error message is never returned or logged: fetch puts header values, the key
   included, into some messages.
 - Logging: `info` once per call with ok/model count or the error. Never the address or the key.

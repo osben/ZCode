@@ -182,7 +182,11 @@ describe("discoverProviderModels", () => {
     const base = "https://api.example.com/v1";
     const fetch = fakeFetch({
       [`${base}/models`]: () => ({ data: [{ id: "a" }], has_more: true, last_id: "a" }),
-      [`${base}/models?after_id=a`]: () => ({ data: [{ id: "b" }], has_more: false, last_id: "b" }),
+      [`${base}/models?after_id=a&limit=1000`]: () => ({
+        data: [{ id: "b" }],
+        has_more: false,
+        last_id: "b",
+      }),
     });
     expect(
       await discoverProviderModels(
@@ -192,7 +196,7 @@ describe("discoverProviderModels", () => {
     ).toEqual({ ok: true, models: [{ id: "a" }, { id: "b" }] });
   });
 
-  it("stops paginating after 10 pages", async () => {
+  it("reports a list longer than 10 pages instead of returning part of it", async () => {
     let calls = 0;
     const fetch = vi.fn(async () => {
       calls += 1;
@@ -206,7 +210,7 @@ describe("discoverProviderModels", () => {
       { fetch },
     );
     expect(calls).toBe(10);
-    expect(result.ok && result.models).toHaveLength(10);
+    expect(result).toEqual({ ok: false, error: "too many models" });
   });
 
   it("passes a timeout signal to every request", async () => {
