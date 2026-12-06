@@ -364,6 +364,7 @@
   "packages/ui/test/projectDisplayKey.test.ts",
   "packages/ui/test/projectNodeActions.test.ts",
   "packages/ui/test/providerModelDiscovery.test.ts",
+  "packages/ui/test/providerModelDiscoveryHook.test.ts",
   "packages/ui/test/pullRequestRefreshSignals.test.ts",
   "packages/ui/test/pullRequestStatusIcon.test.ts",
   "packages/ui/test/pullRequestStatusProbesMount.test.ts",

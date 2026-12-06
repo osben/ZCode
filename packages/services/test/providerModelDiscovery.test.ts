@@ -146,6 +146,21 @@ describe("discoverProviderModels", () => {
     });
   });
 
+  it("refuses redirects so the api key never reaches another origin", async () => {
+    let redirect: RequestRedirect | undefined;
+    const fetch = fakeFetch(
+      { "https://api.example.com/v1/models": () => ({ data: [] }) },
+      (_url, init) => {
+        redirect = init?.redirect;
+      },
+    );
+    await discoverProviderModels(
+      { apiType: "anthropic-messages", baseUrl: "https://api.example.com/v1", apiKey: "secret" },
+      { fetch },
+    );
+    expect(redirect).toBe("error");
+  });
+
   it("reports HTTP status errors", async () => {
     const fetch = vi.fn(
       async () => new Response("nope", { status: 503 }),

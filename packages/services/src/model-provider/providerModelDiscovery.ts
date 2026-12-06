@@ -160,6 +160,8 @@ export async function discoverProviderModels(
     const response = await fetchImpl(modelsUrl, {
       method: "GET",
       headers: buildProviderModelsRequestHeaders(input.apiType, input.apiKey),
+      // A cross-origin redirect keeps custom headers such as x-api-key; never follow one with credentials.
+      redirect: "error",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!response.ok) {

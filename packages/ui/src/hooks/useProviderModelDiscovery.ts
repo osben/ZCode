@@ -50,6 +50,12 @@ export function useProviderModelDiscovery(autoInput?: {
     setState({ loading: false, result: null });
   }, []);
 
+  // A new address, format or key makes any running or finished result describe another server.
+  // Not keyed on `enabled`: adding the first model turns auto off while the picker still shows the list.
+  useEffect(() => {
+    reset();
+  }, [autoInput?.apiType, autoInput?.baseUrl, autoInput?.apiKey, reset]);
+
   useEffect(() => {
     if (!autoInput?.enabled) return;
     const timer = setTimeout(() => {
