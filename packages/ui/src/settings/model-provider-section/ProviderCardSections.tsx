@@ -15,13 +15,24 @@ import type { ProviderApiType } from "@zcode/provider";
 import {
   TID_MODEL_PROVIDER_ADD_MODEL_BUTTON,
   TID_MODEL_PROVIDER_BASE_URL_INPUT,
+  TID_MODEL_PROVIDER_DISCOVERY_CHOOSE_BUTTON,
+  TID_MODEL_PROVIDER_DISCOVERY_OFFER,
+  TID_MODEL_PROVIDER_FETCH_MODELS_BUTTON,
   TID_MODEL_PROVIDER_MODEL_DELETE_BUTTON,
   TID_MODEL_PROVIDER_MODEL_INPUT,
   TID_MODEL_PROVIDER_NAME_EDIT_BUTTON,
   TID_MODEL_PROVIDER_NAME_INPUT,
   testId,
 } from "@zcode/shared/test-ids";
-import { InfoIcon, LockKeyholeIcon, Plus, Pencil, Trash2, MoreHorizontal } from "lucide-react";
+import {
+  InfoIcon,
+  LockKeyholeIcon,
+  Plus,
+  Pencil,
+  RefreshCw,
+  Trash2,
+  MoreHorizontal,
+} from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { Input } from "@/components/ui/input.js";
 import {
@@ -47,7 +58,10 @@ import {
 import { SortableProviderModelList } from "@/settings/model-provider-section/SortableProviderModelList.js";
 import { useProviderModelDraft } from "@/settings/model-provider-section/useProviderModelDraft.js";
 import { ProviderLogo } from "@/settings/model-provider-section/ProviderLogo.js";
-import type { ProviderConfigObject } from "@zcode/provider";
+import type { ModelConfigObject, ProviderConfigObject } from "@zcode/provider";
+import { useProviderModelDiscovery } from "@/hooks/useProviderModelDiscovery.js";
+import { ProviderModelDiscoveryDialog } from "@/settings/model-provider-section/ProviderModelDiscoveryDialog.js";
+import { countNewDiscoveredModels } from "@/settings/model-provider-section/providerModelDiscovery.js";
 
 export {
   resolveProviderConnectionApiFormatDisplayLabel,
@@ -353,11 +367,13 @@ export function ProviderModelsSection({
   providerEnabled = true,
   providerAccess,
   models,
+  discovery,
   onTestModel,
   onModelCommit,
   onModelEnabledChange,
   onDeleteModel,
   onAddModel,
+  onAddDiscoveredModel,
   onReorderModelIds,
   settingsRevision = 0,
 }: {
@@ -366,6 +382,15 @@ export function ProviderModelsSection({
   providerEnabled?: boolean;
   providerAccess?: ProviderConfigObject["access"];
   models: ProviderSettingsFormModel[];
+  discovery?: {
+    apiType: string;
+    baseUrl: string;
+    apiKey?: string;
+    auto: boolean;
+    /** Workspace whose host runs the probe; empty means the local Host. */
+    workspacePath: string;
+    workspaceIdentity?: string;
+  };
   onTestModel?: (model: string) => Promise<ModelConnectivityResult>;
   onModelCommit: (
     originalModelId: string,
@@ -375,11 +400,67 @@ export function ProviderModelsSection({
   onDeleteModel: (modelId: string) => void;
   onModelEnabledChange?: (modelId: string, enabled: boolean) => void | Promise<void>;
   onAddModel: (model: ProviderSettingsFormModel) => void | Promise<void>;
+  onAddDiscoveredModel?: (modelId: string, config: ModelConfigObject) => Promise<void>;
   onReorderModelIds?: (modelIds: string[]) => void;
   settingsRevision?: number;
 }) {
   const { intl } = useZCodeIntl();
   const { providerSettingsService } = useServices();
+  const discoveryInput = discovery
+    ? {
+        enabled: discovery.auto,
+        apiType: discovery.apiType,
+        baseUrl: discovery.baseUrl,
+        apiKey: discovery.apiKey,
+      }
+    : undefined;
+  const {
+    discover: discoverProviderModels,
+    loading: discoveryLoading,
+    result: discoveryResult,
+  } = useProviderModelDiscovery(
+    {
+      path: discovery?.workspacePath ?? "",
+      ...(discovery?.workspaceIdentity ? { identity: discovery.workspaceIdentity } : {}),
+    },
+    discoveryInput,
+  );
+  const [discoveryDialogOpen, setDiscoveryDialogOpen] = useState(false);
+  const presentModelIds = models.map((model) => model.modelId);
+  const newModelCount =
+    discoveryResult?.ok === true
+      ? countNewDiscoveredModels(presentModelIds, discoveryResult.models)
+      : 0;
+  const showAutoOffer = Boolean(discovery?.auto && discoveryResult?.ok && newModelCount > 0);
+
+  const runDiscoveryFetch = useCallback(async () => {
+    if (!discovery) return null;
+    return discoverProviderModels({
+      apiType: discovery.apiType,
+      baseUrl: discovery.baseUrl,
+      ...(discovery.apiKey !== undefined ? { apiKey: discovery.apiKey } : {}),
+    });
+  }, [discoverProviderModels, discovery]);
+
+  const openDiscoveryDialog = useCallback(() => {
+    setDiscoveryDialogOpen(true);
+    void runDiscoveryFetch();
+  }, [runDiscoveryFetch]);
+
+  const handleFetchModelsClick = useCallback(() => {
+    openDiscoveryDialog();
+  }, [openDiscoveryDialog]);
+
+  const handleAddDiscoveredBatch = useCallback(
+    async (steps: readonly { modelId: string; config: ModelConfigObject }[]) => {
+      if (!onAddDiscoveredModel) throw new Error("Discovered model add is not available");
+      for (const step of steps) {
+        await onAddDiscoveredModel(step.modelId, step.config);
+      }
+    },
+    [onAddDiscoveredModel],
+  );
+
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const [addSaving, setAddSaving] = useState(false);
   const addSavingRef = useRef(false);
@@ -474,18 +555,58 @@ export function ProviderModelsSection({
         <span className="text-ui-base text-foreground-subtle">
           {intl.formatMessage({ id: "settings.modelProvider.models" })}
         </span>
-        <Button
-          type="button"
-          variant="secondary"
-          size="default"
-          className="rounded-lg"
-          data-testid={TID_MODEL_PROVIDER_ADD_MODEL_BUTTON}
-          onClick={openAddDialog}
-        >
-          <Plus data-icon="inline-start" aria-hidden="true" />
-          {intl.formatMessage({ id: "settings.modelProvider.addModel" })}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {discovery ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="default"
+              className="rounded-lg"
+              data-testid={TID_MODEL_PROVIDER_FETCH_MODELS_BUTTON}
+              disabled={discoveryLoading && discoveryDialogOpen}
+              onClick={handleFetchModelsClick}
+            >
+              <RefreshCw data-icon="inline-start" aria-hidden="true" />
+              {intl.formatMessage({ id: "settings.modelProvider.discovery.fetchModels" })}
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="secondary"
+            size="default"
+            className="rounded-lg"
+            data-testid={TID_MODEL_PROVIDER_ADD_MODEL_BUTTON}
+            onClick={openAddDialog}
+          >
+            <Plus data-icon="inline-start" aria-hidden="true" />
+            {intl.formatMessage({ id: "settings.modelProvider.addModel" })}
+          </Button>
+        </div>
       </div>
+      {showAutoOffer ? (
+        <div
+          className="mb-2 flex flex-wrap items-center gap-2 text-ui-base text-foreground-subtle"
+          data-testid={TID_MODEL_PROVIDER_DISCOVERY_OFFER}
+        >
+          <span>
+            {intl.formatMessage(
+              { id: "settings.modelProvider.discovery.offer" },
+              { count: newModelCount },
+            )}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            data-testid={TID_MODEL_PROVIDER_DISCOVERY_CHOOSE_BUTTON}
+            onClick={() => {
+              setDiscoveryDialogOpen(true);
+            }}
+          >
+            {intl.formatMessage({ id: "settings.modelProvider.discovery.choose" })}
+          </Button>
+        </div>
+      ) : null}
       {models.length > 0 ? (
         <div className="overflow-hidden rounded-lg border border-input-border bg-input">
           <SortableProviderModelList
@@ -552,6 +673,17 @@ export function ProviderModelsSection({
           {intl.formatMessage({ id: "settings.modelProvider.modelsEmpty" })}
         </div>
       )}
+      {discovery ? (
+        <ProviderModelDiscoveryDialog
+          open={discoveryDialogOpen}
+          onOpenChange={setDiscoveryDialogOpen}
+          loading={discoveryLoading}
+          result={discovery ? discoveryResult : null}
+          presentModelIds={presentModelIds}
+          onRetry={() => void runDiscoveryFetch()}
+          onAddSelected={handleAddDiscoveredBatch}
+        />
+      ) : null}
       <>
         <ProviderModelMetadataDialog
           onRestore={() => {

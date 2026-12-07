@@ -627,6 +627,18 @@ export const TID_MODEL_PROVIDER_MODEL_INPUT = "model-provider-model-input";
 export const TID_MODEL_PROVIDER_MODEL_DELETE_BUTTON = "model-provider-model-delete-button";
 /** Add Model Provider model button. */
 export const TID_MODEL_PROVIDER_ADD_MODEL_BUTTON = "model-provider-add-model-button";
+/** Fetch models from the provider server (custom providers). */
+export const TID_MODEL_PROVIDER_FETCH_MODELS_BUTTON = "model-provider-fetch-models-button";
+/** Automatic model-discovery offer after an empty provider probe. */
+export const TID_MODEL_PROVIDER_DISCOVERY_OFFER = "model-provider-discovery-offer";
+/** Choose models from the discovery offer. */
+export const TID_MODEL_PROVIDER_DISCOVERY_CHOOSE_BUTTON = "model-provider-discovery-choose-button";
+/** Model discovery picker dialog. */
+export const TID_MODEL_PROVIDER_DISCOVERY_DIALOG = "model-provider-discovery-dialog";
+/** Row in the model discovery picker (suffix is model id). */
+export const TID_MODEL_PROVIDER_DISCOVERY_ROW = "model-provider-discovery-row";
+/** Add the checked models from the discovery picker. */
+export const TID_MODEL_PROVIDER_DISCOVERY_ADD_BUTTON = "model-provider-discovery-add-button";
 
 /** Visible toast notification item. */
 export const TID_TOAST = "toast";

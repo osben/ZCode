@@ -8,6 +8,7 @@ Based on upstream v3.15.1, with the v3.15.2 auth fix and the v3.15.3 auto-update
 
 ### Added
 
+- Custom providers can fetch the model list from the server's `/models` endpoint and add the chosen models.
 - ChatGPT sign-in: log in with a ChatGPT Plus/Pro account and run the agent on that plan.
 - Voice dictation: local transcription with a model catalog, verified downloads, idle unload, a recording panel, start/stop chimes, and an option to mute system audio while recording. Works in packaged apps.
 - Web and mobile remote: a self-hosted relay server, a Railway-ready page for the remote UI, opening files and apps on the desktop from the phone, creating and opening worktree workspaces remotely, voice dictation in the browser, and a private-chat-only `/remote` bot command that mints a web-remote link for a bound workspace open on the desktop, reuses an active remote runtime, and reconnects an eligible remote workspace before returning the link.

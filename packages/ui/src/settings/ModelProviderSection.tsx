@@ -1394,6 +1394,8 @@ export function ModelProviderSection({
           />
         ) : (
           <ModelProviderSectionDetail
+            workspacePath={workspacePath}
+            workspaceIdentity={workspaceIdentity}
             connectionSelections={effectiveConnectionSelections}
             activeProviderFamily={effectiveProviderFamilyDomain}
             providerSettingsView={providerSettingsView}

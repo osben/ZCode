@@ -9,9 +9,11 @@ import {
 import type { ModelConnectivityResult } from "@zcode/shared";
 import {
   isApiKeyAccess,
+  type ModelConfigObject,
   type ProviderApiType,
   type SavePersonalModelDraftInput,
 } from "@zcode/provider";
+import { shouldAutoDiscover } from "./providerModelDiscovery.js";
 import { logger } from "@/logger.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { Switch } from "@/components/ui/switch.js";
@@ -155,6 +157,7 @@ export function InlineEditableProviderCard({
   headerVisible = true,
   headerActionsVisible,
   settingsRevision,
+  discoveryWorkspace,
 }: {
   provider: ProviderSettingsFormProvider;
   onSave: (config: ProviderSettingsFormProvider) => void | Promise<void>;
@@ -176,6 +179,8 @@ export function InlineEditableProviderCard({
   onReorderModelIds?: (modelIds: string[]) => Promise<void>;
   readOnlyEndpoints?: boolean;
   presetApiKeyUrl?: string;
+  /** Workspace whose host fetches `<baseUrl>/models`; omitted means the local Host. */
+  discoveryWorkspace?: { path: string; identity?: string };
   onOpenPresetApiKey?: () => void;
   statusSection?: ReactNode;
   nameEditable?: boolean;
@@ -729,6 +734,21 @@ export function InlineEditableProviderCard({
     [onAddPersonalModel, provider.providerId, runSaveOperation],
   );
 
+  const handleAddDiscoveredModel = useCallback(
+    async (modelId: string, config: ModelConfigObject) => {
+      if (!onAddPersonalModel) throw new Error("当前设置入口未装配 Personal Model 添加能力");
+      const trimmed = modelId.trim();
+      if (!trimmed) return;
+      await runSaveOperation(
+        async () => {
+          await onAddPersonalModel(provider.providerId, trimmed, structuredClone(config), true);
+        },
+        { modelId: trimmed, draftOwnsRetry: true },
+      );
+    },
+    [onAddPersonalModel, provider.providerId, runSaveOperation],
+  );
+
   const handleReorderModelIds = useCallback(
     (modelIds: string[]) => {
       if (!onReorderModelIds) return;
@@ -752,6 +772,33 @@ export function InlineEditableProviderCard({
   const headerProviderName = providerDisplayName;
   const isAccountProvider = provider.config.access?.type === "zhipu-account";
   const isApiKeyProvider = isApiKeyAccess(provider.config.access);
+  const modelDiscoveryConfig = useMemo(() => {
+    if (provider.templateId?.trim()) return undefined;
+    if (!isApiKeyProvider) return undefined;
+    if (!baseUrlValue.trim()) return undefined;
+    return {
+      apiType: apiFormat,
+      baseUrl: baseUrlValue,
+      ...(apiKeyValue.trim() ? { apiKey: apiKeyValue } : {}),
+      auto: shouldAutoDiscover({
+        templateId: provider.templateId,
+        baseUrl: baseUrlValue,
+        modelCount: models.length,
+        isApiKeyProvider,
+      }),
+      workspacePath: discoveryWorkspace?.path ?? "",
+      ...(discoveryWorkspace?.identity ? { workspaceIdentity: discoveryWorkspace.identity } : {}),
+    };
+  }, [
+    apiFormat,
+    apiKeyValue,
+    baseUrlValue,
+    discoveryWorkspace?.identity,
+    discoveryWorkspace?.path,
+    isApiKeyProvider,
+    models.length,
+    provider.templateId,
+  ]);
   const effectiveHeaderVisible = headerVisible && statusSection === undefined;
 
   return (
@@ -851,11 +898,13 @@ export function InlineEditableProviderCard({
           providerEnabled={provider.enabled}
           providerAccess={provider.config.access}
           models={models}
+          discovery={modelDiscoveryConfig}
           onTestModel={onTestModel ? handleTestModel : undefined}
           onModelCommit={handleModelCommit}
           onModelEnabledChange={handleModelEnabledChange}
           onDeleteModel={handleDeleteModel}
           onAddModel={handleAddModel}
+          onAddDiscoveredModel={modelDiscoveryConfig ? handleAddDiscoveredModel : undefined}
           onReorderModelIds={onReorderModelIds ? handleReorderModelIds : undefined}
           settingsRevision={settingsRevision ?? 0}
         />
